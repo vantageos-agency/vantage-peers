@@ -13,6 +13,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import {
+	buildErrorTaskBody,
+	resolveTaskOwner,
+} from "../errorMonitorTaskBody";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -49,6 +53,30 @@ async function seedErrorLog(t: T): Promise<Id<"errorLogs">> {
 	});
 }
 
+async function seedMapping(
+	t: T,
+	over: Record<string, unknown> = {},
+): Promise<void> {
+	await t.run(async (ctx) => {
+		const row: Record<string, unknown> = {
+			repo: "vantageos-agency/vantage-peers",
+			orchestrator: "sigma",
+			project: "vantage-peers",
+			active: true,
+			...over,
+		};
+		for (const k of Object.keys(row)) if (row[k] === undefined) delete row[k];
+		await ctx.db.insert(
+			"githubRepoMapping",
+			row as {
+				repo: string;
+				project: string;
+				active: boolean;
+			},
+		);
+	});
+}
+
 function run(t: T, errorId: Id<"errorLogs">) {
 	return t.action(internal.errorMonitorActions.createGitHubIssue, {
 		errorId,
@@ -82,8 +110,9 @@ afterEach(() => {
 });
 
 describe("error monitor -> VantagePeers task (no GitHub)", () => {
-	test("an error creates ONE task for sigma in vantage-peers and makes NO call to api.github.com", async () => {
+	test("an error creates ONE task for the mapped owner in the mapped project and makes NO call to api.github.com", async () => {
 		const t = convexTest(schema, modules);
+		await seedMapping(t);
 		const errorId = await seedErrorLog(t);
 		await run(t, errorId);
 
@@ -102,6 +131,7 @@ describe("error monitor -> VantagePeers task (no GitHub)", () => {
 
 	test("the task carries no argument object, no message, no stack", async () => {
 		const t = convexTest(schema, modules);
+		await seedMapping(t);
 		const errorId = await seedErrorLog(t);
 		await run(t, errorId);
 
@@ -115,6 +145,7 @@ describe("error monitor -> VantagePeers task (no GitHub)", () => {
 
 	test("repeat while the task is OPEN files nothing; once it is DONE a new one is filed", async () => {
 		const t = convexTest(schema, modules);
+		await seedMapping(t);
 		const errorId = await seedErrorLog(t);
 		await run(t, errorId);
 		await run(t, errorId);
@@ -131,9 +162,71 @@ describe("error monitor -> VantagePeers task (no GitHub)", () => {
 	test("AUTO_IRP_PAUSED=true files nothing", async () => {
 		process.env.AUTO_IRP_PAUSED = "true";
 		const t = convexTest(schema, modules);
+		await seedMapping(t);
 		const errorId = await seedErrorLog(t);
 		await run(t, errorId);
 		expect(await allTasks(t)).toHaveLength(0);
 		expect(fetchMock).not.toHaveBeenCalled();
+	});
+});
+
+describe("the owner is DATA (githubRepoMapping), never a constant", () => {
+	test("the assignee and project are the mapping row's, not a literal", async () => {
+		const t = convexTest(schema, modules);
+		await seedMapping(t, { orchestrator: "tau", project: "other-project" });
+		await run(t, await seedErrorLog(t));
+		const [task] = await allTasks(t);
+		expect(task.assignedTo).toBe("tau");
+		expect(task.project).toBe("other-project");
+	});
+
+	test.each([
+		["no mapping row", null],
+		["an inactive row", { active: false }],
+		["an out-of-scope row", { outOfScope: { reason: "no station owns it" } }],
+		["a row with no orchestrator", { orchestrator: undefined }],
+		["a client-org row", { orgId: "client-org" }],
+	])("%s: no task, no fetch, and the refusal is logged by name", async (_n, over) => {
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		const t = convexTest(schema, modules);
+		if (over !== null) await seedMapping(t, over);
+		const errorId = await seedErrorLog(t);
+		await run(t, errorId);
+		expect(await allTasks(t)).toHaveLength(0);
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(
+			errSpy.mock.calls.some((c) => String(c[0]).includes("OWNER_UNRESOLVED")),
+		).toBe(true);
+		const row = await t.run(async (ctx) => ctx.db.get(errorId));
+		expect(row?.issueCreated).toBe(false);
+		errSpy.mockRestore();
+	});
+
+	test("resolveTaskOwner is a pure refusal for every ownerless shape", () => {
+		expect(resolveTaskOwner(null).state).toBe("refused");
+		expect(
+			resolveTaskOwner({ orchestrator: "  ", project: "p", active: true }).state,
+		).toBe("refused");
+		expect(
+			resolveTaskOwner({ orchestrator: "a", project: "p", active: true }),
+		).toEqual({ state: "resolved", assignedTo: "a", project: "p" });
+	});
+});
+
+describe("the task body echoes no value", () => {
+	test("an ArgumentValidationError with a Value line yields a body without that value", () => {
+		const body = buildErrorTaskBody({
+			functionName: "rooms:get",
+			errorMessage: `ArgumentValidationError: Value does not match validator.\nPath: .roomId\nValue: "${SENTINEL}"\nValidator: v.id("rooms")`,
+			hash: "h1",
+			detectedAt: 0,
+		});
+		const all = JSON.stringify(body);
+		expect(all).not.toContain(SENTINEL);
+		expect(all).not.toContain("Value:");
+		expect(all).not.toContain("Path:");
+		expect(all).not.toContain("roomId");
+		expect(all).toContain("ArgumentValidationError");
+		expect(all).toContain("rooms:get");
 	});
 });

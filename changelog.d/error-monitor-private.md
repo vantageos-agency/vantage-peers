@@ -1,0 +1,4 @@
+---
+section: Security
+---
+- **The error monitor files private VantagePeers tasks, not GitHub issues, and echoes no values (task k17ahr4dz3rm0tgr09ah28bbh18g6xhb).** `errorMonitorActions:createGitHubIssue` no longer calls `api.github.com`: it files one task for the repo's owner, whose assignee and project are read from the repo's `githubRepoMapping` row (a repo with no owner, an inactive or out-of-scope row, or a client-org row files nothing and logs `OWNER_UNRESOLVED`). The task body carries only the function name, the error class and the time, never an argument object, a `Value:` line, a row or a stack. Refusals (`RBAC_DENIED`, `IdentityRefusal`) from the access-controlled modules no longer escalate, and `dashboard:getDashboardSummary` returns only the profile fields its validator declares (#1423). The 7 open auto issues on the public repository are closed separately.

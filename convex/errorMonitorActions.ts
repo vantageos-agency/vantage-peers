@@ -17,11 +17,12 @@ import {
 	isKillSwitchActive,
 } from "./errorMonitorKillSwitch";
 import { decideGroupAction } from "./errorMonitorPollDecision";
-import { buildErrorTaskBody, errorTaskTag } from "./errorMonitorTaskBody";
-
-// The backend owner: every error task goes to one named assignee in one project.
-const OWNER_ASSIGNEE = "sigma";
-const OWNER_PROJECT = "vantage-peers";
+import {
+	buildErrorTaskBody,
+	errorTaskTag,
+	resolveTaskOwner,
+	safeFunctionName,
+} from "./errorMonitorTaskBody";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -42,9 +43,11 @@ function simpleHash(str: string): string {
 // ─────────────────────────────────────────────────────────────────────────────
 // NAME IS HISTORICAL. This action no longer talks to GitHub: the repository is
 // public and an issue body once echoed a client name and internal ids. It files
-// ONE VantagePeers task for the backend owner (assignedTo "sigma", project
-// "vantage-peers") through the existing internal door `tasks:createForWebhook`,
-// and the GitHub POST / comment / open-check calls are DELETED, not gated.
+// ONE VantagePeers task for the repo's owner through the existing internal door
+// `tasks:createForWebhook`, and the GitHub POST / comment / open-check calls are
+// DELETED, not gated. The owner and the project are read from the repo's
+// `githubRepoMapping` row (see `resolveTaskOwner`); a repo with no owner files
+// nothing and says why.
 // The registered name is kept so in-flight scheduled jobs and the generated
 // arg-name catalogue keep resolving; renaming it is a separate change.
 
@@ -110,6 +113,22 @@ export const createGitHubIssue = internalAction({
 			return null;
 		}
 
+		const owner = resolveTaskOwner(
+			await ctx.runQuery(internal.githubRepoMapping.getByRepoInternal, {
+				repo: args.githubRepo,
+			}),
+		);
+		if (owner.state === "refused") {
+			// Loud and named: no task is filed, and the errorLogs row stays
+			// un-reported (`issueCreated` not true), so it is visible in
+			// error_monitor_list and is retried on the next tick once a mapping row
+			// names an owner. Never a fallback assignee.
+			console.error(
+				`[ErrorMonitor] OWNER_UNRESOLVED -- no task filed for ${safeFunctionName(args.functionName)} on ${args.deployment} (repo ${args.githubRepo}): ${owner.reason}`,
+			);
+			return null;
+		}
+
 		const body = buildErrorTaskBody({
 			functionName: args.functionName,
 			errorMessage: args.errorMessage,
@@ -130,7 +149,7 @@ export const createGitHubIssue = internalAction({
 				// No assignedTo here: the per-hash tag below already identifies the
 				// monitor's own task, and the project+status read is the shape the
 				// tasks list serves for a multi-status array.
-				project: OWNER_PROJECT,
+				project: owner.project,
 				status: OPEN_TASK_STATUSES,
 				limit: DEDUPE_SCAN_LIMIT,
 				fields: "full",
@@ -148,9 +167,9 @@ export const createGitHubIssue = internalAction({
 		await ctx.runMutation(internal.tasks.createForWebhook, {
 			title: body.title,
 			description: body.description,
-			project: OWNER_PROJECT,
+			project: owner.project,
 			tags: body.tags,
-			assignedTo: OWNER_ASSIGNEE,
+			assignedTo: owner.assignedTo,
 			priority: args.recurringEscalation ? "high" : "medium",
 			status: "todo",
 			createdBy: "error-monitor",
