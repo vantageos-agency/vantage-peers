@@ -104,6 +104,7 @@ describe("resolveAgentCredential — the credential is bound to its human owner"
 			orgSlug: ORG,
 			agentName: "bot",
 			agentId: await agentIdOf(t, ORG, "bot"),
+			orgId: testClerkOrgId(ORG),
 		});
 	});
 
