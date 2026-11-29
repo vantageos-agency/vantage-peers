@@ -40,6 +40,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
+import { withFleetClaim } from "../../tests/lib/withFleetClaim";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -80,9 +81,11 @@ const asMember = (t: T) =>
 
 /** ALLOW pole only — never used to prove a denial. */
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Parameters<
-		typeof t.withIdentity
-	>[0]);
+	withFleetClaim(
+		t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Parameters<
+			typeof t.withIdentity
+		>[0]),
+	);
 
 const seedOrgMapping = (t: T) =>
 	t.run(async (ctx) => {

@@ -122,10 +122,15 @@ const readers: [string, (t: T, hash: string) => Promise<unknown>][] = [
 	],
 	[
 		"orgRoster:getAgentDirectoryForAccessToken",
-		(t, hash) =>
-			service(t).query(api.orgRoster.getAgentDirectoryForAccessToken, {
+		async (t, hash) => {
+			// A master reads a directory as a verified acting agent of that org.
+			const agent = await t.run((ctx) => ctx.db.query("agents").first());
+			if (agent === null) throw new Error("NO_AGENT_SEEDED");
+			return service(t).query(api.orgRoster.getAgentDirectoryForAccessToken, {
 				tokenHash: hash,
-			}),
+				verifiedActor: { agentId: agent._id, orgSlug: ORG },
+			});
+		},
 	],
 	[
 		"orgRoster:getForAccessToken",

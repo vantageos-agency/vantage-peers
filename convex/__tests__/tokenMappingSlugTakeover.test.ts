@@ -121,10 +121,20 @@ async function outcome(
 	}
 }
 
-const directory = (w: World, tokenHash: string) =>
+// The acting agent is the token's own organisation's agent (a master with no
+// actor is refused, convex/lib/fleetVisibility.ts).
+const directory = (
+	w: World,
+	tokenHash: string,
+	actor: { agentId: Id<"agents">; orgSlug: string } = {
+		agentId: w.agentA,
+		orgSlug: RENAMED,
+	},
+) =>
 	outcome(
 		service(w.t).query(api.orgRoster.getAgentDirectoryForAccessToken, {
 			tokenHash,
+			verifiedActor: actor,
 		}),
 	);
 
@@ -157,7 +167,9 @@ describe("getAgentDirectoryForAccessToken after a slug takeover", () => {
 			clerkOrgSlug: SLUG,
 			clerkOrgId: ORG_B_ID,
 		});
-		expect(await directory(w, "hash-b")).toEqual([
+		expect(
+			await directory(w, "hash-b", { agentId: w.agentB, orgSlug: SLUG }),
+		).toEqual([
 			{ name: "bruno", agentId: w.agentB },
 		]);
 	});

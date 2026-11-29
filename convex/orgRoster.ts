@@ -350,13 +350,6 @@ export const getMyAgentDirectory = query({
 			args.verifiedOrg,
 			"orgRoster:getMyAgentDirectory",
 		);
-		if (actor !== undefined && isMcpBoundMaster(transportScope)) {
-			requireActorOrgAdmits(
-				actor,
-				scope.orgClerkId,
-				"orgRoster:getMyAgentDirectory",
-			);
-		}
 		requireResolvedCaller(scope, "orgRoster:getMyAgentDirectory", {
 			alsoRefusePreOrg: true,
 		});
@@ -368,6 +361,13 @@ export const getMyAgentDirectory = query({
 						reason: "no-organisation",
 					},
 				)}`,
+			);
+		}
+		if (actor !== undefined && isMcpBoundMaster(transportScope)) {
+			requireActorOrgAdmits(
+				actor,
+				scope.orgClerkId,
+				"orgRoster:getMyAgentDirectory",
 			);
 		}
 		const mapping = await lookupOrgMapping(ctx, scope.orgSlug);

@@ -456,7 +456,7 @@ describe("DIRECTORY — agent IDs for the caller's own organisation only", () =>
 		const w = await world();
 		const dir = await asService(w.t).query(
 			api.orgRoster.getAgentDirectoryForAccessToken,
-			{ tokenHash: "hash-clio" },
+			{ tokenHash: "hash-clio", verifiedActor: { agentId: w.iris.clio, orgSlug: "acme-hr" } },
 		);
 		expect(dir).toEqual([
 			{ name: "clio", agentId: w.iris.clio },
@@ -474,7 +474,7 @@ describe("DIRECTORY — agent IDs for the caller's own organisation only", () =>
 		const w = await world();
 		const before = await asService(w.t).query(
 			api.orgRoster.getAgentDirectoryForAccessToken,
-			{ tokenHash: "hash-clio" },
+			{ tokenHash: "hash-clio", verifiedActor: { agentId: w.iris.clio, orgSlug: "acme-hr" } },
 		);
 		await w.t.run(async (ctx) => {
 			const m = await ctx.db
@@ -488,7 +488,7 @@ describe("DIRECTORY — agent IDs for the caller's own organisation only", () =>
 		});
 		const after = await asService(w.t).query(
 			api.orgRoster.getAgentDirectoryForAccessToken,
-			{ tokenHash: "hash-clio" },
+			{ tokenHash: "hash-clio", verifiedActor: { agentId: w.iris.clio, orgSlug: "acme-hr" } },
 		);
 		expect(after).toEqual(before);
 		expect(after.find((e) => e.name === "helios")).toBeUndefined();
@@ -513,6 +513,7 @@ describe("DIRECTORY — agent IDs for the caller's own organisation only", () =>
 			await errorOf(
 				asService(w.t).query(api.orgRoster.getAgentDirectoryForAccessToken, {
 					tokenHash: "nope",
+					verifiedActor: { agentId: w.iris.clio, orgSlug: "acme-hr" },
 				}),
 			),
 		).toContain("RBAC_DENIED");
@@ -532,7 +533,9 @@ describe("DIRECTORY — agent IDs for the caller's own organisation only", () =>
 		).toContain("RBAC_DENIED");
 		expect(
 			await errorOf(
-				asService(w.t).query(api.orgRoster.getMyAgentDirectory, {}),
+				asService(w.t).query(api.orgRoster.getMyAgentDirectory, {
+					verifiedActor: { agentId: w.iris.clio, orgSlug: "acme-hr" },
+				}),
 			),
 		).toContain("no-organisation");
 	});
@@ -541,7 +544,7 @@ describe("DIRECTORY — agent IDs for the caller's own organisation only", () =>
 		const w = await world();
 		const dir = await asService(w.t).query(
 			api.orgRoster.getAgentDirectoryForAccessToken,
-			{ tokenHash: "hash-clio" },
+			{ tokenHash: "hash-clio", verifiedActor: { agentId: w.iris.clio, orgSlug: "acme-hr" } },
 		);
 		const helios = dir.find((e) => e.name === HELIOS)?.agentId;
 		expect(helios).toBeTruthy();

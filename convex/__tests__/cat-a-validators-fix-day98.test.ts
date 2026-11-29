@@ -17,6 +17,7 @@
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
+import { withFleetClaim } from "../../tests/lib/withFleetClaim";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -80,7 +81,7 @@ describe("Cat A — issue #642 — profiles.listProfiles accepts `limit`", () =>
 		// Pre-#642-fix the args validator would throw on `limit` field:
 		//   ArgumentValidationError: Object contains extra field `limit`
 		// Post-fix (v2.4.12 patch already shipped) the call accepts limit.
-		const rows = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.profiles.listProfiles, {
+		const rows = await withFleetClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.profiles.listProfiles, {
 			fields: "lite",
 			limit: 20,
 		});
@@ -91,7 +92,7 @@ describe("Cat A — issue #642 — profiles.listProfiles accepts `limit`", () =>
 
 	test("listProfiles with limit alone does NOT throw", async () => {
 		const t = createTestConvex();
-		const rows = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.profiles.listProfiles, { limit: 5 });
+		const rows = await withFleetClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.profiles.listProfiles, { limit: 5 });
 		expect(Array.isArray(rows)).toBe(true);
 	});
 });

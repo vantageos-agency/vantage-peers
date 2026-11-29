@@ -76,6 +76,7 @@ import type * as lib_eraseFixPattern from "../lib/eraseFixPattern.js";
 import type * as lib_eraseRow from "../lib/eraseRow.js";
 import type * as lib_fleetActors from "../lib/fleetActors.js";
 import type * as lib_fleetStanding from "../lib/fleetStanding.js";
+import type * as lib_fleetVisibility from "../lib/fleetVisibility.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_humanActor from "../lib/humanActor.js";
 import type * as lib_identityRefusalWire from "../lib/identityRefusalWire.js";
@@ -277,6 +278,7 @@ declare const fullApi: ApiFromModules<{
   "lib/eraseRow": typeof lib_eraseRow;
   "lib/fleetActors": typeof lib_fleetActors;
   "lib/fleetStanding": typeof lib_fleetStanding;
+  "lib/fleetVisibility": typeof lib_fleetVisibility;
   "lib/functions": typeof lib_functions;
   "lib/humanActor": typeof lib_humanActor;
   "lib/identityRefusalWire": typeof lib_identityRefusalWire;
