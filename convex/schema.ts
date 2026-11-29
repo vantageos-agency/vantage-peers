@@ -2408,6 +2408,13 @@ export default defineSchema({
 				aiClient: v.optional(v.string()),
 			}),
 		),
+		// FLEET-WIDE AGENT VISIBILITY, a data fact on the agent: true means the agent may
+		// see every organisation's agents at the agent-listing doors (profiles:listProfiles,
+		// the org-roster agent directories). Absent or false: its own organisation only.
+		// Written ONLY by the internal mutation agents:setFleetReader (operator data token),
+		// never by a request, and READ LIVE from the verified actor's row at each request:
+		// it is never copied onto a token, so a change reaches every live connection.
+		fleetReader: v.optional(v.boolean()),
 		isActive: v.boolean(),
 		createdAt: v.number(),
 	})

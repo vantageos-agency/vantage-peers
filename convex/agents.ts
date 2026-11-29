@@ -893,3 +893,49 @@ export const recordPersonalAgentInvite = internalMutation({
 		return { agentId: args.agentId, changed, previousEmail };
 	},
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// setFleetReader — grant or withdraw an agent's fleet-wide visibility of agents.
+//
+// An internalMutation like `setPersonalAgentOf`: reachable by the operator
+// (`convex run`, under a data token) and by no client, so it has no public gate to
+// forget. The flag is read LIVE from the verified actor's row at every request
+// (convex/lib/fleetVisibility.ts); nothing is copied onto a token.
+//
+// Refusal codes (checked before any write):
+//   AGENT_NOT_FOUND   the id names no agent row
+//   AGENT_INACTIVE    the agent is not active (to grant; withdrawing is always allowed)
+// ─────────────────────────────────────────────────────────────────────────────
+export const setFleetReader = internalMutation({
+	args: {
+		agentId: v.id("agents"),
+		fleetReader: v.boolean(),
+	},
+	returns: v.object({
+		agentId: v.id("agents"),
+		previous: v.boolean(),
+		current: v.boolean(),
+		changed: v.boolean(),
+	}),
+	handler: async (ctx, args) => {
+		const agent = await ctx.db.get(args.agentId);
+		if (agent === null) {
+			throw new ConvexError(`AGENT_NOT_FOUND: no agent ${args.agentId}`);
+		}
+		if (args.fleetReader && !agent.isActive) {
+			throw new ConvexError(
+				`AGENT_INACTIVE: agent ${args.agentId} is not active`,
+			);
+		}
+		const previous = agent.fleetReader === true;
+		if (previous !== args.fleetReader) {
+			await ctx.db.patch(args.agentId, { fleetReader: args.fleetReader });
+		}
+		return {
+			agentId: args.agentId,
+			previous,
+			current: args.fleetReader,
+			changed: previous !== args.fleetReader,
+		};
+	},
+});
