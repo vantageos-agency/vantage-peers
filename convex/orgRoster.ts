@@ -11,8 +11,11 @@ import {
 	isMcpBoundMaster,
 	lookupOrgMapping,
 	requireResolvedCaller,
+	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
+import { requireActorOrgAdmits } from "./lib/fleetVisibility";
+import { resolveVerifiedProfileAgent } from "./lib/profileActors";
 import { isDocumentClientDenied } from "./lib/documentClientDenial";
 import { query } from "./lib/functions";
 import {
@@ -233,6 +236,9 @@ export const getAgentDirectoryForAccessToken = query({
 		// (convex/lib/verifiedOrg.ts). It can only NARROW: the token's organisation
 		// must be that one, another is refused RBAC_DENIED. Absent = unchanged.
 		verifiedOrg: v.optional(verifiedOrgValidator),
+		// The acting agent the MCP verified. A master that carries it reads the directory
+		// of its own organisation, or of any when its agent row holds `fleetReader` (convex/lib/fleetVisibility.ts).
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.array(agentDirectoryEntry),
 	handler: async (ctx, args) => {
@@ -250,7 +256,20 @@ export const getAgentDirectoryForAccessToken = query({
 				)}`,
 			);
 		}
+		const actor = await resolveVerifiedProfileAgent(
+			ctx,
+			scope,
+			args.verifiedActor,
+			"orgRoster:getAgentDirectoryForAccessToken",
+		);
 		const mapping = await mappingOfAccessToken(ctx, args.tokenHash);
+		if (actor !== undefined && isMcpBoundMaster(scope)) {
+			requireActorOrgAdmits(
+				actor,
+				mapping.orgClerkId,
+				"orgRoster:getAgentDirectoryForAccessToken",
+			);
+		}
 		if (!actingOrgAdmits(scope, mapping.orgClerkId)) {
 			throw new ConvexError(
 				`RBAC_DENIED: orgRoster:getAgentDirectoryForAccessToken — the token's organisation is not the one this call acts for`,
@@ -291,6 +310,8 @@ export const getMyAgentDirectory = query({
 		// service-account bearer; the directory is then that org's own
 		// (convex/lib/verifiedOrg.ts). Absent = unchanged.
 		verifiedOrg: v.optional(verifiedOrgValidator),
+		// The acting agent the MCP verified (see getAgentDirectoryForAccessToken).
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.array(agentDirectoryEntry),
 	handler: async (ctx, args) => {
@@ -303,6 +324,12 @@ export const getMyAgentDirectory = query({
 			refuseWithoutThrow: true,
 			operatorAsMember: true,
 		});
+		const actor = await resolveVerifiedProfileAgent(
+			ctx,
+			transportScope,
+			args.verifiedActor,
+			"orgRoster:getMyAgentDirectory",
+		);
 		const scope = await resolveVerifiedOrgScope(
 			ctx,
 			transportScope,
@@ -320,6 +347,13 @@ export const getMyAgentDirectory = query({
 						reason: "no-organisation",
 					},
 				)}`,
+			);
+		}
+		if (actor !== undefined && isMcpBoundMaster(transportScope)) {
+			requireActorOrgAdmits(
+				actor,
+				scope.orgClerkId,
+				"orgRoster:getMyAgentDirectory",
 			);
 		}
 		const mapping = await lookupOrgMapping(ctx, scope.orgSlug);

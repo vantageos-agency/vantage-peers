@@ -22,6 +22,7 @@ import {
   visibleProfiles,
 } from "./lib/profileActors";
 import { isNamespaceAllowedForScope } from "./memories";
+import { holdsFleetReader } from "./lib/fleetVisibility";
 import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -586,6 +587,9 @@ export const listProfiles = query({
       "profiles:listProfiles",
     );
 
+    // An acting agent sees its own organisation's agents unless its agents row
+    // carries `fleetReader` (read live, convex/lib/fleetVisibility.ts). A master
+    // with no acting agent is served as before; its refusal is a separate change.
     const take = args.limit ?? 50;
     // Widen the fetch whenever a cursor is present, so the post-take
     // `createdBefore` filter has candidate rows older than the anchor to
@@ -608,7 +612,7 @@ export const listProfiles = query({
     // S3.3 B8 follow-up — post-take createdBefore filter mirrors briefingNotes
     // pattern (convex/briefingNotes.ts:96-134, GREEN of PR #635). Profiles use
     // `_creationTime` as the cursor anchor.
-    if (actor !== undefined) {
+    if (actor !== undefined && !holdsFleetReader(actor)) {
       rows = await visibleProfiles(ctx, scope, actor, rows, "profiles:listProfiles");
     }
     if (args.createdBefore !== undefined) {
