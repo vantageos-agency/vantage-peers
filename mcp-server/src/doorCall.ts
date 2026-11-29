@@ -87,7 +87,55 @@ export type VerifiedCaller = {
 	 * service account acting for it (`__actingOrg`, authenticatedConvexClient.ts).
 	 */
 	readonly actsForOrg: boolean;
+	/**
+	 * The organisation of the master bearer's VERIFIED actor (the agent credential
+	 * resolved at the boundary, auth.ts resolveActorFromRequest), or undefined for
+	 * every other caller. Forwarded as `verifiedOrg` at the doors of
+	 * {@link MASTER_ACTOR_ORG_DOORS} only; everywhere else the master stays
+	 * fleet-wide.
+	 */
+	readonly masterActorOrgSlug: string | undefined;
 };
+
+/**
+ * The doors that REFUSE a claimless master: their handler calls
+ * `requireVerifiedOrgFromServiceAccount` (convex/lib/verifiedOrg.ts), the one
+ * emitter of RBAC_DENIED `verified-org-required`. A master bearer carrying a
+ * verified actor is handed its actor's organisation as `verifiedOrg` there, and
+ * nowhere else (coordinator ruling, option a): a master stays fleet-wide at every
+ * other door, as the listProfiles ruling established ({@link CLAIM_WITHHELD}).
+ * A master with no verified actor stays refused at these doors, unchanged.
+ *
+ * DERIVED, never typed: test/master-actor-org-doors.test.ts re-derives the set
+ * from convex/ by the TypeScript AST (every call of the helper, attributed to the
+ * exported registration that encloses it) and fails when this set differs, or
+ * when a call site, an emitter or a use of the helper is of a form it cannot
+ * attribute.
+ */
+export const MASTER_ACTOR_ORG_DOORS: ReadonlySet<string> = new Set([
+	"githubRepoMapping:getRoute",
+	"githubRepoMapping:routedElsewhere",
+	"kbMutations:claimUpload",
+]);
+
+/**
+ * The organisation of a master bearer's verified actor: read from the boundary-
+ * resolved agent credential (`oauthCtx.actor`, bound by Convex's
+ * `agentCredentials:resolveAgentCredential`), never from a tool argument. An actor
+ * without an agent ID is not a verified actor here (the same rule as
+ * verifiedActorOf). Undefined for a non-master and for a Clerk session.
+ */
+function masterActorOrgSlugOf(
+	oauthCtx: OAuthContext | undefined,
+	master: boolean,
+): string | undefined {
+	if (!master || oauthCtx === undefined || oauthCtx.clerkJwt !== undefined) {
+		return undefined;
+	}
+	const actor = oauthCtx.actor;
+	if (actor?.agentId === undefined || actor.agentId === "") return undefined;
+	return actor.orgSlug === "" ? undefined : actor.orgSlug;
+}
 
 /**
  * The verified caller of `oauthCtx`. Every value is read from the verified
@@ -100,6 +148,7 @@ export function verifiedCallerOf(
 	const actor = verifiedActorOf(oauthCtx);
 	const verifiedOrgSlug = verifiedOrgSlugOf(oauthCtx);
 	const verifiedOrgId = verifiedOrgIdOf(oauthCtx);
+	const master = isMasterScope(oauthCtx);
 	return {
 		oauthCtx,
 		facts: {
@@ -119,7 +168,8 @@ export function verifiedCallerOf(
 			hasVerifiedActor: actor !== undefined,
 		},
 		actor,
-		master: isMasterScope(oauthCtx),
+		master,
+		masterActorOrgSlug: masterActorOrgSlugOf(oauthCtx, master),
 		actsForOrg:
 			oauthCtx !== undefined &&
 			!isMasterScope(oauthCtx) &&
@@ -185,7 +235,7 @@ export function claimOrDenial(
 	}
 	const scope =
 		DOOR_SCOPE[door] !== undefined
-			? resolveDoorScope(door, actingName, caller.facts)
+			? resolveDoorScope(door, actingName, doorFactsOf(caller, door))
 			: { args: {} as DoorScopeArgs };
 	if ("denied" in scope) return { denied: scope.denied };
 	// The acting agent's ID, by the same rule the wrapped client applies (one proof
@@ -208,6 +258,25 @@ export function claimOrDenial(
 		if (denial !== null) return { denied: denial };
 	}
 	return { claim: { ...claim, [DOOR_CLAIM]: door } as DoorClaim };
+}
+
+/**
+ * The caller facts a door's scope is resolved from. The caller's own, except at a
+ * door of {@link MASTER_ACTOR_ORG_DOORS} for a master bearer with a verified actor:
+ * there the verified organisation is the actor's. Slug only — the agent credential
+ * resolution returns no organisation ID, and the door resolves a slug-only claim to
+ * the organisation that holds the slug (convex/lib/verifiedOrg.ts). An ID the
+ * master context might carry is never paired with the actor's slug.
+ */
+function doorFactsOf(caller: VerifiedCaller, door: string): DoorScopeFacts {
+	if (
+		caller.masterActorOrgSlug === undefined ||
+		!MASTER_ACTOR_ORG_DOORS.has(door)
+	) {
+		return caller.facts;
+	}
+	const { verifiedOrgId: _id, ...facts } = caller.facts;
+	return { ...facts, verifiedOrgSlug: caller.masterActorOrgSlug };
 }
 
 /** {@link claimOrDenial}, the refusal thrown as a {@link DoorClaimRefusal}. */

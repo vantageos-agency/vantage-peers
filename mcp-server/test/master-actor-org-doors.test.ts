@@ -1,0 +1,409 @@
+/**
+ * A master bearer carrying a VERIFIED actor is handed its actor's organisation as
+ * `verifiedOrg` at the doors that refuse a claimless master, and nowhere else
+ * (VantagePeers Cloud; coordinator ruling, option a). src/doorCall.ts
+ * MASTER_ACTOR_ORG_DOORS.
+ *
+ * Two parts:
+ *   1. The door set is DERIVED from convex/ by the TypeScript AST and must equal
+ *      MASTER_ACTOR_ORG_DOORS. The domain of the derivation is enumerated and every
+ *      member is either attributed or refused loudly, naming the site:
+ *        - emitters of the rule: every string literal "verified-org-required" in
+ *          convex/ must sit inside requireVerifiedOrgFromServiceAccount
+ *          (convex/lib/verifiedOrg.ts); any other emitter fails the derivation;
+ *        - uses of the helper: every identifier `requireVerifiedOrgFromServiceAccount`
+ *          is its declaration, an un-aliased import specifier, or the callee of a
+ *          call; anything else (an alias, a re-export, the helper passed as a value)
+ *          fails the derivation;
+ *        - call sites: every call is attributed to the exported Convex registration
+ *          that encloses it (`export const X = query|mutation|action(...)`), as
+ *          `<module>:<X>`; a call outside one (a wrapping helper) fails the
+ *          derivation, and an internal registration is reported separately (the MCP
+ *          cannot reach it).
+ *   2. Behaviour, under bearer contexts shaped as auth.ts builds them (never the
+ *      stdio trust context): master WITH actor at getRoute -> the actor's org;
+ *      master WITHOUT actor -> no claim, the door's refusal relayed; master WITH
+ *      actor at an "always" door outside the set (tasks:list) -> no claim.
+ */
+
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { McpServer } from "@modelcontextprotocol/server";
+import ts from "typescript";
+import { describe, expect, it, vi } from "vitest";
+import type { OAuthContext } from "../src/auth.js";
+import {
+	claimFor,
+	claimOrDenial,
+	MASTER_ACTOR_ORG_DOORS,
+	verifiedCallerOf,
+} from "../src/doorCall.js";
+import { DOOR_SCOPE } from "../src/doorScope.js";
+import { registerTools } from "../src/tools.js";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const CONVEX = resolve(HERE, "../../convex");
+const HELPER = "requireVerifiedOrgFromServiceAccount";
+const RULE = "verified-org-required";
+const HELPER_FILE = "lib/verifiedOrg.ts";
+const PUBLIC_KINDS = new Set(["query", "mutation", "action"]);
+const INTERNAL_KINDS = new Set([
+	"internalQuery",
+	"internalMutation",
+	"internalAction",
+]);
+
+function convexSources(dir: string): string[] {
+	const out: string[] = [];
+	for (const name of readdirSync(dir)) {
+		if (name === "_generated" || name === "node_modules") continue;
+		const path = join(dir, name);
+		if (statSync(path).isDirectory()) out.push(...convexSources(path));
+		else if (/\.tsx?$/.test(name) && !/\.d\.ts$/.test(name)) out.push(path);
+	}
+	return out;
+}
+
+type Derivation = {
+	readonly doors: string[];
+	readonly internal: string[];
+	readonly unreadable: string[];
+	readonly emitters: number;
+	readonly calls: number;
+};
+
+function where(sf: ts.SourceFile, node: ts.Node): string {
+	const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+	return `convex/${relative(CONVEX, sf.fileName)}:${line + 1}`;
+}
+
+function enclosingFunctionName(node: ts.Node): string | undefined {
+	for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
+		if (ts.isFunctionDeclaration(n)) return n.name?.text;
+	}
+	return undefined;
+}
+
+/** The exported registration `export const X = <kind>({...})` enclosing `node`. */
+function enclosingRegistration(
+	node: ts.Node,
+): { name: string; kind: string } | undefined {
+	for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
+		if (
+			ts.isVariableDeclaration(n) &&
+			ts.isIdentifier(n.name) &&
+			n.initializer !== undefined &&
+			ts.isCallExpression(n.initializer) &&
+			ts.isIdentifier(n.initializer.expression)
+		) {
+			const stmt = n.parent?.parent;
+			const exported =
+				stmt !== undefined &&
+				ts.isVariableStatement(stmt) &&
+				(stmt.modifiers ?? []).some(
+					(m) => m.kind === ts.SyntaxKind.ExportKeyword,
+				);
+			if (!exported) return undefined;
+			return { name: n.name.text, kind: n.initializer.expression.text };
+		}
+	}
+	return undefined;
+}
+
+function deriveRefusingDoors(): Derivation {
+	const doors: string[] = [];
+	const internal: string[] = [];
+	const unreadable: string[] = [];
+	let emitters = 0;
+	let calls = 0;
+	for (const file of convexSources(CONVEX)) {
+		const text = readFileSync(file, "utf8");
+		if (!text.includes(HELPER) && !text.includes(RULE)) continue;
+		const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+		const rel = relative(CONVEX, file);
+		const module = rel.replace(/\.tsx?$/, "");
+		const visit = (node: ts.Node): void => {
+			if (
+				(ts.isStringLiteral(node) ||
+					ts.isNoSubstitutionTemplateLiteral(node)) &&
+				node.text.includes(RULE)
+			) {
+				emitters += 1;
+				if (rel !== HELPER_FILE || enclosingFunctionName(node) !== HELPER) {
+					unreadable.push(
+						`${where(sf, node)}: an emitter of "${RULE}" outside ${HELPER} — follow it to its doors`,
+					);
+				}
+			}
+			if (ts.isIdentifier(node) && node.text === HELPER) {
+				const parent = node.parent;
+				if (ts.isFunctionDeclaration(parent) && parent.name === node) {
+					if (rel !== HELPER_FILE)
+						unreadable.push(`${where(sf, node)}: a second ${HELPER}`);
+				} else if (ts.isImportSpecifier(parent)) {
+					if (parent.propertyName !== undefined)
+						unreadable.push(
+							`${where(sf, node)}: ${HELPER} imported under an alias`,
+						);
+				} else if (ts.isCallExpression(parent) && parent.expression === node) {
+					calls += 1;
+					const reg = enclosingRegistration(parent);
+					if (reg === undefined) {
+						unreadable.push(
+							`${where(sf, node)}: a call of ${HELPER} outside an exported registration — follow the wrapper to its doors`,
+						);
+					} else if (PUBLIC_KINDS.has(reg.kind)) {
+						doors.push(`${module}:${reg.name}`);
+					} else if (INTERNAL_KINDS.has(reg.kind)) {
+						internal.push(`${module}:${reg.name}`);
+					} else {
+						unreadable.push(
+							`${where(sf, node)}: a call of ${HELPER} inside "${reg.kind}(...)", a registration kind this derivation does not know`,
+						);
+					}
+				} else {
+					unreadable.push(
+						`${where(sf, node)}: ${HELPER} used as a value (${ts.SyntaxKind[parent.kind]}) — not a form this derivation can attribute`,
+					);
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+	return {
+		doors: [...new Set(doors)].sort(),
+		internal: [...new Set(internal)].sort(),
+		unreadable,
+		emitters,
+		calls,
+	};
+}
+
+describe("MASTER_ACTOR_ORG_DOORS is derived from convex/", () => {
+	const derived = deriveRefusingDoors();
+
+	it("every member of the domain is attributed (no emitter, use or call site it cannot read)", () => {
+		expect(derived.unreadable).toEqual([]);
+	});
+
+	it("positive control: the derivation sees the one emitter and at least one call", () => {
+		expect(derived.emitters).toBe(1);
+		expect(derived.calls).toBeGreaterThan(0);
+		expect(derived.doors.length).toBeGreaterThan(0);
+	});
+
+	it("no internal registration refuses this way (the MCP could not reach it)", () => {
+		expect(derived.internal).toEqual([]);
+	});
+
+	it("the forwarding set is exactly the backend's refusing set", () => {
+		expect([...MASTER_ACTOR_ORG_DOORS].sort()).toEqual(derived.doors);
+	});
+
+	it("each door of the set accepts verifiedOrg through DOOR_SCOPE", () => {
+		for (const door of MASTER_ACTOR_ORG_DOORS) {
+			expect(DOOR_SCOPE[door]?.verifiedOrg, door).toBe("always");
+		}
+	});
+});
+
+// ── behaviour ────────────────────────────────────────────────────────────────
+
+const ACTOR_ORG = "northwind-hr";
+const OTHER_ACTOR_ORG = "contoso-labs";
+
+const MASTER: OAuthContext = {
+	clientId: "master",
+	userId: "master",
+	scopes: ["vantage:read", "vantage:write"],
+	scopeProfile: "master",
+	fromAllowList: ["*"],
+	namespaceReadPrefixes: ["*"],
+	namespaceWritePrefixes: ["*"],
+	expiresAt: Date.now() + 3_600_000,
+	isMaster: true,
+	viaMasterBearer: true,
+};
+const masterWithActor = (orgSlug: string): OAuthContext => ({
+	...MASTER,
+	actor: { orgSlug, agentName: "dedale", agentId: "agent_dedale" },
+});
+
+type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
+type ToolResult = {
+	content: Array<{ text: string }>;
+	isError?: boolean;
+	structuredContent?: Record<string, unknown>;
+};
+
+const REFUSAL = `RBAC_DENIED: the service account must carry a verified organisation claim — ${JSON.stringify({ reason: RULE, door: "githubRepoMapping:getRoute" })}`;
+
+/** A fake getRoute that refuses a claimless master the way the door does. */
+function fakeDoor(name: string, args: Record<string, unknown>): unknown {
+	if (name === "githubRepoMapping:getRoute") {
+		if (args.verifiedOrg === undefined) throw new Error(REFUSAL);
+		return { state: "routed", owner: "dedale", reviewer: "minos" };
+	}
+	if (name === "tasks:list") return [];
+	return null;
+}
+
+async function callTool(
+	ctx: OAuthContext,
+	tool: string,
+	args: Record<string, unknown>,
+) {
+	const handlers = new Map<string, ToolHandler>();
+	const reg = (...a: unknown[]) => {
+		handlers.set(a[0] as string, a[a.length - 1] as ToolHandler);
+		return {};
+	};
+	const query = vi.fn(async (name: string, a: Record<string, unknown>) =>
+		fakeDoor(name, a),
+	);
+	registerTools(
+		{ tool: reg, registerTool: reg } as unknown as McpServer,
+		{ query, mutation: vi.fn(), action: vi.fn() } as never,
+		ctx,
+	);
+	const raw = (await handlers.get(tool)?.(args)) as ToolResult;
+	return {
+		raw,
+		text: raw.content[0]?.text ?? "",
+		calls: query.mock.calls as [string, Record<string, unknown>][],
+	};
+}
+
+const doorArgs = (
+	calls: [string, Record<string, unknown>][],
+	door: string,
+): Record<string, unknown>[] =>
+	calls.filter(([d]) => d === door).map(([, a]) => a);
+
+describe("get_repo_route under a master bearer", () => {
+	it("WITH a verified actor: getRoute receives the actor's organisation and the routed answer is served", async () => {
+		const { raw, calls } = await callTool(
+			masterWithActor(ACTOR_ORG),
+			"get_repo_route",
+			{
+				repo: "acme-corp/widgets",
+			},
+		);
+		expect(raw.isError).not.toBe(true);
+		expect(doorArgs(calls, "githubRepoMapping:getRoute")).toEqual([
+			{ repo: "acme-corp/widgets", verifiedOrg: { orgSlug: ACTOR_ORG } },
+		]);
+		expect(raw.structuredContent).toEqual({
+			state: "routed",
+			owner: "dedale",
+			reviewer: "minos",
+			repo: "acme-corp/widgets",
+		});
+	});
+
+	it("the organisation follows the actor (a second actor org yields a second claim)", async () => {
+		const { calls } = await callTool(
+			masterWithActor(OTHER_ACTOR_ORG),
+			"get_repo_route",
+			{
+				repo: "acme-corp/widgets",
+			},
+		);
+		expect(doorArgs(calls, "githubRepoMapping:getRoute")).toEqual([
+			{ repo: "acme-corp/widgets", verifiedOrg: { orgSlug: OTHER_ACTOR_ORG } },
+		]);
+	});
+
+	it("WITHOUT an actor: no claim is sent and the door's verified-org-required refusal is relayed, unchanged", async () => {
+		const { raw, text, calls } = await callTool(MASTER, "get_repo_route", {
+			repo: "acme-corp/widgets",
+		});
+		expect(doorArgs(calls, "githubRepoMapping:getRoute")).toEqual([
+			{ repo: "acme-corp/widgets" },
+		]);
+		expect(raw.isError).toBe(true);
+		expect(text).toContain("RBAC_DENIED");
+		expect(text).toContain(RULE);
+	});
+});
+
+describe("outside the set, a master with a verified actor stays fleet-wide", () => {
+	it('tasks:list (an "always" door) receives no verifiedOrg', async () => {
+		const { raw, calls } = await callTool(
+			masterWithActor(ACTOR_ORG),
+			"list_tasks",
+			{},
+		);
+		expect(raw.isError).not.toBe(true);
+		const sent = doorArgs(calls, "tasks:list");
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).not.toHaveProperty("verifiedOrg");
+	});
+
+	it("every DOOR_SCOPE door outside the set gets no verifiedOrg from a master with an actor", () => {
+		const caller = verifiedCallerOf(masterWithActor(ACTOR_ORG));
+		for (const door of Object.keys(DOOR_SCOPE)) {
+			if (MASTER_ACTOR_ORG_DOORS.has(door)) continue;
+			const resolved = claimOrDenial(caller, door);
+			if ("denied" in resolved) continue;
+			expect(resolved.claim, door).not.toHaveProperty("verifiedOrg");
+		}
+	});
+});
+
+describe("the claim at each door of the set", () => {
+	it("master with an actor: the actor's org, slug only, at every door of the set", () => {
+		const caller = verifiedCallerOf(masterWithActor(ACTOR_ORG));
+		for (const door of MASTER_ACTOR_ORG_DOORS) {
+			expect(claimFor(caller, door).verifiedOrg, door).toEqual({
+				orgSlug: ACTOR_ORG,
+			});
+		}
+	});
+
+	it("an org ID on the master context is never paired with the actor's slug", () => {
+		const caller = verifiedCallerOf({
+			...masterWithActor(ACTOR_ORG),
+			orgClerkId: "org_SOMEONE_ELSE",
+		});
+		expect(claimFor(caller, "githubRepoMapping:getRoute").verifiedOrg).toEqual({
+			orgSlug: ACTOR_ORG,
+		});
+	});
+
+	it("master without an actor, or an actor with no agent ID: no claim at the set", () => {
+		for (const ctx of [
+			MASTER,
+			{ ...MASTER, actor: { orgSlug: ACTOR_ORG, agentName: "dedale" } },
+		]) {
+			const caller = verifiedCallerOf(ctx);
+			for (const door of MASTER_ACTOR_ORG_DOORS) {
+				expect(claimFor(caller, door), door).not.toHaveProperty("verifiedOrg");
+			}
+		}
+	});
+
+	it("a non-master seat keeps its own verified org and ID (unchanged)", () => {
+		const caller = verifiedCallerOf({
+			clientId: "c",
+			userId: "u",
+			scopes: ["mcp:full"],
+			expiresAt: Date.now() + 3_600_000,
+			scopeProfile: "tenant",
+			fromAllowList: ["clio"],
+			namespaceReadPrefixes: [`team/${ACTOR_ORG}`],
+			namespaceWritePrefixes: [`team/${ACTOR_ORG}`],
+			isMaster: false,
+			accessTokenHash: "hash-seat",
+			clerkOrgSlug: ACTOR_ORG,
+			orgClerkId: "org_NORTHWIND",
+			actor: { orgSlug: ACTOR_ORG, agentName: "clio", agentId: "agent_clio" },
+		});
+		expect(claimFor(caller, "githubRepoMapping:getRoute").verifiedOrg).toEqual({
+			orgSlug: ACTOR_ORG,
+			orgId: "org_NORTHWIND",
+		});
+	});
+});
