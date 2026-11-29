@@ -61,6 +61,13 @@ const claimA = { orgSlug: A, orgId: A_ID };
 const claimB = { orgSlug: B, orgId: B_ID };
 const claimDead = { orgSlug: D, orgId: D_ID };
 
+// A master reads a directory as a verified acting agent of that organisation
+// (an actor-less master is refused, convex/lib/fleetVisibility.ts).
+const actorOf = (slug: string, name: string) => ({
+	agentId: ids[`${slug}/${name}`],
+	orgSlug: slug,
+});
+
 const asService = (t: T) =>
 	t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
 const memberOf = (t: T, slug: string) =>
@@ -152,6 +159,7 @@ describe("orgRoster:getMyAgentDirectory applies the verified org inside the read
 			api.orgRoster.getMyAgentDirectory,
 			{
 				verifiedOrg: claimA,
+				verifiedActor: actorOf(A, "alice"),
 			},
 		);
 		expect(r).toEqual([{ name: "alice", agentId: ids[`${A}/alice`] }]);
@@ -163,6 +171,7 @@ describe("orgRoster:getMyAgentDirectory applies the verified org inside the read
 			api.orgRoster.getMyAgentDirectory,
 			{
 				verifiedOrg: claimB,
+				verifiedActor: actorOf(B, "bob"),
 			},
 		);
 		expect(r).toEqual([{ name: "bob", agentId: ids[`${B}/bob`] }]);
@@ -198,6 +207,7 @@ describe("orgRoster:getMyAgentDirectory applies the verified org inside the read
 		const out = await codeOf(
 			q(asService(t), api.orgRoster.getMyAgentDirectory, {
 				verifiedOrg: claimDead,
+				verifiedActor: actorOf(A, "alice"),
 			}),
 		);
 		expect(out).toContain("RBAC_DENIED");
@@ -211,7 +221,7 @@ describe("orgRoster:getAgentDirectoryForAccessToken applies the verified org ins
 		const r = await q<unknown[]>(
 			asService(t),
 			api.orgRoster.getAgentDirectoryForAccessToken,
-			{ tokenHash: `tok-${A}`, verifiedOrg: claimA },
+			{ tokenHash: `tok-${A}`, verifiedOrg: claimA, verifiedActor: actorOf(A, "alice") },
 		);
 		expect(r).toEqual([{ name: "alice", agentId: ids[`${A}/alice`] }]);
 	});
@@ -221,6 +231,7 @@ describe("orgRoster:getAgentDirectoryForAccessToken applies the verified org ins
 			q(asService(t), api.orgRoster.getAgentDirectoryForAccessToken, {
 				tokenHash: `tok-${A}`,
 				verifiedOrg: claimB,
+				verifiedActor: actorOf(A, "alice"),
 			}),
 		);
 		expect(out).toContain("RBAC_DENIED");
@@ -231,7 +242,7 @@ describe("orgRoster:getAgentDirectoryForAccessToken applies the verified org ins
 		const r = await q<unknown[]>(
 			asService(t),
 			api.orgRoster.getAgentDirectoryForAccessToken,
-			{ tokenHash: `tok-${B}` },
+			{ tokenHash: `tok-${B}`, verifiedActor: actorOf(B, "bob") },
 		);
 		expect(r).toEqual([{ name: "bob", agentId: ids[`${B}/bob`] }]);
 	});
@@ -251,6 +262,7 @@ describe("orgRoster:getAgentDirectoryForAccessToken applies the verified org ins
 			q(asService(t), api.orgRoster.getAgentDirectoryForAccessToken, {
 				tokenHash: `tok-${A}`,
 				verifiedOrg: claimDead,
+				verifiedActor: actorOf(A, "alice"),
 			}),
 		);
 		expect(out).toContain("RBAC_DENIED");

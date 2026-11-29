@@ -3,6 +3,7 @@ import { convexTest } from "../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { withFleetClaim } from "../tests/lib/withFleetClaim";
 import schema from "./schema";
 import { seedFleetAgents } from "../tests/lib/seedFleetAgents";
 
@@ -490,7 +491,7 @@ describe("Profiles", () => {
 		expect(profile!.dynamic.sessionCount).toBe(2);
 
 		// Should not create a duplicate — list should have exactly 1
-		const allProfiles = await t
+		const allProfiles = await withFleetClaim(t)
 		.query(api.profiles.listProfiles, {
 			orchestratorId: "pi",
 		});
@@ -532,7 +533,7 @@ describe("Profiles", () => {
 			},
 		});
 
-		const allProfiles = await t
+		const allProfiles = await withFleetClaim(t)
 		.query(api.profiles.listProfiles, {});
 		expect(allProfiles).toHaveLength(2);
 	});

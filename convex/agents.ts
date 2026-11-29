@@ -77,6 +77,7 @@ const agentReturnValidator = v.object({
 			aiClient: v.optional(v.string()),
 		}),
 	),
+	fleetReader: v.optional(v.boolean()),
 	isActive: v.boolean(),
 	createdAt: v.number(),
 });

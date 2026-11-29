@@ -23,6 +23,7 @@ import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { withFleetClaim } from "../../tests/lib/withFleetClaim";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -377,7 +378,8 @@ describe("M10d 3. listProfiles keeps its refusal contract and narrows by the act
 
 	test("contract: the fleet master is served a bare array of every row", async () => {
 		const { t } = await twoOrgs();
-		const all = await asServiceAccount(t).query(api.profiles.listProfiles, {});
+		// The fleet-wide bare array is served to a master carrying a fleetReader actor.
+		const all = await withFleetClaim(asServiceAccount(t)).query(api.profiles.listProfiles, {});
 		expect(Array.isArray(all)).toBe(true);
 		expect(all as unknown[]).toHaveLength(2);
 	});

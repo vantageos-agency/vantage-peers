@@ -21,6 +21,10 @@ const CLAIM_DOORS: ReadonlySet<string> = new Set([
 	"tasks:listUnlinkedBlocked",
 	"tasks:listOverdue",
 	"tasks:taskDurationDistribution",
+	// Agent visibility (task k1782p9fnbw7n1fep52gmdktqs8k4vvj): an MCP-bound master
+	// with no actor is refused; the actor below is flagged fleetReader, so it
+	// reads the whole fleet, as the claimless master used to.
+	"profiles:listProfiles",
 ]);
 
 type Runner = {
@@ -59,6 +63,15 @@ export function withFleetClaim<T>(client: T): T {
 				?.clerkOrgSlug as string;
 		});
 		actor = { agentId: ids.sigma, orgSlug };
+		await (
+			runner as unknown as {
+				run: <R>(
+					fn: (ctx: {
+						db: { patch: (id: string, v: { fleetReader: boolean }) => Promise<void> };
+					}) => Promise<R>,
+				) => Promise<R>;
+			}
+		).run((ctx) => ctx.db.patch(ids.sigma, { fleetReader: true }));
 		return actor;
 	};
 	return new Proxy(client as unknown as object, {

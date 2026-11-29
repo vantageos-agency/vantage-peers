@@ -48,6 +48,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import type { FunctionReturnType } from "convex/server";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
+import { withFleetClaim } from "../../tests/lib/withFleetClaim";
 import schema from "../schema";
 
 
@@ -130,7 +131,7 @@ describe("defect 2 — list_peers pagination drops rows older than the cursor", 
 
 		while (pages < MAX_PAGES) {
 			pages++;
-			const result = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.profiles.listProfiles,
+			const result = await withFleetClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.profiles.listProfiles,
 				{
 					limit: PAGE_LIMIT,
 					createdBefore,

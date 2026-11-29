@@ -106,7 +106,7 @@ describe("orgRoster directory doors", () => {
 		const { t, opPi, cAda } = await seed();
 		const dir = await asService(t).query(
 			api.orgRoster.getAgentDirectoryForAccessToken,
-			{ tokenHash: TOKEN_HASH },
+			{ tokenHash: TOKEN_HASH, verifiedActor: { agentId: cAda, orgSlug: C } },
 		);
 		// positive control: the org's own agent resolves, so the door serves and can disagree.
 		expect(dir.find((e) => e.name === "ada")?.agentId).toBe(cAda);
