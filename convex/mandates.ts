@@ -3,7 +3,11 @@ import type { Doc } from "./_generated/dataModel";
 import { mutation, query } from "./lib/functions";
 import { requireId } from "./lib/ids";
 import { creatorValidator } from "./schema";
-import { requireResolvedCaller, verifiedActorValidator, withOrgScope } from "./lib/auth";
+import {
+	requireResolvedCaller,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
 import type { OrgScope } from "./lib/auth";
 import { fleetPartyId, requireFleetAgentActor } from "./lib/fleetActors";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
@@ -11,9 +15,8 @@ import { resolveAgentIdArg } from "./lib/agentIdArgs";
 import { recordNameOnlyCall } from "./lib/nameOnlyCalls";
 import { fleetOperatorRef, fleetOperatorSlug } from "./lib/operatorOrg";
 import {
-	clientMemberScopeOfClaim,
-	requireNoClientOrgClaim,
 	resolveVerifiedOrgMapping,
+	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
 import { sameOrg } from "@vantageos/cloud-identity";
@@ -88,11 +91,13 @@ const mandateObject = v.object({
 	createdAt: v.number(),
 	updatedAt: v.number(),
 	completedAt: v.optional(v.number()),
-	spendingLimits: v.optional(v.object({
-		maxPerTransaction: v.number(),
-		maxPerPeriod: v.number(),
-		periodDays: v.optional(v.number()),
-	})),
+	spendingLimits: v.optional(
+		v.object({
+			maxPerTransaction: v.number(),
+			maxPerPeriod: v.number(),
+			periodDays: v.optional(v.number()),
+		}),
+	),
 	approvedCategories: v.optional(v.array(v.string())),
 	mandateDocument: v.optional(v.string()),
 });
@@ -112,11 +117,13 @@ export const create = mutation({
 		fulfilledByAgentId: v.optional(v.string()),
 		service: v.string(),
 		budget: v.number(),
-		spendingLimits: v.optional(v.object({
-			maxPerTransaction: v.number(),
-			maxPerPeriod: v.number(),
-			periodDays: v.optional(v.number()),
-		})),
+		spendingLimits: v.optional(
+			v.object({
+				maxPerTransaction: v.number(),
+				maxPerPeriod: v.number(),
+				periodDays: v.optional(v.number()),
+			}),
+		),
 		approvedCategories: v.optional(v.array(v.string())),
 		mandateDocument: v.optional(v.string()),
 	},
@@ -127,10 +134,22 @@ export const create = mutation({
 		const door = "mandates:create";
 		requireAmount(args.budget, "budget", door);
 		if (args.spendingLimits !== undefined) {
-			requireAmount(args.spendingLimits.maxPerTransaction, "spendingLimits.maxPerTransaction", door);
-			requireAmount(args.spendingLimits.maxPerPeriod, "spendingLimits.maxPerPeriod", door);
+			requireAmount(
+				args.spendingLimits.maxPerTransaction,
+				"spendingLimits.maxPerTransaction",
+				door,
+			);
+			requireAmount(
+				args.spendingLimits.maxPerPeriod,
+				"spendingLimits.maxPerPeriod",
+				door,
+			);
 			if (args.spendingLimits.periodDays !== undefined) {
-				requireAmount(args.spendingLimits.periodDays, "spendingLimits.periodDays", door);
+				requireAmount(
+					args.spendingLimits.periodDays,
+					"spendingLimits.periodDays",
+					door,
+				);
 			}
 		}
 		// The parties as operator-org agent IDs, stamped when the labels name agents
@@ -168,9 +187,15 @@ export const create = mutation({
 			status: "requested",
 			createdAt: now,
 			updatedAt: now,
-			...(args.spendingLimits !== undefined && { spendingLimits: args.spendingLimits }),
-			...(args.approvedCategories !== undefined && { approvedCategories: args.approvedCategories }),
-			...(args.mandateDocument !== undefined && { mandateDocument: args.mandateDocument }),
+			...(args.spendingLimits !== undefined && {
+				spendingLimits: args.spendingLimits,
+			}),
+			...(args.approvedCategories !== undefined && {
+				approvedCategories: args.approvedCategories,
+			}),
+			...(args.mandateDocument !== undefined && {
+				mandateDocument: args.mandateDocument,
+			}),
 		});
 	},
 });
@@ -189,7 +214,10 @@ export const accept = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("mandates:accept", …) at mcp-server/src/tools.ts:7100 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
-		const scope = await requireFleetMaster(ctx, `accept mandate ${args.mandateId}`);
+		const scope = await requireFleetMaster(
+			ctx,
+			`accept mandate ${args.mandateId}`,
+		);
 		const mandate = await ctx.db.get(args.mandateId);
 		if (mandate === null) {
 			throw new Error(`Mandate ${args.mandateId} not found`);
@@ -200,7 +228,11 @@ export const accept = mutation({
 			args.verifiedActor,
 			"mandates:accept",
 		);
-		const fulfiller = await fleetPartyId(ctx, mandate.fulfilledById, mandate.fulfilledBy);
+		const fulfiller = await fleetPartyId(
+			ctx,
+			mandate.fulfilledById,
+			mandate.fulfilledBy,
+		);
 		if (fulfiller === null || fulfiller !== actorId) {
 			throw new ConvexError(
 				`RBAC_DENIED: only the fulfilling agent can accept this mandate — ${JSON.stringify({ registration: "mandates:accept", orgSlug: scope.orgSlug, reason: "not-fulfilled-by" })}`,
@@ -237,7 +269,10 @@ export const update = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("mandates:update", …) at mcp-server/src/tools.ts:7161 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
-		const scope = await requireFleetMaster(ctx, `update mandate ${args.mandateId}`);
+		const scope = await requireFleetMaster(
+			ctx,
+			`update mandate ${args.mandateId}`,
+		);
 		const mandate = await ctx.db.get(args.mandateId);
 		if (mandate === null) {
 			throw new Error(`Mandate ${args.mandateId} not found`);
@@ -248,7 +283,11 @@ export const update = mutation({
 			args.verifiedActor,
 			"mandates:update",
 		);
-		const fulfiller = await fleetPartyId(ctx, mandate.fulfilledById, mandate.fulfilledBy);
+		const fulfiller = await fleetPartyId(
+			ctx,
+			mandate.fulfilledById,
+			mandate.fulfilledBy,
+		);
 		if (fulfiller === null || fulfiller !== actorId) {
 			throw new ConvexError(
 				`RBAC_DENIED: only the fulfilling agent can update this mandate — ${JSON.stringify({ registration: "mandates:update", orgSlug: scope.orgSlug, reason: "not-fulfilled-by" })}`,
@@ -268,7 +307,12 @@ export const update = mutation({
 			requireAmount(args.tokensCost, "tokensCost", "mandates:update");
 		}
 
-		const { mandateId, callerOrchestrator: _label, verifiedActor: _actor, ...fields } = args;
+		const {
+			mandateId,
+			callerOrchestrator: _label,
+			verifiedActor: _actor,
+			...fields
+		} = args;
 
 		// Build patch object with only provided fields
 		const patch: Record<string, unknown> = { updatedAt: Date.now() };
@@ -298,7 +342,10 @@ export const settle = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("mandates:settle", …) at mcp-server/src/tools.ts:7214 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
-		const scope = await requireFleetMaster(ctx, `settle mandate ${args.mandateId}`);
+		const scope = await requireFleetMaster(
+			ctx,
+			`settle mandate ${args.mandateId}`,
+		);
 		const mandate = await ctx.db.get(args.mandateId);
 		if (mandate === null) {
 			throw new Error(`Mandate ${args.mandateId} not found`);
@@ -309,7 +356,11 @@ export const settle = mutation({
 			args.verifiedActor,
 			"mandates:settle",
 		);
-		const requester = await fleetPartyId(ctx, mandate.requestedById, mandate.requestedBy);
+		const requester = await fleetPartyId(
+			ctx,
+			mandate.requestedById,
+			mandate.requestedBy,
+		);
 		if (requester === null || requester !== actorId) {
 			throw new ConvexError(
 				`RBAC_DENIED: only the requesting agent can settle this mandate — ${JSON.stringify({ registration: "mandates:settle", orgSlug: scope.orgSlug, reason: "not-requested-by" })}`,
@@ -345,7 +396,7 @@ export const MANDATES_LIST_SCAN_CAP = 2000;
 
 export const list = query({
 	args: {
-	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
+		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
 		requestedBy: v.optional(creatorValidator),
 		fulfilledBy: v.optional(creatorValidator),
 		status: v.optional(mandateStatusValidator),
@@ -430,11 +481,12 @@ export const list = query({
 		// The fleet master alone is served the bare array (rows, or a genuine
 		// absence with NO `refused` key).
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		const clientClaim = await clientMemberScopeOfClaim(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"mandates:list",
+			"member",
 		);
 		const fleet = await requireFleetDoor(ctx, scope, "mandates:list", {
 			operatorHumanMayRead: true,
@@ -536,7 +588,13 @@ export const get = query({
 		// (grep "mandates\.get\b" dashboard app components hooks lib -> 0; MCP
 		// `get_mandate` one-shot), so a RAISE is safe.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "mandates:get");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"mandates:get",
+			"refuse",
+		);
 		await requireFleetDoor(ctx, scope, "mandates:get", {
 			masterOnly: true,
 			operatorHumanMayRead: true,
@@ -628,14 +686,22 @@ export const validateSpending = query({
 		}
 		const mandate = await ctx.db.get(args.mandateId);
 		if (!mandate) {
-			return { withinLimits: false, reason: "Mandate not found", currentSpend: 0, remainingBudget: 0 };
+			return {
+				withinLimits: false,
+				reason: "Mandate not found",
+				currentSpend: 0,
+				remainingBudget: 0,
+			};
 		}
 
 		const currentSpend = mandate.tokensCost ?? 0;
 		const remainingBudget = mandate.budget - currentSpend;
 
 		// Check per-transaction limit first (more specific)
-		if (mandate.spendingLimits?.maxPerTransaction && args.proposedAmount > mandate.spendingLimits.maxPerTransaction) {
+		if (
+			mandate.spendingLimits?.maxPerTransaction &&
+			args.proposedAmount > mandate.spendingLimits.maxPerTransaction
+		) {
 			return {
 				withinLimits: false,
 				reason: `Exceeds per-transaction limit: ${args.proposedAmount} > ${mandate.spendingLimits.maxPerTransaction}`,

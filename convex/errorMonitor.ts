@@ -14,8 +14,7 @@ import { requireId } from "./lib/ids";
 import { closeTrailingSegmentOnExit } from "./lib/taskClosureGate";
 import { withOrgScope } from "./lib/auth";
 import {
-	clientMemberScopeOfClaim,
-	requireNoClientOrgClaim,
+	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
@@ -43,7 +42,11 @@ import { mutation, query } from "./lib/functions";
 
 async function requireMasterScope(ctx: Parameters<typeof withOrgScope>[0]) {
 	const scope = await withOrgScope(ctx);
-	const standing = await scopeWithFleetStanding(ctx, scope, "errorMonitor:write");
+	const standing = await scopeWithFleetStanding(
+		ctx,
+		scope,
+		"errorMonitor:write",
+	);
 	if (!standing.isMaster) {
 		throw new ConvexError(
 			"RBAC_DENIED: this mutation requires master or service-account scope " +
@@ -433,9 +436,7 @@ export const listMonitorHealth = internalQuery({
 				at: v.number(),
 			}),
 		),
-		pollOk: v.array(
-			v.object({ deployment: v.string(), at: v.number() }),
-		),
+		pollOk: v.array(v.object({ deployment: v.string(), at: v.number() })),
 	}),
 	handler: async (ctx) => {
 		// ';' is the character after ':' — the half-open range is the prefix.
@@ -457,9 +458,7 @@ export const listMonitorHealth = internalQuery({
 				return {
 					deployment: r.value[0] ?? "unknown",
 					stage: r.value[1] ?? "unknown",
-					code: r.key.slice(
-						r.key.lastIndexOf(":") + 1,
-					),
+					code: r.key.slice(r.key.lastIndexOf(":") + 1),
 					count: Number.isFinite(count) ? count : 1,
 					at: r.updatedAt,
 				};
@@ -859,16 +858,22 @@ export const listErrors = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated absence either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		const clientClaim = await clientMemberScopeOfClaim(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"errorMonitor:listErrors",
+			"member",
 		);
-		const fleet = await requireFleetDoor(ctx, scope, "errorMonitor:listErrors", {
-			alsoRefusePreOrg: true,
-			operatorHumanMayRead: true,
-		});
+		const fleet = await requireFleetDoor(
+			ctx,
+			scope,
+			"errorMonitor:listErrors",
+			{
+				alsoRefusePreOrg: true,
+				operatorHumanMayRead: true,
+			},
+		);
 		if (!fleet || clientClaim !== undefined) return [];
 
 		const limit = args.limit ?? 50;
@@ -947,7 +952,13 @@ export const getError = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "errorMonitor:getError");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"errorMonitor:getError",
+			"refuse",
+		);
 		await requireFleetDoor(ctx, scope, "errorMonitor:getError", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
