@@ -93,8 +93,11 @@ describe("the inbox doors carry the verified agent ID", () => {
 	});
 
 	it("a read of a door that takes no actor is left byte for byte alone", async () => {
+		// missions:list takes an org claim, not an actor (profiles:listProfiles, the
+		// earlier example, now takes the actor: agent-visibility ruling).
+		expect(VERIFIED_ACTOR_DOORS.has("missions:list")).toBe(false);
 		const { client, calls } = fake();
-		await withVerifiedActor(client, seat).query("profiles:listProfiles", {});
+		await withVerifiedActor(client, seat).query("missions:list", {});
 		expect(calls[0].args).toEqual({});
 	});
 

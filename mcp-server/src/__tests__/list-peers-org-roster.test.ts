@@ -282,7 +282,7 @@ describe("list_peers - unchanged paths", () => {
 	it("token with no verified org slug: still filtered on fromAllowList, roster never consulted", async () => {
 		// The organisation still resolves to an ID (the client acts for it); a token with
 		// neither slug nor ID is refused typed by the door call path (doorCall.ts
-		// claimWithheld), pinned in test/door-call-path.test.ts.
+		// claimFor), pinned in test/door-call-path.test.ts.
 		const { ids, query } = await listPeers(
 			seat({
 				clerkOrgSlug: undefined,

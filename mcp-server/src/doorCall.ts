@@ -102,8 +102,9 @@ export type VerifiedCaller = {
  * `requireVerifiedOrgFromServiceAccount` (convex/lib/verifiedOrg.ts), the one
  * emitter of RBAC_DENIED `verified-org-required`. A master bearer carrying a
  * verified actor is handed its actor's organisation as `verifiedOrg` there, and
- * nowhere else (coordinator ruling, option a): a master stays fleet-wide at every
- * other door, as the listProfiles ruling established ({@link CLAIM_WITHHELD}).
+ * nowhere else (coordinator ruling, option a): at every other door a master's
+ * scope is what that door decides from the claims it already takes (for instance
+ * profiles:listProfiles, which narrows by the forwarded verifiedActor).
  * A master with no verified actor stays refused at these doors, unchanged.
  *
  * DERIVED, never typed: test/master-actor-org-doors.test.ts re-derives the
@@ -336,11 +337,15 @@ export function noClaim(door: string): NoClaim {
  * here accepts a claim (pinned by test/door-call-path.test.ts) and is called
  * through {@link claimWithheld}, never noClaim: the divergence is declared at the
  * call, and mcp-doctor S-28 still reports the site, which is what it is.
+ *
+ * Empty: no claim is withheld. `profiles:listProfiles` left this table by operator
+ * ruling (agent visibility): a caller sees only its own organisation's agents, so
+ * list_peers forwards the verified actor and the door narrows the list; a
+ * fleet-wide view is a right the backend grants from data
+ * (test/agent-visibility.test.ts). A future entry is a ruling, written here with
+ * its reason.
  */
-export const CLAIM_WITHHELD: Readonly<Record<string, string>> = {
-	"profiles:listProfiles":
-		"a master's peer list is the coordinator's view of the whole fleet, client stations included; the door would narrow it to the actor's organisation by stored agent ID and hide stations the coordinator must reach (relaunch, routing). An org-scoped caller is served its own org's directory instead (list_peers, listPeersFromOrgRoster)",
-};
+export const CLAIM_WITHHELD: Readonly<Record<string, string>> = {};
 
 /**
  * The tag of a call whose claim is withheld on purpose ({@link CLAIM_WITHHELD}). The

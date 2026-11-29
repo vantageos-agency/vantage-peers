@@ -312,12 +312,29 @@ describe("tasks doors reached through the scope resolver carry the org claim and
 	}
 });
 
-describe("list_peers declares its divergence: profiles:listProfiles is sent no actor", () => {
-	it("master bearer with an agent ID: the list is not narrowed by ID", async () => {
+// Agent-visibility ruling: the divergence this block used to pin (no actor sent to
+// profiles:listProfiles) is gone; the master's verified actor rides the call, so the
+// door narrows the list to the actor's organisation.
+describe("list_peers forwards the actor: profiles:listProfiles is sent the master's verified actor", () => {
+	it("master bearer with an agent ID: the list is narrowed by that ID", async () => {
 		const r = await call(
 			"list_peers",
 			"profiles:listProfiles",
 			MASTER_AGENT,
+			{},
+		);
+		expect(r.doorCalls).toHaveLength(1);
+		expect(r.doorCalls[0].args.verifiedActor).toEqual({
+			agentId: OPS_AGENT,
+			orgSlug: OPS_ORG,
+		});
+	});
+
+	it("master bearer with no agent ID: no actor is sent", async () => {
+		const r = await call(
+			"list_peers",
+			"profiles:listProfiles",
+			MASTER_PLAIN,
 			{},
 		);
 		expect(r.doorCalls).toHaveLength(1);
