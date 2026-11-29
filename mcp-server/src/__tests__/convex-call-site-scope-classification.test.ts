@@ -1293,12 +1293,12 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		reason:
 			"fresh-state-guard.ts:496 deps.convexQuery(taskQueryName ?? 'tasks:get'); taskQueryName is set by no production caller (grep over mcp-server/src and server-http.ts), the injected caller is tools.ts:3642 (send_message), the client is the request's convex (tools.ts), which carries __actingOrg on every call (authenticatedConvexClient.ts:111,144-151; server-http.ts:2268), so Convex answers as an ordinary member of the caller's org (convex/lib/auth.ts:376-413). Convex convex/tasks.ts:1096 returns null for a foreign row (convex/tasks.ts:1203); same probe as state-tokens.ts",
 	},
-	"send_message|<dynamic>": {
+	"send_message|tasks:get": {
 		class: "traced",
 		severity: null,
 		basis: "args+gate",
 		reason:
-			"tools.ts:3606 and :3642: the injection points of deps.convexQuery for resolveStateTokens and guardFreshState, the client is the request's convex, which carries __actingOrg on every call (authenticatedConvexClient.ts:111,144-151; server-http.ts:2268); the only function the two consumers query is tasks:get (state-tokens.ts:287, fresh-state-guard.ts:496), classified above",
+			"tools.ts send_message: the injection points of deps.convexQuery for resolveStateTokens and guardFreshState, each handed taskScopeArgs = doorScopeArgs(tasks:get) (verifiedOrg, contract 40); the client is the request's convex, which carries __actingOrg on every call (authenticatedConvexClient.ts:111,144-151; server-http.ts:2268); the only function the two consumers query is tasks:get (state-tokens.ts, fresh-state-guard.ts), classified above",
 	},
 	"backendContract.ts|<dynamic>": {
 		class: "safe",
