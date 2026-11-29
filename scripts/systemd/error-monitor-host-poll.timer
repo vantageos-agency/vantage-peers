@@ -1,0 +1,15 @@
+# error-monitor-host-poll.timer -- every 5 minutes. TEMPLATE, NOT INSTALLED.
+# Install (operator's decision, never by a delivery):
+#   cp scripts/systemd/error-monitor-host-poll.{service,timer} ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now error-monitor-host-poll.timer
+[Unit]
+Description=VantagePeers error monitor host poll, every 5 minutes (Cloud)
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Persistent=true
+Unit=error-monitor-host-poll.service
+
+[Install]
+WantedBy=timers.target

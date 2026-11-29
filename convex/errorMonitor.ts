@@ -1,8 +1,12 @@
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 // convex-strict-mode-doc-type-import-needed-when-refactoring-list-query-from-early-return-to-accumulator-post-filter
-import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import {
+	internalMutation,
+	internalQuery,
+	type MutationCtx,
+} from "./_generated/server";
 import { buildAutoResolveNote } from "./errorMonitorAutoResolveNote";
 import {
 	DEPLOY_POLL_CAP,
@@ -111,6 +115,106 @@ export const RECURRING_ESCALATION_TITLE_PREFIX =
 // Internal mutations (called from actions)
 // ─────────────────────────────────────────────────────────────────────────────
 
+export interface UpsertErrorArgs {
+	hash: string;
+	deployment: string;
+	functionName: string;
+	errorMessage: string;
+	stackTrace?: string;
+	githubRepo: string;
+	orchestrator: string;
+	recurrenceThreshold?: number;
+}
+
+/**
+ * What an upsert decided about the GitHub issue: `null` = none is due,
+ * otherwise one is, and `recurringEscalation` says whether it is the 24h+
+ * escalation. Who FILES it is the caller's choice: `upsertError` schedules the
+ * in-Convex action, `errorMonitorIngest:ingestPolled` hands it to the host.
+ */
+export interface UpsertIssueDecision {
+	errorId: Id<"errorLogs">;
+	issue: { recurringEscalation: boolean } | null;
+}
+
+/**
+ * The bookkeeping of one detected error group: insert the row, or bump its
+ * count and decide (threshold, dedup, measured re-raise) whether an issue is
+ * due. Shared by both ways a batch of log entries reaches the monitor.
+ */
+export async function upsertErrorCore(
+	ctx: MutationCtx,
+	args: UpsertErrorArgs,
+): Promise<UpsertIssueDecision> {
+	const existing = await ctx.db
+		.query("errorLogs")
+		.withIndex("by_hash", (q) => q.eq("hash", args.hash))
+		.unique();
+
+	const now = Date.now();
+	const threshold = args.recurrenceThreshold ?? DEFAULT_RECURRENCE_THRESHOLD;
+
+	if (existing) {
+		const newCount = existing.count + 1;
+		const effectiveThreshold = existing.recurrenceThreshold ?? threshold;
+
+		// Day 128 fix (issue #1088 fabricated incident) -- the RECURRING
+		// escalation label is now only emitted from GENUINELY MEASURED
+		// recurrence, never from group identity + a stale timestamp alone.
+		// See convex/errorMonitorRecurrence.ts for the full rationale.
+		const decision = computeRecurrenceDecision({
+			now,
+			previousLastSeen: existing.lastSeen,
+			existingCount: existing.count,
+			newCount,
+			existingIssueCreated: existing.issueCreated === true,
+			existingIssueNumber: existing.issueNumber,
+			existingReRaiseBaselineCount: existing.reRaiseBaselineCount,
+			effectiveThreshold,
+			reraiseWindowMs: AUTO_IRP_24H_RERAISE_WINDOW_MS,
+		});
+
+		const patch: Partial<Doc<"errorLogs">> = {
+			lastSeen: now,
+			count: newCount,
+			reRaiseBaselineCount: decision.nextReRaiseBaselineCount,
+		};
+		if (decision.isMeasuredReRaise) {
+			// Re-arm the issue-creation gate so the next createGitHubIssue can
+			// land. We do NOT touch irpMissionId or issueNumber so the
+			// auto-resolver can still cascade-close the stale mission if needed.
+			patch.issueCreated = false;
+		}
+		await ctx.db.patch(existing._id, patch);
+
+		return {
+			errorId: existing._id,
+			issue: decision.shouldCreateIssue
+				? { recurringEscalation: decision.isMeasuredReRaise }
+				: null,
+		};
+	}
+
+	// New error -- insert WITHOUT asking for issue creation yet. Issue creation
+	// is deferred until count >= threshold (handled above on subsequent
+	// upserts). This is the primary anti-flood gate: a single transient error
+	// never produces a GitHub issue or IRP mission.
+	const errorId = await ctx.db.insert("errorLogs", {
+		hash: args.hash,
+		deployment: args.deployment,
+		functionName: args.functionName,
+		errorMessage: args.errorMessage,
+		stackTrace: args.stackTrace,
+		firstSeen: now,
+		lastSeen: now,
+		count: 1,
+		githubRepo: args.githubRepo,
+		recurrenceThreshold: args.recurrenceThreshold,
+		issueCreated: false,
+	});
+	return { errorId, issue: null };
+}
+
 export const upsertError = internalMutation({
 	args: {
 		hash: v.string(),
@@ -126,85 +230,23 @@ export const upsertError = internalMutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		const existing = await ctx.db
-			.query("errorLogs")
-			.withIndex("by_hash", (q) => q.eq("hash", args.hash))
-			.unique();
-
-		const now = Date.now();
-		const threshold = args.recurrenceThreshold ?? DEFAULT_RECURRENCE_THRESHOLD;
-
-		if (existing) {
-			const newCount = existing.count + 1;
-			const effectiveThreshold = existing.recurrenceThreshold ?? threshold;
-
-			// Day 128 fix (issue #1088 fabricated incident) — the RECURRING
-			// escalation label is now only emitted from GENUINELY MEASURED
-			// recurrence, never from group identity + a stale timestamp alone.
-			// See convex/errorMonitorRecurrence.ts for the full rationale.
-			const decision = computeRecurrenceDecision({
-				now,
-				previousLastSeen: existing.lastSeen,
-				existingCount: existing.count,
-				newCount,
-				existingIssueCreated: existing.issueCreated === true,
-				existingIssueNumber: existing.issueNumber,
-				existingReRaiseBaselineCount: existing.reRaiseBaselineCount,
-				effectiveThreshold,
-				reraiseWindowMs: AUTO_IRP_24H_RERAISE_WINDOW_MS,
-			});
-
-			const patch: Partial<Doc<"errorLogs">> = {
-				lastSeen: now,
-				count: newCount,
-				reRaiseBaselineCount: decision.nextReRaiseBaselineCount,
-			};
-			if (decision.isMeasuredReRaise) {
-				// Re-arm the issue-creation gate so the next scheduled
-				// createGitHubIssue can land. We do NOT touch irpMissionId or
-				// issueNumber so the auto-resolver can still cascade-close the
-				// stale mission if needed.
-				patch.issueCreated = false;
-			}
-			await ctx.db.patch(existing._id, patch);
-
-			if (decision.shouldCreateIssue) {
-				await ctx.scheduler.runAfter(
-					0,
-					internal.errorMonitorActions.createGitHubIssue,
-					{
-						errorId: existing._id,
-						githubRepo: args.githubRepo,
-						functionName: args.functionName,
-						errorMessage: args.errorMessage,
-						stackTrace: args.stackTrace ?? "",
-						deployment: args.deployment,
-						orchestrator: args.orchestrator,
-						recurringEscalation: decision.isMeasuredReRaise,
-					},
-				);
-			}
-			return null;
+		const { errorId, issue } = await upsertErrorCore(ctx, args);
+		if (issue) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.errorMonitorActions.createGitHubIssue,
+				{
+					errorId,
+					githubRepo: args.githubRepo,
+					functionName: args.functionName,
+					errorMessage: args.errorMessage,
+					stackTrace: args.stackTrace ?? "",
+					deployment: args.deployment,
+					orchestrator: args.orchestrator,
+					recurringEscalation: issue.recurringEscalation,
+				},
+			);
 		}
-
-		// New error — insert WITHOUT scheduling issue creation yet.
-		// Issue creation is deferred until count >= threshold (handled above on
-		// subsequent upserts). This is the primary anti-flood gate: a single
-		// transient error never produces a GitHub issue or IRP mission.
-		await ctx.db.insert("errorLogs", {
-			hash: args.hash,
-			deployment: args.deployment,
-			functionName: args.functionName,
-			errorMessage: args.errorMessage,
-			stackTrace: args.stackTrace,
-			firstSeen: now,
-			lastSeen: now,
-			count: 1,
-			githubRepo: args.githubRepo,
-			recurrenceThreshold: args.recurrenceThreshold,
-			issueCreated: false,
-		});
-
 		return null;
 	},
 });
@@ -336,6 +378,39 @@ export const listActiveDeployments = internalQuery({
 			// One row beyond the poll cap: the caller can SEE that deployments
 			// beyond the cap exist and record the overflow instead of dropping it.
 			.take(DEPLOY_POLL_CAP + 1);
+	},
+});
+
+/**
+ * The row the host poller reads before it polls: where to fetch, which repo to
+ * file in, which cursor to resume from. Never the key variable name's value
+ * (there is none here), never a credential. Internal only.
+ */
+export const getDeploymentForHostPoll = internalQuery({
+	args: { name: v.string() },
+	returns: v.union(
+		v.null(),
+		v.object({
+			name: v.string(),
+			deploymentUrl: v.string(),
+			githubRepo: v.string(),
+			orchestrator: v.string(),
+			lastCursor: v.optional(v.number()),
+		}),
+	),
+	handler: async (ctx, args) => {
+		const row = await ctx.db
+			.query("monitoredDeployments")
+			.withIndex("by_name", (q) => q.eq("name", args.name))
+			.unique();
+		if (!row) return null;
+		return {
+			name: row.name,
+			deploymentUrl: row.deploymentUrl,
+			githubRepo: row.githubRepo,
+			orchestrator: row.orchestrator,
+			lastCursor: row.lastCursor,
+		};
 	},
 });
 

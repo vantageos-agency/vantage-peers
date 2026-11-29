@@ -10,29 +10,20 @@ import {
 	type FilterRule,
 	isTransientErrorMessage,
 } from "./errorMonitorFilters";
-import { resolveFunctionVisibility } from "./errorMonitorFunctionVisibility";
-import { computeGroupKey } from "./errorMonitorGroupKey";
 import { DEPLOY_POLL_CAP, reportMonitorFailure } from "./errorMonitorHealth";
 import { shapeIssue } from "./errorMonitorIssueShape";
 import {
 	assertKillSwitchHealth,
 	isKillSwitchActive,
 } from "./errorMonitorKillSwitch";
-import { decideGroupAction } from "./errorMonitorPollDecision";
+import {
+	planFailureGroups,
+	storedStackTrace,
+} from "./errorMonitorPollPlan";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
-
-function simpleHash(str: string): string {
-	let hash = 0;
-	for (let i = 0; i < str.length; i++) {
-		const char = str.charCodeAt(i);
-		hash = (hash << 5) - hash + char;
-		hash |= 0;
-	}
-	return Math.abs(hash).toString(36);
-}
 
 // Issue dedup fix — result of checking whether the issue already linked to
 // an errorLogs row is still open. "error" covers a non-2xx response OR a
@@ -423,11 +414,6 @@ export const pollDeploymentLogs = internalAction({
 			// Deploy-window suppression is recorded once per poll, not per group.
 			let deployWindowSuppressed = false;
 
-			// Filter to Completion entries with a non-null error field
-			const failures = (data.entries ?? []).filter(
-				(e) => e.kind === "Completion" && e.error != null,
-			);
-
 			// Load runtime filter rules once per poll (skips false-positive
 			// classes like RBAC denies + truncated-id self-cascades). Falls back
 			// to DEFAULT_FILTER_RULES inside loadActiveRules if the table is empty.
@@ -437,68 +423,13 @@ export const pollDeploymentLogs = internalAction({
 			);
 			const filterRules: FilterRule[] = rawRules.map(deserializeRule);
 
-			// Group errors by module (file) + error message within the batch
-			// e.g., audioTracks:processAudio and audioTracks:getInternal with same error → one issue
-			const grouped = new Map<
-				string,
-				{ functionNames: string[]; errorMessage: string; logLines: string[] }
-			>();
+			// Grouping and the per-group decision are shared with the host path
+			// (errorMonitorPollPlan.ts); this action only performs the I/O each
+			// plan calls for.
+			for (const plan of planFailureGroups(data.entries ?? [], filterRules)) {
+				const { hash, functionName, errorMessage, logLines, action } = plan;
 
-			for (const entry of failures) {
-				const functionName = entry.identifier ?? "unknown";
-				const errorMessage = entry.error ?? "Unknown error";
-				const logLines = entry.logLines ?? [];
-				// Extract module name (file) from "module:function" or "module/sub:function"
-				const moduleName = functionName.includes(":")
-					? functionName.split(":")[0]
-					: functionName;
-				// Day 107 refactor (fix-pattern m97cw4xf93qxgf3gg1f46fz4eh87xgfp).
-				// groupKey is now a TUPLE (module, validator_keyword) — see
-				// errorMonitorGroupKey.ts for the extraction rules. Tail variance
-				// (request IDs, timestamps, hex argument blobs) is collapsed so
-				// the same root cause produces a stable hash across log entries.
-				const groupKey = computeGroupKey(moduleName, errorMessage);
-
-				const existing = grouped.get(groupKey);
-				if (existing) {
-					if (!existing.functionNames.includes(functionName)) {
-						existing.functionNames.push(functionName);
-					}
-					// Keep the longest log lines
-					if (logLines.length > existing.logLines.length) {
-						existing.logLines = logLines;
-					}
-				} else {
-					grouped.set(groupKey, {
-						functionNames: [functionName],
-						errorMessage,
-						logLines,
-					});
-				}
-			}
-
-			for (const [groupKey, group] of grouped) {
-				const functionName = group.functionNames.join(", ");
-				const errorMessage = group.errorMessage;
-				const logLines = group.logLines;
-				const hash = simpleHash(groupKey);
-
-				// The actual decision -- what should happen to this group -- is
-				// a pure function (errorMonitorPollDecision.ts's
-				// `decideGroupAction`), not inline logic here. This action is a
-				// thin shell around it: build the group, get back an action,
-				// perform the I/O the action calls for. See that module's doc
-				// for why this extraction exists (coordinator feedback, task
-				// k17dthw4ky2w0bhevzy3dawz9h8ezd3e) -- a decision buried in an
-				// action doing live HTTP + scheduler calls cannot be
-				// mutation-tested; this can.
-				const action = decideGroupAction(
-					{ functionNames: group.functionNames, errorMessage },
-					filterRules,
-					resolveFunctionVisibility,
-				);
-
-				// v1.0.1 — observability bump for filter hits. The pure
+				// v1.0.1 -- observability bump for filter hits. The pure
 				// `evaluateFilter` (inside `decideGroupAction`) returns the
 				// matched rule's `ruleId` (when the rule originated from the
 				// runtime table; in-process defaults have no ruleId).
