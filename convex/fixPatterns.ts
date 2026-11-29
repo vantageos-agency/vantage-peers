@@ -14,8 +14,6 @@ import { performFixPatternErase } from "./lib/eraseFixPattern";
 import { verifiedPersonValidator } from "./lib/personPrincipal";
 import { isOrchestratorOnOrgRoster, type OrgScope } from "./lib/auth";
 import {
-	clientMemberScopeOfClaim,
-	requireNoClientOrgClaim,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
@@ -43,7 +41,11 @@ async function requireFleetMaster(
 	const transport = await withOrgScope(ctx);
 	// The master bit is the package's standing (convex/lib/fleetStanding.ts),
 	// carried on the scope handed back: a refusal on the verified scope.
-	const scope = await scopeWithFleetStanding(ctx, transport, "fixPatterns:write");
+	const scope = await scopeWithFleetStanding(
+		ctx,
+		transport,
+		"fixPatterns:write",
+	);
 	if (!scope.isMaster) {
 		throw new ConvexError(
 			`RBAC_DENIED: caller may not ${action} — fixPatterns are fleet-internal, master-only — ${JSON.stringify({ orgSlug: scope.orgSlug })}`,
@@ -223,7 +225,10 @@ export const linkIssue = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("fixPatterns:linkIssue", …) at mcp-server/src/tools.ts:8961 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
-		await requireFleetMaster(ctx, `link an issue to fix pattern ${args.patternId}`);
+		await requireFleetMaster(
+			ctx,
+			`link an issue to fix pattern ${args.patternId}`,
+		);
 		const pattern = await ctx.db.get(args.patternId);
 		if (pattern === null) {
 			throw new Error(`Fix pattern ${args.patternId} not found`);
@@ -456,7 +461,13 @@ export const listByProject = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "fixPatterns:listByProject");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"fixPatterns:listByProject",
+			"refuse",
+		);
 		await requireFleetDoor(ctx, scope, "fixPatterns:listByProject", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -488,7 +499,7 @@ export const FIX_PATTERNS_LIST_ALL_SCAN_CAP = 2000;
 
 export const listAll = query({
 	args: {
-	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
+		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
 		limit: v.optional(v.number()),
 		// S3.3 B8 follow-up batch 2 — cursor paging anchor (newest-first).
 		createdBefore: v.optional(v.number()),
@@ -546,11 +557,12 @@ export const listAll = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated absence either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		const clientClaim = await clientMemberScopeOfClaim(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"fixPatterns:listAll",
+			"member",
 		);
 		const fleet = await requireFleetDoor(ctx, scope, "fixPatterns:listAll", {
 			alsoRefusePreOrg: true,
@@ -643,7 +655,6 @@ export const listByStack = query({
 		return results;
 	},
 });
-
 
 // ─────────────────────────────────────────────────────────────────────────────
 // erase — permanently erase one fix pattern, under the SAME rule as erase:eraseRow

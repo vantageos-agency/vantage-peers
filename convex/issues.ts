@@ -10,7 +10,10 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { mappingIsProven } from "./githubOwnerBinding";
 import { withOrgScope } from "./lib/auth";
-import { requireNoClientOrgClaim, verifiedOrgValidator } from "./lib/verifiedOrg";
+import {
+	resolveVerifiedOrgScope,
+	verifiedOrgValidator,
+} from "./lib/verifiedOrg";
 import { appendCommit, normaliseCommitSha } from "./lib/commitSha";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
 
@@ -70,12 +73,22 @@ const issuePriorityValidator = v.union(
 // Helper: derive priority from GitHub labels (case-insensitive)
 // ─────────────────────────────────────────────────────────────────────────────
 
-function derivePriority(labels: string[]): "urgent" | "high" | "medium" | "low" {
+function derivePriority(
+	labels: string[],
+): "urgent" | "high" | "medium" | "low" {
 	const lower = labels.map((l) => l.toLowerCase());
-	if (lower.some((l) => l.includes("p0") || l.includes("urgent") || l.includes("critical"))) {
+	if (
+		lower.some(
+			(l) => l.includes("p0") || l.includes("urgent") || l.includes("critical"),
+		)
+	) {
 		return "urgent";
 	}
-	if (lower.some((l) => l.includes("p1") || l.includes("high") || l.includes("important"))) {
+	if (
+		lower.some(
+			(l) => l.includes("p1") || l.includes("high") || l.includes("important"),
+		)
+	) {
 		return "high";
 	}
 	if (lower.some((l) => l.includes("p2") || l.includes("medium"))) {
@@ -115,9 +128,12 @@ export const upsertFromGitHub = internalMutation({
 		const body = args.body.slice(0, 2000);
 
 		// Get assignedOrchestrator + project from repo mapping
-		const mapping = await ctx.runQuery(internal.githubRepoMapping.getByRepoInternal, {
-			repo: args.repo,
-		});
+		const mapping = await ctx.runQuery(
+			internal.githubRepoMapping.getByRepoInternal,
+			{
+				repo: args.repo,
+			},
+		);
 		// An org-owned mapping whose GitHub-owner binding is no longer active does
 		// not route. The webhook gates earlier; this is the defence in depth.
 		if (mapping !== null && !(await mappingIsProven(ctx, mapping))) {
@@ -198,7 +214,8 @@ export const updateStatus = mutation({
 				q.eq("repo", args.repo).eq("issueNumber", args.issueNumber),
 			)
 			.unique();
-		if (!existing) throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
+		if (!existing)
+			throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
 		await ctx.db.patch(existing._id, { status: args.status });
 		return null;
 	},
@@ -221,10 +238,12 @@ export const linkCommit = mutation({
 		const incoming = normaliseCommitSha(args.commitSha);
 		if (incoming === null) {
 			throw new ConvexError(
-				`INVALID_COMMIT_SHA: a commit SHA is 7-40 hex characters — ${JSON.stringify({
-					door: "issues:linkCommit",
-					reason: "not-7-to-40-hex",
-				})}`,
+				`INVALID_COMMIT_SHA: a commit SHA is 7-40 hex characters — ${JSON.stringify(
+					{
+						door: "issues:linkCommit",
+						reason: "not-7-to-40-hex",
+					},
+				)}`,
 			);
 		}
 		const existing = await ctx.db
@@ -233,7 +252,8 @@ export const linkCommit = mutation({
 				q.eq("repo", args.repo).eq("issueNumber", args.issueNumber),
 			)
 			.unique();
-		if (!existing) throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
+		if (!existing)
+			throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
 		// Same commit = convex/lib/commitSha.ts (trimmed, lowercased, prefix only between
 		// values of >= 7 chars). A repeat is skipped, not appended; fixedBy / fixedAt are
 		// still refreshed. A value that is not 7-40 hex is refused, never matched loosely.
@@ -271,7 +291,8 @@ export const linkTask = internalMutation({
 				q.eq("repo", args.repo).eq("issueNumber", args.issueNumber),
 			)
 			.unique();
-		if (!existing) throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
+		if (!existing)
+			throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
 		const linkedTaskIds = [...(existing.linkedTaskIds ?? []), args.taskId];
 		await ctx.db.patch(existing._id, { linkedTaskIds });
 		return null;
@@ -297,7 +318,8 @@ export const verify = mutation({
 				q.eq("repo", args.repo).eq("issueNumber", args.issueNumber),
 			)
 			.unique();
-		if (!existing) throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
+		if (!existing)
+			throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
 		await ctx.db.patch(existing._id, {
 			status: "verified",
 			verifiedBy: args.verifiedBy,
@@ -327,7 +349,8 @@ export const close = internalMutation({
 				q.eq("repo", args.repo).eq("issueNumber", args.issueNumber),
 			)
 			.unique();
-		if (!existing) throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
+		if (!existing)
+			throw new Error(`Issue ${args.repo}#${args.issueNumber} not found`);
 		await ctx.db.patch(existing._id, { status: "closed" });
 		return null;
 	},
@@ -361,7 +384,13 @@ export const getByRepoNumber = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "issues:getByRepoNumber");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"issues:getByRepoNumber",
+			"refuse",
+		);
 		await requireFleetDoor(ctx, scope, "issues:getByRepoNumber", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -389,7 +418,7 @@ export const ISSUES_LIST_BY_PROJECT_SCAN_CAP = 2000;
 
 export const listByProject = query({
 	args: {
-	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
+		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
 		project: v.string(),
 		status: v.optional(issueStatusValidator),
 		limit: v.optional(v.number()),
@@ -414,7 +443,13 @@ export const listByProject = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "issues:listByProject");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"issues:listByProject",
+			"refuse",
+		);
 		await requireFleetDoor(ctx, scope, "issues:listByProject", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -461,7 +496,7 @@ export const ISSUES_LIST_BY_ORCHESTRATOR_SCAN_CAP = 2000;
 
 export const listByOrchestrator = query({
 	args: {
-	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
+		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
 		assignedOrchestrator: v.string(),
 		status: v.optional(issueStatusValidator),
 		limit: v.optional(v.number()),
@@ -486,7 +521,13 @@ export const listByOrchestrator = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "issues:listByOrchestrator");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"issues:listByOrchestrator",
+			"refuse",
+		);
 		await requireFleetDoor(ctx, scope, "issues:listByOrchestrator", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -503,7 +544,9 @@ export const listByOrchestrator = query({
 			rows = await ctx.db
 				.query("issues")
 				.withIndex("by_assigned", (q) =>
-					q.eq("assignedOrchestrator", args.assignedOrchestrator).eq("status", statusFilter),
+					q
+						.eq("assignedOrchestrator", args.assignedOrchestrator)
+						.eq("status", statusFilter),
 				)
 				.order("desc")
 				.take(fetchCap);
@@ -532,7 +575,7 @@ export const ISSUES_LIST_BY_STATUS_SCAN_CAP = 2000;
 
 export const listByStatus = query({
 	args: {
-	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
+		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
 		status: issueStatusValidator,
 		limit: v.optional(v.number()),
 		// S3.3 B8 follow-up batch 2 — cursor paging anchor (newest-first).
@@ -572,7 +615,13 @@ export const listByStatus = query({
 		// has no consumer to read it.
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "issues:listByStatus");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"issues:listByStatus",
+			"refuse",
+		);
 		await requireFleetDoor(ctx, scope, "issues:listByStatus", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -581,9 +630,7 @@ export const listByStatus = query({
 
 		const limit = args.limit ?? 50;
 		const needsWideScan = args.createdBefore !== undefined;
-		const fetchCap = needsWideScan
-			? ISSUES_LIST_BY_STATUS_SCAN_CAP + 1
-			: limit;
+		const fetchCap = needsWideScan ? ISSUES_LIST_BY_STATUS_SCAN_CAP + 1 : limit;
 		let rows: Doc<"issues">[] = await ctx.db
 			.query("issues")
 			.withIndex("by_status", (q) => q.eq("status", args.status))
@@ -621,7 +668,14 @@ export const getStats = query({
 	}),
 	handler: async (ctx, args) => {
 		// S-35: fleet-master-only door — no per-tenant rows; nothing to scope inside the read.
-		const stats = { open: 0, in_progress: 0, fixed: 0, verified: 0, closed: 0, total: 0 };
+		const stats = {
+			open: 0,
+			in_progress: 0,
+			fixed: 0,
+			verified: 0,
+			closed: 0,
+			total: 0,
+		};
 
 		// Fail-closed READ counterpart of this file's own master-only WRITE gate
 		// (`requireMasterScope`, used by updateStatus/linkCommit/verify). Measured
@@ -652,7 +706,13 @@ export const getStats = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated zero either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await requireNoClientOrgClaim(ctx, scope, args.verifiedOrg, "issues:getStats");
+		await resolveVerifiedOrgScope(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"issues:getStats",
+			"refuse",
+		);
 		// `masterOnly`: an ORDINARY member of an active org is resolved (so the
 		// anonymous / pre-org checks pass them) but is not the fleet master, and
 		// this table carries no orgId to scope a count to. They used to receive
@@ -701,7 +761,14 @@ export const createExternal = internalMutation({
 		body: v.string(),
 		assignedOrchestrator: v.string(),
 		project: v.optional(v.string()),
-		priority: v.optional(v.union(v.literal("urgent"), v.literal("high"), v.literal("medium"), v.literal("low"))),
+		priority: v.optional(
+			v.union(
+				v.literal("urgent"),
+				v.literal("high"),
+				v.literal("medium"),
+				v.literal("low"),
+			),
+		),
 		forkRepo: v.optional(v.string()),
 	},
 	returns: v.id("issues"),
@@ -789,31 +856,35 @@ export const updatePrStatus = internalMutation({
 // ─────────────────────────────────────────────────────────────────────────────
 
 const externalOpenArgs = {
-	prStatus: v.optional(v.union(
-		v.literal("draft"),
-		v.literal("open"),
-		v.literal("merged"),
-		v.literal("closed"),
-	)),
+	prStatus: v.optional(
+		v.union(
+			v.literal("draft"),
+			v.literal("open"),
+			v.literal("merged"),
+			v.literal("closed"),
+		),
+	),
 	limit: v.optional(v.number()),
 	paginationToken: v.optional(v.union(v.string(), v.null())),
 };
 
 // returns-projection: external-PR tracking dashboard summary row — full issue fetched via issues.get when a row is opened
 const externalOpenReturns = v.object({
-	issues: v.array(v.object({
-		_id: v.id("issues"),
-		_creationTime: v.number(),
-		repo: v.string(),
-		issueNumber: v.number(),
-		title: v.string(),
-		status: v.string(),
-		externalRepo: v.optional(v.string()),
-		externalIssueUrl: v.optional(v.string()),
-		prUrl: v.optional(v.string()),
-		prStatus: v.optional(v.string()),
-		assignedOrchestrator: v.string(),
-	})),
+	issues: v.array(
+		v.object({
+			_id: v.id("issues"),
+			_creationTime: v.number(),
+			repo: v.string(),
+			issueNumber: v.number(),
+			title: v.string(),
+			status: v.string(),
+			externalRepo: v.optional(v.string()),
+			externalIssueUrl: v.optional(v.string()),
+			prUrl: v.optional(v.string()),
+			prStatus: v.optional(v.string()),
+			assignedOrchestrator: v.string(),
+		}),
+	),
 	nextPageToken: v.union(v.string(), v.null()),
 });
 
@@ -901,10 +972,15 @@ export const listExternalOpen = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated absence either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		const fleet = await requireFleetDoor(ctx, scope, "issues:listExternalOpen", {
-			alsoRefusePreOrg: true,
-			operatorHumanMayRead: true,
-		});
+		const fleet = await requireFleetDoor(
+			ctx,
+			scope,
+			"issues:listExternalOpen",
+			{
+				alsoRefusePreOrg: true,
+				operatorHumanMayRead: true,
+			},
+		);
 		if (!fleet) return { issues: [], nextPageToken: null };
 
 		return await readExternalOpen(ctx, args);
