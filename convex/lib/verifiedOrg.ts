@@ -64,6 +64,14 @@ export const verifiedOrgValidator = v.object({
 	orgId: v.optional(v.string()),
 });
 
+// The refusal a fleet-only door gives a client organisation's member. A constant
+// of its own, not an inline option bag: the function that reads it serves every
+// door that takes a claim, and only the fleet-only ones refuse this way.
+const FLEET_ONLY_REFUSAL = {
+	masterOnly: true,
+	alsoRefusePreOrg: true,
+} as const;
+
 /**
  * How a fleet-only door answers a client organisation's claim: "refuse" raises
  * RBAC_DENIED not-fleet-master (the member's answer); "member" returns that
@@ -298,10 +306,7 @@ export async function resolveVerifiedOrgScope(
 					actForOrgMapping: mapping,
 				});
 	if (fleetOnly === "refuse") {
-		requireResolvedCaller(member, door, {
-			masterOnly: true,
-			alsoRefusePreOrg: true,
-		});
+		requireResolvedCaller(member, door, FLEET_ONLY_REFUSAL);
 	}
 	return member;
 }
