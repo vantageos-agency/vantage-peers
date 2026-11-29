@@ -14,7 +14,6 @@ import {
 	lookupOrgMapping,
 	type OrgMappingView,
 	type OrgScope,
-	requireResolvedCaller,
 	withOrgScope,
 } from "./auth";
 import { orgMappingLookups, orgRefOfRow } from "./authOrgMapping";
@@ -67,17 +66,10 @@ export const verifiedOrgValidator = v.object({
 // The refusal a fleet-only door gives a client organisation's member. A constant
 // of its own, not an inline option bag: the function that reads it serves every
 // door that takes a claim, and only the fleet-only ones refuse this way.
-const FLEET_ONLY_REFUSAL = {
+export const FLEET_ONLY_REFUSAL = {
 	masterOnly: true,
 	alsoRefusePreOrg: true,
 } as const;
-
-/**
- * How a fleet-only door answers a client organisation's claim: "refuse" raises
- * RBAC_DENIED not-fleet-master (the member's answer); "member" returns that
- * organisation's member scope for the door to answer with its typed empty value.
- */
-export type FleetOnlyClaim = "member" | "refuse";
 
 export type VerifiedOrg = { orgSlug: string; orgId?: string };
 
@@ -264,14 +256,14 @@ export async function resolveVerifiedOrgScope(
 	transportScope: OrgScope,
 	proof: VerifiedOrg | undefined,
 	door: string,
-	fleetOnly: FleetOnlyClaim,
+	fleetOnly: true,
 ): Promise<OrgScope | undefined>;
 export async function resolveVerifiedOrgScope(
 	ctx: QueryCtx | MutationCtx,
 	transportScope: OrgScope,
 	proof: VerifiedOrg | undefined,
 	door: string,
-	fleetOnly?: FleetOnlyClaim,
+	fleetOnly?: true,
 ): Promise<OrgScope | undefined> {
 	const mapping = await resolveVerifiedOrgMapping(
 		ctx,
@@ -305,9 +297,6 @@ export async function resolveVerifiedOrgScope(
 					refuseWithoutThrow: true,
 					actForOrgMapping: mapping,
 				});
-	if (fleetOnly === "refuse") {
-		requireResolvedCaller(member, door, FLEET_ONLY_REFUSAL);
-	}
 	return member;
 }
 

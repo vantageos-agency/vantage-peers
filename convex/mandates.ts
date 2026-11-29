@@ -1,25 +1,26 @@
-import { v, ConvexError } from "convex/values";
+import { sameOrg } from "@vantageos/cloud-identity";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
-import { mutation, query } from "./lib/functions";
-import { requireId } from "./lib/ids";
-import { creatorValidator } from "./schema";
+import { resolveAgentIdArg } from "./lib/agentIdArgs";
+import type { OrgScope } from "./lib/auth";
 import {
 	requireResolvedCaller,
 	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
-import type { OrgScope } from "./lib/auth";
 import { fleetPartyId, requireFleetAgentActor } from "./lib/fleetActors";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
-import { resolveAgentIdArg } from "./lib/agentIdArgs";
+import { mutation, query } from "./lib/functions";
+import { requireId } from "./lib/ids";
 import { recordNameOnlyCall } from "./lib/nameOnlyCalls";
 import { fleetOperatorRef, fleetOperatorSlug } from "./lib/operatorOrg";
 import {
+	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgMapping,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
-import { sameOrg } from "@vantageos/cloud-identity";
+import { creatorValidator } from "./schema";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // requireFleetMaster — mandates.ts's own single authority gate.
@@ -486,7 +487,7 @@ export const list = query({
 			scope,
 			args.verifiedOrg,
 			"mandates:list",
-			"member",
+			true,
 		);
 		const fleet = await requireFleetDoor(ctx, scope, "mandates:list", {
 			operatorHumanMayRead: true,
@@ -588,13 +589,16 @@ export const get = query({
 		// (grep "mandates\.get\b" dashboard app components hooks lib -> 0; MCP
 		// `get_mandate` one-shot), so a RAISE is safe.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"mandates:get",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(clientClaim, "mandates:get", FLEET_ONLY_REFUSAL);
+		}
 		await requireFleetDoor(ctx, scope, "mandates:get", {
 			masterOnly: true,
 			operatorHumanMayRead: true,
