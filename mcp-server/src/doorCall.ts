@@ -94,7 +94,7 @@ export type VerifiedCaller = {
 	 * {@link MASTER_ACTOR_ORG_DOORS} only; everywhere else the master stays
 	 * fleet-wide.
 	 */
-	readonly masterActorOrgSlug: string | undefined;
+	readonly masterActorOrg: MasterActorOrg | undefined;
 };
 
 /**
@@ -131,23 +131,34 @@ export const MASTER_ACTOR_ORG_EXCLUDED: Readonly<Record<string, string>> = {
 		"Pi ruling: an upload is written into one organisation's store, and a fleet master is never the author of a client's upload. claim_upload refuses a master with AUTH_NO_ORG_ID before the door (tools/kbIngest.ts resolveOrgContext), and no verifiedOrg is forwarded for it",
 };
 
+/** The organisation of a master bearer's verified actor: its slug, and its ID when the credential resolution carries one. */
+export type MasterActorOrg = {
+	readonly orgSlug: string;
+	readonly orgId?: string;
+};
+
 /**
  * The organisation of a master bearer's verified actor: read from the boundary-
  * resolved agent credential (`oauthCtx.actor`, bound by Convex's
- * `agentCredentials:resolveAgentCredential`), never from a tool argument. An actor
- * without an agent ID is not a verified actor here (the same rule as
- * verifiedActorOf). Undefined for a non-master and for a Clerk session.
+ * `agentCredentials:resolveAgentCredential`), never from a tool argument. The ID
+ * is the actor's own (`actor.orgId`, returned by that same resolution), never the
+ * master context's `orgClerkId` nor any other source. An actor without an agent ID
+ * is not a verified actor here (the same rule as verifiedActorOf). Undefined for a
+ * non-master and for a Clerk session.
  */
-function masterActorOrgSlugOf(
+function masterActorOrgOf(
 	oauthCtx: OAuthContext | undefined,
 	master: boolean,
-): string | undefined {
+): MasterActorOrg | undefined {
 	if (!master || oauthCtx === undefined || oauthCtx.clerkJwt !== undefined) {
 		return undefined;
 	}
 	const actor = oauthCtx.actor;
 	if (actor?.agentId === undefined || actor.agentId === "") return undefined;
-	return actor.orgSlug === "" ? undefined : actor.orgSlug;
+	if (actor.orgSlug === "") return undefined;
+	return actor.orgId !== undefined && actor.orgId !== ""
+		? { orgSlug: actor.orgSlug, orgId: actor.orgId }
+		: { orgSlug: actor.orgSlug };
 }
 
 /**
@@ -182,7 +193,7 @@ export function verifiedCallerOf(
 		},
 		actor,
 		master,
-		masterActorOrgSlug: masterActorOrgSlugOf(oauthCtx, master),
+		masterActorOrg: masterActorOrgOf(oauthCtx, master),
 		actsForOrg:
 			oauthCtx !== undefined &&
 			!isMasterScope(oauthCtx) &&
@@ -276,20 +287,23 @@ export function claimOrDenial(
 /**
  * The caller facts a door's scope is resolved from. The caller's own, except at a
  * door of {@link MASTER_ACTOR_ORG_DOORS} for a master bearer with a verified actor:
- * there the verified organisation is the actor's. Slug only — the agent credential
- * resolution returns no organisation ID, and the door resolves a slug-only claim to
- * the organisation that holds the slug (convex/lib/verifiedOrg.ts). An ID the
- * master context might carry is never paired with the actor's slug.
+ * there the verified organisation is the actor's. With the actor's org ID when the
+ * credential resolution carried one (the door then resolves the claim by that ID
+ * alone, convex/lib/verifiedOrg.ts resolveVerifiedOrgMapping); slug only otherwise
+ * (accepted by the door as the expand phase). The ID is the actor's or none: an ID
+ * the master context might carry is never paired with the actor's slug.
  */
 function doorFactsOf(caller: VerifiedCaller, door: string): DoorScopeFacts {
-	if (
-		caller.masterActorOrgSlug === undefined ||
-		!MASTER_ACTOR_ORG_DOORS.has(door)
-	) {
+	const org = caller.masterActorOrg;
+	if (org === undefined || !MASTER_ACTOR_ORG_DOORS.has(door)) {
 		return caller.facts;
 	}
-	const { verifiedOrgId: _id, ...facts } = caller.facts;
-	return { ...facts, verifiedOrgSlug: caller.masterActorOrgSlug };
+	const { verifiedOrgId: _contextId, ...facts } = caller.facts;
+	return {
+		...facts,
+		verifiedOrgSlug: org.orgSlug,
+		...(org.orgId !== undefined ? { verifiedOrgId: org.orgId } : {}),
+	};
 }
 
 /** {@link claimOrDenial}, the refusal thrown as a {@link DoorClaimRefusal}. */

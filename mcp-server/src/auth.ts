@@ -151,7 +151,17 @@ export type OAuthContext = {
 	 * on a declared name, and that is that identity's own all-authority, not a
 	 * widening.
 	 */
-	actor?: { orgSlug: string; agentName: string; agentId?: string };
+	actor?: {
+		orgSlug: string;
+		agentName: string;
+		agentId?: string;
+		/**
+		 * The permanent Clerk org ID of the actor's organisation, when Convex's
+		 * `agentCredentials:resolveAgentCredential` returns it (additive; absent
+		 * from a Convex that predates it). Read from that resolution only.
+		 */
+		orgId?: string;
+	};
 	/**
 	 * The agent a one-agent SEAT token acts as, by `agents` ROW ID, stamped by
 	 * Convex at mint and at refresh and re-read live on every request
@@ -1385,6 +1395,8 @@ type ResolvedAgentLookup = {
 	agentName: string;
 	/** The agents ROW id. Absent from a Convex that predates it. */
 	agentId?: string;
+	/** The agent's organisation's permanent Clerk org ID. Additive; absent from a Convex that predates it. */
+	orgId?: string;
 } | null;
 
 type ActorResolution =
@@ -1510,6 +1522,9 @@ async function resolveActorFromRequest(
 			agentName: resolved.agentName,
 			...(typeof resolved.agentId === "string" && resolved.agentId !== ""
 				? { agentId: resolved.agentId }
+				: {}),
+			...(typeof resolved.orgId === "string" && resolved.orgId !== ""
+				? { orgId: resolved.orgId }
 				: {}),
 		},
 	};
