@@ -133,7 +133,6 @@ const normalizedState = async (t: T) =>
 				errorMessage: r.errorMessage,
 				stackTrace: r.stackTrace,
 				count: r.count,
-				issueCreated: r.issueCreated,
 				firstSeen: r.firstSeen,
 				lastSeen: r.lastSeen,
 			})),
@@ -198,9 +197,8 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 		await b.finishInProgressScheduledFunctions();
 		const stateB = await normalizedState(b);
 
-		// issueCreated differs by design: A's createGitHubIssue ran and linked
-		// nothing here only because the stub did; compare the observable
-		// bookkeeping the poll itself owns.
+		// issueCreated/issueNumber are not compared: world A's scheduled
+		// createGitHubIssue links the row itself, world B's host does it later.
 		expect(stateB.rows).toEqual(stateA.rows);
 		expect(stateB.cursors).toEqual(stateA.cursors);
 		expect(stateB.config.map((c) => c.key)).toEqual(
