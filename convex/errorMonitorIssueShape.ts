@@ -17,6 +17,8 @@
 // the issue filer and by the redaction of already-filed issues.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { knownErrorCode } from "./lib/knownErrorCodes";
+
 export interface ShapeInput {
 	/** "module:function" identifiers of the group. */
 	functionNames: string[];
@@ -57,7 +59,8 @@ const UNCAUGHT_LINE_RE = new RegExp(
 );
 // A named class at the start of a line followed by a colon.
 const NAMED_LINE_RE = new RegExp(`(?:^|\\n)[ \\t]*(${CLASS_TOKEN})[ \\t]*:([^\\n]*)`);
-// A code prefix directly after the class colon: RBAC_DENIED, ORG_MISMATCH...
+// A candidate code token directly after the class colon. It is only a
+// CANDIDATE: it is published iff it is in the closed KNOWN_ERROR_CODES set.
 const CODE_RE = /^[ \t]*:?[ \t]*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/;
 
 const SAFE_FUNCTION_RE = /^[A-Za-z0-9_\-./]{1,100}(?::[A-Za-z0-9_$-]{1,80})?$/;
@@ -77,14 +80,14 @@ export function classifyError(errorMessage: string): ErrorClassification {
 		const cls = uncaught[1];
 		return {
 			errorClass: cls === "Error" ? "Uncaught Error" : cls,
-			code: CODE_RE.exec(uncaught[2])?.[1] ?? null,
+			code: knownErrorCode(CODE_RE.exec(uncaught[2])?.[1]),
 		};
 	}
 	const named = NAMED_LINE_RE.exec(errorMessage);
 	if (named) {
 		return {
 			errorClass: named[1],
-			code: CODE_RE.exec(named[2])?.[1] ?? null,
+			code: knownErrorCode(CODE_RE.exec(named[2])?.[1]),
 		};
 	}
 	return { errorClass: UNCLASSIFIED, code: null };
