@@ -59,9 +59,23 @@ function parseArgs(argv) {
 	return ROW_ID_RE.test(argv[1]) ? { rowId: argv[1] } : null;
 }
 
-// A deployment URL is read from a row; the deploy key is only ever sent to an
-// https Convex cloud host, never to whatever a row happens to say.
-function trustedDeploymentUrl(raw) {
+// A Convex deploy key reads `<kind>:<deployment-name>|<secret>`. Only the
+// deployment-name part is read here; the secret part is never copied anywhere.
+// Returns null for a key of any other shape.
+const KEY_DEPLOYMENT_RE = /^[a-z0-9-]{1,80}$/;
+function deploymentNameOfKey(key) {
+	const colon = key.indexOf(":");
+	const bar = key.indexOf("|");
+	if (colon < 1 || bar <= colon + 1) return null;
+	const name = key.slice(colon + 1, bar);
+	return KEY_DEPLOYMENT_RE.test(name) ? name : null;
+}
+
+// A deployment URL is read from a row; the deploy key is only ever sent to the
+// host of the key's OWN deployment (`<name>.convex.cloud`, https, no port or
+// credentials in the URL), never to whatever a row happens to say, and never
+// to another Convex deployment.
+function trustedDeploymentUrl(raw, keyDeployment) {
 	let u;
 	try {
 		u = new URL(raw);
@@ -70,8 +84,7 @@ function trustedDeploymentUrl(raw) {
 	}
 	if (u.protocol !== "https:") return null;
 	if (u.username !== "" || u.password !== "" || u.port !== "") return null;
-	if (!u.hostname.endsWith(".convex.cloud")) return null;
-	if (u.hostname === ".convex.cloud") return null;
+	if (u.hostname !== `${keyDeployment}.convex.cloud`) return null;
 	return `https://${u.hostname}`;
 }
 
@@ -153,6 +166,11 @@ export async function runHostPoll({
 	if (!deployKey) loud("DEPLOY_KEY_MISSING", "env");
 	if (!ghToken) loud("GITHUB_TOKEN_MISSING", "env");
 	if (!deployKey || !ghToken) return finish();
+	const keyDeployment = deploymentNameOfKey(deployKey);
+	if (keyDeployment === null) {
+		loud("DEPLOY_KEY_MALFORMED", "env");
+		return finish();
+	}
 
 	// The child gets the deploy key as ITS environment variable, and only what
 	// it needs to run. Never the GitHub token, never an Infisical identity.
@@ -226,7 +244,7 @@ export async function runHostPoll({
 		return finish();
 	}
 	if (typeof row.name === "string") deploymentName = row.name;
-	const base = trustedDeploymentUrl(row.deploymentUrl);
+	const base = trustedDeploymentUrl(row.deploymentUrl, keyDeployment);
 	if (base === null) {
 		await record("DEPLOYMENT_URL_REFUSED", "poll:lookup");
 		return finish();
