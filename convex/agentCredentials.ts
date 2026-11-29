@@ -7,6 +7,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation, query } from "./lib/functions";
 import {
 	ORG_ADMIN_ROLES,
+	lookupOrgMapping,
 	refuseUnresolvedCredential,
 	refusalError,
 	requireResolvedCaller,
@@ -61,6 +62,11 @@ const resolvedIdentityValidator = v.object({
 	agentName: v.string(),
 	// The `agents` ROW id: the identity. The name above is its current label.
 	agentId: v.id("agents"),
+	// The PERMANENT Clerk org ID of the credential's own organisation, read live
+	// off the active `client_org_mapping` row its slug names. Additive and
+	// optional: absent when that mapping is missing, inactive, or carries another
+	// ID than the agent's stamped organisation.
+	orgId: v.optional(v.string()),
 });
 
 /**
@@ -233,8 +239,9 @@ export const revokeAgentCredential = mutation({
  * reason `owner-missing`, `org-id-missing`, or the package's own reason
  * (`agent-owner-not-member`, ...).
  *
- * THREE OUTCOMES, never two:
- *   - resolves            -> { orgSlug, agentName, agentId }
+ * THREE OUTCOMES, never two (a resolved identity also carries `orgId`, the
+ * permanent Clerk org ID of the active mapping its slug names, when there is one):
+ *   - resolves            -> { orgSlug, agentName, agentId, orgId? }
  *   - empty secret        -> RAISES reason "no-credential"
  *   - wrong / rotated-out / inactive agent
  *                         -> RAISES reason "credential-not-recognised"
@@ -292,10 +299,23 @@ export const resolveAgentCredential = query({
 			);
 		}
 		const agent = owned.agent;
+		// The permanent org ID, read live off the mapping row the slug names, never
+		// an argument. Only an ACTIVE row whose ID is the one stamped on the agent
+		// (the ID the owner binding was just proven against) is reported; anything
+		// else leaves the field absent, never a different row's ID.
+		const mapping = await lookupOrgMapping(ctx, agent.orgSlug);
+		const orgId =
+			mapping !== null &&
+			mapping.isActive &&
+			mapping.clerkOrgId !== undefined &&
+			mapping.clerkOrgId === agent.clerkOrgId
+				? mapping.clerkOrgId
+				: undefined;
 		return {
 			orgSlug: agent.orgSlug,
 			agentName: agent.name,
 			agentId: agent._id,
+			...(orgId !== undefined ? { orgId } : {}),
 		};
 	},
 });
