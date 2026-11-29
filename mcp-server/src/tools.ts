@@ -12785,7 +12785,6 @@ export function registerTools(
 					orgSlug,
 				);
 				if ("denied" in usageReader) return mcpError(usageReader.denied);
-				// s28-exempt: the claim IS forwarded (doorClaim, through usageReader); the door declares it in a spread validator (convex/toolUsage.ts readerArgs: verifiedOrg, verifiedPerson, verifiedActor), which the scan does not read
 				const rows = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"toolUsage:getToolUsage" as any,
@@ -12863,7 +12862,6 @@ export function registerTools(
 					orgSlug,
 				);
 				if ("denied" in ownerUsageReader) return mcpError(ownerUsageReader.denied);
-				// s28-exempt: the claim IS forwarded (doorClaim, through ownerUsageReader); the door declares it in a spread validator (convex/toolUsage.ts readerArgs: verifiedOrg, verifiedPerson, verifiedActor), which the scan does not read
 				const rows = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"toolUsage:usageByOwner" as any,

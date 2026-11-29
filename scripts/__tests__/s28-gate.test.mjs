@@ -70,8 +70,12 @@ describe("s28-gate", () => {
 	it("MUST_PASS: the real tree (mcp-server + convex) is green", () => {
 		const r = spawnSync(process.execPath, [SCRIPT], { encoding: "utf8" });
 		expect(r.status, r.stdout + r.stderr).toBe(0);
-		expect(r.stdout).toMatch(/S28-GATE GREEN: .* non-conforming=0 /);
-	});
+		// Every non-conforming site left is a declared CLAIM_WITHHELD one, exempted at
+		// the site: the count of non-conforming sites equals the claim-withheld count.
+		expect(r.stdout).toMatch(
+			/S28-GATE GREEN: .* non-conforming=(\d+) .*\(of which claim-withheld=\1\)/,
+		);
+	}, 120_000); // the whole-tree scan takes ~12 s
 
 	it("MUST_PASS: a call that forwards the claim", () => {
 		const r = gate(
