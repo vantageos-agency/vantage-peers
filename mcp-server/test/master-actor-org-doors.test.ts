@@ -36,11 +36,14 @@ import type { OAuthContext } from "../src/auth.js";
 import {
 	claimFor,
 	claimOrDenial,
+	createDoorClient,
 	MASTER_ACTOR_ORG_DOORS,
+	MASTER_ACTOR_ORG_EXCLUDED,
 	verifiedCallerOf,
 } from "../src/doorCall.js";
 import { DOOR_SCOPE } from "../src/doorScope.js";
 import { registerTools } from "../src/tools.js";
+import { registerKbIngestTools } from "../src/tools/kbIngest.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONVEX = resolve(HERE, "../../convex");
@@ -198,8 +201,33 @@ describe("MASTER_ACTOR_ORG_DOORS is derived from convex/", () => {
 		expect(derived.internal).toEqual([]);
 	});
 
-	it("the forwarding set is exactly the backend's refusing set", () => {
-		expect([...MASTER_ACTOR_ORG_DOORS].sort()).toEqual(derived.doors);
+	it("every refusing door of the backend is either forwarded or a ruled exclusion, never neither", () => {
+		const ruled = [
+			...MASTER_ACTOR_ORG_DOORS,
+			...Object.keys(MASTER_ACTOR_ORG_EXCLUDED),
+		].sort();
+		expect(ruled).toEqual(derived.doors);
+	});
+
+	it("no door is both forwarded and excluded", () => {
+		for (const door of Object.keys(MASTER_ACTOR_ORG_EXCLUDED)) {
+			expect(MASTER_ACTOR_ORG_DOORS.has(door), door).toBe(false);
+		}
+	});
+
+	it("each ruled exclusion is a refusing door of the backend and carries its written reason", () => {
+		for (const [door, reason] of Object.entries(MASTER_ACTOR_ORG_EXCLUDED)) {
+			expect(derived.doors, door).toContain(door);
+			expect(reason.length, door).toBeGreaterThan(20);
+		}
+	});
+
+	it("kbMutations:claimUpload is the ruled exclusion (Pi ruling: a fleet master never authors a client's upload)", () => {
+		expect(derived.doors).toContain("kbMutations:claimUpload");
+		expect(MASTER_ACTOR_ORG_EXCLUDED["kbMutations:claimUpload"]).toContain(
+			"never the author of a client's upload",
+		);
+		expect(MASTER_ACTOR_ORG_DOORS.has("kbMutations:claimUpload")).toBe(false);
 	});
 
 	it("each door of the set accepts verifiedOrg through DOOR_SCOPE", () => {
@@ -405,5 +433,40 @@ describe("the claim at each door of the set", () => {
 			orgSlug: ACTOR_ORG,
 			orgId: "org_NORTHWIND",
 		});
+	});
+});
+
+describe("claim_upload stays refused to a master with a verified actor (ruled exclusion)", () => {
+	it("AUTH_NO_ORG_ID before the door, and the door is never called", async () => {
+		const handlers = new Map<string, ToolHandler>();
+		const server = {
+			tool: (n: string, ...rest: unknown[]) =>
+				handlers.set(n, rest[rest.length - 1] as ToolHandler),
+			registerTool: (n: string, _c: unknown, h: ToolHandler) =>
+				handlers.set(n, h),
+		};
+		const ctx = masterWithActor(ACTOR_ORG);
+		const mutation = vi.fn(async () => ({ storageId: "sid", orgId: "org" }));
+		registerKbIngestTools(
+			server as never,
+			createDoorClient(
+				{ query: vi.fn(), mutation, action: vi.fn() } as never,
+				verifiedCallerOf(ctx),
+			),
+			ctx,
+		);
+		const handler = handlers.get("claim_upload");
+		expect(handler).toBeDefined();
+		await expect(handler?.({ storageId: "sid", ticket: "t" })).rejects.toThrow(
+			/AUTH_NO_ORG_ID/,
+		);
+		expect(mutation).not.toHaveBeenCalled();
+	});
+
+	it("no verifiedOrg is built for kbMutations:claimUpload from a master's actor", () => {
+		const caller = verifiedCallerOf(masterWithActor(ACTOR_ORG));
+		expect(claimFor(caller, "kbMutations:claimUpload")).not.toHaveProperty(
+			"verifiedOrg",
+		);
 	});
 });

@@ -106,17 +106,30 @@ export type VerifiedCaller = {
  * other door, as the listProfiles ruling established ({@link CLAIM_WITHHELD}).
  * A master with no verified actor stays refused at these doors, unchanged.
  *
- * DERIVED, never typed: test/master-actor-org-doors.test.ts re-derives the set
- * from convex/ by the TypeScript AST (every call of the helper, attributed to the
- * exported registration that encloses it) and fails when this set differs, or
+ * DERIVED, never typed: test/master-actor-org-doors.test.ts re-derives the
+ * refusing set from convex/ by the TypeScript AST (every call of the helper,
+ * attributed to the exported registration that encloses it) and fails when it
+ * differs from this set plus the ruled exclusions
+ * ({@link MASTER_ACTOR_ORG_EXCLUDED}), or
  * when a call site, an emitter or a use of the helper is of a form it cannot
  * attribute.
  */
 export const MASTER_ACTOR_ORG_DOORS: ReadonlySet<string> = new Set([
 	"githubRepoMapping:getRoute",
 	"githubRepoMapping:routedElsewhere",
-	"kbMutations:claimUpload",
 ]);
+
+/**
+ * The doors that refuse a claimless master and are kept OUT of
+ * {@link MASTER_ACTOR_ORG_DOORS} by a ruling, each with its reason. A master with a
+ * verified actor stays refused there. The derivation test requires every refusing
+ * door of the backend to sit in exactly one of the two, so a new refusing door
+ * fails it until someone rules on it.
+ */
+export const MASTER_ACTOR_ORG_EXCLUDED: Readonly<Record<string, string>> = {
+	"kbMutations:claimUpload":
+		"Pi ruling: an upload is written into one organisation's store, and a fleet master is never the author of a client's upload. claim_upload refuses a master with AUTH_NO_ORG_ID before the door (tools/kbIngest.ts resolveOrgContext), and no verifiedOrg is forwarded for it",
+};
 
 /**
  * The organisation of a master bearer's verified actor: read from the boundary-
