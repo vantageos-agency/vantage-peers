@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [8.1.0] — 2026-11-29
+
+A minor release: S-28 is closed as a class. Every backend call goes through one call path that carries the caller's verified claim, and Self-host requires backend contract 40. This is a minor release because no tool or argument is removed, no output shape changes and no working credential is refused (see the package's [Versioning](README.md#versioning) rules). Each entry names the product it concerns.
+
+### Changed
+
+- Self-host: the server requires backend contract version 40 (8.0.0: 39); the called functions are unchanged. A backend below contract 40 is refused at start. Upgrade note: deploy the backend of this release first, then upgrade this package. Cloud clients have nothing to upgrade or configure: the Cloud backend is deployed by the platform (#1837). ([Backend compatibility check](README.md#backend-compatibility-check))
+- Cloud and Self-host: 33 more backend calls carry the caller's verified organisation, and the 31 doors they reach decide it inside the read or the write. These include `list_missions`, `get_task`, the recurring-task tools, the issue and fix-pattern tools, the mission-template tools and `list_peers`' agent directory. A member's answer is its own organisation's rows; master, Clerk-session and seat answers are unchanged (#1837). ([Tool inputs and outputs](README.md#tool-inputs-and-outputs))
+
+### Security
+
+- Cloud and Self-host: one call path from a tool to the backend (`mcp-server/src/doorCall.ts`) carries the caller's verified claim on every call. A call without its claim, or with a claim built for another door, is refused before it is sent. A bearer with no resolvable organisation, already refused in production, now receives the typed `RBAC_DENIED verified-org-unresolved` before any backend call; only the refusal's wording changes. `list_peers` keeps the whole fleet in a master's peer list (`profiles:listProfiles` is called without the actor claim, by ruling) (#1837). ([Tool inputs and outputs](README.md#tool-inputs-and-outputs))
+
 ## [8.0.0] — 2026-11-28
 
 A major release: `claim_upload` refuses a master bearer that presents no organisation, which it accepted in 7.2.0, and Self-host requires backend contract 39. This is a major release because a credential stops being accepted by a tool (see the package's [Versioning](README.md#versioning) rules). No tool or argument is removed and no output shape changes. Each entry names the product it concerns.
