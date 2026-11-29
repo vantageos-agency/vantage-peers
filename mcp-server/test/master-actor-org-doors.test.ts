@@ -30,9 +30,14 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
+import { Hono } from "hono";
 import ts from "typescript";
-import { describe, expect, it, vi } from "vitest";
-import type { OAuthContext } from "../src/auth.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+	_setInternalClientForTest,
+	bearerAuthMiddleware,
+	type OAuthContext,
+} from "../src/auth.js";
 import {
 	claimFor,
 	claimOrDenial,
@@ -254,9 +259,14 @@ const MASTER: OAuthContext = {
 	isMaster: true,
 	viaMasterBearer: true,
 };
-const masterWithActor = (orgSlug: string): OAuthContext => ({
+const masterWithActor = (orgSlug: string, orgId?: string): OAuthContext => ({
 	...MASTER,
-	actor: { orgSlug, agentName: "dedale", agentId: "agent_dedale" },
+	actor: {
+		orgSlug,
+		agentName: "dedale",
+		agentId: "agent_dedale",
+		...(orgId !== undefined ? { orgId } : {}),
+	},
 });
 
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
@@ -468,5 +478,147 @@ describe("claim_upload stays refused to a master with a verified actor (ruled ex
 		expect(claimFor(caller, "kbMutations:claimUpload")).not.toHaveProperty(
 			"verifiedOrg",
 		);
+	});
+});
+
+describe("the actor's org ID: authoritative when the credential resolution carries it, never from elsewhere", () => {
+	it("an actor WITH an org ID: the claim carries {orgSlug, orgId}, the ID being the actor's", () => {
+		const caller = verifiedCallerOf(masterWithActor(ACTOR_ORG, "org_ACTOR"));
+		for (const door of MASTER_ACTOR_ORG_DOORS) {
+			expect(claimFor(caller, door).verifiedOrg, door).toEqual({
+				orgSlug: ACTOR_ORG,
+				orgId: "org_ACTOR",
+			});
+		}
+	});
+
+	it("an actor WITHOUT an org ID: slug only", () => {
+		const caller = verifiedCallerOf(masterWithActor(ACTOR_ORG));
+		for (const door of MASTER_ACTOR_ORG_DOORS) {
+			expect(claimFor(caller, door).verifiedOrg, door).toEqual({
+				orgSlug: ACTOR_ORG,
+			});
+		}
+	});
+
+	it("the master context's orgClerkId is never used: neither beside the actor's ID nor in its place", () => {
+		const withId = verifiedCallerOf({
+			...masterWithActor(ACTOR_ORG, "org_ACTOR"),
+			orgClerkId: "org_CONTEXT",
+		});
+		const withoutId = verifiedCallerOf({
+			...masterWithActor(ACTOR_ORG),
+			orgClerkId: "org_CONTEXT",
+		});
+		expect(claimFor(withId, "githubRepoMapping:getRoute").verifiedOrg).toEqual({
+			orgSlug: ACTOR_ORG,
+			orgId: "org_ACTOR",
+		});
+		expect(
+			claimFor(withoutId, "githubRepoMapping:getRoute").verifiedOrg,
+		).toEqual({
+			orgSlug: ACTOR_ORG,
+		});
+	});
+
+	it("outside the set, an actor's org ID forwards nothing", () => {
+		const caller = verifiedCallerOf(masterWithActor(ACTOR_ORG, "org_ACTOR"));
+		expect(claimFor(caller, "tasks:list")).not.toHaveProperty("verifiedOrg");
+	});
+});
+
+describe("end to end through the bearer boundary (master bearer + agent credential header)", () => {
+	const MASTER_BEARER = "test-master-token"; // vitest.config.ts BEARER_SECRET_MASTER
+	const HEADER = "x-vantage-agent-credential";
+	const RESOLUTIONS: Record<string, Record<string, string>> = {
+		"secret-with-org-id": {
+			orgSlug: ACTOR_ORG,
+			agentName: "dedale",
+			agentId: "agent_dedale",
+			orgId: "org_ACTOR",
+		},
+		"secret-without-org-id": {
+			orgSlug: ACTOR_ORG,
+			agentName: "dedale",
+			agentId: "agent_dedale",
+		},
+	};
+
+	afterEach(() => {
+		_setInternalClientForTest(null);
+	});
+
+	async function routeThroughBoundary(secret: string) {
+		process.env.CONVEX_URL_INTERNAL = "https://internal.example.convex.cloud";
+		_setInternalClientForTest({
+			query: async (name: string, args: { presentedSecret?: string }) => {
+				if (name === "agentCredentials:resolveAgentCredential")
+					return RESOLUTIONS[args.presentedSecret ?? ""] ?? null;
+				throw new Error(`unmocked query: ${name}`);
+			},
+			mutation: async (name: string) => {
+				throw new Error(`unmocked mutation: ${name}`);
+			},
+		} as never);
+		const query = vi.fn(async (name: string, a: Record<string, unknown>) =>
+			fakeDoor(name, a),
+		);
+		const app = new Hono();
+		app.use("*", bearerAuthMiddleware());
+		app.post("/route", async (c) => {
+			const ctx = c.get("oauthContext") as OAuthContext;
+			const handlers = new Map<string, ToolHandler>();
+			const reg = (...a: unknown[]) => {
+				handlers.set(a[0] as string, a[a.length - 1] as ToolHandler);
+				return {};
+			};
+			registerTools(
+				{ tool: reg, registerTool: reg } as unknown as McpServer,
+				{ query, mutation: vi.fn(), action: vi.fn() } as never,
+				ctx,
+			);
+			return c.json(
+				(await handlers.get("get_repo_route")?.({
+					repo: "acme-corp/widgets",
+				})) as never,
+			);
+		});
+		const res = await app.request("http://localhost/route", {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${MASTER_BEARER}`,
+				"Content-Type": "application/json",
+				[HEADER]: secret,
+			},
+			body: "{}",
+		});
+		return {
+			status: res.status,
+			sent: doorArgs(
+				query.mock.calls as [string, Record<string, unknown>][],
+				"githubRepoMapping:getRoute",
+			),
+		};
+	}
+
+	it("a credential resolving WITH an org ID: getRoute receives {orgSlug, orgId}", async () => {
+		const { status, sent } = await routeThroughBoundary("secret-with-org-id");
+		expect(status).toBe(200);
+		expect(sent).toEqual([
+			{
+				repo: "acme-corp/widgets",
+				verifiedOrg: { orgSlug: ACTOR_ORG, orgId: "org_ACTOR" },
+			},
+		]);
+	});
+
+	it("a credential resolving WITHOUT an org ID (today's Convex): getRoute receives the slug only", async () => {
+		const { status, sent } = await routeThroughBoundary(
+			"secret-without-org-id",
+		);
+		expect(status).toBe(200);
+		expect(sent).toEqual([
+			{ repo: "acme-corp/widgets", verifiedOrg: { orgSlug: ACTOR_ORG } },
+		]);
 	});
 });
