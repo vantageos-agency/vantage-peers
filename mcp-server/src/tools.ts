@@ -5305,11 +5305,12 @@ export function registerTools(
 				// Master + legacy bearer pass through unchanged. Non-master clients
 				// see only profiles whose createdBy ∈ fromAllowList OR whose namespace
 				// matches one of namespaceReadPrefixes (exact or '/' boundary).
-				// DECLARED DIVERGENCE (S-28): profiles:listProfiles takes verifiedActor, and
-				// the tool forwards none on purpose (doorCall.ts CLAIM_WITHHELD): the door
-				// narrows the master's list to the actor's organisation by stored agent ID,
-				// which withholds every legacy profile row that has none until the profile
-				// backfill has run (see VERIFIED_ACTOR_DOORS in verifiedActor.ts).
+				// DECLARED DIVERGENCE (S-28, coordinator ruling): profiles:listProfiles takes
+				// verifiedActor, and the tool forwards none on purpose (doorCall.ts
+				// CLAIM_WITHHELD). Only the master (and a token with no org roster) reaches
+				// this read; an org-scoped caller is served its own org's directory above.
+				// Pinned by test/list-peers-claim-withheld.test.ts.
+				// s28-exempt: claim withheld on purpose (doorCall.ts CLAIM_WITHHELD): a master's peer list is the coordinator's view of the whole fleet, client stations included; narrowing it to the actor's organisation would hide stations the coordinator must reach (relaunch, routing). Unlike the R-54 repo doors, the actor's org is not the right scope here.
 				const profiles = await convex.query("profiles:listProfiles" as any, {
 					limit: effectiveLimit ?? 20,
 					fields: "lite",
