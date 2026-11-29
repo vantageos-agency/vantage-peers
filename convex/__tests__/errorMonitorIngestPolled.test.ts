@@ -15,6 +15,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -80,13 +81,17 @@ afterEach(() => {
 	delete process.env.DEPLOY_WINDOW_UNTIL_MS;
 });
 
-async function seedDeployment(t: T, active: boolean) {
-	await t.run(async (ctx) => {
-		await ctx.db.insert("monitoredDeployments", {
+async function seedDeployment(
+	t: T,
+	active: boolean,
+	githubRepo = REPO,
+): Promise<Id<"monitoredDeployments">> {
+	return await t.run(async (ctx) => {
+		return await ctx.db.insert("monitoredDeployments", {
 			name: DEP,
 			deploymentUrl: "https://example.convex.cloud",
 			deployKeyEnvVar: "TEST_DEPLOY_KEY",
-			githubRepo: REPO,
+			githubRepo,
 			orchestrator: "sigma",
 			active,
 			createdAt: NOW,
@@ -184,12 +189,10 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 		// World B: the host path -- no fetch at all inside Convex.
 		vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("no network")));
 		const b = makeT();
-		await seedDeployment(b, false);
+		const id = await seedDeployment(b, false);
 		await seedAlmostThreshold(b);
 		const result = await b.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
@@ -216,11 +219,9 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 
 	test("below the threshold: rows and cursor advance, no candidate", async () => {
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
@@ -234,11 +235,9 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 
 	test("no cursor: entries are processed, the cursor and the recovery marker wait", async () => {
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 		});
 		const s = await normalizedState(t);
@@ -251,12 +250,10 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 describe("ingestPolled -- shape only", () => {
 	test("no candidate carries message text", async () => {
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		await seedAlmostThreshold(t);
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
@@ -270,7 +267,7 @@ describe("ingestPolled -- shape only", () => {
 
 	test("a transient retry-class error never becomes a candidate", async () => {
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		const entry = {
 			kind: "Completion",
 			identifier: "rooms:join",
@@ -293,9 +290,7 @@ describe("ingestPolled -- shape only", () => {
 			});
 		});
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: [entry],
 			cursor: 5,
 		});
@@ -307,11 +302,9 @@ describe("ingestPolled -- loud refusals", () => {
 	test("kill switch: recorded, cursor and rows untouched, no candidate", async () => {
 		process.env.AUTO_IRP_PAUSED = "true";
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
@@ -328,11 +321,9 @@ describe("ingestPolled -- loud refusals", () => {
 	test("deploy window: the error is recorded as suppressed, no row, cursor advances", async () => {
 		process.env.DEPLOY_WINDOW_UNTIL_MS = String(NOW + 3_600_000);
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
@@ -347,12 +338,10 @@ describe("ingestPolled -- loud refusals", () => {
 
 	test("invalid repo: recorded, no candidate", async () => {
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false, "not-a-repo");
 		await seedAlmostThreshold(t);
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: "not-a-repo",
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
@@ -368,7 +357,7 @@ describe("ingestPolled -- loud refusals", () => {
 describe("ingestPolled -- an already-linked issue is handed over, not re-filed blind", () => {
 	test("the candidate carries the linked issue number", async () => {
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		const hash = await groupHash();
 		await t.run(async (ctx) => {
 			await ctx.db.insert("errorLogs", {
@@ -385,9 +374,7 @@ describe("ingestPolled -- an already-linked issue is handed over, not re-filed b
 			});
 		});
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
-			deploymentName: DEP,
-			githubRepo: REPO,
-			orchestrator: "sigma",
+			deploymentId: id,
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
@@ -397,16 +384,33 @@ describe("ingestPolled -- an already-linked issue is handed over, not re-filed b
 	});
 });
 
+describe("ingestPolled -- keyed by the row id", () => {
+	test("an id that names no row: refused as failed, nothing written", async () => {
+		const t = makeT();
+		const id = await seedDeployment(t, false);
+		await t.run(async (ctx) => {
+			await ctx.db.delete(id);
+		});
+		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
+			deploymentId: id,
+			entries: ENTRIES,
+			cursor: NEXT_CURSOR,
+		});
+		expect(r).toEqual({ candidates: [], failed: true });
+		expect((await normalizedState(t)).rows).toEqual([]);
+	});
+});
+
 describe("getDeploymentForHostPoll", () => {
 	test("returns the row's name, url, repo, orchestrator and cursor -- never the key variable", async () => {
 		const t = makeT();
-		await seedDeployment(t, false);
+		const id = await seedDeployment(t, false);
 		await t.mutation(internal.errorMonitor.updateCursor, {
 			deploymentName: DEP,
 			cursor: 42,
 		});
 		const row = await t.query(internal.errorMonitor.getDeploymentForHostPoll, {
-			name: DEP,
+			id,
 		});
 		expect(row).toEqual({
 			name: DEP,
@@ -415,10 +419,11 @@ describe("getDeploymentForHostPoll", () => {
 			orchestrator: "sigma",
 			lastCursor: 42,
 		});
+		await t.run(async (ctx) => {
+			await ctx.db.delete(id);
+		});
 		expect(
-			await t.query(internal.errorMonitor.getDeploymentForHostPoll, {
-				name: "nope",
-			}),
+			await t.query(internal.errorMonitor.getDeploymentForHostPoll, { id }),
 		).toBeNull();
 	});
 });

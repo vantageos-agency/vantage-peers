@@ -382,12 +382,13 @@ export const listActiveDeployments = internalQuery({
 });
 
 /**
- * The row the host poller reads before it polls: where to fetch, which repo to
- * file in, which cursor to resume from. Never the key variable name's value
+ * The row the host poller reads before it polls, keyed by the row ID it was
+ * configured with: where to fetch, which repo to file in, which cursor to
+ * resume from. Never the key variable name's value
  * (there is none here), never a credential. Internal only.
  */
 export const getDeploymentForHostPoll = internalQuery({
-	args: { name: v.string() },
+	args: { id: v.id("monitoredDeployments") },
 	returns: v.union(
 		v.null(),
 		v.object({
@@ -399,10 +400,7 @@ export const getDeploymentForHostPoll = internalQuery({
 		}),
 	),
 	handler: async (ctx, args) => {
-		const row = await ctx.db
-			.query("monitoredDeployments")
-			.withIndex("by_name", (q) => q.eq("name", args.name))
-			.unique();
+		const row = await ctx.db.get(args.id);
 		if (!row) return null;
 		return {
 			name: row.name,

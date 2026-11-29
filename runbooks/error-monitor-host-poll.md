@@ -9,22 +9,22 @@ The error monitor's log fetch and GitHub filing run as a HOST process on the fab
 | Piece | Where | Role |
 |---|---|---|
 | `scripts/error-monitor-host-poll.mjs` | host | one run = one poll: reads the row, fetches the prod log stream, files issues |
-| `errorMonitor:getDeploymentForHostPoll` | backend, internal | the row to poll (url, repo, orchestrator, cursor) |
-| `errorMonitorIngest:ingestPolled` | backend, internal | the same processing as the in-backend poll, returns the shape-only issue candidates |
+| `errorMonitor:getDeploymentForHostPoll` | backend, internal | the row to poll, read by its row ID (url, repo, orchestrator, cursor) |
+| `errorMonitorIngest:ingestPolled` | backend, internal | keyed by the same row ID; the same processing as the in-backend poll, returns the shape-only issue candidates |
 | `errorMonitor:linkIssue` | backend, internal | records a filed issue number (reused) |
 | `scripts/systemd/error-monitor-host-poll.{service,timer}` | host, TEMPLATE | every 5 minutes, not installed by a delivery |
 
 ## Switching a deployment to the host poller
 
 1. The `monitoredDeployments` row is set `active: false`: the in-backend cron (`pollAllDeployments`) only polls `active: true`, so the two paths never poll the same row.
-2. Install and enable the timer (commands in the timer file's header). The credentials are injected by `infisical run`: `CONVEX_DEPLOY_KEY_PROD_VP` from `/fab1/root-coding-vantage-memory`, `GITHUB_TOKEN` from `/code-vantageos/home-elpi`.
+2. Read the row's `_id` (it is configuration, not a credential) and put it in the service's `--row-id` argument: the host never names a deployment, repo or orchestrator, the backend reads them from the row. Install and enable the timer (commands in the timer file's header). The credentials are injected by `infisical run`: `CONVEX_DEPLOY_KEY_PROD_VP` from `/fab1/root-coding-vantage-memory`, `GITHUB_TOKEN` from `/code-vantageos/home-elpi`.
 3. Remove both from the backend environment only after a clean host poll is read back (`errorMonitor:listMonitorHealth` shows the `monitorPollOk:<deployment>` marker moving).
 
 ## Output and failure codes
 
 One stdout line of counts: `error-monitor-host-poll ok=1 entries=N candidates=N filed=N commented=N unfiled=N unlinked=N failures=N`. Exit 0 = clean, 1 = a failure. Every stop prints `FAILURE code=<CODE> stage=<stage>` on stderr and, when the backend answers, is recorded through `errorMonitor:recordMonitorFailure` (read with `errorMonitor:listMonitorHealth`).
 
-Codes: `ARGS_INVALID`, `DEPLOY_KEY_MISSING`, `GITHUB_TOKEN_MISSING` (both checked before any network call), `DEPLOYMENT_LOOKUP_FAILED`, `DEPLOYMENT_NOT_FOUND`, `DEPLOYMENT_URL_REFUSED` (the key is only sent to an https `*.convex.cloud` host), `LOG_FETCH_HTTP_<status>`, `LOG_FETCH_THROWN`, `LOG_PARSE_FAILED`, `LOG_SHAPE_INVALID`, `LOG_ENTRY_MALFORMED`, `CURSOR_MISSING`, `CURSOR_INVALID`, `INGEST_FAILED`, `INGEST_RESPONSE_INVALID`, `ISSUE_CREATE_THROWN`, `ISSUE_CREATE_HTTP_<status>`, `ISSUE_RESPONSE_PARSE_FAILED`, `ISSUE_NUMBER_MISSING`, `ISSUE_LINK_FAILED`, `GITHUB_REPO_INVALID`; degraded but not failed: `ISSUE_OPEN_CHECK_FAILED`, `ISSUE_COMMENT_FAILED` (both fall back to filing a new issue).
+Codes: `ARGS_INVALID` (missing or malformed `--row-id`), `DEPLOY_KEY_MISSING`, `GITHUB_TOKEN_MISSING` (both checked before any network call), `DEPLOYMENT_LOOKUP_FAILED`, `DEPLOYMENT_NOT_FOUND`, `DEPLOYMENT_URL_REFUSED` (the key is only sent to an https `*.convex.cloud` host), `LOG_FETCH_HTTP_<status>`, `LOG_FETCH_THROWN`, `LOG_PARSE_FAILED`, `LOG_SHAPE_INVALID`, `LOG_ENTRY_MALFORMED`, `CURSOR_MISSING`, `CURSOR_INVALID`, `INGEST_FAILED`, `INGEST_RESPONSE_INVALID`, `ISSUE_CREATE_THROWN`, `ISSUE_CREATE_HTTP_<status>`, `ISSUE_RESPONSE_PARSE_FAILED`, `ISSUE_NUMBER_MISSING`, `ISSUE_LINK_FAILED`, `GITHUB_REPO_INVALID`; degraded but not failed: `ISSUE_OPEN_CHECK_FAILED`, `ISSUE_COMMENT_FAILED` (both fall back to filing a new issue).
 
 A candidate whose GitHub call failed stays unlinked in its `errorLogs` row; the next threshold crossing offers it again.
 
