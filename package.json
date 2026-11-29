@@ -63,7 +63,7 @@
     "@types/js-yaml": "^4.0.9",
     "@types/node": "^25.5.0",
     "@types/tar-stream": "^3.1.4",
-    "@vantageos/mcp-doctor": "0.28.0",
+    "@vantageos/mcp-doctor": "0.29.0",
     "convex-test": "^0.0.44",
     "typescript": "^5.9.3",
     "vitest": "^4.1.1"
