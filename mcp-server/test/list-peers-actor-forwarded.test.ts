@@ -1,13 +1,20 @@
 /**
- * list_peers withholds the actor claim from profiles:listProfiles on purpose
- * (src/doorCall.ts CLAIM_WITHHELD, coordinator ruling; VantagePeers Cloud + Self-host).
+ * list_peers forwards a master's verified actor to profiles:listProfiles
+ * (VantagePeers Cloud + Self-host).
  *
- * A master's peer list is the coordinator's view of the whole fleet, client stations
- * included: narrowing it to the actor's organisation would hide stations the
- * coordinator must reach. A scoped (non-master) caller is never served that list: it
- * reads its own organisation's directory. Both directions are pinned, and neither call
- * carries a verifiedActor. The identities are bearer contexts as auth.ts builds them,
- * never the local stdio trust context.
+ * This file pinned the previous ruling, under which the actor was WITHHELD so that a
+ * master saw the whole fleet (doorCall.ts CLAIM_WITHHELD). The operator ruling on
+ * agent visibility replaces it: a caller sees only its own organisation's agents, and
+ * seeing every agent is a right the backend grants from data, never one the MCP holds.
+ * The poles are kept and their expectation on the actor is inverted:
+ *   - a master WITHOUT an actor: no actor is sent (nothing verified to send); the
+ *     backend decides what it is served;
+ *   - a master WITH an actor: the call carries that actor, and the tool serves exactly
+ *     what the door returns (the door narrows to the actor's organisation; here the
+ *     mock answers with the narrowed list);
+ *   - a scoped (non-master) caller: its own organisation's directory, never this read.
+ * The identities are bearer contexts as auth.ts builds them, never the local stdio
+ * trust context.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { describe, expect, it, vi } from "vitest";
@@ -57,7 +64,7 @@ const MASTER: OAuthContext = {
 	isMaster: true,
 	viaMasterBearer: true,
 };
-/** The same master bearer presenting an agent credential (an actor). */
+/** The same master bearer presenting an agent credential (an actor of the operator organisation). */
 const MASTER_WITH_ACTOR: OAuthContext = {
 	...MASTER,
 	actor: { agentId: "agent_pi", orgSlug: "operator", agentName: "pi" },
@@ -82,8 +89,15 @@ async function listPeers(ctx: OAuthContext) {
 		handlers.set(a[0] as string, a[a.length - 1] as ToolHandler);
 		return {};
 	};
-	const query = vi.fn(async (door: string) => {
-		if (door === "profiles:listProfiles") return FLEET;
+	// The door's own rule, mocked: with a verifiedActor it serves the actor's
+	// organisation only; without one, the whole table.
+	const query = vi.fn(async (door: string, args: Record<string, unknown>) => {
+		if (door === "profiles:listProfiles") {
+			const actor = args.verifiedActor as { orgSlug: string } | undefined;
+			return actor === undefined
+				? FLEET
+				: FLEET.filter((p) => p.instanceId.endsWith(`-${actor.orgSlug}`));
+		}
 		if (door === "orgRoster:getAgentDirectoryForAccessToken")
 			return ORG_A_DIRECTORY;
 		return [];
@@ -105,8 +119,8 @@ async function listPeers(ctx: OAuthContext) {
 	};
 }
 
-describe("list_peers: the actor claim is withheld from profiles:listProfiles", () => {
-	it("a master WITHOUT an actor gets the full fleet list, and the call carries no verifiedActor", async () => {
+describe("list_peers: a master's verified actor is forwarded to profiles:listProfiles", () => {
+	it("a master WITHOUT an actor sends no verifiedActor (nothing verified to send)", async () => {
 		const { ids, calls } = await listPeers(MASTER);
 		expect(ids).toEqual(["clio", "helios", "pi", "zoe"]);
 		const list = calls.filter(([d]) => d === "profiles:listProfiles");
@@ -115,11 +129,15 @@ describe("list_peers: the actor claim is withheld from profiles:listProfiles", (
 		expect(list[0][1]).not.toHaveProperty("verifiedOrg");
 	});
 
-	it("a master WITH an actor still gets the full fleet list: the actor is not forwarded", async () => {
+	it("a master WITH an actor sends it, and is served only what the door returns for that actor's organisation", async () => {
 		const { ids, calls } = await listPeers(MASTER_WITH_ACTOR);
-		expect(ids).toEqual(["clio", "helios", "pi", "zoe"]);
-		for (const [, args] of calls)
-			expect(args).not.toHaveProperty("verifiedActor");
+		const list = calls.filter(([d]) => d === "profiles:listProfiles");
+		expect(list).toHaveLength(1);
+		expect(list[0][1].verifiedActor).toEqual({
+			agentId: "agent_pi",
+			orgSlug: "operator",
+		});
+		expect(ids).toEqual(["pi"]);
 	});
 
 	it("a scoped (non-master) caller gets only its own org's list, never the fleet list, and no call carries a verifiedActor", async () => {

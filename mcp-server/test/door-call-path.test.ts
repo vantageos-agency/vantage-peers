@@ -377,13 +377,17 @@ describe("pin 3 — a door that takes no claim is served as before", () => {
 		expect(() => claimWithheld(verifiedCallerOf(MASTER), "tasks:list")).toThrow(
 			DoorCallError,
 		);
+		// profiles:listProfiles left the table (agent-visibility ruling): withholding
+		// its claim is now a programming error, and the claim is built by claimFor,
+		// which still refuses a caller with no organisation, as claimWithheld did.
 		expect(() =>
-			claimWithheld(verifiedCallerOf(NO_ORG), "profiles:listProfiles"),
+			claimWithheld(verifiedCallerOf(MASTER), "profiles:listProfiles"),
+		).toThrow(DoorCallError);
+		expect(() =>
+			claimFor(verifiedCallerOf(NO_ORG), "profiles:listProfiles"),
 		).toThrow(DoorClaimRefusal);
 		expect(
-			claimWithheld(verifiedCallerOf(MASTER), "profiles:listProfiles")[
-				DOOR_CLAIM
-			],
+			claimFor(verifiedCallerOf(MASTER), "profiles:listProfiles")[DOOR_CLAIM],
 		).toBe("profiles:listProfiles");
 	});
 	for (const door of [...noClaimDoors].sort()) {

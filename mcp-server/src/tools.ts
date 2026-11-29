@@ -43,7 +43,6 @@ import {
 	claimFor,
 	claimForAnyDoor,
 	claimOrDenial,
-	claimWithheld,
 	createDoorClient,
 	type DoorClaim,
 	DoorClaimRefusal,
@@ -5305,17 +5304,19 @@ export function registerTools(
 				// Master + legacy bearer pass through unchanged. Non-master clients
 				// see only profiles whose createdBy ∈ fromAllowList OR whose namespace
 				// matches one of namespaceReadPrefixes (exact or '/' boundary).
-				// DECLARED DIVERGENCE (S-28, coordinator ruling): profiles:listProfiles takes
-				// verifiedActor, and the tool forwards none on purpose (doorCall.ts
-				// CLAIM_WITHHELD). Only the master (and a token with no org roster) reaches
-				// this read; an org-scoped caller is served its own org's directory above.
-				// Pinned by test/list-peers-claim-withheld.test.ts.
-				// s28-exempt: claim withheld on purpose (doorCall.ts CLAIM_WITHHELD): a master's peer list is the coordinator's view of the whole fleet, client stations included; narrowing it to the actor's organisation would hide stations the coordinator must reach (relaunch, routing). Unlike the R-54 repo doors, the actor's org is not the right scope here.
+				// Agent visibility (operator ruling): the verified actor rides this read
+				// (verifiedActor.ts VERIFIED_ACTOR_DOORS), read from the boundary-verified
+				// credential, so the door narrows a master's list to the actor's own
+				// organisation; a fleet-wide view is granted by the backend from data.
+				// Only the master (and a token with no org roster) reaches this read; an
+				// org-scoped caller is served its own org's directory above.
+				// Pinned by test/agent-visibility.test.ts and
+				// test/list-peers-actor-forwarded.test.ts.
 				const profiles = await convex.query("profiles:listProfiles" as any, {
 					limit: effectiveLimit ?? 20,
 					fields: "lite",
 					createdBefore,
-					...claimWithheld(caller, "profiles:listProfiles"),
+					...claimFor(caller, "profiles:listProfiles"),
 				});
 
 				// A refusal is not an absence: say so BEFORE the `Array.isArray`
