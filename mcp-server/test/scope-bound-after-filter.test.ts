@@ -323,12 +323,30 @@ describe.each(SITES)("$tool — a token bound to no organisation", (s) => {
 		return rest as OAuthContext;
 	};
 
+	// No verified org slug, but the organisation resolves to an ID: the bearer reaches
+	// Convex acting for it.
+	const orgIdOnly = (): OAuthContext => ({
+		...noOrg(),
+		orgClerkId: "org_fixture_alpha",
+	});
+
 	it("gets NO scopeFiltered count but keeps its continuation cursor", async () => {
-		const tools = capture({ [s.path]: [s.foreign(1), s.foreign(2)] }, noOrg());
+		const tools = capture(
+			{ [s.path]: [s.foreign(1), s.foreign(2)] },
+			orgIdOnly(),
+		);
 		const res = await tools.get(s.tool)!(s.args);
 		expect(res.isError).not.toBe(true);
 		const out = JSON.parse(res.content[0].text);
 		expect(out.scopeFiltered).toBeUndefined();
 		expect(typeof out.nextCursor).toBe("string");
+	});
+
+	it("with no organisation at all (neither slug nor ID), is refused typed before the door", async () => {
+		// S-28 call path (doorCall.ts): no claim and no organisation on the transport.
+		const tools = capture({ [s.path]: [s.foreign(1), s.foreign(2)] }, noOrg());
+		const res = await tools.get(s.tool)!(s.args);
+		expect(res.isError).toBe(true);
+		expect(res.content[0].text).toContain("verified-org-unresolved");
 	});
 });

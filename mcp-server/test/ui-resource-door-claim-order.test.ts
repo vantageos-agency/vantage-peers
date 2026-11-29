@@ -9,6 +9,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { OAuthContext } from "../src/auth.js";
+import { doorClientOn } from "./lib/doorClientOn.js";
+import { verifiedCallerOf } from "../src/doorCall.js";
 
 const ORG_SLUG = "org-a";
 const ORG_ID = "org_AAAA";
@@ -32,7 +34,7 @@ describe("ui:// door arguments: the verified claim is set last", () => {
 		const { uiResourceDoorArgs } = await import(
 			"../src/ui-resources/register.js"
 		);
-		const args = uiResourceDoorArgs(MEMBER, "tasks:list", {
+		const args = uiResourceDoorArgs(verifiedCallerOf(MEMBER), "tasks:list", {
 			limit: 5,
 			verifiedOrg: { orgSlug: "org-b", orgId: "org_BBBB" },
 		});
@@ -54,9 +56,13 @@ describe("ui:// door claim: a denied resolution is refused, never claimless", ()
 		const reg = await import("../src/ui-resources/register.js");
 		const sdk = await import("@modelcontextprotocol/server");
 		const { Client } = await import("@modelcontextprotocol/client");
-		expect(reg.uiResourceDoorClaim(MEMBER, "tasks:list")).toBeNull();
 		expect(
-			reg.uiResourceDoorArgs(MEMBER, "tasks:list", { limit: 5 }),
+			reg.uiResourceDoorClaim(verifiedCallerOf(MEMBER), "tasks:list"),
+		).toBeNull();
+		expect(
+			reg.uiResourceDoorArgs(verifiedCallerOf(MEMBER), "tasks:list", {
+				limit: 5,
+			}),
 		).toBeNull();
 
 		const calls: string[] = [];
@@ -67,7 +73,7 @@ describe("ui:// door claim: a denied resolution is refused, never claimless", ()
 			},
 		} as unknown as import("../src/ui-resources/register.js").UiResourceConvexClient;
 		const server = new sdk.McpServer({ name: "t", version: "0.0.0" });
-		reg.registerUiResources(server, fake, MEMBER, {
+		reg.registerUiResources(server, doorClientOn(fake, MEMBER), MEMBER, {
 			master: false,
 			callerIdentities: MEMBER.fromAllowList,
 		});

@@ -327,8 +327,6 @@ export interface FreshStateGuardDeps extends StateTokenResolutionDeps {
 	warn?: (message: string) => void;
 	/** Optional default repo for bare "PR #123 -> OPEN" claims with no (owner/repo). */
 	defaultRepo?: string;
-	/** Optional Convex query name override for task status lookups (test seam). */
-	taskQueryName?: string;
 	/** Sink for the adoption log line. Defaults to console.error (stderr). */
 	log?: (message: string) => void;
 }
@@ -503,10 +501,7 @@ async function checkTaskClaims(
 		const typedStatus = typedStatusRaw.toLowerCase();
 		let task: unknown;
 		try {
-			task = await deps.convexQuery(deps.taskQueryName ?? "tasks:get", {
-				taskId,
-				...(deps.taskScopeArgs ?? {}),
-			});
+			task = await deps.convexQuery("tasks:get", { taskId });
 		} catch (err) {
 			warn(
 				`Convex unreachable or invalid id for task ${taskId} (${err instanceof Error ? err.message : String(err)}) — cannot verify, allowing.`,

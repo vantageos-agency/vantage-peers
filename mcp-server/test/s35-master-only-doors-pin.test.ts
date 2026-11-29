@@ -237,14 +237,18 @@ describe("S-35 pin -- get_mission_template", () => {
 		expect(result).toEqual(notFound("nope"));
 	});
 
-	it("no context gets found:false, absence is never master", async () => {
-		const { result } = await run(
+	it("no context is refused before the door, absence is never master", async () => {
+		// S-28 call path (doorCall.ts): a request with no context carries no claim and no
+		// organisation, and is refused typed (RBAC_DENIED verified-org-unresolved).
+		const { result, query } = await run(
 			"get_mission_template",
 			{ name: "beta-template" },
 			undefined,
 			FOREIGN_TEMPLATE,
 		);
-		expect(result).toEqual(notFound("beta-template"));
+		expect(result).toMatchObject({ isError: true });
+		expect(JSON.stringify(result)).toContain("verified-org-unresolved");
+		expect(query).not.toHaveBeenCalled();
 	});
 
 	// MOCK-ONLY CASE. missionTemplates:getByName is masterOnly (convex/missionTemplates.ts), so

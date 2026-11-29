@@ -224,10 +224,12 @@ describe("DIRECTORY — list_peers carries the agentId Convex attached", () => {
 			["ghost", null],
 		]);
 		expect(JSON.stringify(list)).not.toContain(ACME_HELIOS_ID);
+		// Contract 40 (S-28 expand): the bearer's verified org rides beside the hash and
+		// can only narrow the directory to that org.
 		expect(h.calls).toContainEqual({
 			kind: "query",
 			name: "orgRoster:getAgentDirectoryForAccessToken",
-			args: { tokenHash: "hash-clio" },
+			args: { tokenHash: "hash-clio", verifiedOrg: { orgSlug: "acme-hr" } },
 		});
 		expect(h.calls.some((c) => c.name === "orgRoster:getForAccessToken")).toBe(
 			false,

@@ -284,8 +284,10 @@ export async function checkBackendCompat(
 	let raw: unknown;
 	for (let attempt = 0; ; attempt++) {
 		try {
-			// No argument: nothing secret can travel with the question.
-			raw = await client.query(MANIFEST_DOOR, {});
+			// No argument: nothing secret can travel with the question. The door is
+			// master-only (requireResolvedCaller masterOnly + mcpBoundOnly), asked at
+			// boot by the service account before any caller exists.
+			raw = await client.query("meta:backendContract", {});
 			break;
 		} catch (err) {
 			const kind = classify(err);

@@ -13,24 +13,28 @@ import {
 	ProtocolErrorCode,
 	ResourceTemplate,
 } from "@modelcontextprotocol/server";
-import type { ConvexHttpClient } from "convex/browser";
 import { isMasterScope, type OAuthContext } from "../auth.js";
 import { actingOrgOfBearer } from "../authenticatedConvexClient.js";
 import {
-	DOOR_SCOPE,
-	type DoorScopeArgs,
-	resolveDoorScope,
-	verifiedOrgIdOf,
-	verifiedOrgSlugOf,
-} from "../doorScope.js";
+	type BackendClient,
+	type ClaimedArgs,
+	claimOrDenial,
+	type DoorClaim,
+	type DoorClient,
+	type NoClaim,
+	noClaim,
+	takesClaim,
+	type VerifiedCaller,
+} from "../doorCall.js";
+import { verifiedOrgSlugOf } from "../doorScope.js";
 import {
 	listUiResources,
 	readUiResource,
 	type UiResourceCallerIdentity,
 } from "./index.js";
 
-/** The slice of a ConvexHttpClient the primitives read through. */
-export type UiResourceConvexClient = Pick<ConvexHttpClient, "query">;
+/** The raw client the registration wraps into the door call path (doorCall.ts). */
+export type UiResourceConvexClient = Pick<BackendClient, "query">;
 
 /**
  * Fail-closed admission for resources/read of ui://vp/v1/* (task
@@ -105,29 +109,21 @@ export function uiResourceOrgDenial(
 }
 
 /**
- * The claim a primitive's door call carries, resolved from the verified oauthContext
- * only (never from the resource URI): `verifiedOrg` for every door in DOOR_SCOPE that
- * takes it, through the same resolver the tools use. The master and a Clerk session
- * carry none (Convex resolves their scope itself). A door not in DOOR_SCOPE takes no
- * claim argument yet (R-54) and is sent as it was.
+ * The claim a primitive's door call carries, resolved by the door call path
+ * (doorCall.ts claimOrDenialOfAnyDoor) from the verified oauthContext only, never
+ * from the resource URI: `verifiedOrg` for every door in DOOR_SCOPE that takes it,
+ * the agent ID for an actor door, nothing for a door that takes no claim. The
+ * master and a Clerk session carry no organisation (Convex resolves their scope
+ * itself). Null when the resolution is refused: the caller refuses it with the
+ * typed ui:// refusal, so a door that takes the claim is never called claimless.
  */
 export function uiResourceDoorClaim(
-	oauthCtx: OAuthContext,
+	caller: VerifiedCaller,
 	door: string,
-): DoorScopeArgs | null {
-	if (isConvexScopedCaller(oauthCtx) || !(door in DOOR_SCOPE)) return {};
-	const verifiedOrgSlug = verifiedOrgSlugOf(oauthCtx);
-	const verifiedOrgId = verifiedOrgIdOf(oauthCtx);
-	const resolved = resolveDoorScope(door, undefined, {
-		...(verifiedOrgSlug !== undefined ? { verifiedOrgSlug } : {}),
-		...(verifiedOrgId !== undefined ? { verifiedOrgId } : {}),
-		hasVerifiedActor: false,
-		seat: { kind: "none" },
-	});
-	// A denied resolution yields NO argument set (null): the caller refuses it with the
-	// typed ui:// refusal, so a door that takes the claim is never called claimless.
-	if ("denied" in resolved) return null;
-	return resolved.args;
+): DoorClaim | NoClaim | null {
+	if (!takesClaim(door)) return noClaim(door);
+	const resolved = claimOrDenial(caller, door);
+	return "denied" in resolved ? null : resolved.claim;
 }
 
 /**
@@ -136,21 +132,21 @@ export function uiResourceDoorClaim(
  * otherwise) can never replace it. Null when the caller's door scope is denied.
  */
 export function uiResourceDoorArgs(
-	oauthCtx: OAuthContext,
+	caller: VerifiedCaller,
 	door: string,
 	args: Record<string, unknown>,
-): Record<string, unknown> | null {
-	const claim = uiResourceDoorClaim(oauthCtx, door);
+): (Record<string, unknown> & ClaimedArgs) | null {
+	const claim = uiResourceDoorClaim(caller, door);
 	if (claim === null) return null;
 	return { ...args, ...claim };
 }
 
 export function registerUiResources(
 	server: McpServer,
-	// The caller passes the client wrapped with withVerifiedActor (server-http.ts), the
-	// same wrapper registerTools uses, so a door call carries the caller's agent ID
-	// exactly where a tool call does (VERIFIED_ACTOR_DOORS, MASTER_ACTOR_CLAIM_DOORS).
-	convex: UiResourceConvexClient,
+	// The door call path (doorCall.ts) built by the caller (server-http.ts) for this
+	// request's verified caller, the same path registerTools builds, so a door call
+	// carries the caller's claim and agent ID exactly where a tool call does.
+	convex: Pick<DoorClient, "query" | "caller">,
 	oauthCtx: OAuthContext | undefined,
 	identity: UiResourceCallerIdentity,
 	// The origin this request was served on (resolveIssuer), for the views'
@@ -180,24 +176,18 @@ export function registerUiResources(
 			if (oauthCtx === undefined) throw uiResourceReadRefusal(uri.toString());
 			const orgDenial = uiResourceOrgDenial(uri.toString(), oauthCtx);
 			if (orgDenial !== null) throw orgDenial;
-			const ctx = oauthCtx;
 			const fetchConvex = async (
 				functionName: string,
 				args: Record<string, unknown>,
 			) => {
-				// The organisation claim is set after the URI-derived arguments, so a
-				// URI argument can never replace it. The agent ID is added by the
-				// wrapped client the caller passes (withVerifiedActor), for the
-				// doors in VERIFIED_ACTOR_DOORS only.
-				const doorArgs = uiResourceDoorArgs(ctx, functionName, args);
+				// The claim (doorCall.ts) is set after the URI-derived arguments, so a
+				// URI argument can never replace it; a refused resolution is the typed
+				// ui:// refusal, and no door is called.
+				const doorArgs = uiResourceDoorArgs(convex.caller, functionName, args);
 				if (doorArgs === null) {
 					throw uiResourceReadRefusal(uri.toString(), "door-scope-denied");
 				}
-				return convex.query(
-					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-					functionName as any,
-					doorArgs as never,
-				);
+				return convex.query(functionName, doorArgs);
 			};
 			// `identity` (master + callerIdentities) is computed by the caller
 			// (server-http.ts) from the verified oauthCtx, as before the extraction.

@@ -654,8 +654,12 @@ def _first_top_level_name_token(
 #   (a2) no such call's argument text names `verifiedOrg` or spreads a call
 #       result (`...helper(`): a verified ORGANISATION is the claim that lets an
 #       inbox-style door select its agent by NAME (convex/lib/inboxReader.ts),
-#       and the MCP forwards it only through spread helpers (verifiedOrgArgs /
-#       inboxOrgArgs, tools.ts);
+#       and the MCP forwards it only through spread helpers (the door call path's
+#       `...doorClaim("<door>")`, tools.ts). One spread is read, not assumed: the
+#       call path's claim of the call's OWN door, when that door has no
+#       verifiedOrg rule in DOOR_SCOPE (mcp-server/src/doorScope.ts), carries no
+#       organisation (only the actor the wrapped client injects) and is not an
+#       organisation claim. An unreadable doorScope.ts reads every spread as one;
 #   (b) the Convex export of each such function (convex/<module>.ts, `export
 #       const <name> =`, comments and strings masked) contains a refusal whose
 #       condition tests the verified actor's absence:
@@ -685,6 +689,9 @@ class IdentityContext:
 
     verified_actor_doors: frozenset[str] | None
     convex_root: Path
+    # DOOR_SCOPE doors whose rule forwards verifiedOrg; None when doorScope.ts
+    # could not be read (every claim spread then reads as an organisation claim).
+    org_claim_doors: frozenset[str] | None = None
 
 
 def _masked(text: str) -> str:
@@ -703,13 +710,54 @@ def parse_verified_actor_doors(text: str) -> frozenset[str] | None:
     return frozenset(re.findall(r'"([\w/]+:\w+)"', body))
 
 
+_DOOR_SCOPE_BLOCK_RE = re.compile(
+    r"export\s+const\s+DOOR_SCOPE\b[^=]*=\s*\{(.*?)\n\};", re.S
+)
+_DOOR_SCOPE_ENTRY_RE = re.compile(r'"([\w/]+:\w+)"\s*:\s*\{([^}]*)\}')
+
+
+def parse_org_claim_doors(text: str) -> frozenset[str] | None:
+    """The DOOR_SCOPE entries whose rule forwards `verifiedOrg`, or None when the
+    table cannot be read."""
+    m = _DOOR_SCOPE_BLOCK_RE.search(text)
+    if m is None:
+        return None
+    body = re.sub(r"//[^\n]*", "", m.group(1))
+    entries = _DOOR_SCOPE_ENTRY_RE.findall(body)
+    if not entries:
+        return None
+    return frozenset(d for d, rule in entries if "verifiedOrg" in rule)
+
+
 def load_identity_context(repo_root: Path) -> IdentityContext:
     va = repo_root / "mcp-server" / "src" / "verifiedActor.ts"
     try:
         doors = parse_verified_actor_doors(va.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         doors = None
-    return IdentityContext(doors, repo_root / "convex")
+    ds = repo_root / "mcp-server" / "src" / "doorScope.ts"
+    try:
+        org_doors = parse_org_claim_doors(ds.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        org_doors = None
+    return IdentityContext(doors, repo_root / "convex", org_doors)
+
+
+_OWN_DOOR_CLAIM_RE = re.compile(r'\.\.\.\s*doorClaim\(\s*"([\w/]+:\w+)"')
+
+
+def names_org_claim(fn: str, arg_text: str, identity: IdentityContext) -> bool:
+    """Condition (a2): the call's argument text names `verifiedOrg` or spreads a
+    call result, the call path's claim of the call's own door excepted when that
+    door forwards no organisation."""
+    masked = _masked(arg_text)
+    if identity.org_claim_doors is not None:
+        for m in _OWN_DOOR_CLAIM_RE.finditer(arg_text):
+            if m.group(1) == fn and fn not in identity.org_claim_doors:
+                masked = (
+                    masked[: m.start()] + " " * (m.end() - m.start()) + masked[m.end() :]
+                )
+    return _ORG_CLAIM_RE.search(masked) is not None
 
 
 def convex_calls(handler_text: str) -> list[tuple[str | None, str]] | None:
@@ -766,7 +814,7 @@ def identity_bound_doors_of(
     for fn, arg_text in calls:
         if fn is None or fn not in identity.verified_actor_doors:
             return ()
-        if _ORG_CLAIM_RE.search(_masked(arg_text)):
+        if names_org_claim(fn, arg_text, identity):
             return ()
         if not convex_refuses_without_verified_actor(identity.convex_root, fn):
             return ()

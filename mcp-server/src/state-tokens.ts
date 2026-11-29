@@ -35,7 +35,11 @@ export type StateTokenKind = "pr" | "npm" | "task";
 export interface StateTokenResolutionDeps {
 	/** Injectable fetch implementation (tests stub this; prod uses global fetch). */
 	fetchImpl: typeof fetch;
-	/** Injectable Convex query caller — mirrors `convex.query(name, args)`. */
+	/**
+	 * Injectable Convex query caller. The tool's caller (tools.ts send_message)
+	 * adds the door's claim per door through the call path (doorCall.ts
+	 * claimForAnyDoor); this module never builds a claim.
+	 */
 	convexQuery: (
 		name: string,
 		args: Record<string, unknown>,
@@ -44,11 +48,6 @@ export interface StateTokenResolutionDeps {
 	now: () => Date;
 	/** Optional GitHub token for higher rate limits / private repos. */
 	githubToken?: string;
-	/**
-	 * The door-scope arguments `tasks:get` is handed (doorScope.ts DOOR_SCOPE):
-	 * the caller's verified organisation claim, set by the tool, never typed.
-	 */
-	taskScopeArgs?: Record<string, unknown>;
 }
 
 /**
@@ -289,10 +288,7 @@ async function resolveTask(
 
 	let task: unknown;
 	try {
-		task = await deps.convexQuery("tasks:get", {
-			taskId,
-			...(deps.taskScopeArgs ?? {}),
-		});
+		task = await deps.convexQuery("tasks:get", { taskId });
 	} catch (err) {
 		throw new StateTokenError(
 			"task",

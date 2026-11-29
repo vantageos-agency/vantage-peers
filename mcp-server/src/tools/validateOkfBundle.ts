@@ -19,12 +19,10 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import type { ConvexHttpClient } from "convex/browser";
 import { z } from "zod";
-import type { OAuthContext } from "../auth.js";
-import { verifiedOrgDoorArgs } from "../doorScope.js";
 import { validateOkfBundleServedOutputSchema } from "../outputSchemas.js";
 import { defineTool } from "../registerTool.js";
+import { claimFor, type DoorClient } from "../doorCall.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public types (mirror the Convex action return shape)
@@ -77,8 +75,7 @@ export const validateOkfBundleArgsSchema = {
  */
 export function registerValidateOkfBundle(
 	server: McpServer,
-	convex: ConvexHttpClient,
-	oauthCtx?: OAuthContext,
+	convex: DoorClient,
 ): void {
 	defineTool(
 		server,
@@ -103,18 +100,13 @@ export function registerValidateOkfBundle(
 		},
 		async ({ bundleUrl, storageId }) => {
 			try {
-				// String FunctionReference cast mirrors the pattern used in tools.ts
-				// for newly-added Convex functions whose codegen has not yet run in
-				// the consumer worktree. Runtime resolution is by `<file>:<export>`.
-				type ActionRef = Parameters<ConvexHttpClient["action"]>[0];
-				const result = (await convex.action(
-					"okfBundleNode:validateOkfBundle" as unknown as ActionRef,
-					{
-						bundleUrl: bundleUrl ?? null,
-						storageId: storageId ?? null,
-						...verifiedOrgDoorArgs(oauthCtx, "okfBundleNode:validateOkfBundle"),
-					},
-				)) as ValidateOkfBundleResult;
+				// The door is named by its `<file>:<export>` string; the call path
+				// (doorCall.ts) carries the caller's claim.
+				const result = (await convex.action("okfBundleNode:validateOkfBundle", {
+					bundleUrl: bundleUrl ?? null,
+					storageId: storageId ?? null,
+					...claimFor(convex.caller, "okfBundleNode:validateOkfBundle"),
+				})) as ValidateOkfBundleResult;
 
 				return {
 					content: [

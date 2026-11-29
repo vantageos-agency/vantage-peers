@@ -33,14 +33,9 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import type { ConvexHttpClient } from "convex/browser";
 import { z } from "zod";
 import type { OAuthContext } from "../auth.js";
-import {
-	resolveDoorScope,
-	verifiedOrgIdOf,
-	verifiedOrgSlugOf,
-} from "../doorScope.js";
+import { verifiedOrgIdOf, verifiedOrgSlugOf } from "../doorScope.js";
 import { unresolvedOrgDenial as identityUnresolvedOrgDenial } from "../identityDenial.js";
 import {
 	claimUploadServedOutputSchema,
@@ -49,6 +44,7 @@ import {
 	storeDocumentChunkedServedOutputSchema,
 } from "../outputSchemas.js";
 import { defineTool } from "../registerTool.js";
+import { claimFor, type DoorClient } from "../doorCall.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Return type shapes (mirror Convex action returns validators)
@@ -209,7 +205,7 @@ function uploadClaimNotAvailable(path: string) {
  */
 export function registerKbIngestTools(
 	server: McpServer,
-	convex: ConvexHttpClient,
+	convex: DoorClient,
 	oauthCtx: OAuthContext | undefined,
 ): void {
 	// ── Resolve the org a KB call acts on ──────────────────────────────────────
@@ -261,27 +257,6 @@ export function registerKbIngestTools(
 			);
 		}
 		return { orgId: prefix.slice("team/".length), namespacePrefix: prefix };
-	};
-
-	// The scope arguments a KB door is handed (doorScope.ts DOOR_SCOPE): the
-	// verified org, exactly when the door takes it and the bearer has one.
-	const scopeArgs = (
-		door: string,
-	): { verifiedOrg?: { orgSlug: string; orgId?: string } } => {
-		const resolved = resolveDoorScope(door, undefined, {
-			...(verifiedOrgSlugOf(oauthCtx) !== undefined
-				? { verifiedOrgSlug: verifiedOrgSlugOf(oauthCtx) as string }
-				: {}),
-			...(verifiedOrgIdOf(oauthCtx) !== undefined
-				? { verifiedOrgId: verifiedOrgIdOf(oauthCtx) as string }
-				: {}),
-			hasVerifiedActor: false,
-			seat: { kind: "none" },
-		});
-		if ("denied" in resolved) throw new Error(resolved.denied);
-		return resolved.args.verifiedOrg !== undefined
-			? { verifiedOrg: resolved.args.verifiedOrg }
-			: {};
 	};
 
 	// A lookup miss at this boundary is a DENY, never a fall-through: a bearer
@@ -339,19 +314,15 @@ export function registerKbIngestTools(
 					"store_document_chunked",
 					"kb:storeDocumentChunked",
 				);
-				type ActionRef = Parameters<ConvexHttpClient["action"]>[0];
-				const result = (await convex.action(
-					"kb:storeDocumentChunked" as unknown as ActionRef,
-					{
-						storageId,
-						mimeType,
-						filename,
-						docId: docId ?? undefined,
-						orgId,
-						namespace: namespacePrefix,
-						...scopeArgs("kb:storeDocumentChunked"),
-					},
-				)) as StoreDocumentChunkedResult;
+				const result = (await convex.action("kb:storeDocumentChunked", {
+					storageId,
+					mimeType,
+					filename,
+					docId: docId ?? undefined,
+					orgId,
+					namespace: namespacePrefix,
+					...claimFor(convex.caller, "kb:storeDocumentChunked"),
+				})) as StoreDocumentChunkedResult;
 
 				return {
 					content: [
@@ -400,16 +371,12 @@ export function registerKbIngestTools(
 			try {
 				const { orgId, namespacePrefix } = resolveOrgContext();
 				unresolvedOrgDenial("soft_delete_document", "kb:softDeleteDocument");
-				type ActionRef = Parameters<ConvexHttpClient["action"]>[0];
-				const result = (await convex.action(
-					"kb:softDeleteDocument" as unknown as ActionRef,
-					{
-						docId,
-						orgId,
-						namespace: namespacePrefix,
-						...scopeArgs("kb:softDeleteDocument"),
-					},
-				)) as SoftDeleteDocumentResult;
+				const result = (await convex.action("kb:softDeleteDocument", {
+					docId,
+					orgId,
+					namespace: namespacePrefix,
+					...claimFor(convex.caller, "kb:softDeleteDocument"),
+				})) as SoftDeleteDocumentResult;
 
 				return {
 					content: [
@@ -465,18 +432,14 @@ export function registerKbIngestTools(
 						? "kbMutations:generateUploadUrl"
 						: "kbMutations:generateUploadUrlWithTicket",
 				);
-				type MutationRef = Parameters<ConvexHttpClient["mutation"]>[0];
 				if (sha256 === undefined) {
 					// URL only, said so explicitly: no ticket, so this blob can never be
 					// claimed, so it can be neither stored nor validated.
-					const url = (await convex.mutation(
-						"kbMutations:generateUploadUrl" as unknown as MutationRef,
-						{
-							orgId,
-							namespace: namespacePrefix,
-							...scopeArgs("kbMutations:generateUploadUrl"),
-						},
-					)) as string;
+					const url = (await convex.mutation("kbMutations:generateUploadUrl", {
+						orgId,
+						namespace: namespacePrefix,
+						...claimFor(convex.caller, "kbMutations:generateUploadUrl"),
+					})) as string;
 					const noTicket = {
 						ticket: null,
 						note: "no sha256 passed: no upload ticket. This blob cannot be claimed with claim_upload, so store_document_chunked and validate_okf_bundle will refuse it.",
@@ -491,12 +454,15 @@ export function registerKbIngestTools(
 					};
 				}
 				const { uploadUrl, ticket, expiresAt } = (await convex.mutation(
-					"kbMutations:generateUploadUrlWithTicket" as unknown as MutationRef,
+					"kbMutations:generateUploadUrlWithTicket",
 					{
 						orgId,
 						namespace: namespacePrefix,
 						sha256,
-						...scopeArgs("kbMutations:generateUploadUrlWithTicket"),
+						...claimFor(
+							convex.caller,
+							"kbMutations:generateUploadUrlWithTicket",
+						),
 					},
 				)) as { uploadUrl: string; ticket: string; expiresAt: number };
 
@@ -561,11 +527,11 @@ export function registerKbIngestTools(
 				// bearer resolves no organisation, so resolveOrgContext refuses it
 				// here with AUTH_NO_ORG_ID before the door, as for the other KB tools.
 				resolveOrgContext("claim_upload");
-				type MutationRef = Parameters<ConvexHttpClient["mutation"]>[0];
-				const result = (await convex.mutation(
-					"kbMutations:claimUpload" as unknown as MutationRef,
-					{ storageId, ticket, ...scopeArgs("kbMutations:claimUpload") },
-				)) as { storageId: string; orgId: string };
+				const result = (await convex.mutation("kbMutations:claimUpload", {
+					storageId,
+					ticket,
+					...claimFor(convex.caller, "kbMutations:claimUpload"),
+				})) as { storageId: string; orgId: string };
 				return {
 					content: [{ type: "text" as const, text: JSON.stringify(result) }],
 					structuredContent: result,

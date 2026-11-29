@@ -28,6 +28,20 @@ import type { ConvexHttpClient } from "convex/browser";
 import { describe, expect, it, vi } from "vitest";
 import type { OAuthContext } from "../auth.js";
 import { registerKbIngestTools } from "../tools/kbIngest.js";
+import { createDoorClient, verifiedCallerOf } from "../doorCall.js";
+
+// registerKbIngestTools takes the door call path (doorCall.ts), built for the caller exactly
+// as registerTools builds it; the stub stands for the raw client that path wraps.
+const registerKbIngestToolsOnRaw = (
+	server: Parameters<typeof registerKbIngestTools>[0],
+	raw: unknown,
+	ctx: OAuthContext | undefined,
+) =>
+	registerKbIngestTools(
+		server,
+		createDoorClient(raw as never, verifiedCallerOf(ctx)),
+		ctx,
+	);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Minimal McpServer stub — records registered tool handlers by name
@@ -139,7 +153,7 @@ describe("KB ingest E2E — bearer→oauthCtx→action (no withIdentity)", () =>
 		const server = makeStubServer();
 		const { stub, actionSpy } = makeStubConvex();
 
-		registerKbIngestTools(server as never, stub, teamACtx);
+		registerKbIngestToolsOnRaw(server as never, stub, teamACtx);
 
 		const handler = server.handlers.get("store_document_chunked");
 		expect(handler).toBeDefined();
@@ -173,7 +187,7 @@ describe("KB ingest E2E — bearer→oauthCtx→action (no withIdentity)", () =>
 			markedCount: 3,
 		});
 
-		registerKbIngestTools(server as never, stub, teamACtx);
+		registerKbIngestToolsOnRaw(server as never, stub, teamACtx);
 
 		const handler = server.handlers.get("soft_delete_document");
 		expect(handler).toBeDefined();
@@ -196,7 +210,7 @@ describe("KB ingest E2E — bearer→oauthCtx→action (no withIdentity)", () =>
 		const server = makeStubServer();
 		const { stub, actionSpy } = makeStubConvex();
 
-		registerKbIngestTools(server as never, stub, masterCtx);
+		registerKbIngestToolsOnRaw(server as never, stub, masterCtx);
 
 		const handler = server.handlers.get("store_document_chunked");
 		expect(handler).toBeDefined();
@@ -215,7 +229,7 @@ describe("KB ingest E2E — bearer→oauthCtx→action (no withIdentity)", () =>
 		const server = makeStubServer();
 		const { stub, actionSpy } = makeStubConvex();
 
-		registerKbIngestTools(server as never, stub, noOrgCtx);
+		registerKbIngestToolsOnRaw(server as never, stub, noOrgCtx);
 
 		const handler = server.handlers.get("store_document_chunked");
 		expect(handler).toBeDefined();
@@ -233,7 +247,7 @@ describe("KB ingest E2E — bearer→oauthCtx→action (no withIdentity)", () =>
 		const server = makeStubServer();
 		const { stub, actionSpy } = makeStubConvex();
 
-		registerKbIngestTools(server as never, stub, noCtx);
+		registerKbIngestToolsOnRaw(server as never, stub, noCtx);
 
 		const handler = server.handlers.get("store_document_chunked");
 		expect(handler).toBeDefined();
@@ -272,7 +286,7 @@ describe("KB ingest E2E — bearer→oauthCtx→action (no withIdentity)", () =>
 			action: actionSpy,
 		} as unknown as import("convex/browser").ConvexHttpClient;
 
-		registerKbIngestTools(server as never, stub, teamACtx);
+		registerKbIngestToolsOnRaw(server as never, stub, teamACtx);
 
 		const handler = server.handlers.get("store_document_chunked");
 		expect(handler).toBeDefined();

@@ -101,12 +101,20 @@ export async function freshBackend(
 	const call = async (kind: string, name: string, rawArgs: unknown) => {
 		const ref = makeFunctionReference<"mutation">(name) as never;
 		const args = ids.toBackend(rawArgs ?? {}) as never;
-		const out =
-			kind === "query"
-				? await asService.query(ref, args)
-				: kind === "action"
-					? await asService.action(ref, args)
-					: await asService.mutation(ref, args);
+		let out: unknown;
+		switch (kind) {
+			case "query":
+				// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
+				out = await asService.query(ref, args);
+				break;
+			case "action":
+				// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
+				out = await asService.action(ref, args);
+				break;
+			default:
+				// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
+				out = await asService.mutation(ref, args);
+		}
 		return ids.fromBackend(out);
 	};
 	backend.run = call;

@@ -1765,7 +1765,11 @@ function authorityOf(scope) {
 //        those doors);
 //   (a2) no Convex call's argument text names `verifiedOrg` or spreads a call
 //        result (a verified organisation lets an inbox-style door select its
-//        agent by NAME; the MCP forwards one only through spread helpers);
+//        agent by NAME; the MCP forwards one only through spread helpers). One
+//        spread is read, not assumed: the door call path's claim of the call's
+//        OWN door (`...doorClaim("<door>")`, mcp-server/src/doorCall.ts) when
+//        that door has no verifiedOrg rule in DOOR_SCOPE carries only the actor,
+//        so it is no organisation claim; an unreadable doorScope.ts reads it as one;
 //   (b)  each function's own handler (comments and strings masked) refuses a
 //        call without the verified actor:
 //        `if (... args.verifiedActor === undefined ...) { throw`.
@@ -1816,6 +1820,22 @@ function codeOf(node) {
 }
 
 const ORG_CLAIM_RE = /verifiedOrg|\.\.\.\s*[A-Za-z_$][\w$]*\s*\(/;
+
+/** The DOOR_SCOPE doors whose rule forwards verifiedOrg (mcp-server/src/doorScope.ts), or null. */
+function orgClaimDoors() {
+	const file = join(MCP_SRC, "doorScope.ts");
+	if (!existsSync(file)) return null;
+	const m = /export\s+const\s+DOOR_SCOPE\b[^=]*=\s*\{([\s\S]*?)\n\};/.exec(
+		readFileSync(file, "utf8"),
+	);
+	if (!m) return null;
+	const body = m[1].replace(/\/\/[^\n]*/g, "");
+	const entries = [...body.matchAll(/"([\w/]+:\w+)"\s*:\s*\{([^}]*)\}/g)];
+	if (entries.length === 0) return null;
+	return new Set(entries.filter((e) => e[2].includes("verifiedOrg")).map((e) => e[1]));
+}
+const ORG_CLAIM_DOORS = orgClaimDoors();
+const OWN_DOOR_CLAIM_RE = /\.\.\.\s*doorClaim\(\s*"([\w/]+:\w+)"/g;
 const REFUSES_WITHOUT_ACTOR_RE =
 	/\bif\s*\((?:(?!\bif\s*\()[^{};])*?\bargs\.verifiedActor\s*===\s*undefined(?:(?!\bif\s*\()[^{};])*?\)\s*\{?\s*throw\b/;
 
@@ -1844,8 +1864,18 @@ function identityBoundDoorsOf(scope, mcpNodes, convexRefs) {
 				convexRefOf(n.arguments[0]) === null
 			)
 				return;
-			for (const arg of n.arguments.slice(1))
-				if (ORG_CLAIM_RE.test(codeOf(arg))) claimsOrg = true;
+			const door = convexRefOf(n.arguments[0]);
+			for (const arg of n.arguments.slice(1)) {
+				let code = codeOf(arg);
+				const own = [...arg.getText().matchAll(OWN_DOOR_CLAIM_RE)];
+				if (
+					own.length > 0 &&
+					ORG_CLAIM_DOORS !== null &&
+					own.every((c) => c[1] === door && !ORG_CLAIM_DOORS.has(door))
+				)
+					code = code.replace(/\.\.\.\s*doorClaim\s*\(/g, "");
+				if (ORG_CLAIM_RE.test(code)) claimsOrg = true;
+			}
 		});
 	return claimsOrg ? [] : fns;
 }

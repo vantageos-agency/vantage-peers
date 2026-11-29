@@ -13,7 +13,8 @@
  */
 
 import { describe, expect, test, vi } from "vitest";
-import { LOCAL_STDIO_TRUST_CTX } from "../../auth";
+import { LOCAL_STDIO_TRUST_CTX, type OAuthContext } from "../../auth";
+import { createDoorClient, verifiedCallerOf } from "../../doorCall";
 import {
 	exportOkfBundleArgsSchema,
 	registerExportOkfBundle,
@@ -63,6 +64,11 @@ function makeServer(): { calls: ToolRegistration[]; server: unknown } {
 	return { calls, server };
 }
 
+// The registration takes the door call path (doorCall.ts), built for the caller exactly
+// as registerTools builds it; the stub stands for the raw client that path wraps.
+const doorClientOn = (raw: unknown, ctx: OAuthContext | undefined) =>
+	createDoorClient(raw as never, verifiedCallerOf(ctx));
+
 describe("export_okf_bundle MCP wrapper", () => {
 	test("registers tool with the expected name + write hint (it binds the blob)", () => {
 		const { calls, server } = makeServer();
@@ -101,7 +107,7 @@ describe("export_okf_bundle MCP wrapper", () => {
 		});
 		registerExportOkfBundle(
 			server as Parameters<typeof registerExportOkfBundle>[0],
-			{ action } as unknown as Parameters<typeof registerExportOkfBundle>[1],
+			doorClientOn({ action }, LOCAL_STDIO_TRUST_CTX),
 			LOCAL_STDIO_TRUST_CTX,
 		);
 		await calls[0].handler({
@@ -130,7 +136,7 @@ describe("export_okf_bundle MCP wrapper", () => {
 			);
 		registerExportOkfBundle(
 			server as Parameters<typeof registerExportOkfBundle>[0],
-			{ action } as unknown as Parameters<typeof registerExportOkfBundle>[1],
+			doorClientOn({ action }, LOCAL_STDIO_TRUST_CTX),
 			LOCAL_STDIO_TRUST_CTX,
 		);
 		await expect(
@@ -160,7 +166,7 @@ describe("export_okf_bundle MCP wrapper", () => {
 		// absence of an identity is never treated as master/permissive.
 		registerExportOkfBundle(
 			server as Parameters<typeof registerExportOkfBundle>[0],
-			{ action } as unknown as Parameters<typeof registerExportOkfBundle>[1],
+			doorClientOn({ action }, undefined),
 		);
 		const result = (await calls[0].handler({
 			namespace: "project/elpi-corp",

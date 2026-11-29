@@ -30,6 +30,7 @@ import type { OAuthContext } from "../src/auth.js";
 import { encodeCursor } from "../src/paging.js";
 import { registerTools } from "../src/tools.js";
 import { registerUiResources } from "../src/ui-resources/register.js";
+import { doorClientOn } from "./lib/doorClientOn.js";
 
 const INVALID_PARAMS = -32602;
 
@@ -64,7 +65,7 @@ async function connect(): Promise<Client> {
 	const convex = nullConvex();
 	const server = new McpServer({ name: "t", version: "0.0.0" });
 	registerTools(server, convex, SEAT);
-	registerUiResources(server, convex, SEAT, {
+	registerUiResources(server, doorClientOn(convex, SEAT), SEAT, {
 		master: false,
 		callerIdentities: SEAT.fromAllowList,
 	});

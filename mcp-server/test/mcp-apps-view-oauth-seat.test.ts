@@ -30,6 +30,7 @@ import { selectConvexClientForRequest } from "../src/authenticatedConvexClient.j
 import { registerTools } from "../src/tools.js";
 import { MCP_UI_MIME_TYPE } from "../src/ui-resources/index.js";
 import { registerUiResources } from "../src/ui-resources/register.js";
+import { doorClientOn } from "./lib/doorClientOn.js";
 
 const ORG_A_ID = "org_AAAA";
 const ORG_B_ID = "org_BBBB";
@@ -123,7 +124,7 @@ async function connectAs(oauthCtx: OAuthContext) {
 	const server = new McpServer({ name: "t", version: "0.0.0" });
 	registerTools(server, convex, oauthCtx, { recordToolUsage: true });
 	const master = isMasterScope(oauthCtx);
-	registerUiResources(server, convex, oauthCtx, {
+	registerUiResources(server, doorClientOn(convex, oauthCtx), oauthCtx, {
 		master,
 		callerIdentities: master ? undefined : oauthCtx.fromAllowList,
 	});

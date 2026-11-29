@@ -20,7 +20,8 @@
  *                                   creator's label must still be on the roster.
  *
  * Caller classes: MEMBER (non-master bearer with a verified org and a seat agent),
- * MASTER, CLERK (a Clerk session), NO_ORG (non-master bearer, no resolvable org).
+ * MASTER, CLERK (a Clerk session), NO_ORG (non-master bearer, no resolvable org: refused
+ * typed by the door call path, doorCall.ts, before any door).
  */
 
 import type { McpServer } from "@modelcontextprotocol/server";
@@ -186,13 +187,15 @@ for (const tool of ["list_memories", "list_episodes"] as const) {
 			expect(creators(r.result)).toEqual(["clio", "person:bob"]);
 		});
 
-		it("NO_ORG in a read-prefix namespace: the door receives no claim; every row of that namespace is served", async () => {
+		it("NO_ORG in a read-prefix namespace: refused typed before the door (no claim to carry)", async () => {
+			// S-28 call path (doorCall.ts): a bearer with no claim and no organisation on
+			// the transport is refused (RBAC_DENIED verified-org-unresolved), never sent
+			// claimless.
 			const ns = "orchestrator/clio";
 			const r = await run(NO_ORG, tool, door, page(ns), { namespace: ns });
-			expect(r.refused, r.text).toBe(false);
-			expect(r.doorCalls[0]).not.toHaveProperty("verifiedOrg");
-			expect(r.doorCalls[0]).not.toHaveProperty("verifiedActor");
-			expect(creators(r.result)).toEqual(["clio", "person:bob"]);
+			expect(r.refused, r.text).toBe(true);
+			expect(r.text).toContain("verified-org-unresolved");
+			expect(r.doorCalls).toHaveLength(0);
 		});
 
 		it("NO_ORG outside its read prefixes: refused before the door", async () => {
@@ -267,13 +270,13 @@ describe("get_profile -> profiles:getProfile: after-read filter kept, per caller
 		expect(found(r.result)).toEqual({ found: false, id: "eta" });
 	});
 
-	it("NO_ORG: the door receives no claim and reads as the service account; an off-roster profile is not served", async () => {
+	it("NO_ORG: refused typed before the door (no claim to carry)", async () => {
+		// S-28 call path (doorCall.ts): never sent claimless as the service account.
 		const r = await run(NO_ORG, tool, door, profile("eta"), {
 			orchestratorId: "eta",
 		});
-		expect(r.doorCalls[0]).not.toHaveProperty("verifiedOrg");
-		expect(r.doorCalls[0]).not.toHaveProperty("verifiedActor");
-		expect(found(r.result)).toEqual({ found: false, id: "eta" });
+		expect(r.doorCalls).toHaveLength(0);
+		expect(r.text).toContain("verified-org-unresolved");
 	});
 });
 
@@ -345,14 +348,14 @@ describe("get_fix_pattern -> fixPatterns:get: after-read filter kept, per caller
 		expect(r.text).toContain("symptom-of-clio");
 	});
 
-	it("NO_ORG: the door receives the roster as callerIdentities, no actor, no verifiedOrg; an off-roster pattern is REFUSED", async () => {
+	it("NO_ORG: refused typed before the door (no claim to carry); the pattern is never read", async () => {
+		// S-28 call path (doorCall.ts): never sent claimless as the service account.
 		const r = await run(NO_ORG, tool, door, pattern("eta"), {
 			patternId: PATTERN_ID,
 		});
-		expect(r.doorCalls[0].callerIdentities).toEqual(["clio"]);
-		expect(r.doorCalls[0]).not.toHaveProperty("verifiedActor");
-		expect(r.doorCalls[0]).not.toHaveProperty("verifiedOrg");
+		expect(r.doorCalls).toHaveLength(0);
 		expect(r.refused).toBe(true);
+		expect(r.text).toContain("verified-org-unresolved");
 		expect(r.text).not.toContain("symptom-of-eta");
 	});
 });

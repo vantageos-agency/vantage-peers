@@ -67,6 +67,7 @@ import {
 	unattributedClaimSummary,
 } from "./src/auth.js";
 import { selectConvexClientForRequest } from "./src/authenticatedConvexClient.js";
+import { createDoorClient, verifiedCallerOf } from "./src/doorCall.js";
 import {
 	type AuthorizeRuntime,
 	buildAuthorizeRuntime,
@@ -104,7 +105,6 @@ import {
 } from "./src/serverDiscovery.js";
 import { registerTools } from "./src/tools.js";
 import { registerUiResources } from "./src/ui-resources/register.js";
-import { withVerifiedActor } from "./src/verifiedActor.js";
 
 let pkg: { version: string };
 try {
@@ -819,6 +819,7 @@ app.get("/authorize", async (c) => {
 		currentAuthorizeOverrides(),
 	);
 	if (!settings.ok) return authorizeUnavailable(c, settings.missing);
+	// s28-exempt: Hono request query string (c.req.query), not a Convex door
 	const query = c.req.query();
 	const source = clientIpForRateLimit((n) => c.req.header(n));
 	// A URL client_id is a Client ID Metadata Document: refuse a bad one with
@@ -864,6 +865,7 @@ app.get("/authorize/callback", async (c) => {
 		currentAuthorizeOverrides(),
 	);
 	if (!settings.ok) return authorizeUnavailable(c, settings.missing);
+	// s28-exempt: Hono request query string (c.req.query), not a Convex door
 	const state = c.req.query("authorize_state");
 	const runtime = buildAuthorizeRuntime(
 		settings.settings,
@@ -1665,11 +1667,12 @@ function buildMcpServer(
 	// refuses it before any Convex query.)
 	const master = oauthCtx === undefined || isMasterScope(oauthCtx);
 	const callerIdentities = master ? undefined : oauthCtx.fromAllowList;
-	// S-28: the same wrapper as registerTools (tools.ts), so a ui:// door call carries
-	// the caller's verified agent ID exactly where a tool call does, and nowhere else.
+	// S-28: the same door call path as registerTools (src/doorCall.ts), built for this
+	// request's verified caller, so a ui:// door call carries the caller's claim and
+	// agent ID exactly where a tool call does, and nowhere else.
 	registerUiResources(
 		server,
-		withVerifiedActor(convex, oauthCtx),
+		createDoorClient(convex, verifiedCallerOf(oauthCtx)),
 		oauthCtx,
 		{ master, callerIdentities },
 		iconOrigin,

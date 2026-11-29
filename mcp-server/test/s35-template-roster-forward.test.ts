@@ -20,6 +20,9 @@ const rosterCtx = (): OAuthContext => ({
 	scopeProfile: "team-member",
 	fromAllowList: ["alpha"],
 	isMaster: false,
+	// No verified org slug, but the organisation resolves to an ID: the bearer reaches
+	// Convex acting for it (a bearer with neither is refused by the door call path).
+	orgClerkId: "org_A0",
 });
 const masterCtx = (): OAuthContext => ({
 	...base,
