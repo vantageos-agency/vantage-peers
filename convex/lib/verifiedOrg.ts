@@ -64,6 +64,13 @@ export const verifiedOrgValidator = v.object({
 	orgId: v.optional(v.string()),
 });
 
+/**
+ * How a fleet-only door answers a client organisation's claim: "refuse" raises
+ * RBAC_DENIED not-fleet-master (the member's answer); "member" returns that
+ * organisation's member scope for the door to answer with its typed empty value.
+ */
+export type FleetOnlyClaim = "member" | "refuse";
+
 export type VerifiedOrg = { orgSlug: string; orgId?: string };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -243,46 +250,20 @@ export async function resolveVerifiedOrgScope(
 	transportScope: OrgScope,
 	proof: VerifiedOrg | undefined,
 	door: string,
-): Promise<OrgScope> {
-	const mapping = await resolveVerifiedOrgMapping(
-		ctx,
-		transportScope,
-		proof,
-		door,
-	);
-	if (mapping === undefined) return transportScope;
-	if (transportScope.serviceTransport === true) return transportScope;
-	return await withOrgScope(ctx, {
-		refuseWithoutThrow: true,
-		actForOrgMapping: mapping,
-	});
-}
-
-/**
- * The ordinary-member scope a FLEET-ONLY door must answer a `verifiedOrg` claim
- * with, or undefined when the door keeps its own answer.
- *
- * WHY. A fleet-only door (a read or write with no per-tenant rows: issues,
- * mandates, fix patterns, the error log) decides "is the caller the fleet?" from
- * the ctx identity (`requireFleetDoor`, `hasFleetStanding`), never from the scope
- * it was handed, so `resolveVerifiedOrgScope` alone cannot narrow it: the service
- * account stays the fleet whatever organisation it names. A claim naming a CLIENT
- * organisation must be answered as that organisation's member is answered at this
- * door, which for these doors is a refusal (or the typed empty value the door
- * already gives a member).
- *
- * WHAT. Same trust rule as `resolveVerifiedOrgMapping` (service account only; the
- * org must be mapped and active; the acting org must agree): no claim -> undefined.
- * A claim naming the OPERATOR organisation -> undefined: the operator org's own
- * seat is the fleet, as `mandates:validateSpending` already serves it. A claim
- * naming any other organisation -> that organisation's ordinary member scope.
- * It widens nothing.
- */
-export async function clientMemberScopeOfClaim(
+): Promise<OrgScope>;
+export async function resolveVerifiedOrgScope(
 	ctx: QueryCtx | MutationCtx,
 	transportScope: OrgScope,
 	proof: VerifiedOrg | undefined,
 	door: string,
+	fleetOnly: FleetOnlyClaim,
+): Promise<OrgScope | undefined>;
+export async function resolveVerifiedOrgScope(
+	ctx: QueryCtx | MutationCtx,
+	transportScope: OrgScope,
+	proof: VerifiedOrg | undefined,
+	door: string,
+	fleetOnly?: FleetOnlyClaim,
 ): Promise<OrgScope | undefined> {
 	const mapping = await resolveVerifiedOrgMapping(
 		ctx,
@@ -290,40 +271,39 @@ export async function clientMemberScopeOfClaim(
 		proof,
 		door,
 	);
+	if (fleetOnly === undefined) {
+		if (mapping === undefined) return transportScope;
+		if (transportScope.serviceTransport === true) return transportScope;
+		return await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+			actForOrgMapping: mapping,
+		});
+	}
+	// FLEET-ONLY door (no per-tenant rows: issues, mandates, fix patterns, the
+	// error log). It decides "is the caller the fleet?" from the ctx identity, so
+	// the service account stays the fleet whatever organisation it names; a claim
+	// naming a CLIENT organisation must be answered as that organisation's
+	// ordinary member is answered at this door. No claim, or the operator
+	// organisation's own claim (its seat is the fleet): undefined, the door keeps
+	// its own answer. It widens nothing.
 	if (mapping === undefined) return undefined;
 	if (sameOrg({ id: mapping.clerkOrgId }, await fleetOperatorRef(ctx.db))) {
 		return undefined;
 	}
-	if (transportScope.serviceTransport === true) return transportScope;
-	return await withOrgScope(ctx, {
-		refuseWithoutThrow: true,
-		actForOrgMapping: mapping,
-	});
-}
-
-/**
- * A fleet-master-only door (`masterOnly`): a claim naming a client organisation is
- * refused RBAC_DENIED `not-fleet-master`, the answer the door gives that
- * organisation's member. No claim, or the operator organisation's claim: returns.
- */
-export async function requireNoClientOrgClaim(
-	ctx: QueryCtx | MutationCtx,
-	transportScope: OrgScope,
-	proof: VerifiedOrg | undefined,
-	door: string,
-): Promise<void> {
-	const member = await clientMemberScopeOfClaim(
-		ctx,
-		transportScope,
-		proof,
-		door,
-	);
-	if (member !== undefined) {
+	const member =
+		transportScope.serviceTransport === true
+			? transportScope
+			: await withOrgScope(ctx, {
+					refuseWithoutThrow: true,
+					actForOrgMapping: mapping,
+				});
+	if (fleetOnly === "refuse") {
 		requireResolvedCaller(member, door, {
 			masterOnly: true,
 			alsoRefusePreOrg: true,
 		});
 	}
+	return member;
 }
 
 /**
