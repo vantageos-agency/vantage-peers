@@ -58,7 +58,9 @@ const UNCAUGHT_LINE_RE = new RegExp(
 	`(?:^|\\n)[ \\t]*Uncaught[ \\t]+(${CLASS_TOKEN}|Error)\\b([^\\n]*)`,
 );
 // A named class at the start of a line followed by a colon.
-const NAMED_LINE_RE = new RegExp(`(?:^|\\n)[ \\t]*(${CLASS_TOKEN})[ \\t]*:([^\\n]*)`);
+const NAMED_LINE_RE = new RegExp(
+	`(?:^|\\n)[ \\t]*(${CLASS_TOKEN})[ \\t]*:([^\\n]*)`,
+);
 // A candidate code token directly after the class colon. It is only a
 // CANDIDATE: it is published iff it is in the closed KNOWN_ERROR_CODES set.
 const CODE_RE = /^[ \t]*:?[ \t]*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/;
@@ -66,7 +68,8 @@ const CODE_RE = /^[ \t]*:?[ \t]*([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/;
 const SAFE_FUNCTION_RE = /^[A-Za-z0-9_\-./]{1,100}(?::[A-Za-z0-9_$-]{1,80})?$/;
 const SAFE_DEPLOYMENT_RE = /^[A-Za-z0-9_.-]{1,80}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
-const SAFE_FOOTER_RE = /^\*Auto-created by VantagePeers Error Monitor\.[A-Za-z0-9 —|:.-]{0,120}\*$/;
+const SAFE_FOOTER_RE =
+	/^\*Auto-created by VantagePeers Error Monitor\.[A-Za-z0-9 —|:.-]{0,120}\*$/;
 
 // Only a repo path (convex/ or mcp-server/src/) is a throw site. The look-behind
 // refuses a path that is merely the tail of a foreign absolute path.
@@ -201,10 +204,12 @@ function inputFromOldBody(oldBody: string): ShapeInput {
 	const fnRaw = /\*\*Function:\*\*[ \t]*([^\n]*)/.exec(oldBody)?.[1] ?? "";
 	const fns = [...fnRaw.matchAll(/`([^`]*)`/g)].map((m) => m[1]);
 	const detected = /\*\*Detected:\*\*[ \t]*(\S+)/.exec(oldBody)?.[1];
-	const first = detected && ISO_RE.test(detected) ? Date.parse(detected) : undefined;
-	const footerRaw = /^\*Auto-created by VantagePeers Error Monitor\.[^\n]*\*$/m.exec(
-		oldBody,
-	)?.[0];
+	const first =
+		detected && ISO_RE.test(detected) ? Date.parse(detected) : undefined;
+	const footerRaw =
+		/^\*Auto-created by VantagePeers Error Monitor\.[^\n]*\*$/m.exec(
+			oldBody,
+		)?.[0];
 	return {
 		functionNames: fns.length > 0 ? fns : [UNKNOWN],
 		errorMessage: fencedBlock(oldBody, "Error Message"),
@@ -235,7 +240,9 @@ export function redactIssueTitle(oldTitle: string, oldBody: string): string {
 	if (oldBody.includes(SHAPE_ONLY_MARKER)) return oldTitle;
 	const input = inputFromOldBody(oldBody);
 	if (input.functionNames.length === 1 && input.functionNames[0] === UNKNOWN) {
-		const fromTitle = /Error in ([^\s:]+(?::[A-Za-z0-9_$-]+)?)/.exec(oldTitle)?.[1];
+		const fromTitle = /Error in ([^\s:]+(?::[A-Za-z0-9_$-]+)?)/.exec(
+			oldTitle,
+		)?.[1];
 		if (fromTitle) input.functionNames = [fromTitle];
 	}
 	const prefix = RECURRING_PREFIX_RE.exec(oldTitle)?.[1];

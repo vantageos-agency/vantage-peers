@@ -10,13 +10,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { KNOWN_ERROR_CODES } from "../lib/knownErrorCodes";
 import {
 	classifyError,
 	redactIssueBody,
 	redactIssueTitle,
 	shapeIssue,
 } from "../errorMonitorIssueShape";
+import { KNOWN_ERROR_CODES } from "../lib/knownErrorCodes";
 
 const T0 = Date.UTC(2026, 10, 27, 10, 0, 0);
 const T1 = Date.UTC(2026, 10, 28, 9, 30, 0);
@@ -38,7 +38,7 @@ describe("shapeIssue -- poles", () => {
 		const s = shapeIssue({
 			...base,
 			errorMessage:
-				"[Request ID: abc123] Server Error\nArgumentValidationError: Value does not match validator.\nPath: .roomId\nValue: \"jd7f3k2h9x8m4n5p6q7r8s9t0\"\nValidator: v.id(\"rooms\")",
+				'[Request ID: abc123] Server Error\nArgumentValidationError: Value does not match validator.\nPath: .roomId\nValue: "jd7f3k2h9x8m4n5p6q7r8s9t0"\nValidator: v.id("rooms")',
 			stackTrace: "",
 		});
 		const all = whole(s);
@@ -82,7 +82,8 @@ describe("shapeIssue -- poles", () => {
 			...base,
 			errorMessage:
 				"Uncaught Error: no mapping for marie.curie@laboratoire-curie.fr (client Laboratoire Curie)",
-			stackTrace: "at lookup (../convex/lib/auth.ts:301:9)\nclient Laboratoire Curie",
+			stackTrace:
+				"at lookup (../convex/lib/auth.ts:301:9)\nclient Laboratoire Curie",
 		});
 		const all = whole(s);
 		expect(all).not.toMatch(/marie|curie|Laboratoire|@/i);
@@ -92,7 +93,8 @@ describe("shapeIssue -- poles", () => {
 	test("a path outside the repo is never a throw site", () => {
 		const s = shapeIssue({
 			...base,
-			errorMessage: "Uncaught Error: x\n    at f (/home/alice/secret-client/app.js:3:4)",
+			errorMessage:
+				"Uncaught Error: x\n    at f (/home/alice/secret-client/app.js:3:4)",
 			stackTrace: "",
 		});
 		expect(whole(s)).not.toMatch(/alice|secret-client|app\.js/);
@@ -142,8 +144,10 @@ describe("classifyError", () => {
 		expect(
 			classifyError("Uncaught ConvexError: ORG_MISMATCH: other org"),
 		).toEqual({ errorClass: "ConvexError", code: "ORG_MISMATCH" });
-		expect(classifyError("[Request ID: z] Server Error\nArgumentValidationError: v")
-			.errorClass).toBe("ArgumentValidationError");
+		expect(
+			classifyError("[Request ID: z] Server Error\nArgumentValidationError: v")
+				.errorClass,
+		).toBe("ArgumentValidationError");
 	});
 	test("unrecognised text yields the neutral class, never the text", () => {
 		expect(classifyError("john@acme.com did a thing")).toEqual({
@@ -214,7 +218,9 @@ describe("redactIssueBody / redactIssueTitle -- existing auto issues", () => {
 			"[RECURRING 24h+ — root cause not fixed] [Auto] Error in rooms:join: zzz",
 			oldBody,
 		);
-		expect(t.startsWith("[RECURRING 24h+ — root cause not fixed] [Auto]")).toBe(true);
+		expect(t.startsWith("[RECURRING 24h+ — root cause not fixed] [Auto]")).toBe(
+			true,
+		);
 		expect(t).not.toContain("zzz");
 	});
 });
@@ -267,9 +273,9 @@ describe("closed code set", () => {
 	});
 
 	test("the same holds for the Uncaught form and classifyError", () => {
-		expect(
-			classifyError("Uncaught ConvexError: ACME_CLIENT_42: nope"),
-		).toEqual({ errorClass: "ConvexError", code: null });
+		expect(classifyError("Uncaught ConvexError: ACME_CLIENT_42: nope")).toEqual(
+			{ errorClass: "ConvexError", code: null },
+		);
 	});
 
 	test("a known code is still published", () => {
