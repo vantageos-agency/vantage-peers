@@ -243,7 +243,7 @@ export function noClaim(door: string): NoClaim {
  */
 export const CLAIM_WITHHELD: Readonly<Record<string, string>> = {
 	"profiles:listProfiles":
-		"the door narrows the master's list to the actor's organisation by stored agent ID, which withholds every legacy profile row that has none until the profile backfill has run (list_peers still attributes rows by instance label)",
+		"a master's peer list is the coordinator's view of the whole fleet, client stations included; the door would narrow it to the actor's organisation by stored agent ID and hide stations the coordinator must reach (relaunch, routing). An org-scoped caller is served its own org's directory instead (list_peers, listPeersFromOrgRoster)",
 };
 
 /**
