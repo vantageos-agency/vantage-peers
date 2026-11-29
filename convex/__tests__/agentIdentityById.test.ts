@@ -295,7 +295,7 @@ describe("M8 3. a missing or garbled credential is refused, never an empty succe
 			api.agentCredentials.resolveAgentCredential,
 			{ presentedSecret: secret },
 		);
-		expect(resolved).toEqual({ orgSlug: "org-a", agentName: "ada", agentId: ada });
+		expect(resolved).toEqual({ orgSlug: "org-a", agentName: "ada", agentId: ada, orgId: testClerkOrgId("org-a") });
 	});
 
 	test("REFUSED: an empty secret raises RBAC_DENIED (no-credential)", async () => {

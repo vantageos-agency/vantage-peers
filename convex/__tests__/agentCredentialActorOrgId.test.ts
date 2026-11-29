@@ -90,11 +90,10 @@ const resolve = (t: T, presentedSecret: string, extra: object = {}) =>
 
 const mapping = (t: T) =>
 	t.run(async (ctx) => {
-		const rows = await ctx.db
-			.query("client_org_mapping")
-			.withIndex("by_clerk_slug", (q) => q.eq("clerkOrgSlug", ORG))
-			.collect();
-		return rows[0];
+		const rows = await ctx.db.query("client_org_mapping").collect();
+		const row = rows.find((r) => r.clerkOrgSlug === ORG);
+		if (!row) throw new Error("fixture: no mapping row");
+		return row;
 	});
 
 describe("resolveAgentCredential — the actor's permanent org ID", () => {

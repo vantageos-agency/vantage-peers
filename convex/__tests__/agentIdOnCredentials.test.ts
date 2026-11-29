@@ -158,7 +158,7 @@ describe("resolveAgentCredential carries the agent ID", () => {
 			api.agentCredentials.resolveAgentCredential,
 			{ presentedSecret: secret },
 		);
-		expect(resolved).toEqual({ orgSlug: "org-a", agentName: "clio", agentId: id });
+		expect(resolved).toEqual({ orgSlug: "org-a", agentName: "clio", agentId: id, orgId: testClerkOrgId("org-a") });
 	});
 
 	test("a legacy credential row (no agentId) is REFUSED: a label never selects the agent", async () => {
