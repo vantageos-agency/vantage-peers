@@ -64,8 +64,9 @@ const resolvedIdentityValidator = v.object({
 	agentId: v.id("agents"),
 	// The PERMANENT Clerk org ID of the credential's own organisation, read live
 	// off the active `client_org_mapping` row its slug names. Additive and
-	// optional: absent when that mapping is missing, inactive, or carries another
-	// ID than the agent's stamped organisation.
+	// optional. A missing, inactive or mismatched mapping is already refused
+	// upstream (the owner binding), so the handler's own check is a second guard:
+	// the field is left absent, never filled from another row.
 	orgId: v.optional(v.string()),
 });
 
