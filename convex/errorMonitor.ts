@@ -2,6 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 // convex-strict-mode-doc-type-import-needed-when-refactoring-list-query-from-early-return-to-accumulator-post-filter
 import type { Doc } from "./_generated/dataModel";
+import { internalMutation, internalQuery } from "./_generated/server";
 import { buildAutoResolveNote } from "./errorMonitorAutoResolveNote";
 import {
 	DEPLOY_POLL_CAP,
@@ -10,16 +11,16 @@ import {
 	FAILURE_STAGE_RE,
 } from "./errorMonitorHealth";
 import { computeRecurrenceDecision } from "./errorMonitorRecurrence";
+import { requireResolvedCaller, withOrgScope } from "./lib/auth";
+import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
+import { mutation, query } from "./lib/functions";
 import { requireId } from "./lib/ids";
 import { closeTrailingSegmentOnExit } from "./lib/taskClosureGate";
-import { withOrgScope } from "./lib/auth";
 import {
+	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
-import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
-import { internalMutation, internalQuery } from "./_generated/server";
-import { mutation, query } from "./lib/functions";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth — fleet-internal surface, no per-org owner field
@@ -863,7 +864,7 @@ export const listErrors = query({
 			scope,
 			args.verifiedOrg,
 			"errorMonitor:listErrors",
-			"member",
+			true,
 		);
 		const fleet = await requireFleetDoor(
 			ctx,
@@ -952,13 +953,20 @@ export const getError = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"errorMonitor:getError",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(
+				clientClaim,
+				"errorMonitor:getError",
+				FLEET_ONLY_REFUSAL,
+			);
+		}
 		await requireFleetDoor(ctx, scope, "errorMonitor:getError", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
