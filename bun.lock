@@ -31,6 +31,7 @@
         "@types/js-yaml": "^4.0.9",
         "@types/node": "^25.5.0",
         "@types/tar-stream": "^3.1.4",
+        "@vantageos/mcp-doctor": "0.28.0",
         "convex-test": "^0.0.44",
         "typescript": "^5.9.3",
         "vitest": "^4.1.1",
@@ -38,7 +39,7 @@
     },
     "mcp-server": {
       "name": "vantage-peers-mcp",
-      "version": "5.1.0",
+      "version": "8.0.0",
       "bin": {
         "vantage-peers-mcp": "./dist/server.js",
       },
@@ -324,6 +325,8 @@
     "@vantageos/agent-engine": ["@vantageos/agent-engine@0.4.0-alpha.0", "", { "dependencies": { "@convex-dev/agent": "0.6.4", "@convex-dev/aggregate": "^0.2.2", "@convex-dev/crons": "^0.2.2", "@convex-dev/rate-limiter": "^0.3.2", "@convex-dev/sharded-counter": "^0.2.1", "@convex-dev/workflow": "0.4.4", "@convex-dev/workpool": "0.4.7", "@vantageos/cloud-identity": "0.21.3", "@vercel/sandbox": "^2.6.1", "ai": "6.0.35", "convex": "1.42.1", "convex-helpers": "0.1.103" } }, "sha512-yO9B1Pes5L6tA55jp8op+a00c2PoMtZEGAEHiz28B5eL52iYG7Ko5r0htjElU44h5vODICkkD/Rc17XMZvlRiA=="],
 
     "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.39.0", "", { "dependencies": { "@clerk/backend": "^3.23.2", "zod": "^4.6.7" } }, "sha512-rWTFufdWfQU7UGjg4ESPFdETB/eIxvojNnWHh6njcJCuKqviYn+VTwOB0Cc0ps0XzuH1OLR8UQXNGgilghR/4w=="],
+
+    "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.28.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-o+nfCnet/RfffCIrYU7xMwGG1ISzom+nKk/xK9obkFpZ9lViFdjPNn6mb3bzz2573cmL/R/Ni65tw4GjMrpxVA=="],
 
     "@vercel/oidc": ["@vercel/oidc@3.2.0", "", {}, "sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug=="],
 
@@ -669,7 +672,7 @@
 
     "stackback": ["stackback@0.0.2", "", {}, "sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw=="],
 
-    "standardwebhooks": ["standardwebhooks@1.0.0", "", { "dependencies": { "@stablelib/base64": "^1.0.0", "fast-sha256": "^1.3.0" } }, "sha512-BbHGOQK9olHPMvQNHWul6MYlrRTAOKn03rOe4A8O3CLWhNf4YHBqq2HJKKC+sfqpxiBY52pNeesD6jIiLDz8jg=="],
+    "standardwebhooks": ["standardwebhooks@1.1.1", "", { "dependencies": { "@stablelib/base64": "^1.0.0", "fast-sha256": "^1.3.0" } }, "sha512-bCbX9ZEyFkWPsRz7Bl3NuQUJohmwGSev/yhr7vhaGPlc4AfIrspIRa6cPTBuI1ItmrTDJ4d/S2hCsfe4+vQGnQ=="],
 
     "statuses": ["statuses@2.0.2", "", {}, "sha512-DvEy55V3DB7uknRo+4iOGT5fP1slR8wQohVdknigZPMpMstaKJQWhwiYBACJE3Ul2pTnATihhBYnRhZQHGBiRw=="],
 
@@ -742,6 +745,8 @@
     "@ai-sdk/gateway/@vercel/oidc": ["@vercel/oidc@3.1.0", "", {}, "sha512-Fw28YZpRnA3cAHHDlkt7xQHiJ0fcL+NRcIqsocZQUSmbzeIKRpwttJjik5ZGanXP+vlA4SbTg+AbA3bP363l+w=="],
 
     "@ai-sdk/provider-utils/eventsource-parser": ["eventsource-parser@3.0.6", "", {}, "sha512-Vo1ab+QXPzZ4tCa8SwIHJFaSzy4R6SHf7BY79rFBDf0idraZWAkYrDjDj8uWaSm3S2TK+hJ7/t1CEmZ7jXw+pg=="],
+
+    "@clerk/backend/standardwebhooks": ["standardwebhooks@1.0.0", "", { "dependencies": { "@stablelib/base64": "^1.0.0", "fast-sha256": "^1.3.0" } }, "sha512-BbHGOQK9olHPMvQNHWul6MYlrRTAOKn03rOe4A8O3CLWhNf4YHBqq2HJKKC+sfqpxiBY52pNeesD6jIiLDz8jg=="],
 
     "@vantageos/agent-engine/@convex-dev/workpool": ["@convex-dev/workpool@0.4.7", "", { "peerDependencies": { "convex": "^1.31.7", "convex-helpers": "^0.1.94" } }, "sha512-4O3VKcJXqYZ9icDgKdVPxjDGUAFK3oG0hbUwLcyYMYgsvVKlZDhvZRmczqSBZHLyrCGPpf925byh0dBigCfAGA=="],
 
