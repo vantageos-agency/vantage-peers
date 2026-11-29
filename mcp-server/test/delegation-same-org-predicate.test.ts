@@ -465,7 +465,12 @@ describe("delegation-same-org-predicate — create_task assignee", () => {
 		expect(createdTaskRow?.assignedTo).toBe("orch-b");
 		expect(orgRosterQueryCalled).toBe(false);
 		expect(tokenRosterQueryCalled).toBe(true);
-		expect(tokenRosterArgs).toEqual({ tokenHash: "hash-of-orch-a-token" });
+		// Contract 40 (S-28 expand): the roster door also receives the bearer's
+		// verified org, read from the verified context, never from an argument.
+		expect(tokenRosterArgs).toEqual({
+			tokenHash: "hash-of-orch-a-token",
+			verifiedOrg: { orgSlug: "plan-org-alpha" },
+		});
 		expect(tokenRosterArgs).not.toHaveProperty("clerkOrgSlug");
 		expect(tokenRosterArgs).not.toHaveProperty("orgId");
 	});

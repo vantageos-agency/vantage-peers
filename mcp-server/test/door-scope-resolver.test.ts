@@ -22,9 +22,11 @@ import * as businessUnits from "../../convex/businessUnits";
 import * as diary from "../../convex/diary";
 import * as episodes from "../../convex/episodes";
 import * as erase from "../../convex/erase";
+import * as errorMonitor from "../../convex/errorMonitor";
 import * as fixPatterns from "../../convex/fixPatterns";
 import * as githubOwnerBinding from "../../convex/githubOwnerBinding";
 import * as githubRepoMapping from "../../convex/githubRepoMapping";
+import * as issues from "../../convex/issues";
 import * as kb from "../../convex/kb";
 import * as kbMutations from "../../convex/kbMutations";
 import * as mandates from "../../convex/mandates";
@@ -32,6 +34,8 @@ import * as memories from "../../convex/memories";
 import * as messages from "../../convex/messages";
 import * as missions from "../../convex/missions";
 import * as missionTemplates from "../../convex/missionTemplates";
+import * as okfBundleNode from "../../convex/okfBundleNode";
+import * as orgRoster from "../../convex/orgRoster";
 import * as profiles from "../../convex/profiles";
 import * as recurringTasks from "../../convex/recurringTasks";
 import * as tasks from "../../convex/tasks";
@@ -58,9 +62,11 @@ const MODULES: Record<string, Record<string, unknown>> = {
 	diary,
 	episodes,
 	erase,
+	errorMonitor,
 	fixPatterns,
 	githubOwnerBinding,
 	githubRepoMapping,
+	issues,
 	kb,
 	kbMutations,
 	mandates,
@@ -68,6 +74,8 @@ const MODULES: Record<string, Record<string, unknown>> = {
 	messages,
 	missions,
 	missionTemplates,
+	okfBundleNode,
+	orgRoster,
 	profiles,
 	recurringTasks,
 	tasks,
@@ -233,6 +241,15 @@ const personElseOrg: Legacy = (ctx, a) => {
 };
 
 /** [tool, door, legacy composition, tool is a person door (personDoor: true)] */
+// The resolver calls outside tools.ts: a ui:// primitive (ui-resources) and the two OKF
+// tool files (tools/importOkfBundle.ts, tools/validateOkfBundle.ts). They take the same
+// legacy-equivalence check; they are not counted against tools.ts below.
+const OTHER_FILE_SITES: [string, string, Legacy, boolean][] = [
+	["mission-timeline", "missions:list", org, false],
+	["import_okf_bundle", "okfBundleNode:importOkfBundle", org, false],
+	["validate_okf_bundle", "okfBundleNode:validateOkfBundle", org, false],
+];
+
 const SITES: [string, string, Legacy, boolean][] = [
 	["get_episode", "memories:getMemory", org, false],
 	["get_memory", "memories:getMemory", org, false],
@@ -322,6 +339,46 @@ const SITES: [string, string, Legacy, boolean][] = [
 	["store_episode", "episodes:storeEpisode", personOnly, true],
 	["create_briefing_note", "briefingNotes:create", personElseOrg, true],
 	["update_briefing_note", "briefingNotes:update", org, false],
+	// S-28 expand (task k17bcj237901qqfghbzsnj13258k0adb): the 31 doors that took
+	// no claim argument send the bearer's verified org; one row per call site.
+	// Two calls: the state-token resolver and the fresh-state guard.
+	["send_message", "tasks:get", org, false],
+	["send_message", "tasks:get", org, false],
+	["list_missions", "missions:list", org, false],
+	["delegation_guard", "orgRoster:getMyOrgRoster", org, false],
+	["delegation_guard", "orgRoster:getForAccessToken", org, false],
+	["soft_delete_memory", "memories:softDeleteMemory", org, false],
+	["erase_memory", "memories:redactMemoryContent", org, false],
+	["billing_summary_by_project", "tasks:billingSummaryByProject", org, false],
+	["list_tasks_by_mission", "tasks:listByMission", org, false],
+	["update_mission_status", "missions:updateStatus", org, false],
+	["list_recurring_tasks", "recurringTasks:list", org, false],
+	["pause_recurring_task", "recurringTasks:pause", org, false],
+	["resume_recurring_task", "recurringTasks:resume", org, false],
+	["delete_recurring_task", "recurringTasks:remove", org, false],
+	["update_recurring_task", "recurringTasks:update", org, false],
+	["list_mandates", "mandates:list", org, false],
+	["get_mandate", "mandates:get", org, false],
+	["list_issues", "issues:listByOrchestrator", org, false],
+	// Two calls: the project filter alone, and project beside a status.
+	["list_issues", "issues:listByProject", org, false],
+	["list_issues", "issues:listByProject", org, false],
+	["list_issues", "issues:listByStatus", org, false],
+	["get_issue", "issues:getByRepoNumber", org, false],
+	["issue_stats", "issues:getStats", org, false],
+	["list_fix_patterns", "fixPatterns:listByProject", org, false],
+	["list_fix_patterns", "fixPatterns:listAll", org, false],
+	["update_mission_template", "missionTemplates:upsert", org, false],
+	[
+		"instantiate_template_into_mission",
+		"missionTemplates:instantiateTemplateIntoMission",
+		org,
+		false,
+	],
+	["soft_delete_mission_template", "missionTemplates:softDelete", org, false],
+	["list_errors", "errorMonitor:listErrors", org, false],
+	["get_error", "errorMonitor:getError", org, false],
+	["get_repo_mapping", "githubRepoMapping:getByRepo", org, false],
 	["get_briefing_note", "briefingNotes:get", org, false],
 	["list_briefing_notes", "briefingNotes:list", org, false],
 	// task k176723g3m5cczsq44ak9fbgm58hd0tx: the diary doors take verifiedOrg
@@ -463,7 +520,10 @@ const ORG_OF: Record<string, string> = {
 };
 
 describe("pin 3 — identical args for every caller kind not in the defect", () => {
-	for (const [tool, door, legacy, personDoor] of SITES) {
+	for (const [tool, door, legacy, personDoor] of [
+		...SITES,
+		...OTHER_FILE_SITES,
+	]) {
 		for (const [caller, ctx] of Object.entries(CALLERS)) {
 			for (const acting of [undefined, "agent-a"]) {
 				const label = `${tool} -> ${door} | ${caller} | acting=${acting ?? "none"}`;
