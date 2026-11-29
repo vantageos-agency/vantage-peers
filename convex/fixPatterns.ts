@@ -1,26 +1,28 @@
-import { v, ConvexError } from "convex/values";
-import { internalMutation } from "./_generated/server";
-import { mutation, query } from "./lib/functions";
+import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { requireId } from "./lib/ids";
-import { creatorValidator, severityValidator } from "./schema";
+import { internalMutation } from "./_generated/server";
+import { requireVerifiedActorPrincipal } from "./lib/actingPrincipal";
 import {
+	isOrchestratorOnOrgRoster,
+	type OrgScope,
 	requireResolvedCaller,
 	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
-import { resolveEraseCaller } from "./lib/eraseRow";
 import { performFixPatternErase } from "./lib/eraseFixPattern";
+import { resolveEraseCaller } from "./lib/eraseRow";
+import { fleetPartyId, requireFleetAgentActor } from "./lib/fleetActors";
+import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
+import { mutation, query } from "./lib/functions";
+import { requireId } from "./lib/ids";
+import { rbacDenied } from "./lib/inboxReader";
 import { verifiedPersonValidator } from "./lib/personPrincipal";
-import { isOrchestratorOnOrgRoster, type OrgScope } from "./lib/auth";
 import {
+	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
-import { rbacDenied } from "./lib/inboxReader";
-import { fleetPartyId, requireFleetAgentActor } from "./lib/fleetActors";
-import { requireVerifiedActorPrincipal } from "./lib/actingPrincipal";
-import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
+import { creatorValidator, severityValidator } from "./schema";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // requireFleetMaster — fixPatterns.ts's own single authority gate.
@@ -461,13 +463,20 @@ export const listByProject = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"fixPatterns:listByProject",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(
+				clientClaim,
+				"fixPatterns:listByProject",
+				FLEET_ONLY_REFUSAL,
+			);
+		}
 		await requireFleetDoor(ctx, scope, "fixPatterns:listByProject", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -562,7 +571,7 @@ export const listAll = query({
 			scope,
 			args.verifiedOrg,
 			"fixPatterns:listAll",
-			"member",
+			true,
 		);
 		const fleet = await requireFleetDoor(ctx, scope, "fixPatterns:listAll", {
 			alsoRefusePreOrg: true,

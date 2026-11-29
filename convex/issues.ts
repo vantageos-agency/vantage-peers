@@ -1,21 +1,22 @@
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
+// convex-strict-mode-doc-type-import-needed-when-refactoring-list-query-from-early-return-to-accumulator-post-filter
+import type { Doc } from "./_generated/dataModel";
 import {
 	internalMutation,
 	internalQuery,
 	type QueryCtx,
 } from "./_generated/server";
-import { mutation, query } from "./lib/functions";
-import { internal } from "./_generated/api";
-// convex-strict-mode-doc-type-import-needed-when-refactoring-list-query-from-early-return-to-accumulator-post-filter
-import type { Doc } from "./_generated/dataModel";
 import { mappingIsProven } from "./githubOwnerBinding";
-import { withOrgScope } from "./lib/auth";
+import { requireResolvedCaller, withOrgScope } from "./lib/auth";
+import { appendCommit, normaliseCommitSha } from "./lib/commitSha";
+import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
+import { mutation, query } from "./lib/functions";
 import {
+	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
-import { appendCommit, normaliseCommitSha } from "./lib/commitSha";
-import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth — fleet-internal surface, no per-org owner field
@@ -384,13 +385,20 @@ export const getByRepoNumber = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"issues:getByRepoNumber",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(
+				clientClaim,
+				"issues:getByRepoNumber",
+				FLEET_ONLY_REFUSAL,
+			);
+		}
 		await requireFleetDoor(ctx, scope, "issues:getByRepoNumber", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -443,13 +451,20 @@ export const listByProject = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"issues:listByProject",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(
+				clientClaim,
+				"issues:listByProject",
+				FLEET_ONLY_REFUSAL,
+			);
+		}
 		await requireFleetDoor(ctx, scope, "issues:listByProject", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -521,13 +536,20 @@ export const listByOrchestrator = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"issues:listByOrchestrator",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(
+				clientClaim,
+				"issues:listByOrchestrator",
+				FLEET_ONLY_REFUSAL,
+			);
+		}
 		await requireFleetDoor(ctx, scope, "issues:listByOrchestrator", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -615,13 +637,20 @@ export const listByStatus = query({
 		// has no consumer to read it.
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"issues:listByStatus",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(
+				clientClaim,
+				"issues:listByStatus",
+				FLEET_ONLY_REFUSAL,
+			);
+		}
 		await requireFleetDoor(ctx, scope, "issues:listByStatus", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
@@ -706,13 +735,16 @@ export const getStats = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated zero either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		await resolveVerifiedOrgScope(
+		const clientClaim = await resolveVerifiedOrgScope(
 			ctx,
 			scope,
 			args.verifiedOrg,
 			"issues:getStats",
-			"refuse",
+			true,
 		);
+		if (clientClaim !== undefined) {
+			requireResolvedCaller(clientClaim, "issues:getStats", FLEET_ONLY_REFUSAL);
+		}
 		// `masterOnly`: an ORDINARY member of an active org is resolved (so the
 		// anonymous / pre-org checks pass them) but is not the fleet master, and
 		// this table carries no orgId to scope a count to. They used to receive
