@@ -79,6 +79,7 @@ import type * as lib_humanActor from "../lib/humanActor.js";
 import type * as lib_identityRefusalWire from "../lib/identityRefusalWire.js";
 import type * as lib_ids from "../lib/ids.js";
 import type * as lib_inboxReader from "../lib/inboxReader.js";
+import type * as lib_knownErrorCodes from "../lib/knownErrorCodes.js";
 import type * as lib_license from "../lib/license.js";
 import type * as lib_memberScopes from "../lib/memberScopes.js";
 import type * as lib_memoryTenant from "../lib/memoryTenant.js";
@@ -277,6 +278,7 @@ declare const fullApi: ApiFromModules<{
   "lib/identityRefusalWire": typeof lib_identityRefusalWire;
   "lib/ids": typeof lib_ids;
   "lib/inboxReader": typeof lib_inboxReader;
+  "lib/knownErrorCodes": typeof lib_knownErrorCodes;
   "lib/license": typeof lib_license;
   "lib/memberScopes": typeof lib_memberScopes;
   "lib/memoryTenant": typeof lib_memoryTenant;
