@@ -83,6 +83,10 @@ const CALLER_ALPHA: OAuthContext = {
 	namespaceWritePrefixes: ["team/org-fixture-alpha"],
 	expiresAt: Date.now() + 3600_000,
 	isMaster: false,
+	// A working non-master bearer's organisation resolves to an ID: one without gets no
+	// client at all (authenticatedConvexClient.ts refusingClient), and the door call path
+	// (doorCall.ts) refuses it typed.
+	orgClerkId: "org_fixture_alpha",
 };
 
 // alpha is the REQUESTER

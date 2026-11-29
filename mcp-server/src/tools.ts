@@ -18,7 +18,6 @@ import {
 	scopeFilterGet,
 	scopeFilterList,
 } from "@vantageos/cloud-identity";
-import type { ConvexHttpClient } from "convex/browser";
 import { z } from "zod";
 import {
 	actingClaimRefusal,
@@ -34,19 +33,24 @@ import {
 	type OAuthContext,
 	PERSON_ACTOR_PREFIX,
 	personActorOf,
-	resolveSeatOrg,
 	rowVisibleToActorTenant,
 	toPackageOAuthCtx,
 	type WriteSpace,
 	writableNamespacesOf,
 } from "./auth.js";
 import {
-	type DoorScopeArgs,
-	type DoorScopeFacts,
-	resolveDoorScope,
-	verifiedOrgIdOf,
-	verifiedOrgSlugOf,
-} from "./doorScope.js";
+	type BackendClient,
+	claimFor,
+	claimForAnyDoor,
+	claimOrDenial,
+	claimWithheld,
+	createDoorClient,
+	type DoorClaim,
+	DoorClaimRefusal,
+	type DoorClient,
+	noClaim,
+	verifiedCallerOf,
+} from "./doorCall.js";
 import {
 	type IdentityFacts,
 	identityDenial,
@@ -215,7 +219,6 @@ import {
 	toolUsageReadArgs,
 } from "./toolUsage.js";
 import { validateTaskPayload } from "./validate-task-payload.js";
-import { verifiedActorOf, withVerifiedActor } from "./verifiedActor.js";
 import {
 	idListSchema,
 	statusListSchema,
@@ -1553,6 +1556,11 @@ export function mcpConvexError(error: unknown): {
 	if (error instanceof BackendShapeMismatchError) {
 		return mcpBackendShapeMismatch(error.tool, error.door, error.expected);
 	}
+	// The call path's typed refusal of a caller that resolves no claim (doorCall.ts):
+	// the same result the tool's own unresolvedOrgDenial returns.
+	if (error instanceof DoorClaimRefusal) {
+		return mcpError(error.message);
+	}
 	// Empirical probe (Day 127, 2026-07-10 — Sigma): Convex redacts
 	// `error.message` to a bare "[Request ID: ...] Server Error" string for
 	// ConvexError throws, but the ACTUAL actionable payload passed to
@@ -2604,7 +2612,7 @@ const LIST_PEERS = "list_peers";
  * org, no credential handle); the caller then scopes with scopeFilterList.
  */
 async function listPeersFromOrgRoster(
-	convex: Pick<ConvexHttpClient, "query">,
+	convex: Pick<DoorClient, "query" | "caller">,
 	oauthCtx: OAuthContext | undefined,
 ): Promise<{
 	content: Array<{ type: "text"; text: string }>;
@@ -2620,30 +2628,30 @@ async function listPeersFromOrgRoster(
 	// from fromAllowList. Master, and a token with no org, keep the
 	// caller's scopeFilterList path unchanged. Only this listing changes: no
 	// acting, message-read or namespace gate is touched.
-	const directoryDoors =
-		!oauthCtx || isMasterScope(oauthCtx) || oauthCtx.clerkOrgSlug === undefined
-			? null
-			: oauthCtx.clerkJwt
-				? {
-						directory: "orgRoster:getMyAgentDirectory",
-						args: {},
-					}
-				: oauthCtx.accessTokenHash
-					? {
-							directory: "orgRoster:getAgentDirectoryForAccessToken",
-							args: { tokenHash: oauthCtx.accessTokenHash },
-						}
-					: null;
-	if (directoryDoors === null || oauthCtx?.clerkOrgSlug === undefined) {
+	if (
+		!oauthCtx ||
+		isMasterScope(oauthCtx) ||
+		oauthCtx.clerkOrgSlug === undefined ||
+		(oauthCtx.clerkJwt === undefined && !oauthCtx.accessTokenHash)
+	) {
 		return null;
 	}
+	const tokenHash = oauthCtx.accessTokenHash;
+	const directoryDoors = oauthCtx.clerkJwt
+		? { directory: "orgRoster:getMyAgentDirectory" }
+		: { directory: "orgRoster:getAgentDirectoryForAccessToken" };
 	// A provider that cannot answer the directory door is an error, raised as
-	// such: it is never silently replaced by a name-only roster.
-	const roster: unknown = await convex.query(
-		// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-		directoryDoors.directory as any,
-		directoryDoors.args,
-	);
+	// such: it is never silently replaced by a name-only roster. The org is derived
+	// server-side from the credential; the claim (the bearer's verified org, none for
+	// a Clerk session) can only narrow it (convex/orgRoster.ts).
+	const roster: unknown = oauthCtx.clerkJwt
+		? await convex.query("orgRoster:getMyAgentDirectory", {
+				...claimFor(convex.caller, "orgRoster:getMyAgentDirectory"),
+			})
+		: await convex.query("orgRoster:getAgentDirectoryForAccessToken", {
+				tokenHash,
+				...claimFor(convex.caller, "orgRoster:getAgentDirectoryForAccessToken"),
+			});
 	if (isRefusedEnvelope(roster)) {
 		return mcpRefused(LIST_PEERS, directoryDoors.directory);
 	}
@@ -2708,7 +2716,7 @@ async function listPeersFromOrgRoster(
 
 export function registerTools(
 	server: McpServer,
-	rawConvex: ConvexHttpClient,
+	rawConvex: BackendClient,
 	oauthCtx?: OAuthContext,
 	// `recordToolUsage`: file one `tool_usage` row per resolved tool call (the
 	// HTTP entry, server-http.ts, passes it; pinned by
@@ -2725,11 +2733,15 @@ export function registerTools(
 	// tools/list, resources/list and resources/templates/list never issue a
 	// cursor: refuse one with -32602 (listCursor.ts). Before any registration.
 	refuseUnissuedListCursors(server);
-	// The acting agent's unique ID rides every actor-taking Convex door
-	// (verifiedActor.ts). Same client object when no ID was resolved.
-	const convex = withVerifiedActor(rawConvex, oauthCtx);
+	// THE call path to a Convex door (doorCall.ts, S-28): the raw client is wrapped
+	// ONCE here, for this connection's verified caller, and never used again. Every
+	// call below carries its door's claim (doorClaim / noClaim), set last on the
+	// call by the DoorClient; the acting agent's unique ID rides every actor-taking
+	// door (verifiedActor.ts).
+	const caller = verifiedCallerOf(oauthCtx);
+	const convex: DoorClient = createDoorClient(rawConvex, caller);
 	// The agent ID the server forwards as the acting agent; whoami reports it.
-	const verifiedActor = verifiedActorOf(oauthCtx);
+	const verifiedActor = caller.actor;
 	// Intercept EVERY server.registerTool(...) call made below (directly or
 	// through defineTool()/registerExportOkfBundle()/registerImportOkfBundle()/
 	// registerKbIngestTools()/registerValidateOkfBundle() — they all receive
@@ -2794,16 +2806,8 @@ export function registerTools(
 	// (registerTool.ts: bindActingNames for the actor, the `from` scope kind for
 	// the roster). The one `filtered` tool that takes an acting name,
 	// bulk_complete_tasks, applies the roster itself (see there).
-	// The organisation THIS bearer was verified for, for a call that reaches
-	// Convex as the fleet service account (so `ctx.auth` there carries no org).
-	// Read from the verified oauthContext only: the agent credential's org
-	// (`actor`, bound to the principal's own org before it is set) or the org
-	// snapshotted on the access-token row. Never from an argument. The master
-	// and a Clerk-JWT caller (whose own org Convex already sees) forward none.
-	// Convex believes it from the service account only and resolves it against an
-	// active org (convex/lib/verifiedOrg.ts).
-	const verifiedOrgOf = (): string | undefined => verifiedOrgSlugOf(oauthCtx);
-	// THE one resolver of the scope a door call carries (doorScope.ts, task
+	// THE one resolver of the scope a door call carries (doorScope.ts, through
+	// doorCall.ts claimFor, task
 	// k176y0q5jcz3m8m673bf61kva98h49js): verifiedPerson (a PERSON acting in its
 	// own name, k176ch9tamzab3dnhye94kga1d8fkbhm), verifiedOrg (the bearer's
 	// verified org) and seatOrgSlug (a seat's org for a recipient-scoped door),
@@ -2813,62 +2817,32 @@ export function registerTools(
 	// per registration: the context is this connection's verified principal and
 	// nothing in the server mutates it after authentication, so every door call
 	// reads the same facts and identity is derived at this one point.
-	const verifiedOrgSlug = verifiedOrgOf();
 	// The roster a non-master bearer presents to a door that applies it inside the
 	// read (get_mission_template); the master presents none.
 	const presentedRoster =
 		oauthCtx !== undefined && !isMasterScope(oauthCtx)
 			? oauthCtx.fromAllowList
 			: undefined;
-	const doorFacts: DoorScopeFacts = {
-		...(personActorOf(oauthCtx) !== undefined &&
-		oauthCtx?.accessTokenHash !== undefined
-			? { personAccessTokenHash: oauthCtx.accessTokenHash }
-			: {}),
-		...(verifiedOrgSlug !== undefined ? { verifiedOrgSlug } : {}),
-		...(verifiedOrgIdOf(oauthCtx) !== undefined
-			? { verifiedOrgId: verifiedOrgIdOf(oauthCtx) as string }
-			: {}),
-		hasVerifiedActor: verifiedActor !== undefined,
-		seat: resolveSeatOrg(oauthCtx),
-	};
-	const doorScope = (door: string, actingName: string | undefined) =>
-		resolveDoorScope(door, actingName, doorFacts);
-	// The args fragment for a door that cannot refuse on scope (no seatOrgSlug).
-	const doorScopeArgs = (
-		door: string,
-		actingName: string | undefined,
-	): DoorScopeArgs => {
-		const resolved = doorScope(door, actingName);
-		if ("denied" in resolved) throw new Error(resolved.denied);
-		return resolved.args;
-	};
+	// The claim `door` is called with, for this caller acting under `actingName`
+	// (doorCall.ts claimFor): the refusal of a caller that resolves none is thrown
+	// typed (DoorClaimRefusal, rendered by mcpConvexError as the tool's refusal).
+	const doorClaim = (door: string, actingName?: string): DoorClaim =>
+		claimFor(caller, door, actingName);
+	// The same, the refusal returned (a door whose scope can refuse: seatOrgSlug).
+	const doorClaimOrDenial = (door: string, actingName: string | undefined) =>
+		claimOrDenial(caller, door, actingName);
 	// A lookup miss at this boundary is a DENY, never a fall-through
 	// (.claude/rules/http-boundary-derives-from-principal.md): a NON-master bearer
 	// whose organisation cannot be resolved (no verified actor, no token-row org,
 	// and not a Clerk session, whose own org Convex already sees) is refused here,
 	// before Convex, instead of reaching a door that would compare names only.
 	// The fleet master and the stdio trust context are not this population.
-	const identityFacts = (): IdentityFacts => ({
-		isMaster: oauthCtx?.isMaster === true,
-		hasClerkJwt: oauthCtx?.clerkJwt !== undefined,
-		verifiedOrg: verifiedOrgOf(),
-		hasVerifiedActor: verifiedActor !== undefined,
-	});
+	const identityFacts = (): IdentityFacts => caller.identity;
 	// The refusal is produced by identityDenial.ts (the single RBAC_DENIED site).
 	const unresolvedOrgDenial = (door: string) => {
 		const denial = identityUnresolvedOrgDenial(identityFacts(), door);
 		return denial === null ? null : mcpError(denial);
 	};
-	// S-28: the acting agent's verified ID, read from the verified oauthContext
-	// (verifiedActorOf), never from a tool argument, forwarded by the tool on every
-	// door that takes `verifiedActor`. The wrapped client adds the same claim; the
-	// tool states it so the call site shows it. One proof per call: a person acting
-	// in its own name carries no actor beside it (`proofCarried`).
-	const actorClaim = (
-		proofCarried = false,
-	): { verifiedActor?: typeof verifiedActor } =>
-		verifiedActor !== undefined && !proofCarried ? { verifiedActor } : {};
 	// A door that judges its caller by the agent's verified ID alone refuses a call
 	// with none (RBAC_DENIED verified-actor-required). A Clerk-JWT session is its
 	// own identity and is judged by the door as itself, so it is not refused here
@@ -2899,7 +2873,7 @@ export function registerTools(
 					return convex.query(
 						// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 						"orgRoster:getMyOrgRoster" as any,
-						{ ...doorScopeArgs("orgRoster:getMyOrgRoster", undefined) },
+						{ ...doorClaim("orgRoster:getMyOrgRoster", undefined) },
 					) as Promise<string[]>;
 				}
 				if (oauthCtx?.accessTokenHash) {
@@ -2908,7 +2882,7 @@ export function registerTools(
 						"orgRoster:getForAccessToken" as any,
 						{
 							tokenHash: oauthCtx.accessTokenHash,
-							...doorScopeArgs("orgRoster:getForAccessToken", undefined),
+							...doorClaim("orgRoster:getForAccessToken", undefined),
 						},
 					) as Promise<string[]>;
 				}
@@ -3120,7 +3094,7 @@ export function registerTools(
 					content,
 					...(forwardedAuthor !== undefined ? { createdBy: forwardedAuthor } : {}),
 					// verifiedPerson for a person acting in its own name (doorScope).
-					...doorScopeArgs("memories:storeMemory", forwardedAuthor),
+					...doorClaim("memories:storeMemory", forwardedAuthor),
 					relations,
 					ttl,
 				});
@@ -3181,7 +3155,7 @@ export function registerTools(
 
 				await convex.mutation("memories:softDeleteMemory" as any, {
 					memoryId,
-					...doorScopeArgs("memories:softDeleteMemory", undefined),
+					...doorClaim("memories:softDeleteMemory", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -3250,7 +3224,7 @@ export function registerTools(
 						{
 							memoryId,
 							redactions,
-							...doorScopeArgs("memories:redactMemoryContent", undefined),
+							...doorClaim("memories:redactMemoryContent", undefined),
 						},
 					);
 					return {
@@ -3260,14 +3234,24 @@ export function registerTools(
 				}
 				// A person bearer: the bearer hash (verifiedPerson) comes from the
 				// verified context via the door-scope resolver, never from an argument.
-				const scoped = doorScopeArgs("memories:redactMemoryContentAsPerson", undefined);
-				if (scoped.verifiedPerson === undefined) {
+				const personClaim = doorClaimOrDenial(
+					"memories:redactMemoryContentAsPerson",
+					undefined,
+				);
+				if (
+					"denied" in personClaim ||
+					personClaim.claim.verifiedPerson === undefined
+				) {
 					// A seat: the agent the transport verified (never a typed name). The
 					// door erases only the memories that agent's stored ID authored.
 					if (verifiedActor !== undefined) {
 						const result = await convex.mutation(
 							"memories:redactMemoryContentAsAgent" as any,
-							{ memoryId, redactions, verifiedActor },
+							{
+								memoryId,
+								redactions,
+								...doorClaim("memories:redactMemoryContentAsAgent"),
+							},
 						);
 						return {
 							content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -3280,7 +3264,7 @@ export function registerTools(
 				}
 				const result = await convex.mutation(
 					"memories:redactMemoryContentAsPerson" as any,
-					{ memoryId, redactions, ...scoped },
+					{ memoryId, redactions, ...personClaim.claim },
 				);
 				return {
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -3337,7 +3321,7 @@ export function registerTools(
 				const result = await convex.mutation("erase:eraseRow" as any, {
 					table,
 					rowId,
-					...doorScopeArgs("erase:eraseRow", undefined),
+					...doorClaim("erase:eraseRow", undefined),
 				});
 				return {
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -3380,7 +3364,7 @@ export function registerTools(
 			try {
 				const result = await convex.mutation("fixPatterns:erase" as any, {
 					patternId,
-					...doorScopeArgs("fixPatterns:erase", undefined),
+					...doorClaim("fixPatterns:erase", undefined),
 				});
 				return {
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -3425,7 +3409,7 @@ export function registerTools(
 				// collapse to a non-leaky "not found" shape (same as a missing row).
 				const memory = await convex.query("memories:getMemory" as any, {
 					memoryId,
-					...doorScopeArgs("memories:getMemory", undefined),
+					...doorClaim("memories:getMemory", undefined),
 				});
 				const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);
 				if (filtered === null) {
@@ -3503,6 +3487,7 @@ export function registerTools(
 					type,
 					limit: limit ?? 20,
 					fields: fields ?? "lite",
+					...doorClaim("search:recall"),
 				});
 
 				const capped = capPage(results, "recall", "array");
@@ -3575,6 +3560,7 @@ export function registerTools(
 					type,
 					limit: limit ?? 20,
 					fields: fields ?? "lite",
+					...doorClaim("search:textSearch"),
 				});
 				const capped = capPage(results, "text_search", "array");
 				return {
@@ -3662,6 +3648,7 @@ export function registerTools(
 					fields: fields ?? "lite",
 					vectorWeight,
 					textWeight,
+					...doorClaim("search:hybridSearch"),
 				});
 				const capped = capPage(results, "hybrid_search", "array");
 				return {
@@ -3757,7 +3744,7 @@ export function registerTools(
 				const memoryId = await convex.mutation("episodes:storeEpisode" as any, {
 					namespace,
 					...(forwardedAuthor !== undefined ? { createdBy: forwardedAuthor } : {}),
-					...doorScopeArgs("episodes:storeEpisode", forwardedAuthor),
+					...doorClaim("episodes:storeEpisode", forwardedAuthor),
 					context,
 					goal,
 					action,
@@ -3821,7 +3808,7 @@ export function registerTools(
 				if (orgDenied !== null) return orgDenied;
 				const memory = await convex.query("memories:getMemory" as any, {
 					memoryId: episodeId,
-					...doorScopeArgs("memories:getMemory", undefined),
+					...doorClaim("memories:getMemory", undefined),
 				});
 				const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);
 				if (filtered === null) {
@@ -3933,8 +3920,7 @@ export function registerTools(
 					"memories:listMemories" as any,
 					{
 						...queryArgs,
-						...actorClaim(),
-						...doorScopeArgs("memories:listMemories", undefined),
+						...doorClaim("memories:listMemories", undefined),
 					},
 				);
 
@@ -4034,6 +4020,7 @@ export function registerTools(
 					type: "episode",
 					limit: limit ?? 20,
 					fields: fields ?? "lite",
+					...doorClaim("search:textSearch"),
 				});
 				const capped = capPage(results, "search_episodes_by_keyword", "array");
 				return {
@@ -4103,6 +4090,7 @@ export function registerTools(
 					type: "episode",
 					limit: limit ?? 20,
 					fields: fields ?? "lite",
+					...doorClaim("search:recall"),
 				});
 
 				const capped = capPage(results, "search_episodes_by_semantic", "array");
@@ -4160,8 +4148,7 @@ export function registerTools(
 				// matches namespaceReadPrefixes; otherwise null (non-leaky 404).
 				const profile = await convex.query("profiles:getProfile" as any, {
 					orchestratorId,
-					...actorClaim(),
-					...doorScopeArgs("profiles:getProfile", undefined),
+					...doorClaim("profiles:getProfile", undefined),
 				});
 				// Class-sweep fix (mission vp-multitenant-zero-hole-v1, final 8):
 				// profiles rows (schema.ts:118) carry `orchestratorId`, NOT
@@ -4266,6 +4253,7 @@ export function registerTools(
 						name,
 						static: staticFields,
 						dynamic,
+						...doorClaim("profiles:upsertProfile"),
 					},
 				);
 
@@ -4374,8 +4362,7 @@ export function registerTools(
 					"memories:listMemories" as any,
 					{
 						...queryArgs,
-						...actorClaim(),
-						...doorScopeArgs("memories:listMemories", undefined),
+						...doorClaim("memories:listMemories", undefined),
 					},
 				);
 
@@ -4529,7 +4516,7 @@ export function registerTools(
 				// stand alone: the roster / binding gates read `from`, so it must
 				// accompany the ID.
 				if (fromAgentId !== undefined) {
-					const proven = verifiedActorOf(oauthCtx);
+					const proven = caller.actor;
 					if (proven !== undefined && proven.agentId !== fromAgentId) {
 						return mcpError(
 							"AGENT_IDENTITY_MISMATCH: fromAgentId is not the agent this call is verified as — a verified caller may only send as itself.",
@@ -4575,10 +4562,11 @@ export function registerTools(
 				try {
 					resolvedContent = await resolveStateTokens(content, {
 						fetchImpl: fetch,
-						convexQuery: (name, args) => convex.query(name as any, args),
+						// The door's claim is added by the fetcher, per door (doorCall.ts).
+						convexQuery: (name, args) =>
+							convex.query(name, { ...args, ...claimForAnyDoor(caller, name) }),
 						now: () => new Date(),
 						githubToken: process.env.GITHUB_TOKEN,
-						taskScopeArgs: doorScopeArgs("tasks:get", undefined),
 					});
 				} catch (tokenError) {
 					if (tokenError instanceof StateTokenError) {
@@ -4612,10 +4600,11 @@ export function registerTools(
 				try {
 					await guardFreshState(resolvedContent, {
 						fetchImpl: fetch,
-						convexQuery: (name, args) => convex.query(name as any, args),
+						// The door's claim is added by the fetcher, per door (doorCall.ts).
+						convexQuery: (name, args) =>
+							convex.query(name, { ...args, ...claimForAnyDoor(caller, name) }),
 						now: () => new Date(),
 						githubToken: process.env.GITHUB_TOKEN,
-						taskScopeArgs: doorScopeArgs("tasks:get", undefined),
 						defaultRepo: process.env.STATE_TOKENS_DEFAULT_REPO,
 						warn: (message) => unverified.push(message),
 					});
@@ -4662,7 +4651,7 @@ export function registerTools(
 						: normalizeOrchestratorId(channel);
 				// The seat's verified org rides along so Convex scopes the
 				// RECIPIENTS to it (doorScope seatOrgSlug). Resolved before any write.
-				const seatDoor = doorScope("messages:sendMessage", from);
+				const seatDoor = doorClaimOrDenial("messages:sendMessage", from);
 				if ("denied" in seatDoor) return mcpError(seatDoor.denied);
 				const messageId = await convex.mutation("messages:sendMessage" as any, {
 					from: normFrom,
@@ -4674,7 +4663,7 @@ export function registerTools(
 					content: resolvedContent,
 					sessionDay: derivedSessionDay,
 					tenantId,
-					...seatDoor.args,
+					...seatDoor.claim,
 				});
 				const sender = from ?? personActorOf(oauthCtx);
 
@@ -4829,7 +4818,7 @@ export function registerTools(
 							// The door's page bound; left out on the first read, so an inbox
 							// whose whole answer fits is read exactly as before.
 							...(maxBytes !== undefined ? { maxBytes } : {}),
-							...doorScopeArgs("messages:checkNewMessagesEnvelope", recipient),
+							...doorClaim("messages:checkNewMessagesEnvelope", recipient),
 						},
 					);
 					// Day-156 reader-first: extra envelope fields are ignored;
@@ -5007,21 +4996,19 @@ export function registerTools(
 				// agent, by ID. `recipient` is accepted for compatibility and ignored.
 				const orgUnresolved = unresolvedOrgDenial("list_blocked_on_me");
 				if (orgUnresolved) return orgUnresolved;
-				// S-28: the verified agent ID is stated here, as the wrapped client adds it
-				// (VERIFIED_ACTOR_DOORS), so the call site shows the claim. DECLARED
+				// S-28: the claim is the verified agent ID (doorClaim, VERIFIED_ACTOR_DOORS;
+				// the door is not in DOOR_SCOPE, so no verifiedOrg rides it). DECLARED
 				// DIVERGENCE: a bearer that resolved no agent ID (an org-level token) is sent
 				// no claim on purpose, and the door refuses it (RBAC_DENIED
 				// claimless-service-account): the caller gate of this identity-bound read
 				// lives in the door (scope-guard-coverage.test.ts). A verifiedOrg would not
-				// serve it: the door then needs a named recipient. The claim is written as a
-				// conditional key, not a spread helper, because that census reads a spread
-				// call as a possible organisation claim.
+				// serve it: the door then needs a named recipient.
 				const result = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"tasks:listBlockedOnMe" as any,
 					{
 						...(tenantId !== undefined ? { tenantId } : {}),
-						...(verifiedActor !== undefined ? { verifiedActor } : {}),
+						...doorClaim("tasks:listBlockedOnMe"),
 					},
 				);
 				if (!isPlainObject(result) || !Array.isArray(result.entries)) {
@@ -5104,7 +5091,7 @@ export function registerTools(
 				const count = await convex.mutation("messages:markAsRead" as any, {
 					receiptIds: receiptIdsArray,
 					callerOrchestrator,
-					...doorScopeArgs("messages:markAsRead", callerOrchestrator),
+					...doorClaim("messages:markAsRead", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -5163,7 +5150,7 @@ export function registerTools(
 				const result = await convex.mutation("messages:deleteMessage" as any, {
 					messageId: messageId as any,
 					callerOrchestrator,
-					...doorScopeArgs("messages:deleteMessage", callerOrchestrator),
+					...doorClaim("messages:deleteMessage", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -5227,6 +5214,7 @@ export function registerTools(
 					currentTask: summary,
 					endOfDayIndex,
 					lastSeen: Date.now(),
+					...doorClaim("profiles:updateDynamic"),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -5318,14 +5306,15 @@ export function registerTools(
 				// see only profiles whose createdBy ∈ fromAllowList OR whose namespace
 				// matches one of namespaceReadPrefixes (exact or '/' boundary).
 				// DECLARED DIVERGENCE (S-28): profiles:listProfiles takes verifiedActor, and
-				// the tool forwards none on purpose: the door narrows the master's list to
-				// the actor's organisation by stored agent ID, which withholds every legacy
-				// profile row that has none until the profile backfill has run (see
-				// VERIFIED_ACTOR_DOORS in verifiedActor.ts).
+				// the tool forwards none on purpose (doorCall.ts CLAIM_WITHHELD): the door
+				// narrows the master's list to the actor's organisation by stored agent ID,
+				// which withholds every legacy profile row that has none until the profile
+				// backfill has run (see VERIFIED_ACTOR_DOORS in verifiedActor.ts).
 				const profiles = await convex.query("profiles:listProfiles" as any, {
 					limit: effectiveLimit ?? 20,
 					fields: "lite",
 					createdBefore,
+					...claimWithheld(caller, "profiles:listProfiles"),
 				});
 
 				// A refusal is not an absence: say so BEFORE the `Array.isArray`
@@ -5478,7 +5467,7 @@ export function registerTools(
 					limit: effectiveLimit ?? 20,
 					fields: "lite",
 					createdBefore,
-					...doorScopeArgs("messages:listMessages", undefined),
+					...doorClaim("messages:listMessages", undefined),
 				});
 
 				// k1780azk7n8fdb7bpnx5n91sx18b5vjf — refus-total fix. Message rows
@@ -5633,7 +5622,7 @@ export function registerTools(
 						tenantId,
 						limit: limit ?? 20,
 						fields: fields ?? "lite",
-						...doorScopeArgs("messages:searchMessagesByKeyword", undefined),
+						...doorClaim("messages:searchMessagesByKeyword", undefined),
 					},
 				);
 				// k175j2jems5deccegp4p0fy4x98b4ypn — cross-tenant content leak fix.
@@ -5751,7 +5740,7 @@ export function registerTools(
 						// population the caller cannot see.
 						limit: BROADCAST_STATUS_FETCH_CAP,
 						fields: fields ?? "lite",
-						...doorScopeArgs("messages:listBroadcastStatus", undefined),
+						...doorClaim("messages:listBroadcastStatus", undefined),
 					},
 				);
 
@@ -5956,7 +5945,7 @@ export function registerTools(
 							: normalizeOrchestratorId(createdBy),
 					...(deliverable !== undefined ? { deliverable } : {}),
 					...(repo !== undefined ? { repo } : {}),
-					...doorScopeArgs("tasks:create", createdBy),
+					...doorClaim("tasks:create", createdBy),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -6070,7 +6059,7 @@ export function registerTools(
 					excludeAutoGenerated,
 					// Present only when asked: an old call sends the same args as before.
 					...(sort !== undefined ? { sort } : {}),
-					...doorScopeArgs("tasks:list", undefined),
+					...doorClaim("tasks:list", undefined),
 				});
 				// `assignedTo` is a per-row grant (convex/tasks.ts L197-208 ORs
 				// createdBy===caller || assignedTo===caller), so a non-creator
@@ -6216,7 +6205,7 @@ export function registerTools(
 					callerOrchestrator,
 					// The run's status row is stamped with this org (and a run is
 					// readable only by it), never with a name.
-					...doorScopeArgs("tasks:bulkComplete", callerOrchestrator),
+					...doorClaim("tasks:bulkComplete", callerOrchestrator),
 				});
 				return {
 					content: [
@@ -6258,7 +6247,7 @@ export function registerTools(
 			try {
 				const row = await convex.query("tasks:getBulkCompleteRun" as any, {
 					bulkRunId,
-					...doorScopeArgs("tasks:getBulkCompleteRun", undefined),
+					...doorClaim("tasks:getBulkCompleteRun", undefined),
 				});
 				if (row === null || row === undefined) {
 					return mcpError(`Bulk run not found: ${bulkRunId}`);
@@ -6397,7 +6386,7 @@ export function registerTools(
 						missionId,
 						limit: limit ?? 20,
 						fields: "full",
-						...doorScopeArgs("tasks:searchTasksByKeyword", undefined),
+						...doorClaim("tasks:searchTasksByKeyword", undefined),
 					},
 				);
 				// k174y9ra7pp8zed3bcczk6xaed8cpynp — mirror get_task/list_tasks:
@@ -6471,7 +6460,7 @@ export function registerTools(
 						endDate: to ?? Date.now(),
 						...(project !== undefined ? { project } : {}),
 						...(listNoDuration !== undefined ? { listNoDuration } : {}),
-						...doorScopeArgs("tasks:billingSummaryByProject", undefined),
+						...doorClaim("tasks:billingSummaryByProject", undefined),
 					},
 				);
 				// The same object is the text (unchanged) and the structuredContent the
@@ -6646,7 +6635,7 @@ export function registerTools(
 					callerOrchestrator,
 					cancelReason,
 					...(deliverable !== undefined ? { deliverable } : {}),
-					...doorScopeArgs("tasks:update", callerOrchestrator),
+					...doorClaim("tasks:update", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -6705,7 +6694,7 @@ export function registerTools(
 					taskId: taskId as any,
 					completionNote,
 					callerOrchestrator,
-					...doorScopeArgs("tasks:complete", callerOrchestrator),
+					...doorClaim("tasks:complete", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -6767,7 +6756,7 @@ export function registerTools(
 					taskId: taskId as any,
 					failureNote,
 					callerOrchestrator,
-					...doorScopeArgs("tasks:failTask", undefined),
+					...doorClaim("tasks:failTask", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -6821,7 +6810,7 @@ export function registerTools(
 				await convex.mutation("tasks:start" as any, {
 					taskId: taskId as any,
 					callerOrchestrator,
-					...doorScopeArgs("tasks:start", callerOrchestrator),
+					...doorClaim("tasks:start", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -6874,7 +6863,7 @@ export function registerTools(
 				await convex.mutation("tasks:pause" as any, {
 					taskId: taskId as any,
 					callerOrchestrator,
-					...doorScopeArgs("tasks:pause", undefined),
+					...doorClaim("tasks:pause", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -6926,7 +6915,7 @@ export function registerTools(
 				await convex.mutation("tasks:resume" as any, {
 					taskId: taskId as any,
 					callerOrchestrator,
-					...doorScopeArgs("tasks:resume", undefined),
+					...doorClaim("tasks:resume", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -7024,7 +7013,7 @@ export function registerTools(
 					end,
 					reason,
 					callerOrchestrator,
-					...doorScopeArgs("tasks:correctSegment", undefined),
+					...doorClaim("tasks:correctSegment", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -7081,7 +7070,7 @@ export function registerTools(
 					taskId: taskId as any,
 					callerOrchestrator,
 					callerInstance,
-					...doorScopeArgs("tasks:checkout", undefined),
+					...doorClaim("tasks:checkout", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -7137,7 +7126,7 @@ export function registerTools(
 				const result = await convex.mutation("tasks:deleteTask" as any, {
 					taskId: taskId as any,
 					callerOrchestrator,
-					...doorScopeArgs("tasks:deleteTask", undefined),
+					...doorClaim("tasks:deleteTask", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -7213,7 +7202,7 @@ export function registerTools(
 			try {
 				const orgDenied = unresolvedOrgDenial("block_task");
 				if (orgDenied) return orgDenied;
-				const blockArgs: Record<string, any> = {
+				const blockArgs = {
 					taskId: taskId as any,
 					...(reason ? { reason } : {}),
 					...(blockedOnTaskId
@@ -7221,7 +7210,7 @@ export function registerTools(
 						: {}),
 					...(blockedCause ? { blockedCause } : {}),
 					...(callerOrchestrator ? { callerOrchestrator } : {}),
-					...doorScopeArgs("tasks:blockTask", callerOrchestrator),
+					...doorClaim("tasks:blockTask", callerOrchestrator),
 				};
 				await convex.mutation("tasks:blockTask" as any, blockArgs);
 
@@ -7233,12 +7222,12 @@ export function registerTools(
 						taskId: taskId as any,
 						addDependsOn: blockedBy.map((id: string) => id as any),
 						...(callerOrchestrator ? { callerOrchestrator } : {}),
-						...doorScopeArgs("tasks:update", callerOrchestrator),
+						...doorClaim("tasks:update", callerOrchestrator),
 					});
 					// The door returns null; report the list it left on the row.
 					const row = (await convex.query("tasks:getById" as any, {
 						taskId,
-						...doorScopeArgs("tasks:getById", undefined),
+						...doorClaim("tasks:getById", undefined),
 					})) as { dependsOn?: string[] } | null;
 					resultingDependsOn = row?.dependsOn ?? [];
 				}
@@ -7307,17 +7296,17 @@ export function registerTools(
 				if (orgDenied) return orgDenied;
 				// addDependsOn APPENDS inside the mutation's transaction (dependsOn would
 				// replace the list); the door validates every id.
-				const updateArgs: Record<string, any> = {
+				const updateArgs = {
 					taskId: taskId as any,
 					addDependsOn: dependsOn.map((id: string) => id as any),
 					...(callerOrchestrator ? { callerOrchestrator } : {}),
-					...doorScopeArgs("tasks:update", callerOrchestrator),
+					...doorClaim("tasks:update", callerOrchestrator),
 				};
 				await convex.mutation("tasks:update" as any, updateArgs);
 				// The door returns null; report the list it left on the row.
 				const row = (await convex.query("tasks:getById" as any, {
 					taskId,
-					...doorScopeArgs("tasks:getById", undefined),
+					...doorClaim("tasks:getById", undefined),
 				})) as {
 					dependsOn?: string[];
 				} | null;
@@ -7346,7 +7335,7 @@ export function registerTools(
 		{
 			kind: "public",
 			reason:
-				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:reorderQueue on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the assignee agent itself and a listed queue coordinator, in the assignee's own organisation; a person bearer carries no verifiedActor over MCP (withVerifiedActor returns the client unchanged when no agent ID resolves), so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged (tasks k176p84j83gac7reyycweacyb58jvtxg, k17c5xftwzvtts05ban1dhxazs8jv4h6)",
+				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:reorderQueue on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the assignee agent itself and a listed queue coordinator, in the assignee's own organisation; a person bearer carries no verifiedActor over MCP (the call path forwards no verifiedActor when no agent ID resolves), so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged (tasks k176p84j83gac7reyycweacyb58jvtxg, k17c5xftwzvtts05ban1dhxazs8jv4h6)",
 		},
 		"reorder_queue",
 		"Set the explicit work queue of one agent: the listed tasks get ranks 1..N in the order given (1 = next), and every other open task of that agent loses its rank. " +
@@ -7391,6 +7380,7 @@ export function registerTools(
 					{
 						assignedToAgentId,
 						taskIds: taskIds.map((id: string) => id as any),
+						...doorClaim("tasks:reorderQueue"),
 					},
 				)) as unknown;
 				// The door's `returns:` is { ranked: number, cleared: number }: a reply
@@ -7430,7 +7420,7 @@ export function registerTools(
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door tasks:nextForAssignee, which refuses an unresolved caller (requireResolvedCaller) and applies the tenant INSIDE the read: doorScopeArgs() forwards verifiedOrg on every call to tasks:nextForAssignee for a bearer that resolves an organisation, and unresolvedOrgDenial() refuses a non-master bearer with none; the fleet master, which resolves no organisation, is admitted by its verified agent ID instead: withVerifiedActor forwards verifiedActor (MASTER_ACTOR_CLAIM_DOORS) only for a master scope and only when no verifiedOrg rides the call, so the door judges it as an operator-organisation agent, and a master with no agent ID forwards no claim and is refused by the door (claimless-service-account); a client-organisation seat is never sent an actor; the door resolves the assignee in the claimed organisation only and serves the caller's visible tasks (tasks k176p84j83gac7reyycweacyb58jvtxg, k178q6x954qeh4mxh0b4x6sss98jtarn)",
+				"decided by its Convex door tasks:nextForAssignee, which refuses an unresolved caller (requireResolvedCaller) and applies the tenant INSIDE the read: doorClaim() forwards verifiedOrg on every call to tasks:nextForAssignee for a bearer that resolves an organisation, and unresolvedOrgDenial() refuses a non-master bearer with none; the fleet master, which resolves no organisation, is admitted by its verified agent ID instead: the wrapped client forwards verifiedActor (MASTER_ACTOR_CLAIM_DOORS) only for a master scope and only when no verifiedOrg rides the call, so the door judges it as an operator-organisation agent, and a master with no agent ID forwards no claim and is refused by the door (claimless-service-account); a client-organisation seat is never sent an actor; the door resolves the assignee in the claimed organisation only and serves the caller's visible tasks (tasks k176p84j83gac7reyycweacyb58jvtxg, k178q6x954qeh4mxh0b4x6sss98jtarn)",
 		},
 		"next_task",
 		"Get the one task an agent should take next: among its todo tasks you may see, the first in queue order (ranked tasks by rank, then unranked by priority and age) whose dependencies are all done. " +
@@ -7470,11 +7460,11 @@ export function registerTools(
 						"QUEUE_ASSIGNEE_REQUIRED: name the assignee: assignedTo (a name) or assignedToAgentId (an agent ID)",
 					);
 				}
-				// The organisation is forwarded on EVERY call (doorScopeArgs, verifiedOrg
+				// The organisation is forwarded on EVERY call (doorClaim, verifiedOrg
 				// always for a bearer that resolves one): without it the backend would resolve
 				// the caller as the fleet master. A non-master bearer with no resolvable
 				// organisation is refused here; the master is claimed by its verified agent ID
-				// (withVerifiedActor, MASTER_ACTOR_CLAIM_DOORS), never by a verifiedOrg.
+				// (the call path's actor rule, MASTER_ACTOR_CLAIM_DOORS), never by a verifiedOrg.
 				const orgDenied = unresolvedOrgDenial("next_task");
 				if (orgDenied) return orgDenied;
 				const result = (await convex.query(
@@ -7483,7 +7473,7 @@ export function registerTools(
 					{
 						...(assignedTo !== undefined ? { assignedTo } : {}),
 						...(assignedToAgentId !== undefined ? { assignedToAgentId } : {}),
-						...doorScopeArgs("tasks:nextForAssignee", undefined),
+						...doorClaim("tasks:nextForAssignee", undefined),
 					},
 				)) as unknown;
 				// The door answers { found: true, task } or { found: false }; anything
@@ -7606,7 +7596,7 @@ export function registerTools(
 					createdBy,
 					updatedSince,
 					createdBefore,
-					...doorScopeArgs("tasks:listByMission", undefined),
+					...doorClaim("tasks:listByMission", undefined),
 				});
 
 				// k174y9ra7pp8zed3bcczk6xaed8cpynp — mirror get_task: `assignedTo`
@@ -7749,7 +7739,7 @@ export function registerTools(
 					targetDate,
 					progress,
 					createdBy,
-					...doorScopeArgs("missions:create", createdBy),
+					...doorClaim("missions:create", createdBy),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -7853,7 +7843,7 @@ export function registerTools(
 					fields: fields ?? "lite",
 					updatedSince,
 					createdBefore,
-					...doorScopeArgs("missions:list", undefined),
+					...doorClaim("missions:list", undefined),
 				});
 
 				// S3.3 B8 follow-up — emit nextCursor when page is full.
@@ -7934,7 +7924,7 @@ export function registerTools(
 				// matching (k174y9ra7pp8zed3bcczk6xaed8cpynp).
 				const mission = await convex.query("missions:get" as any, {
 					missionId: missionId as any,
-					...doorScopeArgs("missions:get", undefined),
+					...doorClaim("missions:get", undefined),
 				});
 				const filteredMission = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
@@ -8045,7 +8035,7 @@ export function registerTools(
 					progress,
 					callerOrchestrator,
 					cancelReason,
-					...doorScopeArgs("missions:update", callerOrchestrator),
+					...doorClaim("missions:update", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -8094,7 +8084,7 @@ export function registerTools(
 				await convex.mutation("missions:updateStatus" as any, {
 					missionId: missionId as any,
 					status,
-					...doorScopeArgs("missions:updateStatus", undefined),
+					...doorClaim("missions:updateStatus", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -8167,7 +8157,7 @@ export function registerTools(
 					highlights: toArray(highlights),
 					blockers: toArray(blockers),
 					createdBy,
-					...doorScopeArgs("diary:write", undefined),
+					...doorClaim("diary:write", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -8234,7 +8224,7 @@ export function registerTools(
 				const entry = await convex.query("diary:get" as any, {
 					date,
 					orchestrator,
-					...doorScopeArgs("diary:get", undefined),
+					...doorClaim("diary:get", undefined),
 				});
 				const filteredEntry = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
@@ -8390,7 +8380,7 @@ export function registerTools(
 					limit: effectiveLimit ?? 20,
 					fields: "lite",
 					createdBefore,
-					...doorScopeArgs("diary:list", undefined),
+					...doorClaim("diary:list", undefined),
 				});
 
 				// A refusal is not an absence: say so BEFORE the `Array.isArray`
@@ -8514,7 +8504,7 @@ export function registerTools(
 					linkedMemoryIds: toArray(linkedMemoryIds) as string[],
 					createdBy,
 					// No createdBy: a person acting in its own name (verifiedPerson).
-					...doorScopeArgs("briefingNotes:create", createdBy),
+					...doorClaim("briefingNotes:create", createdBy),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -8592,8 +8582,7 @@ export function registerTools(
 					content,
 					decisions,
 					linkedMemoryIds: linkedMemoryIds as any,
-					...actorClaim(),
-					...doorScopeArgs("briefingNotes:update", callerOrchestrator),
+					...doorClaim("briefingNotes:update", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -8673,7 +8662,7 @@ export function registerTools(
 					noteId,
 					master,
 					callerIdentities,
-					...doorScopeArgs("briefingNotes:get", undefined),
+					...doorClaim("briefingNotes:get", undefined),
 				});
 				// scopeFilterGet only discriminates on createdBy/namespace — it
 				// has no notion of `participants`. OR it with an independent
@@ -8795,7 +8784,7 @@ export function registerTools(
 					createdBefore,
 					master,
 					callerIdentities,
-					...doorScopeArgs("briefingNotes:list", undefined),
+					...doorClaim("briefingNotes:list", undefined),
 				});
 
 				// scopeFilterList only discriminates on createdBy/namespace — it
@@ -8947,7 +8936,7 @@ export function registerTools(
 						fields: fields ?? "lite",
 						master,
 						callerIdentities,
-						...doorScopeArgs("briefingNotes:searchBriefingNotesByKeyword", undefined),
+						...doorClaim("briefingNotes:searchBriefingNotesByKeyword", undefined),
 					},
 				);
 				// Day 141 fix (k17fyh3bqyh8ne1zd48sdee5958b2kk4): this query was
@@ -9054,7 +9043,6 @@ export function registerTools(
 						? tags
 						: [tags]
 					: undefined;
-				const scoped = doorScopeArgs("recurringTasks:create", createdBy);
 				const taskId = await convex.mutation("recurringTasks:create" as any, {
 					title,
 					description,
@@ -9064,8 +9052,7 @@ export function registerTools(
 					tags: tagsArray,
 					cronExpression,
 					createdBy,
-					...scoped,
-					...actorClaim(scoped.verifiedPerson !== undefined),
+					...doorClaim("recurringTasks:create", createdBy),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -9150,7 +9137,7 @@ export function registerTools(
 					limit: effectiveLimit ?? 20,
 					fields: "lite",
 					createdBefore,
-					...doorScopeArgs("recurringTasks:list", undefined),
+					...doorClaim("recurringTasks:list", undefined),
 				});
 				const recurringRows = requireRows(tasks, "list_recurring_tasks", "recurringTasks:list", "an array of recurring tasks");
 				const filteredTasks = scopeFilterList(
@@ -9220,7 +9207,7 @@ export function registerTools(
 			try {
 				const result = await convex.mutation("recurringTasks:pause" as any, {
 					taskId: taskId as any,
-					...doorScopeArgs("recurringTasks:pause", undefined),
+					...doorClaim("recurringTasks:pause", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -9272,7 +9259,7 @@ export function registerTools(
 			try {
 				const result = await convex.mutation("recurringTasks:resume" as any, {
 					taskId: taskId as any,
-					...doorScopeArgs("recurringTasks:resume", undefined),
+					...doorClaim("recurringTasks:resume", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -9327,7 +9314,7 @@ export function registerTools(
 			try {
 				const result = await convex.mutation("recurringTasks:remove" as any, {
 					taskId: taskId as any,
-					...doorScopeArgs("recurringTasks:remove", undefined),
+					...doorClaim("recurringTasks:remove", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -9409,7 +9396,7 @@ export function registerTools(
 				// than let the mutation touch another scope's template.
 				const existing = await convex.query("recurringTasks:getById" as any, {
 					recurringTaskId,
-					...doorScopeArgs("recurringTasks:getById", undefined),
+					...doorClaim("recurringTasks:getById", undefined),
 				});
 				if (existing == null) {
 					return mcpError(
@@ -9434,7 +9421,7 @@ export function registerTools(
 				const result = await convex.mutation("recurringTasks:update" as any, {
 					recurringTaskId: recurringTaskId as any,
 					...fields,
-					...doorScopeArgs("recurringTasks:update", undefined),
+					...doorClaim("recurringTasks:update", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -9514,6 +9501,7 @@ export function registerTools(
 				const fulfillerDenied = await guardAssignee("fulfilledBy", fulfilledBy);
 				if (fulfillerDenied) return fulfillerDenied;
 
+				// s28-exempt: master-only door: convex/mandates.ts create calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				const mandateId = await convex.mutation("mandates:create" as any, {
 					requestedBy,
 					fulfilledBy,
@@ -9523,6 +9511,7 @@ export function registerTools(
 					spendingLimits,
 					approvedCategories,
 					mandateDocument,
+					...noClaim("mandates:create"),
 				});
 
 				const structured = {
@@ -9583,7 +9572,7 @@ export function registerTools(
 				await convex.mutation("mandates:accept" as any, {
 					mandateId: mandateId as any,
 					callerOrchestrator,
-					...actorClaim(),
+					...doorClaim("mandates:accept"),
 				});
 
 				const structured = { mandateId, status: "accepted" };
@@ -9649,7 +9638,7 @@ export function registerTools(
 					status,
 					tokensCost,
 					linkedTaskIds: linkedTaskIds as any,
-					...actorClaim(),
+					...doorClaim("mandates:update"),
 				});
 
 				const structured = { mandateId, updated: true };
@@ -9702,7 +9691,7 @@ export function registerTools(
 					mandateId: mandateId as any,
 					callerOrchestrator,
 					finalCost,
-					...actorClaim(),
+					...doorClaim("mandates:settle"),
 				});
 
 				const structured = { mandateId, status: "settled", finalCost };
@@ -9752,7 +9741,7 @@ export function registerTools(
 				const result = await convex.query("mandates:validateSpending" as any, {
 					mandateId: mandateId as any,
 					proposedAmount,
-					...doorScopeArgs("mandates:validateSpending", undefined),
+					...doorClaim("mandates:validateSpending", undefined),
 				});
 				return {
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
@@ -9809,6 +9798,7 @@ export function registerTools(
 					turnSeq,
 					text,
 					...(done !== undefined ? { done } : {}),
+					...doorClaim("debate:postTurn"),
 				})) as
 					| { refused: string; awaiting: string | null; turnSeq: number }
 					| { accepted: true; turnSeq: number; closed: boolean };
@@ -9870,7 +9860,7 @@ export function registerTools(
 				if (actorDenied) return actorDenied;
 				const result = await convex.query("debate:getRoom" as any, {
 					roomId: roomId as any,
-					...actorClaim(),
+					...doorClaim("debate:getRoom"),
 				});
 				if (result === null) {
 					return {
@@ -9980,7 +9970,7 @@ export function registerTools(
 					limit: effectiveLimit ?? 20,
 					fields: fields ?? "lite",
 					createdBefore,
-					...doorScopeArgs("mandates:list", undefined),
+					...doorClaim("mandates:list", undefined),
 				});
 				// A refusal is not an absence: say so BEFORE the `Array.isArray`
 				// coalescing below turns the envelope into an empty array.
@@ -10102,7 +10092,7 @@ export function registerTools(
 				const orgDenied = unresolvedOrgDenial("create_bu");
 				if (orgDenied !== null) return orgDenied;
 				const buId = await convex.mutation("businessUnits:create" as any, {
-					...doorScopeArgs("businessUnits:create", undefined),
+					...doorClaim("businessUnits:create", undefined),
 					name,
 					description,
 					purpose,
@@ -10214,7 +10204,7 @@ export function registerTools(
 				}
 
 				await convex.mutation("businessUnits:update" as any, {
-					...doorScopeArgs("businessUnits:update", undefined),
+					...doorClaim("businessUnits:update", undefined),
 					buId: buId as any,
 					callerOrchestrator,
 					name,
@@ -10282,7 +10272,7 @@ export function registerTools(
 				if (orgDenied !== null) return orgDenied;
 				const bu = (await convex.query("businessUnits:get" as any, {
 					buId: buId as any,
-					...doorScopeArgs("businessUnits:get", undefined),
+					...doorClaim("businessUnits:get", undefined),
 				})) as (Record<string, unknown> & { orchestratorId?: string }) | null;
 				const filteredBu = bu
 					? scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, {
@@ -10405,7 +10395,7 @@ export function registerTools(
 					fields: fields ?? "full",
 					cursor: convexCursor,
 					createdBefore,
-					...doorScopeArgs("businessUnits:list", undefined),
+					...doorClaim("businessUnits:list", undefined),
 				});
 				const rawItems = requireItems(envelope, "list_bus", "businessUnits:list") as unknown[];
 				const backendNextCursor =
@@ -10485,7 +10475,7 @@ export function registerTools(
 				// the fleet's own units. A client unit is deleted only on a verified claim.
 				const result = await convex.mutation("businessUnits:remove" as any, {
 					buId: buId as any,
-					...doorScopeArgs("businessUnits:remove", undefined),
+					...doorClaim("businessUnits:remove", undefined),
 				});
 
 				return {
@@ -10611,7 +10601,7 @@ export function registerTools(
 						reviewerAgentId,
 						fallbackReviewerAgentId,
 					}),
-					...doorScopeArgs("githubRepoMapping:add", undefined),
+					...doorClaim("githubRepoMapping:add", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -10730,7 +10720,7 @@ export function registerTools(
 					fields: fields ?? "full",
 					cursor: convexCursor,
 					createdBefore,
-					...doorScopeArgs("githubRepoMapping:list", undefined),
+					...doorClaim("githubRepoMapping:list", undefined),
 				});
 				const rawItems = requireItems(envelope, "list_repo_mappings", "githubRepoMapping:list") as unknown[];
 				const backendNextCursor =
@@ -10817,7 +10807,7 @@ export function registerTools(
 					"githubRepoMapping:remove" as any,
 					{
 						repo,
-						...doorScopeArgs("githubRepoMapping:remove", undefined),
+						...doorClaim("githubRepoMapping:remove", undefined),
 					},
 				);
 
@@ -10844,7 +10834,7 @@ export function registerTools(
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door githubRepoMapping:getRoute, which refuses an unresolved caller (requireResolvedCaller, alsoRefusePreOrg) and reads inside the caller's verified org: doorScopeArgs() forwards verifiedOrg, unresolvedOrgDenial() refuses a non-master bearer with none, another org's row answers absent",
+				"decided by its Convex door githubRepoMapping:getRoute, which refuses an unresolved caller (requireResolvedCaller, alsoRefusePreOrg) and reads inside the caller's verified org: doorClaim() forwards verifiedOrg, unresolvedOrgDenial() refuses a non-master bearer with none, another org's row answers absent",
 		},
 		"get_repo_route",
 		"Get the review route of one GitHub repo in your organisation: routed, unreviewed, out-of-scope or absent. " +
@@ -10872,7 +10862,7 @@ export function registerTools(
 				if (orgDenied) return orgDenied;
 				const route = (await convex.query("githubRepoMapping:getRoute" as any, {
 					repo,
-					...doorScopeArgs("githubRepoMapping:getRoute", undefined),
+					...doorClaim("githubRepoMapping:getRoute", undefined),
 				})) as Record<string, unknown> | null;
 				if (route === null || typeof route !== "object" || typeof route.state !== "string") {
 					return mcpError(
@@ -10898,7 +10888,7 @@ export function registerTools(
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex doors githubRepoMapping:getRoute and githubRepoMapping:list, which both refuse an unresolved caller (requireResolvedCaller) and read inside the caller's verified org: doorScopeArgs() forwards verifiedOrg on every call, unresolvedOrgDenial() refuses a non-master bearer with none",
+				"decided by its Convex doors githubRepoMapping:getRoute and githubRepoMapping:list, which both refuse an unresolved caller (requireResolvedCaller) and read inside the caller's verified org: doorClaim() forwards verifiedOrg on every call, unresolvedOrgDenial() refuses a non-master bearer with none",
 		},
 		"check_repo_routing",
 		"Check that a list of repos is fully routed in your organisation, against the org's whole routing table. " +
@@ -10941,7 +10931,7 @@ export function registerTools(
 							(repo) =>
 								convex.query("githubRepoMapping:getRoute" as any, {
 									repo,
-									...doorScopeArgs("githubRepoMapping:getRoute", undefined),
+									...doorClaim("githubRepoMapping:getRoute", undefined),
 								}) as Promise<{ state?: string } | null>,
 						),
 					);
@@ -10969,7 +10959,7 @@ export function registerTools(
 					for (let i = 0; i < absent.length; i += ELSEWHERE_BATCH) {
 						const answer = (await convex.query("githubRepoMapping:routedElsewhere" as any, {
 							repos: absent.slice(i, i + ELSEWHERE_BATCH),
-							...doorScopeArgs("githubRepoMapping:routedElsewhere", undefined),
+							...doorClaim("githubRepoMapping:routedElsewhere", undefined),
 						})) as { applicable?: boolean; elsewhere?: string[] } | null;
 						if (
 							answer === null ||
@@ -10997,7 +10987,7 @@ export function registerTools(
 						limit: 200,
 						fields: "lite",
 						cursor,
-						...doorScopeArgs("githubRepoMapping:list", undefined),
+						...doorClaim("githubRepoMapping:list", undefined),
 					})) as { items?: Array<{ repo: string }>; nextCursor?: string | null };
 					const items = requireItems(page, "check_repo_routing", "githubRepoMapping:list") as Array<{
 						repo: string;
@@ -11108,13 +11098,13 @@ export function registerTools(
 				// nextCursor }: the cursors are passed on so a page never reads as the whole list.
 				const bindingsPage = await convex.query("githubOwnerBinding:listBindings" as any, {
 					limit,
-					...doorScopeArgs("githubOwnerBinding:listBindings", undefined),
+					...doorClaim("githubOwnerBinding:listBindings", undefined),
 					...(bindingsCursor !== undefined ? { cursor: bindingsCursor } : {}),
 				});
 				const unprovenPage = isMasterScope(oauthCtx)
 					? await convex.query("githubOwnerBinding:listUnprovenMappings" as any, {
 							limit,
-							...doorScopeArgs("githubOwnerBinding:listUnprovenMappings", undefined),
+							...doorClaim("githubOwnerBinding:listUnprovenMappings", undefined),
 							...(unprovenBackendCursor !== undefined
 								? { cursor: unprovenBackendCursor }
 								: {}),
@@ -11249,7 +11239,7 @@ export function registerTools(
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
-						...doorScopeArgs("issues:listByOrchestrator", undefined),
+						...doorClaim("issues:listByOrchestrator", undefined),
 					});
 				} else if (project) {
 					results = await convex.query("issues:listByProject" as any, {
@@ -11258,7 +11248,7 @@ export function registerTools(
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
-						...doorScopeArgs("issues:listByProject", undefined),
+						...doorClaim("issues:listByProject", undefined),
 					});
 				} else if (status) {
 					results = await convex.query("issues:listByStatus" as any, {
@@ -11266,7 +11256,7 @@ export function registerTools(
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
-						...doorScopeArgs("issues:listByStatus", undefined),
+						...doorClaim("issues:listByStatus", undefined),
 					});
 				} else {
 					results = await convex.query("issues:listByProject" as any, {
@@ -11274,7 +11264,7 @@ export function registerTools(
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
-						...doorScopeArgs("issues:listByProject", undefined),
+						...doorClaim("issues:listByProject", undefined),
 					});
 				}
 
@@ -11351,7 +11341,7 @@ export function registerTools(
 					? await convex.query("issues:getByRepoNumber" as any, {
 							repo,
 							issueNumber,
-							...doorScopeArgs("issues:getByRepoNumber", undefined),
+							...doorClaim("issues:getByRepoNumber", undefined),
 						})
 					: null;
 
@@ -11409,10 +11399,12 @@ export function registerTools(
 			const masterDenied = guardMasterOnly("update_issue_status");
 			if (masterDenied) return masterDenied;
 			try {
+				// s28-exempt: master-only door: convex/issues.ts updateStatus calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("issues:updateStatus" as any, {
 					repo,
 					issueNumber,
 					status,
+					...noClaim("issues:updateStatus"),
 				});
 
 				const structured = { repo, issueNumber, status, updated: true };
@@ -11460,11 +11452,13 @@ export function registerTools(
 		},
 		async ({ repo, issueNumber, commitSha, fixedBy }) => {
 			try {
+				// s28-exempt: master-only door: convex/issues.ts linkCommit calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("issues:linkCommit" as any, {
 					repo,
 					issueNumber,
 					commitSha,
 					fixedBy,
+					...noClaim("issues:linkCommit"),
 				});
 
 				const structured = {
@@ -11514,10 +11508,12 @@ export function registerTools(
 		},
 		async ({ repo, issueNumber, verifiedBy }) => {
 			try {
+				// s28-exempt: master-only door: convex/issues.ts verify calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("issues:verify" as any, {
 					repo,
 					issueNumber,
 					verifiedBy,
+					...noClaim("issues:verify"),
 				});
 
 				const structured = { repo, issueNumber, verifiedBy, verified: true };
@@ -11571,7 +11567,7 @@ export function registerTools(
 				const filteredStats = mayReadMasterOnlyDoor(oauthCtx)
 					? await convex.query("issues:getStats" as any, {
 							project,
-							...doorScopeArgs("issues:getStats", undefined),
+							...doorClaim("issues:getStats", undefined),
 						})
 					: null;
 
@@ -11658,6 +11654,7 @@ export function registerTools(
 			linkedIssueIds,
 		}) => {
 			try {
+				// s28-exempt: master-only door: convex/fixPatterns.ts create calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				const patternId = await convex.mutation("fixPatterns:create" as any, {
 					symptom,
 					rootCause,
@@ -11669,6 +11666,7 @@ export function registerTools(
 					validatedFix,
 					files: toArray(files),
 					linkedIssueIds: toArray(linkedIssueIds),
+					...noClaim("fixPatterns:create"),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent.
@@ -11727,7 +11725,7 @@ export function registerTools(
 						why,
 						createdBy,
 						commit,
-						...actorClaim(),
+						...doorClaim("fixPatterns:addAttempt"),
 					},
 				);
 
@@ -11777,9 +11775,11 @@ export function registerTools(
 			const masterDenied = guardMasterOnly("validate_fix");
 			if (masterDenied) return masterDenied;
 			try {
+				// s28-exempt: master-only door: convex/fixPatterns.ts validate calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("fixPatterns:validate" as any, {
 					patternId: patternId as never,
 					validatedFix,
+					...noClaim("fixPatterns:validate"),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -11852,10 +11852,12 @@ export function registerTools(
 		async ({ query, limit, fields }) => {
 			try {
 				// S3.1.C3 — scope-aware filter replaces guardMasterOnly.
+				// s28-exempt: search:searchFixPatterns declares no claim argument; resolveSearchNamespace (convex/search.ts) serves the fleet master and refuses every organisation caller, so no claim could widen or narrow it (the scan does not follow that helper)
 				const results = await convex.action("search:searchFixPatterns" as any, {
 					query,
 					limit: limit ?? 20,
 					fields: fields ?? "lite",
+					...noClaim("search:searchFixPatterns"),
 				});
 				const patternRows = requireRows(results, "search_fix_patterns", "search:searchFixPatterns", "an array of fix patterns");
 				const filteredResults = scopeFilterList(
@@ -11964,7 +11966,7 @@ export function registerTools(
 							limit: requestedLimit,
 							fields: "lite",
 							createdBefore,
-							...doorScopeArgs("fixPatterns:listByProject", undefined),
+							...doorClaim("fixPatterns:listByProject", undefined),
 						},
 					);
 					const projectRows = requireRows(results, "list_fix_patterns", "fixPatterns:listByProject", "an array of fix patterns");
@@ -11984,7 +11986,7 @@ export function registerTools(
 					limit: requestedLimit,
 					fields: "lite",
 					createdBefore,
-					...doorScopeArgs("fixPatterns:listAll", undefined),
+					...doorClaim("fixPatterns:listAll", undefined),
 				});
 				const allRows = requireRows(allResults, "list_fix_patterns", "fixPatterns:listAll", "an array of fix patterns");
 				const filteredAll = scopeFilterList(
@@ -12035,9 +12037,11 @@ export function registerTools(
 			const masterDenied = guardMasterOnly("link_issue_to_pattern");
 			if (masterDenied) return masterDenied;
 			try {
+				// s28-exempt: master-only door: convex/fixPatterns.ts linkIssue calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("fixPatterns:linkIssue" as any, {
 					patternId: patternId as never,
 					issueId,
+					...noClaim("fixPatterns:linkIssue"),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
@@ -12088,7 +12092,7 @@ export function registerTools(
 				// read; a non-master bearer with no resolvable org presents its OWN roster
 				// (`callerRoster`) and the door applies it the same way (task
 				// k17edzy4wpq0ng4cbytgj8ev6n8k0hsd). The master presents none.
-				const templateScope = doorScopeArgs("missionTemplates:getByName", undefined);
+				const templateScope = doorClaim("missionTemplates:getByName", undefined);
 				const rosterScope =
 					templateScope.verifiedOrg === undefined &&
 					presentedRoster !== undefined
@@ -12210,7 +12214,7 @@ export function registerTools(
 						steps,
 						createdBy,
 						isDefault,
-						...doorScopeArgs("missionTemplates:upsert", undefined),
+						...doorClaim("missionTemplates:upsert", undefined),
 					},
 				);
 
@@ -12299,7 +12303,7 @@ export function registerTools(
 				// silently producing tasks under another tenant's mission.
 				const targetMission = await convex.query("missions:get" as any, {
 					missionId: missionId as any,
-					...doorScopeArgs("missions:get", undefined),
+					...doorClaim("missions:get", undefined),
 				});
 				const filteredMission = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
@@ -12319,7 +12323,7 @@ export function registerTools(
 						context,
 						titlePrefix,
 						callerOrchestrator,
-						...doorScopeArgs("missionTemplates:instantiateTemplateIntoMission", undefined),
+						...doorClaim("missionTemplates:instantiateTemplateIntoMission", undefined),
 					},
 				);
 
@@ -12385,7 +12389,7 @@ export function registerTools(
 				await convex.mutation("missionTemplates:softDelete" as any, {
 					templateId: templateId as any,
 					name,
-					...doorScopeArgs("missionTemplates:softDelete", undefined),
+					...doorClaim("missionTemplates:softDelete", undefined),
 				});
 
 				const structured = { deleted: true, templateId, name };
@@ -12456,12 +12460,14 @@ export function registerTools(
 			const masterDenied = guardMasterOnly("add_deployment");
 			if (masterDenied) return masterDenied;
 			try {
+				// s28-exempt: master-only door: convex/errorMonitor.ts addDeployment calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				const id = await convex.mutation("errorMonitor:addDeployment" as any, {
 					name,
 					deploymentUrl,
 					deployKeyEnvVar,
 					githubRepo,
 					orchestrator,
+					...noClaim("errorMonitor:addDeployment"),
 				});
 				const structured = {
 					id,
@@ -12514,7 +12520,8 @@ export function registerTools(
 			const masterDenied = guardMasterOnly("remove_deployment");
 			if (masterDenied) return masterDenied;
 			try {
-				await convex.mutation("errorMonitor:removeDeployment" as any, { name });
+				// s28-exempt: master-only door: convex/errorMonitor.ts removeDeployment calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
+				await convex.mutation("errorMonitor:removeDeployment" as any, { name, ...noClaim("errorMonitor:removeDeployment") });
 				const structured = { removed: name };
 				return {
 					content: [
@@ -12617,7 +12624,7 @@ export function registerTools(
 					limit: effectiveLimit ?? 20,
 					fields: fields ?? "lite",
 					createdBefore,
-					...doorScopeArgs("errorMonitor:listErrors", undefined),
+					...doorClaim("errorMonitor:listErrors", undefined),
 				});
 				const filteredErrors = requireRows(errors, "list_errors", "errorMonitor:listErrors", "an array of errors");
 
@@ -12703,7 +12710,7 @@ export function registerTools(
 				// per-row scope filter needed (errorLogs has no owner field).
 				const error = await convex.query("errorMonitor:getError" as any, {
 					errorId: errorId as any,
-					...doorScopeArgs("errorMonitor:getError", undefined),
+					...doorClaim("errorMonitor:getError", undefined),
 				});
 				const filteredError = error;
 				// An entry that is not there is a success: its text is null and
@@ -12771,18 +12778,19 @@ export function registerTools(
 		},
 		async ({ caller, orgSlug }) => {
 			try {
-				const reader = toolUsageReadArgs(
+				const usageReader = toolUsageReadArgs(
 					oauthCtx,
-					doorScopeArgs("toolUsage:getToolUsage", undefined),
+					doorClaim("toolUsage:getToolUsage", undefined),
 					orgSlug,
 				);
-				if ("denied" in reader) return mcpError(reader.denied);
+				if ("denied" in usageReader) return mcpError(usageReader.denied);
+				// s28-exempt: the claim IS forwarded (doorClaim, through usageReader); the door declares it in a spread validator (convex/toolUsage.ts readerArgs: verifiedOrg, verifiedPerson, verifiedActor), which the scan does not read
 				const rows = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"toolUsage:getToolUsage" as any,
 					{
 						...(caller !== undefined ? { caller } : {}),
-						...reader.args,
+						...usageReader.args,
 						...masterSelfReadKey(oauthCtx, caller, orgSlug),
 					},
 				);
@@ -12848,16 +12856,17 @@ export function registerTools(
 		},
 		async ({ ownerUserId, orgSlug }) => {
 			try {
-				const reader = toolUsageReadArgs(
+				const ownerUsageReader = toolUsageReadArgs(
 					oauthCtx,
-					doorScopeArgs("toolUsage:usageByOwner", undefined),
+					doorClaim("toolUsage:usageByOwner", undefined),
 					orgSlug,
 				);
-				if ("denied" in reader) return mcpError(reader.denied);
+				if ("denied" in ownerUsageReader) return mcpError(ownerUsageReader.denied);
+				// s28-exempt: the claim IS forwarded (doorClaim, through ownerUsageReader); the door declares it in a spread validator (convex/toolUsage.ts readerArgs: verifiedOrg, verifiedPerson, verifiedActor), which the scan does not read
 				const rows = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"toolUsage:usageByOwner" as any,
-					{ ownerUserId, ...reader.args },
+					{ ownerUserId, ...ownerUsageReader.args },
 				);
 				if (!Array.isArray(rows)) {
 					return mcpBackendShapeMismatch(
@@ -13111,7 +13120,7 @@ export function registerTools(
 			try {
 				const row = await convex.query("tasks:getById" as any, {
 					taskId,
-					...doorScopeArgs("tasks:getById", undefined),
+					...doorClaim("tasks:getById", undefined),
 				});
 				// TENANT GATE, by-id surface: an agent of org A never reaches a row
 				// stamped org B (nor an unstamped one). Same predicate as the
@@ -13189,10 +13198,9 @@ export function registerTools(
 				const row = await convex.query("fixPatterns:get" as any, {
 					patternId,
 					...rosterClaimArgs(oauthCtx),
-					// A fleet-master seat reads every pattern, so it is sent no actor
+					// A fleet-master seat reads every pattern, so its claim carries no actor
 					// (MASTER_UNNARROWED_DOORS); every other bearer is narrowed by its ID.
-					...(isMasterScope(oauthCtx) ? {} : actorClaim()),
-					...doorScopeArgs("fixPatterns:get", undefined),
+					...doorClaim("fixPatterns:get", undefined),
 				});
 				if (row === null || row === undefined) {
 					return mcpError(`Fix pattern not found: ${patternId}`);
@@ -13254,7 +13262,7 @@ export function registerTools(
 				// no createdBy-remap workaround needed.
 				const row = (await convex.query("mandates:get" as any, {
 					mandateId,
-					...doorScopeArgs("mandates:get", undefined),
+					...doorClaim("mandates:get", undefined),
 				})) as
 					| (Record<string, unknown> & {
 							createdBy?: string;
@@ -13320,7 +13328,7 @@ export function registerTools(
 			try {
 				const row = await convex.query("githubRepoMapping:getByRepo" as any, {
 					repo,
-					...doorScopeArgs("githubRepoMapping:getByRepo", undefined),
+					...doorClaim("githubRepoMapping:getByRepo", undefined),
 				});
 				// Class-sweep fix (mission vp-multitenant-zero-hole-v1, final 8):
 				// githubRepoMapping rows (schema.ts:482) carry `orchestrator`, NOT
@@ -13402,7 +13410,7 @@ export function registerTools(
 				if (orgDenied !== null) return orgDenied;
 				const row = await convex.query("messages:getById" as any, {
 					messageId,
-					...doorScopeArgs("messages:getById", undefined),
+					...doorClaim("messages:getById", undefined),
 				});
 				// Class-sweep fix (mission vp-multitenant-zero-hole-v1, final 8):
 				// message rows (schema.ts:148) carry `from` (creatorValidator), NOT
@@ -13488,7 +13496,7 @@ export function registerTools(
 			try {
 				const row = await convex.query("recurringTasks:getById" as any, {
 					recurringTaskId,
-					...doorScopeArgs("recurringTasks:getById", undefined),
+					...doorClaim("recurringTasks:getById", undefined),
 				});
 				const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, row);
 				if (filtered === null) {
@@ -13518,7 +13526,7 @@ export function registerTools(
 	// Thin proxy to convex action `okfBundleNode:validateOkfBundle`. Read-only;
 	// validates bundle conformance per RFC §3.5 without importing it. Mission
 	// k5779qbxhwrfjmj02t31yvehns8911jp, task k1796g7g7y03gn9rd6z7psenk98910vt.
-	registerValidateOkfBundle(server, convex, oauthCtx);
+	registerValidateOkfBundle(server, convex);
 
 	// ── import_okf_bundle (B2 — OKF Phase 2-B) ────────────────────────────────
 	// Thin proxy to convex action `okfBundleNode:importOkfBundle`. Mutation;
@@ -13567,7 +13575,7 @@ export function registerTools(
 				if (actorDenied) return actorDenied;
 				const result = await convex.query(
 					"improvisationDigest:scanWindow" as any,
-					{ windowDays, orchestrators, ...actorClaim() },
+					{ windowDays, orchestrators, ...doorClaim("improvisationDigest:scanWindow") },
 				);
 				const served = withRealOrchestratorNames(result);
 				return {

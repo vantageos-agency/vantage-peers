@@ -15,6 +15,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { ConvexHttpClient } from "convex/browser";
 import { describe, expect, it } from "vitest";
+import { LOCAL_STDIO_TRUST_CTX } from "../src/auth.js";
 import { MCP_CALLED_FUNCTIONS } from "../src/backendContract.js";
 import { eraseFixPatternOutputSchema, registerTools } from "../src/tools.js";
 import { VERIFIED_ACTOR_DOORS } from "../src/verifiedActor.js";
@@ -64,9 +65,12 @@ function register(
 		query: async () => null,
 		action: async () => null,
 	} as unknown as ConvexHttpClient;
+	// The fleet master (stdio trust): a call with no context is refused by the door call
+	// path before any door, so the forwarding is read on a caller that reaches it.
 	registerTools(
 		{ tool: reg, registerTool: reg } as unknown as McpServer,
 		convex,
+		LOCAL_STDIO_TRUST_CTX,
 	);
 	return found;
 }

@@ -702,6 +702,62 @@ def test_identity_bound_forwarding_a_verified_org_stays_unguarded(tmp_path):
     assert bucket == "unguarded"
 
 
+_DOOR_SCOPE_TS = (
+    "export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {\n"
+    '\t"widgets:scoped": { verifiedOrg: "always" },\n'
+    '\t"widgets:personal": { verifiedPerson: true },\n'
+    "};\n"
+)
+
+
+def _with_door_scope(tmp_path, handler_body, door_scope_ts=_DOOR_SCOPE_TS):
+    tools = _identity_repo(tmp_path, handler_body)
+    if door_scope_ts is not None:
+        (tmp_path / "mcp-server" / "src" / "doorScope.ts").write_text(
+            door_scope_ts, encoding="utf-8"
+        )
+    door = scan_source(
+        tools.read_text(encoding="utf-8"),
+        identity=load_identity_context(tmp_path),
+    ).doors[0]
+    return classify_door(door), door
+
+
+_CLAIM_MINE = _CALL_MINE.replace(
+    "{ ...(tenantId !== undefined ? { tenantId } : {}) }",
+    '{ ...(tenantId !== undefined ? { tenantId } : {}), ...doorClaim("widgets:mine") }',
+)
+
+
+def test_identity_bound_the_call_paths_own_claim_without_org_is_guarded(tmp_path):
+    """MUST_PASS: `...doorClaim("<own door>")` for a door with no verifiedOrg rule in
+    DOOR_SCOPE carries only the actor, so the door stays identity-bound."""
+    bucket, door = _with_door_scope(tmp_path, _CLAIM_MINE)
+    assert bucket == "guarded"
+    assert door.identity_bound_doors == ("widgets:mine",)
+
+
+def test_identity_bound_the_call_paths_claim_with_org_stays_unguarded(tmp_path):
+    """MUST_BLOCK: the same spread for a door whose DOOR_SCOPE rule forwards
+    verifiedOrg is an organisation claim."""
+    scope = _DOOR_SCOPE_TS.replace('"widgets:scoped"', '"widgets:mine"')
+    bucket, _ = _with_door_scope(tmp_path, _CLAIM_MINE, door_scope_ts=scope)
+    assert bucket == "unguarded"
+
+
+def test_identity_bound_a_claim_built_for_another_door_stays_unguarded(tmp_path):
+    """MUST_BLOCK: the exception covers the call's OWN door only."""
+    handler = _CLAIM_MINE.replace('doorClaim("widgets:mine")', 'doorClaim("widgets:scoped")')
+    bucket, _ = _with_door_scope(tmp_path, handler)
+    assert bucket == "unguarded"
+
+
+def test_identity_bound_an_unreadable_door_scope_reads_every_claim_spread(tmp_path):
+    """MUST_BLOCK: no doorScope.ts, no exception (fail toward unguarded)."""
+    bucket, _ = _with_door_scope(tmp_path, _CLAIM_MINE, door_scope_ts=None)
+    assert bucket == "unguarded"
+
+
 def test_identity_bound_a_second_call_outside_the_set_stays_unguarded(tmp_path):
     handler = _CALL_MINE + (
         '\t\tawait convex.query("widgets:elsewhere" as any, {});\n'

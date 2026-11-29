@@ -29,6 +29,8 @@ import type { OAuthContext, SeatOrgResolution } from "./auth.js";
 //     acts in its own name, and the seat's org resolves (a refusal is returned as
 //     `denied`, never a widening). The ID is the verified token row's live org
 //     ID; Convex keys the seat by it when present.
+// Every call reaches this resolver through the door call path (doorCall.ts
+// claimFor), never directly from a tool.
 // The agent ID (`verifiedActor`) is added by withVerifiedActor (verifiedActor.ts)
 // for the doors in VERIFIED_ACTOR_DOORS; it is a fact here, never an output.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -147,6 +149,10 @@ export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {
 	"missions:list": { verifiedOrg: "always" },
 	"okfBundleNode:importOkfBundle": { verifiedOrg: "always" },
 	"okfBundleNode:validateOkfBundle": { verifiedOrg: "always" },
+	// The agent directories (list_peers): the claim can only narrow, to the bearer's
+	// own organisation (convex/orgRoster.ts).
+	"orgRoster:getMyAgentDirectory": { verifiedOrg: "always" },
+	"orgRoster:getAgentDirectoryForAccessToken": { verifiedOrg: "always" },
 	"orgRoster:getMyOrgRoster": { verifiedOrg: "always" },
 	"orgRoster:getForAccessToken": { verifiedOrg: "always" },
 	"memories:softDeleteMemory": { verifiedOrg: "always" },
@@ -211,29 +217,6 @@ export function verifiedOrgIdOf(
 ): string | undefined {
 	const id = oauthCtx?.orgClerkId;
 	return id === undefined || id === "" ? undefined : id;
-}
-
-/**
- * The scope arguments `door` is handed for a tool that holds the verified
- * oauthContext but not the registerTools closure (a tool file of its own). Same
- * resolver, same facts as the closure's `doorScopeArgs`: only the organisation
- * claim, from the verified context, never from an argument. A door with no
- * `verifiedOrg` rule yields nothing.
- */
-export function verifiedOrgDoorArgs(
-	oauthCtx: OAuthContext | undefined,
-	door: string,
-): DoorScopeArgs {
-	const verifiedOrgSlug = verifiedOrgSlugOf(oauthCtx);
-	const verifiedOrgId = verifiedOrgIdOf(oauthCtx);
-	const resolved = resolveDoorScope(door, undefined, {
-		...(verifiedOrgSlug !== undefined ? { verifiedOrgSlug } : {}),
-		...(verifiedOrgId !== undefined ? { verifiedOrgId } : {}),
-		hasVerifiedActor: false,
-		seat: { kind: "none" },
-	});
-	if ("denied" in resolved) throw new Error(resolved.denied);
-	return resolved.args;
 }
 
 /** What the verified oauthContext says about the caller. Never a tool argument. */

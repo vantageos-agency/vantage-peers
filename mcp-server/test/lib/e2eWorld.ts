@@ -821,10 +821,12 @@ async function openDebateRoom(): Promise<string> {
 	const ref = (name: string) =>
 		makeFunctionReference<"mutation">(name) as never;
 	const agents = await world.t.run(async (ctx) => {
+		// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 		const rows = await ctx.db.query("agents").collect();
 		const of = (n: string) => String(rows.find((r) => r.name === n)?._id);
 		return { ulysse: of("ulysse"), seatbot: of("seatbot") };
 	});
+	// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 	await admin.mutation(ref("debate:upsertSettings"), {
 		maxRoundLimit: 5,
 		maxParticipants: 6,
@@ -836,6 +838,7 @@ async function openDebateRoom(): Promise<string> {
 		maxTurnInstructionChars: 400,
 		maxActiveRooms: 10,
 	} as never);
+	// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 	const templateId = await admin.mutation(ref("debate:upsertTemplate"), {
 		template: {
 			id: "review",
@@ -865,10 +868,12 @@ async function openDebateRoom(): Promise<string> {
 			voiceEnabled: false,
 		},
 	} as never);
+	// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 	const roomId = (await admin.mutation(ref("debate:createRoom"), {
 		templateId,
 		subject: "Ship it?",
 	} as never)) as string;
+	// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 	await world.t.mutation(ref("debate:deliverTurn"), {
 		roomId,
 		turnSeq: 1,
@@ -966,6 +971,7 @@ export async function runE2E(): Promise<void> {
 			value: [],
 			updatedAt: now,
 		});
+		// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 		const agents = await ctx.db.query("agents").collect();
 		const agentId = (name: string) =>
 			String(agents.find((x) => x.name === name)?._id);
@@ -1031,6 +1037,7 @@ export async function runE2E(): Promise<void> {
 		});
 		// A task of the seeded mission (list_tasks_by_mission), a diary entry
 		// (list_diaries), a repo mapping (list_repo_mappings).
+		// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 		const mission = await ctx.db.query("missions").first();
 		await ctx.db.insert("tasks", {
 			title: "a mission task",
@@ -1126,6 +1133,7 @@ export async function runE2E(): Promise<void> {
 		}
 		// What the RAG index holds: the org's live memories (by their real IDs,
 		// which the live-row check reads) and the seeded fix pattern.
+		// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 		const indexed = await ctx.db
 			.query("memories")
 			.filter((q) => q.eq(q.field("namespace"), `team/${SLUG}`))
@@ -1180,6 +1188,7 @@ export async function runE2E(): Promise<void> {
 		};
 		const erasePatternId = await erasePattern();
 		const keptPatternId = await erasePattern();
+		// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 		const messages = await ctx.db.query("messages").collect();
 		const receiptId = await ctx.db.insert("messageReceipts", {
 			messageId: messages[0]._id,

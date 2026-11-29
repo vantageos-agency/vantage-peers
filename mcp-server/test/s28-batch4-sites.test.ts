@@ -29,7 +29,21 @@ import {
 	registerUiResources,
 	type UiResourceConvexClient,
 } from "../src/ui-resources/register.js";
-import { withVerifiedActor } from "../src/verifiedActor.js";
+import { createDoorClient, verifiedCallerOf } from "../src/doorCall.js";
+import { doorClientOn } from "./lib/doorClientOn.js";
+
+// registerKbIngestTools takes the door call path (doorCall.ts), built for the caller exactly
+// as registerTools builds it; the stub stands for the raw client that path wraps.
+const registerKbIngestToolsOnRaw = (
+	server: Parameters<typeof registerKbIngestTools>[0],
+	raw: unknown,
+	ctx: OAuthContext | undefined,
+) =>
+	registerKbIngestTools(
+		server,
+		createDoorClient(raw as never, verifiedCallerOf(ctx)),
+		ctx,
+	);
 
 const OPS_AGENT = "agentdedale00000000000000000001";
 const CLIO_ID = "agentclio0000000000000000000001";
@@ -74,17 +88,14 @@ const CLERK: OAuthContext = {
 };
 const NO_ORG: OAuthContext = { ...base };
 
-// server-http.ts hands registerUiResources the client wrapped with withVerifiedActor (the
-// wiring is pinned below, "server-http wires the wrapped client"); these tests pass it the
-// same way, so they read the client the resources really get.
+// server-http.ts hands registerUiResources the door call path built for the caller (the
+// wiring is pinned below, "server-http wires the door call path"); these tests pass it
+// the same way, so they read the client the resources really get.
 function asServerHttpPasses(
 	fake: UiResourceConvexClient,
 	ctx: OAuthContext | undefined,
-): UiResourceConvexClient {
-	return withVerifiedActor(
-		fake as unknown as ConvexHttpClient,
-		ctx,
-	) as unknown as UiResourceConvexClient;
+) {
+	return doorClientOn(fake, ctx);
 }
 
 // ── 1. memory-quote (resources/read, class A) ───────────────────────────────
@@ -285,7 +296,9 @@ const SITES: ReadonlyArray<{
 			ORG_TOKEN: { called: true },
 			SEAT: { called: true, actor: CLIO_CLAIM },
 			CLERK: { called: true },
-			NO_ORG: { called: true },
+			// S-28 call path (doorCall.ts): no claim and no organisation on the
+			// transport is refused typed, before the door.
+			NO_ORG: { called: false, refused: true },
 		},
 	},
 	{
@@ -297,7 +310,9 @@ const SITES: ReadonlyArray<{
 			ORG_TOKEN: { called: true },
 			SEAT: { called: true, actor: CLIO_CLAIM },
 			CLERK: { called: true },
-			NO_ORG: { called: true },
+			// S-28 call path (doorCall.ts): no claim and no organisation on the
+			// transport is refused typed, before the door.
+			NO_ORG: { called: false, refused: true },
 		},
 	},
 	{
@@ -309,7 +324,9 @@ const SITES: ReadonlyArray<{
 			ORG_TOKEN: { called: true },
 			SEAT: { called: true, actor: CLIO_CLAIM },
 			CLERK: { called: true },
-			NO_ORG: { called: true },
+			// S-28 call path (doorCall.ts): no claim and no organisation on the
+			// transport is refused typed, before the door.
+			NO_ORG: { called: false, refused: true },
 		},
 	},
 	{
@@ -333,7 +350,9 @@ const SITES: ReadonlyArray<{
 			ORG_TOKEN: { called: true },
 			SEAT: { called: true, actor: CLIO_CLAIM },
 			CLERK: { called: true },
-			NO_ORG: { called: true },
+			// S-28 call path (doorCall.ts): no claim and no organisation on the
+			// transport is refused typed, before the door.
+			NO_ORG: { called: false, refused: true },
 		},
 	},
 	{
@@ -408,7 +427,7 @@ function kbSetup(ctx: OAuthContext | undefined) {
 	const mutation = vi
 		.fn()
 		.mockResolvedValue({ storageId: "sid", orgId: "org-A" });
-	registerKbIngestTools(
+	registerKbIngestToolsOnRaw(
 		server as never,
 		{ action, mutation } as unknown as ConvexHttpClient,
 		ctx,
@@ -441,7 +460,7 @@ describe("kbIngest.ts: the master is refused before the door where it would be s
 
 // ── 1b. the other ui:// primitives: the agent ID reaches memories:listMemories only ──
 //
-// The resource fetcher is the wrapped client (withVerifiedActor), the same one a tool call
+// The resource fetcher is the door call path (doorCall.ts), the same one a tool call
 // uses, so `verifiedActor` is added exactly to the doors in VERIFIED_ACTOR_DOORS. Of the
 // eight doors the primitives read, only memories:listMemories is one. Each read below must
 // reach its door (fail-closed: a door never called is a failure, not a pass) and carry no
@@ -526,9 +545,10 @@ describe("ui:// primitives: the wrapped fetcher adds the agent ID to VERIFIED_AC
 // ── 1c. the wiring: server-http.ts passes the wrapped client ─────────────────────────────
 //
 // buildMcpServer is not exported, so the wiring is read from the source. Fail-closed: exactly
-// one registerUiResources call, and its client argument is withVerifiedActor(convex, oauthCtx).
-describe("server-http wires the wrapped client into registerUiResources", () => {
-	it("the one registerUiResources call passes withVerifiedActor(convex, oauthCtx)", () => {
+// one registerUiResources call, and its client argument is the door call path built for the
+// verified caller: createDoorClient(convex, verifiedCallerOf(oauthCtx)).
+describe("server-http wires the door call path into registerUiResources", () => {
+	it("the one registerUiResources call passes createDoorClient(convex, verifiedCallerOf(oauthCtx))", () => {
 		const src = readFileSync(
 			join(dirname(fileURLToPath(import.meta.url)), "..", "server-http.ts"),
 			"utf8",
@@ -537,11 +557,11 @@ describe("server-http wires the wrapped client into registerUiResources", () => 
 		expect(all.length, "registerUiResources( calls in server-http.ts").toBe(1);
 		const wrapped =
 			src.match(
-				/\bregisterUiResources\s*\(\s*server\s*,\s*withVerifiedActor\s*\(\s*convex\s*,\s*oauthCtx\s*\)\s*,/g,
+				/\bregisterUiResources\s*\(\s*server\s*,\s*createDoorClient\s*\(\s*convex\s*,\s*verifiedCallerOf\s*\(\s*oauthCtx\s*\)\s*\)\s*,/g,
 			) ?? [];
 		expect(
 			wrapped.length,
-			"the call passes withVerifiedActor(convex, oauthCtx)",
+			"the call passes createDoorClient(convex, verifiedCallerOf(oauthCtx))",
 		).toBe(1);
 	});
 });

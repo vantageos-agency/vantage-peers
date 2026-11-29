@@ -33,12 +33,11 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import type { ConvexHttpClient } from "convex/browser";
 import { z } from "zod";
 import type { OAuthContext } from "../auth.js";
-import { verifiedOrgDoorArgs } from "../doorScope.js";
 import { importOkfBundleServedOutputSchema } from "../outputSchemas.js";
 import { defineTool } from "../registerTool.js";
+import { claimFor, type DoorClient } from "../doorCall.js";
 
 export interface ImportOkfBundleResult {
 	imported: { memories: number; briefings: number; tasks: number };
@@ -84,7 +83,7 @@ export const importOkfBundleArgsSchema = {
 
 export function registerImportOkfBundle(
 	server: McpServer,
-	convex: ConvexHttpClient,
+	convex: DoorClient,
 	oauthCtx?: OAuthContext,
 ): void {
 	defineTool(
@@ -108,18 +107,14 @@ export function registerImportOkfBundle(
 		},
 		async ({ bundleUrl, storageId, targetNamespace, mode, idempotencyKey }) => {
 			try {
-				type ActionRef = Parameters<ConvexHttpClient["action"]>[0];
-				const result = (await convex.action(
-					"okfBundleNode:importOkfBundle" as unknown as ActionRef,
-					{
-						bundleUrl: bundleUrl ?? null,
-						storageId: storageId ?? null,
-						targetNamespace,
-						mode,
-						idempotencyKey,
-						...verifiedOrgDoorArgs(oauthCtx, "okfBundleNode:importOkfBundle"),
-					},
-				)) as ImportOkfBundleResult;
+				const result = (await convex.action("okfBundleNode:importOkfBundle", {
+					bundleUrl: bundleUrl ?? null,
+					storageId: storageId ?? null,
+					targetNamespace,
+					mode,
+					idempotencyKey,
+					...claimFor(convex.caller, "okfBundleNode:importOkfBundle"),
+				})) as ImportOkfBundleResult;
 
 				return {
 					content: [

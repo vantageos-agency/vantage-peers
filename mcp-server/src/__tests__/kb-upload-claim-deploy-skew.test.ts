@@ -12,6 +12,20 @@ import type { ConvexHttpClient } from "convex/browser";
 import { describe, expect, it, vi } from "vitest";
 import type { OAuthContext } from "../auth.js";
 import { registerKbIngestTools } from "../tools/kbIngest.js";
+import { createDoorClient, verifiedCallerOf } from "../doorCall.js";
+
+// registerKbIngestTools takes the door call path (doorCall.ts), built for the caller exactly
+// as registerTools builds it; the stub stands for the raw client that path wraps.
+const registerKbIngestToolsOnRaw = (
+	server: Parameters<typeof registerKbIngestTools>[0],
+	raw: unknown,
+	ctx: OAuthContext | undefined,
+) =>
+	registerKbIngestTools(
+		server,
+		createDoorClient(raw as never, verifiedCallerOf(ctx)),
+		ctx,
+	);
 
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;
 type ToolResult = { isError?: boolean; content: { text: string }[] };
@@ -68,7 +82,7 @@ const TICKET = "a".repeat(64);
 function toolsWith(impl: (path: string) => unknown) {
 	const server = makeStubServer();
 	const { stub, mutation } = stubConvex(impl);
-	registerKbIngestTools(server as never, stub, teamA);
+	registerKbIngestToolsOnRaw(server as never, stub, teamA);
 	const get = (name: string) => {
 		const h = server.handlers.get(name);
 		if (!h) throw new Error(`${name} not registered`);

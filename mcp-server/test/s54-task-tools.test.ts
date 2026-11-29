@@ -56,12 +56,18 @@ describe("get_bulk_complete_run", () => {
 		expectRefused(res, /Bulk run not found: bulk-none/);
 	});
 
-	it("answers 'not found' to a bearer with no organisation, even for an existing run", async () => {
+	it("refuses a bearer with no organisation, even for an existing run: the run is never read", async () => {
+		// S-28 call path (doorCall.ts): no claim and no organisation on the transport is
+		// refused typed (RBAC_DENIED verified-org-unresolved) before the door; it was
+		// answered "not found" by the door before, an error either way.
 		const h = harness({ "tasks:getBulkCompleteRun": () => run() }, CLIENT_CTX);
 		const res = await h.tools.get("get_bulk_complete_run")!.handler({
 			bulkRunId: "bulk-1760000000000-ab12cd34",
 		});
-		expectRefused(res, /Bulk run not found/);
+		expectRefused(
+			res,
+			/RBAC_DENIED: tasks:getBulkCompleteRun .*verified-org-unresolved/,
+		);
 	});
 
 	it("answers 'not found' to a bearer from another organisation than the run's", async () => {

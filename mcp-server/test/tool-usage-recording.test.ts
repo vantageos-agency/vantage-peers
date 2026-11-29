@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import type { OAuthContext } from "../src/auth.js";
 import { defineTool, type ToolAuthContext } from "../src/registerTool.js";
+import { createDoorClient, verifiedCallerOf } from "../src/doorCall.js";
 import { recordToolUsage, toolUsageCallerOf } from "../src/toolUsage.js";
 
 type Handler = (
@@ -203,10 +204,23 @@ describe("toolUsageCallerOf: the caller key is the verified identity", () => {
 	});
 });
 
+// The recorder takes the door call path (doorCall.ts), built for the caller exactly as
+// registerTools builds it; the stub stands for the raw client it wraps.
+const recordThroughCallPath = (
+	client: unknown,
+	ctx: OAuthContext | undefined,
+	tool: string,
+) =>
+	recordToolUsage(
+		createDoorClient(client as never, verifiedCallerOf(ctx)),
+		ctx,
+		tool,
+	);
+
 describe("recordToolUsage", () => {
 	it("calls toolUsage:record with the tool, the verified key and the verified organisation, never a tool argument", async () => {
 		const mutation = vi.fn(async () => ({ recorded: true }));
-		await recordToolUsage(
+		await recordThroughCallPath(
 			{ mutation } as never,
 			org({ actor: { orgSlug: "acme", agentName: "n", agentId: "agent7" } }),
 			"store_memory",
@@ -219,7 +233,7 @@ describe("recordToolUsage", () => {
 	});
 	it("a person token sends its token proof, not a typed key", async () => {
 		const mutation = vi.fn(async () => ({ recorded: true }));
-		await recordToolUsage(
+		await recordThroughCallPath(
 			{ mutation } as never,
 			org({ principal: "person", accessTokenHash: "h1", userId: "user_p" }),
 			"store_memory",
@@ -235,12 +249,12 @@ describe("recordToolUsage", () => {
 		const { clerkOrgSlug: _drop, ...noOrg } = org({
 			actor: { orgSlug: "", agentName: "n", agentId: "agent7" },
 		});
-		await recordToolUsage({ mutation } as never, noOrg, "x");
+		await recordThroughCallPath({ mutation } as never, noOrg, "x");
 		expect(mutation).not.toHaveBeenCalled();
 	});
 	it("a Clerk session sends neither a key nor an organisation claim", async () => {
 		const mutation = vi.fn(async () => ({ recorded: true }));
-		await recordToolUsage(
+		await recordThroughCallPath(
 			{ mutation } as never,
 			org({ clerkJwt: "j" }),
 			"store_memory",
@@ -251,20 +265,24 @@ describe("recordToolUsage", () => {
 	});
 	it("sends nothing for a master caller", async () => {
 		const mutation = vi.fn();
-		await recordToolUsage({ mutation } as never, org({ isMaster: true }), "x");
+		await recordThroughCallPath(
+			{ mutation } as never,
+			org({ isMaster: true }),
+			"x",
+		);
 		expect(mutation).not.toHaveBeenCalled();
 	});
 	it("swallows a rejected or throwing client", async () => {
 		const ctx = org({ clerkJwt: "j" });
 		await expect(
-			recordToolUsage(
+			recordThroughCallPath(
 				{ mutation: async () => Promise.reject(new Error("net")) } as never,
 				ctx,
 				"x",
 			),
 		).resolves.toBeUndefined();
 		await expect(
-			recordToolUsage(
+			recordThroughCallPath(
 				{
 					mutation: () => {
 						throw new Error("sync");

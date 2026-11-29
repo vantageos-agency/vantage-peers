@@ -1,10 +1,6 @@
-import type { ConvexHttpClient } from "convex/browser";
 import { isMasterScope, type OAuthContext } from "./auth.js";
-import {
-	type DoorScopeArgs,
-	verifiedOrgIdOf,
-	verifiedOrgSlugOf,
-} from "./doorScope.js";
+import { claimFor, type DoorClient } from "./doorCall.js";
+import { type DoorScopeArgs, verifiedOrgSlugOf } from "./doorScope.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // toolUsage — the MCP side of "which tools has this caller called" (task
@@ -58,7 +54,7 @@ export function toolUsageCallerOf(
  * be failed by a recording error.
  */
 export async function recordToolUsage(
-	convex: Pick<ConvexHttpClient, "mutation">,
+	convex: Pick<DoorClient, "mutation" | "caller">,
 	oauthCtx: OAuthContext | undefined,
 	tool: string,
 ): Promise<void> {
@@ -71,7 +67,7 @@ export async function recordToolUsage(
 			await convex.mutation(
 				// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 				"toolUsage:record" as any,
-				{ toolName: tool },
+				{ toolName: tool, ...claimFor(convex.caller, "toolUsage:record") },
 			);
 			return;
 		}
@@ -85,18 +81,15 @@ export async function recordToolUsage(
 			oauthCtx?.principal === "person" && proof !== undefined
 				? { verifiedPerson: { accessTokenHash: proof } }
 				: { caller: caller.callerKey };
+		// The verified organisation is the door's claim (doorCall.ts claimFor:
+		// verifiedOrg, and the person proof for a person acting as itself).
 		await convex.mutation(
 			// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 			"toolUsage:record" as any,
 			{
 				toolName: tool,
 				...identity,
-				verifiedOrg: {
-					orgSlug,
-					...(verifiedOrgIdOf(oauthCtx) !== undefined
-						? { orgId: verifiedOrgIdOf(oauthCtx) as string }
-						: {}),
-				},
+				...claimFor(convex.caller, "toolUsage:record"),
 			},
 		);
 	} catch {
@@ -144,11 +137,11 @@ export function masterSelfReadKey(
  * acting-org call that presents no identity as the org-scoped service caller (the
  * onboarding engine), so an unidentified seat must never reach it.
  */
-export function toolUsageReadArgs(
+export function toolUsageReadArgs<C extends DoorScopeArgs>(
 	oauthCtx: OAuthContext | undefined,
-	scopeArgs: DoorScopeArgs,
+	scopeArgs: C,
 	orgSlug: string | undefined,
-): { args: Record<string, unknown> } | { denied: string } {
+): { args: C & Record<string, unknown> } | { denied: string } {
 	if (oauthCtx === undefined) {
 		return {
 			denied: "Forbidden: the request carried no authorization context.",

@@ -20,12 +20,12 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
-import type { ConvexHttpClient } from "convex/browser";
 import { z } from "zod";
 import type { OAuthContext } from "../auth.js";
 import { acceptsJsonArrayString } from "../listArgs.js";
 import { exportOkfBundleServedOutputSchema } from "../outputSchemas.js";
 import { defineTool } from "../registerTool.js";
+import { type DoorClient, noClaim } from "../doorCall.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public types (mirror the Convex action return shape)
@@ -98,7 +98,7 @@ export const exportOkfBundleArgsSchema = {
  */
 export function registerExportOkfBundle(
 	server: McpServer,
-	convex: ConvexHttpClient,
+	convex: DoorClient,
 	oauthCtx?: OAuthContext,
 ): void {
 	// oracle-justified: export and import_okf_bundle are the two directions of
@@ -128,27 +128,20 @@ export function registerExportOkfBundle(
 		},
 		async ({ namespace, types, format, since, urlTtl }) => {
 			try {
-				// String FunctionReference cast mirrors the pattern used in tools.ts
-				// for newly-added Convex functions whose codegen has not yet run in
-				// the consumer worktree. Runtime resolution is by `<file>:<export>`.
-				// Eta REVISE fix-pattern m9781h39: action moved to okfBundleNode.ts
-				// (the V8-runtime module convex/okfBundle.ts only exports the
-				// internal queries / mutation + pure helpers).
-				//
-				// Typed via `Parameters<ConvexHttpClient["action"]>[0]` so we avoid
-				// `any` while still passing a string FunctionReference (Convex
-				// resolves by `<file>:<export>` at runtime).
-				type ActionRef = Parameters<ConvexHttpClient["action"]>[0];
-				const result = (await convex.action(
-					"okfBundleNode:exportOkfBundle" as unknown as ActionRef,
-					{
-						namespace,
-						types: types ?? null,
-						format,
-						since: since ?? null,
-						urlTtl,
-					},
-				)) as ExportOkfBundleResult;
+				// The door is named by its `<file>:<export>` string (Convex resolves it
+				// at runtime). Eta REVISE fix-pattern m9781h39: action moved to
+				// okfBundleNode.ts (the V8-runtime module convex/okfBundle.ts only
+				// exports the internal queries / mutation + pure helpers). The door
+				// takes no claim argument: it is called through noClaim (doorCall.ts).
+				// s28-exempt: okfBundleNode:exportOkfBundle declares no claim argument; it resolves its caller from the acting organisation every non-master call carries (__actingOrg, authenticatedConvexClient.ts) through resolveOkfCallerScope (convex/okfBundleNode.ts assertCanExportNamespace), which the scan does not follow
+				const result = (await convex.action("okfBundleNode:exportOkfBundle", {
+					namespace,
+					types: types ?? null,
+					format,
+					since: since ?? null,
+					urlTtl,
+					...noClaim("okfBundleNode:exportOkfBundle"),
+				})) as ExportOkfBundleResult;
 
 				return {
 					content: [

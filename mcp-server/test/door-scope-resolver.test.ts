@@ -122,14 +122,16 @@ describe("pin 2b — the KB tools (tools/kbIngest.ts) call their doors through t
 	it("finds the five KB door calls", () => {
 		expect(calls.length).toBe(5);
 	});
-	it("each names its door in a scopeArgs call within the same call", () => {
+	it("each names its door in a claimFor call (doorCall.ts) within the same call", () => {
 		const missing: string[] = [];
 		for (const m of calls) {
 			const door = `${m[1]}:${m[2]}`;
 			const window = KB_SRC.slice(m.index, m.index + 600);
 			if (
 				DOOR_SCOPE[door] === undefined ||
-				!window.includes(`scopeArgs("${door}")`)
+				!new RegExp(
+					`claimFor\\(\\s*convex\\.caller,\\s*"${door}"\\s*,?\\s*\\)`,
+				).test(window)
 			)
 				missing.push(door);
 		}
@@ -169,9 +171,12 @@ describe("pin 2 — every scope-taking door call goes through the resolver", () 
 				Math.max(0, m.index - 1200),
 				m.index + 1500,
 			);
+			// The resolver call: doorClaim / doorClaimOrDenial in the registerTools closure,
+			// or claimFor(convex.caller, ...) in a helper outside it (listPeersFromOrgRoster).
 			if (
-				!window.includes(`doorScopeArgs("${door}"`) &&
-				!window.includes(`doorScope("${door}"`)
+				!new RegExp(
+					`(?:doorClaim(?:OrDenial)?\\(|claimFor\\(\\s*convex\\.caller,)\\s*"${door}"`,
+				).test(window)
 			) {
 				missing.push(`${door}@${line}`);
 			}
@@ -241,10 +246,18 @@ const personElseOrg: Legacy = (ctx, a) => {
 };
 
 /** [tool, door, legacy composition, tool is a person door (personDoor: true)] */
-// The resolver calls outside tools.ts: a ui:// primitive (ui-resources) and the two OKF
-// tool files (tools/importOkfBundle.ts, tools/validateOkfBundle.ts). They take the same
+// The resolver calls not written as doorClaim("<door>") in tools.ts: a ui:// primitive
+// (ui-resources), the two OKF tool files (tools/importOkfBundle.ts,
+// tools/validateOkfBundle.ts), and the two send_message state checks, whose door is
+// claimed per door by the injected fetcher (claimForAnyDoor). They take the same
 // legacy-equivalence check; they are not counted against tools.ts below.
 const OTHER_FILE_SITES: [string, string, Legacy, boolean][] = [
+	// list_peers' directory doors, claimed in listPeersFromOrgRoster (tools.ts, outside
+	// the registerTools closure) through claimFor(convex.caller, ...).
+	["list_peers", "orgRoster:getMyAgentDirectory", org, false],
+	["list_peers", "orgRoster:getAgentDirectoryForAccessToken", org, false],
+	["send_message", "tasks:get", org, false],
+	["send_message", "tasks:get", org, false],
 	["mission-timeline", "missions:list", org, false],
 	["import_okf_bundle", "okfBundleNode:importOkfBundle", org, false],
 	["validate_okf_bundle", "okfBundleNode:validateOkfBundle", org, false],
@@ -341,9 +354,6 @@ const SITES: [string, string, Legacy, boolean][] = [
 	["update_briefing_note", "briefingNotes:update", org, false],
 	// S-28 expand (task k17bcj237901qqfghbzsnj13258k0adb): the 31 doors that took
 	// no claim argument send the bearer's verified org; one row per call site.
-	// Two calls: the state-token resolver and the fresh-state guard.
-	["send_message", "tasks:get", org, false],
-	["send_message", "tasks:get", org, false],
 	["list_missions", "missions:list", org, false],
 	["delegation_guard", "orgRoster:getMyOrgRoster", org, false],
 	["delegation_guard", "orgRoster:getForAccessToken", org, false],
@@ -579,8 +589,14 @@ describe("pin 3 — identical args for every caller kind not in the defect", () 
 
 	it("SITES covers every resolver call in tools.ts", () => {
 		const inSource = [
-			...TOOLS_SRC.matchAll(/doorScope(?:Args)?\("([A-Za-z]+:[A-Za-z]+)"/g),
-		].map((m) => m[1]);
+			...TOOLS_SRC.matchAll(
+				/doorClaim(?:OrDenial)?\(\s*"([A-Za-z]+:[A-Za-z]+)"/g,
+			),
+		]
+			.map((m) => m[1])
+			// doorClaim also carries the actor claim of a door outside DOOR_SCOPE; the
+			// resolver of this pin is DOOR_SCOPE's.
+			.filter((door) => DOOR_SCOPE[door] !== undefined);
 		expect(inSource.length).toBe(SITES.length);
 		expect([...new Set(inSource)].sort()).toEqual(
 			[...new Set(SITES.map((s) => s[1]))].sort(),

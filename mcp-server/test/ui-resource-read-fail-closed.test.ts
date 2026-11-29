@@ -25,6 +25,7 @@ import {
 	registerUiResources,
 	type UiResourceConvexClient,
 } from "../src/ui-resources/register.js";
+import { doorClientOn } from "./lib/doorClientOn.js";
 
 // One URI per primitive, carrying the params each needs to reach Convex.
 const PRIMITIVE_URIS: Record<string, string> = {
@@ -81,7 +82,12 @@ async function readAs(oauthCtx: OAuthContext | undefined, uri: string) {
 	const query = vi.fn(async () => []);
 	const convex = { query } as unknown as UiResourceConvexClient;
 	const server = new McpServer({ name: "t", version: "0.0.0" });
-	registerUiResources(server, convex, oauthCtx, identityOf(oauthCtx));
+	registerUiResources(
+		server,
+		doorClientOn(convex, oauthCtx),
+		oauthCtx,
+		identityOf(oauthCtx),
+	);
 	const [ct, st] = InMemoryTransport.createLinkedPair();
 	const client = new Client({ name: "c", version: "0.0.0" });
 	await Promise.all([server.connect(st), client.connect(ct)]);
@@ -139,7 +145,10 @@ describe("ui://vp/v1/* resources/read is fail-closed", () => {
 		const query = vi.fn(async () => []);
 		registerUiResources(
 			server,
-			{ query } as unknown as UiResourceConvexClient,
+			doorClientOn(
+				{ query } as unknown as UiResourceConvexClient,
+				OAUTH_NON_MASTER,
+			),
 			OAUTH_NON_MASTER,
 			identityOf(OAUTH_NON_MASTER),
 		);

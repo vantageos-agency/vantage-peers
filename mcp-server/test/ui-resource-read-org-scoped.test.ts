@@ -31,6 +31,7 @@ import { describe, expect, it } from "vitest";
 import { isMasterScope, type OAuthContext } from "../src/auth.js";
 import { selectConvexClientForRequest } from "../src/authenticatedConvexClient.js";
 import { registerUiResources } from "../src/ui-resources/register.js";
+import { doorClientOn } from "./lib/doorClientOn.js";
 
 const ORG_A = "org-a";
 const ORG_B = "org-b";
@@ -289,7 +290,7 @@ async function readAs(oauthCtx: OAuthContext | undefined, uri: string) {
 	);
 	const master = oauthCtx === undefined || isMasterScope(oauthCtx);
 	const server = new McpServer({ name: "t", version: "0.0.0" });
-	registerUiResources(server, convex, oauthCtx, {
+	registerUiResources(server, doorClientOn(convex, oauthCtx), oauthCtx, {
 		master,
 		callerIdentities: master ? undefined : oauthCtx?.fromAllowList,
 	});

@@ -22,6 +22,7 @@ import {
 	registerUiResources,
 	type UiResourceConvexClient,
 } from "../src/ui-resources/register.js";
+import { doorClientOn } from "./lib/doorClientOn.js";
 
 type Call = { name: string; args: Record<string, unknown> };
 
@@ -91,7 +92,7 @@ async function readAs(oauthCtx: OAuthContext, uri: string) {
 	} as unknown as UiResourceConvexClient;
 	const server = new McpServer({ name: "t", version: "0.0.0" });
 	const master = oauthCtx.isMaster;
-	registerUiResources(server, fake, oauthCtx, {
+	registerUiResources(server, doorClientOn(fake, oauthCtx), oauthCtx, {
 		master,
 		callerIdentities: master ? undefined : oauthCtx.fromAllowList,
 	});

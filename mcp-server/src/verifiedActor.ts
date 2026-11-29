@@ -178,15 +178,58 @@ type MutatingClient = {
 };
 
 /**
- * Wraps a Convex client so every query or mutation to a {@link VERIFIED_ACTOR_DOORS} door
- * carries the resolved agent's `verifiedActor`. Returns the SAME client object
- * when no agent ID was resolved, so a caller without one is byte-for-byte
- * unchanged.
+ * The arguments `name` is sent with once the resolved agent's `verifiedActor` rule
+ * is applied: `args` with the actor added, or `args` itself (the same object)
+ * when the rule adds nothing. The ONE place that decides where the actor claim
+ * rides: the wrapped client ({@link withVerifiedActor}) and the door call path
+ * (doorCall.ts claimOrDenial) both apply it, so a claim built before the call
+ * and a call the wrapper sees agree.
  *
- * Left alone: a call that already carries a proof (`verifiedActor`,
- * `verifiedPerson`, `agentCredentialSecret`: one proof per call), and
- * `messages:sendMessage` without a sender, which is the PERSON path of that door
- * and refuses an agent proof as a contradiction.
+ * Left alone: a door outside {@link VERIFIED_ACTOR_DOORS} (and a
+ * {@link MASTER_ACTOR_CLAIM_DOORS} door outside its master-and-no-verifiedOrg
+ * case), a master on a {@link MASTER_UNNARROWED_DOORS} door, a call that already
+ * carries a proof (`verifiedActor`, `verifiedPerson`, `agentCredentialSecret`:
+ * one proof per call), and `messages:sendMessage` without a sender, which is the
+ * PERSON path of that door and refuses an agent proof as a contradiction.
+ */
+export function withActorClaim(
+	name: string,
+	args: unknown,
+	actor: VerifiedActorArg | undefined,
+	master: boolean,
+): unknown {
+	if (actor === undefined) return args;
+	const masterActorClaim = MASTER_ACTOR_CLAIM_DOORS.has(name);
+	if (
+		(!VERIFIED_ACTOR_DOORS.has(name) && !masterActorClaim) ||
+		(masterActorClaim &&
+			(!master ||
+				typeof args !== "object" ||
+				args === null ||
+				(args as Record<string, unknown>).verifiedOrg !== undefined)) ||
+		(master && MASTER_UNNARROWED_DOORS.has(name)) ||
+		typeof args !== "object" ||
+		args === null
+	) {
+		return args;
+	}
+	const a = args as Record<string, unknown>;
+	const carriesProof =
+		a.verifiedActor !== undefined ||
+		a.verifiedPerson !== undefined ||
+		a.agentCredentialSecret !== undefined;
+	const senderless =
+		name === "messages:sendMessage" &&
+		(a.from === undefined || a.from === null) &&
+		(a.fromAgentId === undefined || a.fromAgentId === null);
+	return carriesProof || senderless ? args : { ...a, verifiedActor: actor };
+}
+
+/**
+ * Wraps a Convex client so every query or mutation to a {@link VERIFIED_ACTOR_DOORS} door
+ * carries the resolved agent's `verifiedActor` ({@link withActorClaim}). Returns the
+ * SAME client object when no agent ID was resolved, so a caller without one is
+ * byte-for-byte unchanged.
  */
 export function withVerifiedActor<T extends MutatingClient>(
 	convex: T,
@@ -195,32 +238,8 @@ export function withVerifiedActor<T extends MutatingClient>(
 	const actor = verifiedActorOf(ctx);
 	if (actor === undefined) return convex;
 	const master = isMasterScope(ctx);
-	const forward = (name: string, args: unknown): unknown => {
-		const masterActorClaim = MASTER_ACTOR_CLAIM_DOORS.has(name);
-		if (
-			(!VERIFIED_ACTOR_DOORS.has(name) && !masterActorClaim) ||
-			(masterActorClaim &&
-				(!master ||
-					typeof args !== "object" ||
-					args === null ||
-					(args as Record<string, unknown>).verifiedOrg !== undefined)) ||
-			(master && MASTER_UNNARROWED_DOORS.has(name)) ||
-			typeof args !== "object" ||
-			args === null
-		) {
-			return args;
-		}
-		const a = args as Record<string, unknown>;
-		const carriesProof =
-			a.verifiedActor !== undefined ||
-			a.verifiedPerson !== undefined ||
-			a.agentCredentialSecret !== undefined;
-		const senderless =
-			name === "messages:sendMessage" &&
-			(a.from === undefined || a.from === null) &&
-			(a.fromAgentId === undefined || a.fromAgentId === null);
-		return carriesProof || senderless ? args : { ...a, verifiedActor: actor };
-	};
+	const forward = (name: string, args: unknown): unknown =>
+		withActorClaim(name, args, actor, master);
 	return new Proxy(convex, {
 		get(target, prop) {
 			const value = Reflect.get(target, prop, target) as unknown;

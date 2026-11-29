@@ -96,12 +96,19 @@ const SCOPE_CLASSES: readonly ScopeClass[] = [
  * because they are accepted.
  */
 const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
-	"tools.ts|<dynamic>": {
+	"tools.ts|orgRoster:getMyAgentDirectory": {
 		class: "safe",
 		severity: null,
 		basis: "measured",
 		reason:
-			"directory roster door keyed by the verified Clerk JWT or the token hash; org derived server-side (tools.ts:2029-2035)",
+			"directory roster door keyed by the verified Clerk JWT (the caller's own session reaches Convex); org derived server-side (tools.ts listPeersFromOrgRoster)",
+	},
+	"tools.ts|orgRoster:getAgentDirectoryForAccessToken": {
+		class: "safe",
+		severity: null,
+		basis: "measured",
+		reason:
+			"directory roster door keyed by the verified token hash; org derived server-side from the token row (tools.ts listPeersFromOrgRoster)",
 	},
 	"tools.ts|orgRoster:getMyOrgRoster": {
 		class: "safe",
@@ -1293,14 +1300,14 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		reason:
 			"fresh-state-guard.ts:496 deps.convexQuery(taskQueryName ?? 'tasks:get'); taskQueryName is set by no production caller (grep over mcp-server/src and server-http.ts), the injected caller is tools.ts:3642 (send_message), the client is the request's convex (tools.ts), which carries __actingOrg on every call (authenticatedConvexClient.ts:111,144-151; server-http.ts:2268), so Convex answers as an ordinary member of the caller's org (convex/lib/auth.ts:376-413). Convex convex/tasks.ts:1096 returns null for a foreign row (convex/tasks.ts:1203); same probe as state-tokens.ts",
 	},
-	"send_message|tasks:get": {
+	"send_message|<dynamic>": {
 		class: "traced",
 		severity: null,
 		basis: "args+gate",
 		reason:
-			"tools.ts send_message: the injection points of deps.convexQuery for resolveStateTokens and guardFreshState, each handed taskScopeArgs = doorScopeArgs(tasks:get) (verifiedOrg, contract 40); the client is the request's convex, which carries __actingOrg on every call (authenticatedConvexClient.ts:111,144-151; server-http.ts:2268); the only function the two consumers query is tasks:get (state-tokens.ts, fresh-state-guard.ts), classified above",
+			"tools.ts send_message: the injection points of deps.convexQuery for resolveStateTokens and guardFreshState; the injected fetcher adds the door's claim per door (doorCall.ts claimForAnyDoor: verifiedOrg for tasks:get, contract 40); the client is the request's convex, which carries __actingOrg on every call (authenticatedConvexClient.ts:111,144-151; server-http.ts:2268); the only function the two consumers query is tasks:get (state-tokens.ts, fresh-state-guard.ts), classified above",
 	},
-	"backendContract.ts|<dynamic>": {
+	"backendContract.ts|meta:backendContract": {
 		class: "safe",
 		severity: null,
 		basis: "args+gate",

@@ -30,6 +30,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { DOOR_SCOPE } from "../doorScope.js";
 
 const SRC = readFileSync(resolve(__dirname, "../tools.ts"), "utf-8");
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -231,7 +232,10 @@ function mechanismInHandler(mechanism: string, body: string): boolean {
 //        Set literal: the wrapped client injects `verifiedActor` there);
 //   (a2) no call's argument text names `verifiedOrg` or spreads a call result
 //        (the only route a verified organisation, which lets an inbox-style door
-//        select its agent by NAME, reaches a door);
+//        select its agent by NAME, reaches a door). One spread is read, not
+//        assumed: the call path's claim of the call's OWN door
+//        (`...doorClaim("<door>")`, doorCall.ts) when that door has no verifiedOrg
+//        rule in DOOR_SCOPE carries only the actor, so it is no organisation claim;
 //   (b)  each function's Convex export (comments/strings masked) refuses a call
 //        without the verified actor: `if (... args.verifiedActor === undefined
 //        ...) { throw`.
@@ -309,12 +313,12 @@ const ORG_CLAIM_RE = /verifiedOrg|\.\.\.\s*[A-Za-z_$][\w$]*\s*\(/;
 const REFUSES_WITHOUT_ACTOR_RE =
 	/\bif\s*\((?:(?!\bif\s*\()[^{};])*?\bargs\.verifiedActor\s*===\s*undefined(?:(?!\bif\s*\()[^{};])*?\)\s*\{?\s*throw\b/;
 
-/** Every Convex call in a handler: [function | null, masked argument text]. */
+/** Every Convex call in a handler: [function | null, masked argument text, raw argument text]. */
 function convexCalls(
 	raw: string,
 	masked: string,
-): Array<[string | null, string]> | null {
-	const calls: Array<[string | null, string]> = [];
+): Array<[string | null, string, string]> | null {
+	const calls: Array<[string | null, string, string]> = [];
 	for (const m of masked.matchAll(CONVEX_CALL_RE)) {
 		const open = (m.index ?? 0) + m[0].length - 1;
 		let depth = 0;
@@ -331,7 +335,11 @@ function convexCalls(
 			.slice(open + 1, close)
 			.replace(/^(?:\s*\/\/[^\n]*\n)*/, "");
 		const lit = /^\s*"([\w/]+:\w+)"/.exec(argRaw);
-		calls.push([lit ? lit[1] : null, masked.slice(open + 1, close)]);
+		calls.push([
+			lit ? lit[1] : null,
+			masked.slice(open + 1, close),
+			raw.slice(open + 1, close),
+		]);
 	}
 	return calls;
 }
@@ -352,8 +360,33 @@ function convexExportSlice(moduleText: string, name: string): string | null {
 
 interface IdentityInputs {
 	verifiedActorDoors: ReadonlySet<string> | null;
+	/** DOOR_SCOPE doors whose rule forwards verifiedOrg; undefined/null reads every claim spread as one. */
+	orgClaimDoors?: ReadonlySet<string> | null;
 	/** convex/<module>.ts source for `module`, or null when unreadable. */
 	convexModule: (module: string) => string | null;
+}
+
+const OWN_DOOR_CLAIM_RE = /\.\.\.\s*doorClaim\(\s*"([\w/]+:\w+)"/g;
+
+/** Condition (a2), with the call path's claim of the call's own door read (above). */
+function namesOrgClaim(
+	fn: string,
+	argMasked: string,
+	argRaw: string,
+	orgClaimDoors: ReadonlySet<string> | null | undefined,
+): boolean {
+	let masked = argMasked;
+	if (orgClaimDoors !== null && orgClaimDoors !== undefined) {
+		for (const m of argRaw.matchAll(OWN_DOOR_CLAIM_RE)) {
+			if (m[1] !== fn || orgClaimDoors.has(fn)) continue;
+			const at = m.index ?? 0;
+			masked =
+				masked.slice(0, at) +
+				" ".repeat(m[0].length) +
+				masked.slice(at + m[0].length);
+		}
+	}
+	return ORG_CLAIM_RE.test(masked);
 }
 
 /** The Convex functions that make a `filtered` handler identity-bound, or []. */
@@ -367,9 +400,9 @@ function identityBoundDoorsOf(
 	const calls = convexCalls(raw, masked);
 	if (!calls || calls.length === 0) return [];
 	const fns: string[] = [];
-	for (const [fn, argMasked] of calls) {
+	for (const [fn, argMasked, argRaw] of calls) {
 		if (fn === null || !doors.has(fn)) return [];
-		if (ORG_CLAIM_RE.test(argMasked)) return [];
+		if (namesOrgClaim(fn, argMasked, argRaw, inputs.orgClaimDoors)) return [];
 		const [module, name] = fn.split(":");
 		const text = inputs.convexModule(module);
 		const slice = text === null ? null : convexExportSlice(text, name);
@@ -394,6 +427,11 @@ const REAL_IDENTITY: IdentityInputs = {
 	})(),
 	convexModule: (module) =>
 		readOrNull(resolve(REPO_ROOT, "convex", `${module}.ts`)),
+	orgClaimDoors: new Set(
+		Object.entries(DOOR_SCOPE)
+			.filter(([, rule]) => rule.verifiedOrg !== undefined)
+			.map(([door]) => door),
+	),
 };
 
 const MASKED_SRC = maskSource(SRC);
@@ -575,6 +613,34 @@ describe("identity-bound `filtered` doors — the caller gate lives in the Conve
 		expect(bound(call("widgets:mine", "{ verifiedOrg: { orgSlug } }"))).toEqual(
 			[],
 		);
+	});
+
+	it("GREEN: the call path's claim of the call's own door, with no verifiedOrg rule, is no organisation claim", () => {
+		const claim =
+			'{ ...(tenantId !== undefined ? { tenantId } : {}), ...doorClaim("widgets:mine") }';
+		expect(
+			bound(call("widgets:mine", claim), {
+				...inputs(),
+				orgClaimDoors: new Set(["widgets:scoped"]),
+			}),
+		).toEqual(["widgets:mine"]);
+	});
+
+	it("RED: the call path's claim for a door that forwards verifiedOrg, for another door, or with no DOOR_SCOPE read", () => {
+		const claim = '{ ...doorClaim("widgets:mine") }';
+		expect(
+			bound(call("widgets:mine", claim), {
+				...inputs(),
+				orgClaimDoors: new Set(["widgets:mine"]),
+			}),
+		).toEqual([]);
+		expect(
+			bound(call("widgets:mine", '{ ...doorClaim("widgets:scoped") }'), {
+				...inputs(),
+				orgClaimDoors: new Set(["widgets:scoped"]),
+			}),
+		).toEqual([]);
+		expect(bound(call("widgets:mine", claim), inputs())).toEqual([]);
 	});
 
 	it("RED: a second Convex call outside the set unbinds the door", () => {

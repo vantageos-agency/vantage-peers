@@ -243,9 +243,11 @@ describe("list_peers - org roster listing for a non-master token with an org", (
 
 	it("token path reads only the directory of ITS OWN token hash (no org argument)", async () => {
 		const { query } = await listPeers(seat({}), IRIS_ROSTER);
+		// Contract 40 (S-28 expand): beside the hash rides the bearer's verified org,
+		// read from the verified context (never an argument); it can only narrow.
 		expect(query).toHaveBeenCalledWith(
 			"orgRoster:getAgentDirectoryForAccessToken",
-			{ tokenHash: "hash-clio" },
+			{ tokenHash: "hash-clio", verifiedOrg: { orgSlug: "northwind-hr" } },
 		);
 	});
 
@@ -277,9 +279,16 @@ describe("list_peers - unchanged paths", () => {
 		);
 	});
 
-	it("token with no org: still filtered on fromAllowList, roster never consulted", async () => {
+	it("token with no verified org slug: still filtered on fromAllowList, roster never consulted", async () => {
+		// The organisation still resolves to an ID (the client acts for it); a token with
+		// neither slug nor ID is refused typed by the door call path (doorCall.ts
+		// claimWithheld), pinned in test/door-call-path.test.ts.
 		const { ids, query } = await listPeers(
-			seat({ clerkOrgSlug: undefined, fromAllowList: ["clio"] }),
+			seat({
+				clerkOrgSlug: undefined,
+				orgClerkId: "org_fixture",
+				fromAllowList: ["clio"],
+			}),
 			IRIS_ROSTER,
 		);
 		expect(ids).toEqual(["clio"]);

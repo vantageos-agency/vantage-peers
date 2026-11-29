@@ -104,6 +104,10 @@ const SEAT: OAuthContext = {
 	isMaster: false,
 	ownAgentNamespace: SEAT_OWN,
 	ownProjectNamespace: "project/acme",
+	// A working non-master bearer's organisation resolves to an ID: one without gets no
+	// client at all (authenticatedConvexClient.ts refusingClient), and the door call path
+	// (doorCall.ts) refuses it typed.
+	orgClerkId: "org_acme",
 };
 
 /** A person: rights as convex/lib/tokenRights.ts personTokenRights derives them. */
@@ -118,6 +122,7 @@ const PERSON: OAuthContext = {
 	expiresAt: Date.now() + 3_600_000,
 	isMaster: false,
 	principal: "person",
+	orgClerkId: "org_acme",
 };
 
 /** A seat that resolved no agent and holds several write prefixes: no default. */
