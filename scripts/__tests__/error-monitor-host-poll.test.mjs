@@ -5,7 +5,9 @@
 import { describe, expect, it } from "vitest";
 import { runHostPoll } from "../error-monitor-host-poll.mjs";
 
-const DEPLOY_KEY = "SENTINEL-DEPLOY-KEY-aa11bb22cc33";
+const DEPLOY_SECRET = "SENTINEL-DEPLOY-SECRET-aa11bb22cc33";
+// A Convex deploy key reads `<kind>:<deployment-name>|<secret>`.
+const DEPLOY_KEY = `prod:example-prod-123|${DEPLOY_SECRET}`;
 const GH_TOKEN = "SENTINEL-GITHUB-TOKEN-dd44ee55ff66";
 const LOG_VALUE = "marie.curie@laboratoire-curie.fr";
 const REPO = "vantageos-agency/vantage-peers";
@@ -131,7 +133,7 @@ describe("(a) no credential value reaches argv, stdout or stderr", () => {
 		// the pole
 		const argvAll = h.children.map((c) => [c.cmd, ...c.args].join("\u0000")).join("\n");
 		const outAll = [...h.out, ...h.err].join("\n");
-		for (const secret of [DEPLOY_KEY, GH_TOKEN]) {
+		for (const secret of [DEPLOY_KEY, DEPLOY_SECRET, GH_TOKEN]) {
 			expect(argvAll).not.toContain(secret);
 			expect(outAll).not.toContain(secret);
 		}
@@ -140,16 +142,74 @@ describe("(a) no credential value reaches argv, stdout or stderr", () => {
 			expect(Object.values(c.env)).not.toContain(GH_TOKEN);
 	});
 
+	it("each secret appears ONLY where it belongs, across every request and child", async () => {
+		const h = harness({
+			env: {
+				CONVEX_DEPLOY_KEY_PROD_VP: DEPLOY_KEY,
+				GITHUB_TOKEN: GH_TOKEN,
+				PATH: "/usr/bin",
+				HOME: "/home/x",
+				UNRELATED_SECRET: "SENTINEL-UNRELATED-9f9f",
+			},
+		});
+		expect(await h.run()).toBe(0);
+		const secrets = [DEPLOY_KEY, DEPLOY_SECRET, GH_TOKEN];
+		const carriers = (secret) => {
+			const hits = [];
+			for (const f of h.fetches) {
+				if (f.url.includes(secret)) hits.push({ f, where: "url" });
+				if (String(f.init?.body ?? "").includes(secret))
+					hits.push({ f, where: "body" });
+				for (const [k, v] of Object.entries(f.init?.headers ?? {})) {
+					if (String(v).includes(secret)) hits.push({ f, where: `header:${k}` });
+					if (k.includes(secret)) hits.push({ f, where: "header-name" });
+				}
+			}
+			return hits;
+		};
+		// deploy key: only the Authorization header of the log request
+		for (const secret of [DEPLOY_KEY, DEPLOY_SECRET]) {
+			const hits = carriers(secret);
+			expect(hits.length).toBeGreaterThan(0);
+			for (const hit of hits) {
+				expect(hit.where).toBe("header:Authorization");
+				expect(hit.f.url).toContain("/api/stream_function_logs");
+			}
+		}
+		// GitHub token: only the Authorization header of requests to api.github.com
+		const gh = carriers(GH_TOKEN);
+		expect(gh.length).toBeGreaterThan(0);
+		for (const hit of gh) {
+			expect(hit.where).toBe("header:Authorization");
+			expect(new URL(hit.f.url).hostname).toBe("api.github.com");
+		}
+		// children: no secret in argv or cmd; env only CONVEX_DEPLOY_KEY (+ plain runtime vars)
+		expect(h.children.length).toBeGreaterThan(0);
+		for (const c of h.children) {
+			for (const secret of [...secrets, "SENTINEL-UNRELATED-9f9f"]) {
+				expect([c.cmd, ...c.args].join("\u0000")).not.toContain(secret);
+			}
+			for (const [k, v] of Object.entries(c.env)) {
+				if (k === "CONVEX_DEPLOY_KEY") continue;
+				expect(["PATH", "HOME", "TMPDIR", "LANG"]).toContain(k);
+				for (const secret of [...secrets, "SENTINEL-UNRELATED-9f9f"])
+					expect(String(v)).not.toContain(secret);
+			}
+		}
+	});
+
 	it("failure paths: thrown messages (which carry key and log text) are never printed", async () => {
 		for (const opts of [{ logThrows: true }, { ingestThrows: true }]) {
 			const h = harness(opts);
 			expect(await h.run()).toBe(1);
 			const all = [...h.out, ...h.err].join("\n");
 			expect(all).not.toContain(DEPLOY_KEY);
+			expect(all).not.toContain(DEPLOY_SECRET);
 			expect(all).not.toContain(GH_TOKEN);
 			expect(all).not.toContain(LOG_VALUE);
 			const argvAll = h.children.map((c) => c.args.join(" ")).join("\n");
 			expect(argvAll).not.toContain(DEPLOY_KEY);
+			expect(argvAll).not.toContain(DEPLOY_SECRET);
 		}
 	});
 
@@ -313,6 +373,40 @@ describe("the log fetch and its handling", () => {
 			expect(await h.run()).toBe(1);
 			expect(h.err.join("\n")).toContain("DEPLOYMENT_URL_REFUSED");
 			expect(h.fetches).toEqual([]);
+		}
+	});
+
+	it("the key goes only to the host of ITS OWN deployment: another *.convex.cloud deployment is refused, no request", async () => {
+		for (const deploymentUrl of [
+			"https://other-deploy-456.convex.cloud",
+			"https://example-prod-1234.convex.cloud",
+			"https://prod.convex.cloud",
+		]) {
+			const h = harness({ row: { ...ROW, deploymentUrl } });
+			expect(await h.run()).toBe(1);
+			expect(h.err.join("\n")).toContain("DEPLOYMENT_URL_REFUSED");
+			expect(h.fetches).toEqual([]);
+			expect(h.err.join("\n")).not.toContain(DEPLOY_SECRET);
+		}
+	});
+
+	it("the key's own host is accepted", async () => {
+		const h = harness({
+			row: { ...ROW, deploymentUrl: "https://example-prod-123.convex.cloud" },
+		});
+		expect(await h.run()).toBe(0);
+	});
+
+	it("a key that is not <kind>:<name>|<secret> -> DEPLOY_KEY_MALFORMED, nothing sent, nothing printed", async () => {
+		for (const bad of ["SENTINEL-NO-SHAPE-77", "prod:|x", "prod:Bad_Name|x", "prod:name-only"]) {
+			const h = harness({
+				env: { CONVEX_DEPLOY_KEY_PROD_VP: bad, GITHUB_TOKEN: GH_TOKEN },
+			});
+			expect(await h.run()).toBe(1);
+			expect(h.err.join("\n")).toContain("DEPLOY_KEY_MALFORMED");
+			expect(h.err.join("\n")).not.toContain(bad);
+			expect(h.fetches).toEqual([]);
+			expect(h.children).toEqual([]);
 		}
 	});
 
