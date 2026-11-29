@@ -12,10 +12,10 @@
  *
  * POLES:
  *   PRESENT   active mapping                     -> orgId === mapping.clerkOrgId
- *   ABSENT    mapping deactivated after minting  -> no orgId key, rest unchanged
- *   ABSENT    mapping deleted after minting      -> no orgId key, rest unchanged
- *   ABSENT    slug's mapping carries another ID  -> no orgId key (never a different row's ID)
- *   LIVE      the mapping's ID changes           -> the answer follows it
+ *   NEIGHBOUR another org's mapping seeded first -> still this org's ID
+ *   REFUSED   mapping inactive / deleted / other ID -> the door raises RBAC_DENIED (the
+ *             owner binding refuses upstream), no identity and so no orgId
+ *   LIVE      deactivate then reactivate         -> refused, then the ID again
  *   NOT-ARG   a client-supplied orgId is ignored
  */
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
@@ -110,36 +110,67 @@ describe("resolveAgentCredential — the actor's permanent org ID", () => {
 		});
 	});
 
-	test("ABSENT: mapping deactivated -> no orgId key, slug unchanged", async () => {
+	test("PRESENT, neighbour seeded first: the ID is the credential's own org's, never another row's", async () => {
+		const t = createT();
+		await seedOrg(t, "org-neighbour");
+		const secret = await mintOwned(t);
+		const out = await resolve(t, secret);
+		expect(out.orgId).toBe(testClerkOrgId(ORG));
+		expect(out.orgId).not.toBe(testClerkOrgId("org-neighbour"));
+	});
+
+	// An inactive, missing or mismatched mapping is refused UPSTREAM of the field
+	// (the owner binding judges the org through the same mapping): the door raises
+	// and answers no identity at all, so no `orgId` can reach a caller. The read in
+	// the handler is a second guard behind that refusal, never a fallback.
+	const refusedWithoutIdentity = async (p: Promise<unknown>) => {
+		let code = "";
+		let out: unknown;
+		try {
+			out = await p;
+		} catch (e) {
+			code = String((e as { data?: unknown }).data ?? e);
+		}
+		expect(out).toBeUndefined();
+		expect(code).toContain("RBAC_DENIED");
+		expect(code).toContain("agentCredentials:resolveAgentCredential");
+	};
+
+	test("REFUSED, no orgId: mapping deactivated", async () => {
 		const t = createT();
 		const secret = await mintOwned(t);
 		const row = await mapping(t);
 		await t.run(async (ctx) => ctx.db.patch(row._id, { isActive: false }));
-		const out = await resolve(t, secret);
-		expect(out).toMatchObject({ orgSlug: ORG, agentName: "bot" });
-		expect("orgId" in out).toBe(false);
+		await refusedWithoutIdentity(resolve(t, secret));
 	});
 
-	test("ABSENT: mapping deleted -> no orgId key, slug unchanged", async () => {
+	test("REFUSED, no orgId: mapping deleted", async () => {
 		const t = createT();
 		const secret = await mintOwned(t);
 		const row = await mapping(t);
 		await t.run(async (ctx) => ctx.db.delete(row._id));
-		const out = await resolve(t, secret);
-		expect(out).toMatchObject({ orgSlug: ORG, agentName: "bot" });
-		expect("orgId" in out).toBe(false);
+		await refusedWithoutIdentity(resolve(t, secret));
 	});
 
-	test("ABSENT: the slug's mapping carries a DIFFERENT ID than the agent's org -> never that other ID", async () => {
+	test("REFUSED, no orgId: the slug's mapping carries a DIFFERENT ID than the agent's org", async () => {
 		const t = createT();
 		const secret = await mintOwned(t);
 		const row = await mapping(t);
 		await t.run(async (ctx) =>
 			ctx.db.patch(row._id, { clerkOrgId: "org_someone_else" }),
 		);
-		const out = await resolve(t, secret);
-		expect(out).toMatchObject({ orgSlug: ORG, agentName: "bot" });
-		expect("orgId" in out).toBe(false);
+		await refusedWithoutIdentity(resolve(t, secret));
+	});
+
+	test("LIVE: the answer is read at each call (re-stamped mapping -> refused, restored -> the ID again)", async () => {
+		const t = createT();
+		const secret = await mintOwned(t);
+		const row = await mapping(t);
+		expect((await resolve(t, secret)).orgId).toBe(row.clerkOrgId);
+		await t.run(async (ctx) => ctx.db.patch(row._id, { isActive: false }));
+		await refusedWithoutIdentity(resolve(t, secret));
+		await t.run(async (ctx) => ctx.db.patch(row._id, { isActive: true }));
+		expect((await resolve(t, secret)).orgId).toBe(row.clerkOrgId);
 	});
 
 	test("NOT-ARG: a client-supplied orgId argument never becomes the answer", async () => {
