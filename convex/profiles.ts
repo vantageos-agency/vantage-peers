@@ -22,6 +22,7 @@ import {
   visibleProfiles,
 } from "./lib/profileActors";
 import { isNamespaceAllowedForScope } from "./memories";
+import { holdsFleetReader, requireActorFromMcpMaster } from "./lib/fleetVisibility";
 import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -586,6 +587,12 @@ export const listProfiles = query({
       "profiles:listProfiles",
     );
 
+    // An MCP-bound master with no acting agent is refused, typed (not an empty
+    // success); an acting agent sees its own organisation's agents unless its row
+    // carries `fleetReader`. The operator-admin Clerk session (the dashboard's
+    // orchestrators-grid, orchestrators-grid.tsx:55) is the operator: not judged.
+    requireActorFromMcpMaster(scope, actor, "profiles:listProfiles");
+
     const take = args.limit ?? 50;
     // Widen the fetch whenever a cursor is present, so the post-take
     // `createdBefore` filter has candidate rows older than the anchor to
@@ -608,7 +615,7 @@ export const listProfiles = query({
     // S3.3 B8 follow-up — post-take createdBefore filter mirrors briefingNotes
     // pattern (convex/briefingNotes.ts:96-134, GREEN of PR #635). Profiles use
     // `_creationTime` as the cursor anchor.
-    if (actor !== undefined) {
+    if (actor !== undefined && !holdsFleetReader(actor)) {
       rows = await visibleProfiles(ctx, scope, actor, rows, "profiles:listProfiles");
     }
     if (args.createdBefore !== undefined) {
