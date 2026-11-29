@@ -381,6 +381,12 @@ describe("the log fetch and its handling", () => {
 			"https://other-deploy-456.convex.cloud",
 			"https://example-prod-1234.convex.cloud",
 			"https://prod.convex.cloud",
+			// Lookalikes of the key's own deployment (example-prod-123): a suffix or
+			// subdomain match must not pass the exact-host check (minos, #1838 verdict).
+			"https://evil-example-prod-123.convex.cloud",
+			"https://xexample-prod-123.convex.cloud",
+			"https://evil.example-prod-123.convex.cloud",
+			"https://example-prod-123.convex.cloud.evil.example",
 		]) {
 			const h = harness({ row: { ...ROW, deploymentUrl } });
 			expect(await h.run()).toBe(1);
