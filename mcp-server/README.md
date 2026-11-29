@@ -333,6 +333,7 @@ _Applies to: Cloud and Self-host._
 
 - **Annotations.** Every tool declares MCP annotations (`readOnlyHint`, `destructiveHint`, `openWorldHint`), so clients such as ChatGPT can label read and write actions correctly. A tool marked read-only is checked against what its handler does.
 - **Paging.** Most list and search tools page their results with a cursor and keep each response under a fixed size; when a response says more results exist, call again with the returned cursor. `get_github_owner_bindings` takes `limit`, `cursor` and `unprovenCursor` and returns `nextCursor` and `unprovenNextCursor`.
+- **8.1.0 behaviours.** Every backend call goes through one call path that carries the caller's verified claim; a call without it is refused before it is sent. 33 more calls carry the caller's verified organisation to doors that decide it inside the read or the write. A bearer with no resolvable organisation receives `RBAC_DENIED verified-org-unresolved` before any backend call (#1837). On Self-host, the backend contract required is 40.
 - **8.0.0 behaviours.** `claim_upload` refuses a master bearer that presents no organisation with `AUTH_NO_ORG_ID` (#1828). `update_briefing_note` forwards the caller's verified organisation to a door that applies it inside the write (#1826). A denied door scope on a `ui://` read is refused with `RBAC_DENIED` before any backend call (#1831). On Self-host, the backend contract required is 39.
 - **7.2.0 behaviours.** `list_memories`, `list_episodes`, `get_profile` and `get_fix_pattern` forward the caller's verified organisation to doors that apply it inside the read (#1821); `get_mission_template` forwards a no-organisation caller's roster (#1822); the `ui://` resources carry the caller's verified agent ID where a tool call does (#1820); `get_tool_usage` with no argument from a master seat with a verified agent ID reads its own usage (#1824). On Self-host, the backend contract required is 38.
 - **7.1.0 behaviours.** Every registered tool declares an `outputSchema` and returns `structuredContent` on success, and a registration without an `outputSchema` fails at registration. `get_issue` and `issue_stats` check the caller's scope before the master-only read (#1815). `get_mission_template` forwards the caller's verified organisation to the template door (#1818). On Self-host, the backend contract required is 36 (#1813, #1818).
@@ -413,6 +414,14 @@ Before it serves anything, the server asks your backend for its contract manifes
 So upgrade in this order: deploy the backend of the same release first, then upgrade this package. The check sees a missing function, not a changed argument; the contract version covers that.
 
 ## Release notes
+
+### 8.1.0
+
+_Applies to: Cloud and Self-host._ A minor release: S-28 is closed as a class, and Self-host requires backend contract 40. No tool or argument is removed, no output shape changes, and no working credential is refused.
+
+- Self-host: the backend contract required moves from 39 to 40; the called functions are unchanged. Upgrade note: deploy the backend of this release first, then upgrade this package; a backend below contract 40 is refused at start. Cloud clients have nothing to upgrade or configure: the Cloud backend is deployed by the platform (#1837).
+- Cloud and Self-host: 33 more backend calls carry the caller's verified organisation, and the doors decide it inside the read or the write. A member's answer is its own organisation's rows; master, Clerk-session and seat answers are unchanged (#1837).
+- Cloud and Self-host: one call path carries the caller's claim on every backend call, and a call without it is refused before it is sent. A bearer with no resolvable organisation, already refused, now receives the typed `RBAC_DENIED verified-org-unresolved` (#1837).
 
 ### 8.0.0
 
