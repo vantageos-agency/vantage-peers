@@ -7,7 +7,10 @@
  * sentence, a "Path:"/"Value:" echo, an argument object, a row, an id, or a
  * stack message line. The full raw text stays in the private errorLogs row.
  */
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { KNOWN_ERROR_CODES } from "../lib/knownErrorCodes";
 import {
 	classifyError,
 	redactIssueBody,
@@ -213,5 +216,101 @@ describe("redactIssueBody / redactIssueTitle -- existing auto issues", () => {
 		);
 		expect(t.startsWith("[RECURRING 24h+ — root cause not fixed] [Auto]")).toBe(true);
 		expect(t).not.toContain("zzz");
+	});
+});
+
+// -- closed code set (minos residual on #1834) ------------------------------
+// The published code comes from a CLOSED set derived from the codebase, never
+// from the message. A value in the code position (a client name, an id) must
+// not reach a public issue.
+
+const THROWN_CODE_RE =
+	/(?:ConvexError|Error)\(\s*(?:\/\/[^\n]*\n\s*)*[`"']([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)(?=[:`"'])/g;
+
+function sourceFiles(dir: string, out: string[] = []): string[] {
+	for (const e of readdirSync(dir, { withFileTypes: true })) {
+		if (["_generated", "__tests__", "node_modules"].includes(e.name)) continue;
+		const p = join(dir, e.name);
+		if (e.isDirectory()) sourceFiles(p, out);
+		else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name)) out.push(p);
+	}
+	return out;
+}
+
+function deriveThrownCodes(): string[] {
+	const found = new Set<string>();
+	for (const f of sourceFiles(join(__dirname, ".."))) {
+		const text = readFileSync(f, "utf8");
+		for (const m of text.matchAll(THROWN_CODE_RE)) found.add(m[1]);
+	}
+	return [...found].sort();
+}
+
+describe("closed code set", () => {
+	test("KNOWN_ERROR_CODES equals the codes the backend throws (cannot drift)", () => {
+		const derived = deriveThrownCodes();
+		expect(derived.length).toBeGreaterThan(100);
+		expect([...KNOWN_ERROR_CODES].sort()).toEqual(derived);
+	});
+
+	test("a value in the code position is not published (title, body)", () => {
+		const out = shapeIssue({
+			...base,
+			functionNames: ["tasks:get"],
+			errorMessage: "ConvexError: ACME_CLIENT_42 is not on the roster",
+			stackTrace: "",
+		});
+		expect(whole(out)).not.toContain("ACME_CLIENT_42");
+		expect(out.body).not.toContain("Error code");
+		expect(out.title).toBe("[Auto] ConvexError in tasks:get");
+		expect(out.body).toContain("ConvexError");
+	});
+
+	test("the same holds for the Uncaught form and classifyError", () => {
+		expect(
+			classifyError("Uncaught ConvexError: ACME_CLIENT_42: nope"),
+		).toEqual({ errorClass: "ConvexError", code: null });
+	});
+
+	test("a known code is still published", () => {
+		const out = shapeIssue({
+			...base,
+			functionNames: ["tasks:get"],
+			errorMessage: "ConvexError: RBAC_DENIED: not your org",
+			stackTrace: "",
+		});
+		expect(out.title).toBe("[Auto] ConvexError (RBAC_DENIED) in tasks:get");
+		expect(out.body).toContain("**Error code:** RBAC_DENIED");
+	});
+
+	test("redaction of an old title/body drops an unknown code", () => {
+		const oldBody = [
+			"## Auto-detected Error",
+			"**Deployment:** prod",
+			"**Function:** `tasks:get`",
+			"### Error Message",
+			"```",
+			"ConvexError: ACME_CLIENT_42 is not on the roster",
+			"```",
+		].join("\n");
+		const oldTitle =
+			"[Auto] Error in tasks:get: ConvexError: ACME_CLIENT_42 is not on the roster";
+		expect(redactIssueTitle(oldTitle, oldBody)).not.toContain("ACME_CLIENT_42");
+		expect(redactIssueBody(oldBody)).not.toContain("ACME_CLIENT_42");
+	});
+
+	test("redaction of an old issue keeps a known code", () => {
+		const oldBody = [
+			"## Auto-detected Error",
+			"**Deployment:** prod",
+			"**Function:** `tasks:get`",
+			"### Error Message",
+			"```",
+			"ConvexError: RBAC_DENIED: not your org",
+			"```",
+		].join("\n");
+		expect(redactIssueTitle("[Auto] Error in tasks:get: x", oldBody)).toContain(
+			"(RBAC_DENIED)",
+		);
 	});
 });
