@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **Repository gate: mcp-doctor S-28 is blocking, threshold 0 (VantagePeers Cloud and Self-host MCP server).** `scripts/s28-gate.mjs`, run by the root suite (`scripts/__tests__/s28-gate.test.mjs`), runs the S-28 detector of `@vantageos/mcp-doctor` at the exact version pinned in the root `devDependencies` on `mcp-server/` against `convex/`, and fails on any non-conforming site (the one exception: a door declared `CLAIM_WITHHELD` in `mcp-server/src/doorCall.ts` whose site carries a written exemption), on any could-not-judge site without a written `// s28-exempt: <reason>` at the site, on a stale exemption, and on a doctor version that differs from the pin. Proven on fixture trees per form (claimless call, unexempted, too-short and stale exemption) and on the real tree.
