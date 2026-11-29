@@ -13,7 +13,8 @@
 # key, the inner one adds the GitHub token, then the script runs with both as
 # environment variables only (never argv, never a file).
 #
-# Replace <ma-fabrique project id> with the project id; the machine-identity
+# Replace <ma-fabrique project id> with the project id and <monitoredDeployments row id>
+# with the `_id` of the prod row (configuration, not a credential); the machine-identity
 # pair stays in the host's env file, loaded by EnvironmentFile (mode 0600).
 [Unit]
 Description=VantagePeers error monitor, one host poll (Cloud)
@@ -24,6 +25,6 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=/root/coding/vantage-memory
 EnvironmentFile=%h/.config/vantage-error-monitor/identity.env
-ExecStart=/usr/bin/infisical run --projectId=<ma-fabrique project id> --env=prod --path=/fab1/root-coding-vantage-memory -- /usr/bin/infisical run --projectId=<ma-fabrique project id> --env=prod --path=/code-vantageos/home-elpi -- /usr/bin/node scripts/error-monitor-host-poll.mjs --deployment prod
+ExecStart=/usr/bin/infisical run --projectId=<ma-fabrique project id> --env=prod --path=/fab1/root-coding-vantage-memory -- /usr/bin/infisical run --projectId=<ma-fabrique project id> --env=prod --path=/code-vantageos/home-elpi -- /usr/bin/node scripts/error-monitor-host-poll.mjs --row-id <monitoredDeployments row id>
 # Exit 1 = a recorded failure (codes on stderr, journalctl --user -u error-monitor-host-poll).
 TimeoutStartSec=300

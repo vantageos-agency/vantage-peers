@@ -7,7 +7,11 @@
 // Production's backend environment carries neither credential (Pi ruling,
 // 2026-11-29; credentials-come-from-infisical.md).
 //
-//   node scripts/error-monitor-host-poll.mjs --deployment <monitoredDeployments name>
+//   node scripts/error-monitor-host-poll.mjs --row-id <monitoredDeployments row id>
+//
+// The row id is configuration, not a credential: the backend reads the
+// deployment's name, repo, orchestrator and cursor from that row, so the host
+// never names an identity.
 //
 // Credentials, both ONLY as environment variables injected by `infisical run`:
 //   CONVEX_DEPLOY_KEY_PROD_VP   vault /fab1/root-coding-vantage-memory
@@ -40,7 +44,7 @@ const MAX_ERROR_CHARS = 2000;
 const MAX_LOG_CHARS = 2000;
 const HTTP_TIMEOUT_MS = 30_000;
 const CHILD_TIMEOUT_MS = 120_000;
-const DEPLOYMENT_NAME_RE = /^[A-Za-z0-9_.-]{1,80}$/;
+const ROW_ID_RE = /^[A-Za-z0-9]{10,64}$/;
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 const ghHeaders = (token, extra = {}) => ({
@@ -51,8 +55,8 @@ const ghHeaders = (token, extra = {}) => ({
 });
 
 function parseArgs(argv) {
-	if (argv.length !== 2 || argv[0] !== "--deployment") return null;
-	return DEPLOYMENT_NAME_RE.test(argv[1]) ? { deployment: argv[1] } : null;
+	if (argv.length !== 2 || argv[0] !== "--row-id") return null;
+	return ROW_ID_RE.test(argv[1]) ? { rowId: argv[1] } : null;
 }
 
 // A deployment URL is read from a row; the deploy key is only ever sent to an
@@ -171,12 +175,16 @@ export async function runHostPoll({
 		return text === "" ? null : JSON.parse(text);
 	};
 
+	// The deployment's name comes from the row, once it has been read; a
+	// failure before that is printed only.
+	let deploymentName = null;
 	// A failure is printed AND, where the backend answers, recorded there.
 	const record = async (code, stage) => {
 		loud(code, stage);
+		if (deploymentName === null) return;
 		try {
 			await convexRun("errorMonitor:recordMonitorFailure", {
-				deployment: args.deployment,
+				deployment: deploymentName,
 				stage,
 				code,
 			});
@@ -190,9 +198,10 @@ export async function runHostPoll({
 	// back toward noise): not counted as a failed run.
 	const recordDegraded = async (code, stage) => {
 		stderr(`error-monitor-host-poll DEGRADED code=${code} stage=${stage}`);
+		if (deploymentName === null) return;
 		try {
 			await convexRun("errorMonitor:recordMonitorFailure", {
-				deployment: args.deployment,
+				deployment: deploymentName,
 				stage,
 				code,
 			});
@@ -206,7 +215,7 @@ export async function runHostPoll({
 	let row;
 	try {
 		row = await convexRun("errorMonitor:getDeploymentForHostPoll", {
-			name: args.deployment,
+			id: args.rowId,
 		});
 	} catch {
 		loud("DEPLOYMENT_LOOKUP_FAILED", "poll:lookup");
@@ -216,6 +225,7 @@ export async function runHostPoll({
 		loud("DEPLOYMENT_NOT_FOUND", "poll:lookup");
 		return finish();
 	}
+	if (typeof row.name === "string") deploymentName = row.name;
 	const base = trustedDeploymentUrl(row.deploymentUrl);
 	if (base === null) {
 		await record("DEPLOYMENT_URL_REFUSED", "poll:lookup");
@@ -290,9 +300,7 @@ export async function runHostPoll({
 	const batches = toBatches(failures);
 	for (let i = 0; i < batches.length; i++) {
 		const payload = {
-			deploymentName: args.deployment,
-			githubRepo: row.githubRepo,
-			orchestrator: row.orchestrator,
+			deploymentId: args.rowId,
 			entries: batches[i],
 		};
 		// Only the LAST batch carries the cursor: a poll that dies half way

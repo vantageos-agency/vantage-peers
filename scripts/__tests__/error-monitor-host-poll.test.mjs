@@ -9,6 +9,7 @@ const DEPLOY_KEY = "SENTINEL-DEPLOY-KEY-aa11bb22cc33";
 const GH_TOKEN = "SENTINEL-GITHUB-TOKEN-dd44ee55ff66";
 const LOG_VALUE = "marie.curie@laboratoire-curie.fr";
 const REPO = "vantageos-agency/vantage-peers";
+const ROW_ID = "kd7rowid00000000000000000000";
 const ROW = {
 	name: "prod",
 	deploymentUrl: "https://example-prod-123.convex.cloud",
@@ -42,7 +43,7 @@ const jsonResp = (status, body) => ({
 
 function harness({
 	env = { CONVEX_DEPLOY_KEY_PROD_VP: DEPLOY_KEY, GITHUB_TOKEN: GH_TOKEN },
-	argv = ["--deployment", "prod"],
+	argv = ["--row-id", ROW_ID],
 	row = ROW,
 	logs = { entries: LOG_ENTRIES, newCursor: 99 },
 	logStatus = 200,
@@ -198,7 +199,7 @@ describe("(b) a missing credential is a named loud failure, no network call", ()
 		expect(h.fetches).toEqual([]);
 	});
 
-	it("no --deployment argument -> ARGS_INVALID, no network call", async () => {
+	it("no --row-id argument -> ARGS_INVALID, no network call", async () => {
 		const h = harness({ argv: [] });
 		expect(await h.run()).toBe(1);
 		expect(h.err.join("\n")).toContain("ARGS_INVALID");
@@ -261,6 +262,31 @@ describe("(c) a GitHub failure leaves the candidate unlinked and reported", () =
 		expect(rec.map((c) => JSON.parse(c.args[3]).code)).toContain(
 			"ISSUE_OPEN_CHECK_FAILED",
 		);
+	});
+});
+
+describe("the host names the row by its id, never an identity", () => {
+	it("the lookup and every ingest carry the row id and no name, repo or orchestrator", async () => {
+		const h = harness();
+		await h.run();
+		const lookup = fnCalls(h, "errorMonitor:getDeploymentForHostPoll");
+		expect(JSON.parse(lookup[0].args[3])).toEqual({ id: ROW_ID });
+		for (const c of fnCalls(h, "errorMonitorIngest:ingestPolled")) {
+			const a = JSON.parse(c.args[3]);
+			expect(a.deploymentId).toBe(ROW_ID);
+			expect(a).not.toHaveProperty("deploymentName");
+			expect(a).not.toHaveProperty("githubRepo");
+			expect(a).not.toHaveProperty("orchestrator");
+		}
+	});
+
+	it("a malformed row id -> ARGS_INVALID, no child, no network", async () => {
+		for (const bad of ["prod", "a b", "../x", "short"]) {
+			const h = harness({ argv: ["--row-id", bad] });
+			expect(await h.run()).toBe(1);
+			expect(h.err.join("\n")).toContain("ARGS_INVALID");
+			expect(h.children).toEqual([]);
+		}
 	});
 });
 
