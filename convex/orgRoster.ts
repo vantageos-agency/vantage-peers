@@ -220,7 +220,13 @@ async function agentDirectoryOf(
 // Same caller gate and same token-hash derivation as getForAccessToken: no
 // organisation argument, MCP-bound master only.
 export const getAgentDirectoryForAccessToken = query({
-	args: { tokenHash: v.string() },
+	args: {
+		tokenHash: v.string(),
+		// S-28 expand: the organisation the MCP transport verified for the bearer
+		// (convex/lib/verifiedOrg.ts). It can only NARROW: the token's organisation
+		// must be that one, another is refused RBAC_DENIED. Absent = unchanged.
+		verifiedOrg: v.optional(verifiedOrgValidator),
+	},
 	returns: v.array(agentDirectoryEntry),
 	handler: async (ctx, args) => {
 		// isolation-contract: server-side only — invoked by the MCP transport (mcp-server/src/tools.ts list_peers) via imperative client.query, never a reactive useQuery: `grep -rn "getAgentDirectory" app components hooks lib contexts providers` in vantage-peers-dashboard -> 0 hits (2026-10-08). R-50 declared divergence.
@@ -243,6 +249,21 @@ export const getAgentDirectoryForAccessToken = query({
 				`RBAC_DENIED: orgRoster:getAgentDirectoryForAccessToken — the token's organisation is not the one this call acts for`,
 			);
 		}
+		const claimed = await resolveVerifiedOrgMapping(
+			ctx,
+			scope,
+			args.verifiedOrg,
+			"orgRoster:getAgentDirectoryForAccessToken",
+		);
+		if (
+			claimed !== undefined &&
+			(mapping.orgClerkId === undefined ||
+				!sameOrg({ id: mapping.orgClerkId }, { id: claimed.clerkOrgId }))
+		) {
+			throw new ConvexError(
+				`RBAC_DENIED: orgRoster:getAgentDirectoryForAccessToken — the token's organisation is not the verified organisation — ${JSON.stringify({ door: "orgRoster:getAgentDirectoryForAccessToken", reason: "token-outside-verified-org" })}`,
+			);
+		}
 		return await agentDirectoryOf(
 			ctx,
 			mapping.orgClerkId,
@@ -258,18 +279,29 @@ export const getAgentDirectoryForAccessToken = query({
 // The directory of the signed-in caller's own organisation (a Clerk session on
 // the MCP). The caller's org comes from withOrgScope, never an argument.
 export const getMyAgentDirectory = query({
-	args: {},
+	args: {
+		// S-28 expand: the organisation the MCP transport verified for a
+		// service-account bearer; the directory is then that org's own
+		// (convex/lib/verifiedOrg.ts). Absent = unchanged.
+		verifiedOrg: v.optional(verifiedOrgValidator),
+	},
 	returns: v.array(agentDirectoryEntry),
-	handler: async (ctx) => {
+	handler: async (ctx, args) => {
 		// isolation-contract: server-side only — invoked by the MCP transport (mcp-server/src/tools.ts list_peers, Clerk-JWT session) via imperative client.query, never a reactive useQuery: `grep -rn "getMyAgentDirectory" app components hooks lib contexts providers` in vantage-peers-dashboard -> 0 hits (2026-10-08). So the pre-organisation caller is refused by raising (alsoRefusePreOrg).
 		// Resolved as a MEMBER of its own organisation (operatorAsMember): the
 		// operator's org admin is master for reads only, but the directory it may
 		// address is its org's real roster, and every other caller resolves to the
 		// same scope with or without the flag. No branch on how the scope was granted.
-		const scope = await withOrgScope(ctx, {
+		const transportScope = await withOrgScope(ctx, {
 			refuseWithoutThrow: true,
 			operatorAsMember: true,
 		});
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"orgRoster:getMyAgentDirectory",
+		);
 		requireResolvedCaller(scope, "orgRoster:getMyAgentDirectory", {
 			alsoRefusePreOrg: true,
 		});
