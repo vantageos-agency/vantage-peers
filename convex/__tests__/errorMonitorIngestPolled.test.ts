@@ -136,7 +136,7 @@ const normalizedState = async (t: T) =>
 				firstSeen: r.firstSeen,
 				lastSeen: r.lastSeen,
 			})),
-			cursors: dep.map((d) => d.lastCursor),
+			cursors: dep.map((d) => d.lastCursor ?? null),
 			config: cfg.map((c) => ({ key: c.key, value: c.value })).sort((a, b) =>
 				a.key.localeCompare(b.key),
 			),
@@ -243,7 +243,7 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 		});
 		const s = await normalizedState(t);
 		expect(s.rows).toHaveLength(1);
-		expect(s.cursors).toEqual([undefined]);
+		expect(s.cursors).toEqual([null]);
 		expect(s.config).toEqual([]);
 	});
 });
@@ -274,7 +274,7 @@ describe("ingestPolled -- shape only", () => {
 		const entry = {
 			kind: "Completion",
 			identifier: "rooms:join",
-			error: "[Request ID: abc123] Server Error",
+			error: "Server Error\nRequest ID: abc123\nConvexError: boom",
 			logLines: [],
 		};
 		const { computeGroupKey } = await import("../errorMonitorGroupKey");
@@ -319,7 +319,7 @@ describe("ingestPolled -- loud refusals", () => {
 		expect(r.failed).toBe(true);
 		const s = await normalizedState(t);
 		expect(s.rows).toEqual([]);
-		expect(s.cursors).toEqual([undefined]);
+		expect(s.cursors).toEqual([null]);
 		expect(s.config.map((c) => c.key)).toEqual([
 			`monitorFailure:${DEP}:KILL_SWITCH_ACTIVE`,
 		]);
