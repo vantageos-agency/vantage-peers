@@ -1,27 +1,31 @@
-import { hasFleetRead, sameOrg, scopeStanding } from "@vantageos/cloud-identity";
+import {
+	hasFleetRead,
+	sameOrg,
+	scopeStanding,
+} from "@vantageos/cloud-identity";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { query } from "./lib/functions";
-import { isDocumentClientDenied } from "./lib/documentClientDenial";
 import {
+	actingOrgAdmits,
 	isMcpBoundMaster,
 	lookupOrgMapping,
-	actingOrgAdmits,
 	requireResolvedCaller,
 	withOrgScope,
 } from "./lib/auth";
-import {
-	resolveVerifiedOrgMapping,
-	resolveVerifiedOrgScope,
-	verifiedOrgValidator,
-} from "./lib/verifiedOrg";
+import { isDocumentClientDenied } from "./lib/documentClientDenial";
+import { query } from "./lib/functions";
 import {
 	agentListedAsCoordinator,
 	agentListedOnRoster,
 	type RosterVerdict,
 	rosterOf,
 } from "./lib/rosterIds";
+import {
+	resolveVerifiedOrgMapping,
+	resolveVerifiedOrgScope,
+	verifiedOrgValidator,
+} from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // getMyOrgRoster — the authenticated caller's own organisation roster.
@@ -51,7 +55,9 @@ export const getMyOrgRoster = query({
 		// R-50: this is a PUBLIC query (reachable from any client, including a
 		// reactively-subscribed one) — refuseWithoutThrow narrows the
 		// signed-in-no-org branch to a typed-empty roster instead of a throw.
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
 		const scope = await resolveVerifiedOrgScope(
 			ctx,
 			transportScope,
@@ -186,7 +192,8 @@ async function agentDirectoryOf(
 		judge: (row: Doc<"agents">) => Promise<RosterVerdict>,
 	): Promise<void> => {
 		const id = ctx.db.normalizeId("agents", storedId);
-		if (id === null || seen.has(id) || out.length >= AGENT_DIRECTORY_CAP) return;
+		if (id === null || seen.has(id) || out.length >= AGENT_DIRECTORY_CAP)
+			return;
 		const row = await ctx.db.get(id);
 		if (row === null) return;
 		const verdict = await judge(row);
