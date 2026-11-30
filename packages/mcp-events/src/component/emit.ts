@@ -1,6 +1,5 @@
 import { v } from "convex/values";
 import { mutation } from "./_generated/server";
-import { refuse } from "./errors";
 import { type JsonObject, matchesArguments } from "./lib/args";
 import { limitsValidator, resolveLimits } from "./lib/limits";
 import { requireTenant } from "./lib/principal";
@@ -27,6 +26,12 @@ export const emitReturns = v.object({
 	fanoutCapped: v.boolean(),
 });
 
+/**
+ * Largest absolute `occurredAtMs` accepted: the range of a JS Date
+ * (ECMA-262, 8.64e15 ms). Beyond it `toISOString()` throws.
+ */
+export const MAX_TIMESTAMP_MS = 8.64e15;
+
 function tryParseObject(text: string): JsonObject | null {
 	try {
 		const parsed: unknown = JSON.parse(text);
@@ -42,7 +47,12 @@ function tryParseObject(text: string): JsonObject | null {
 /**
  * `emit(eventName, upstreamId, data, scopeArgs)` (R15). Called by the HOST, in
  * the same transaction as its own write. It reports a problem with the event
- * instead of throwing, so a bad event cannot roll back the host's write.
+ * instead of throwing, so a bad event cannot roll back the host's write:
+ *   an unknown event, a malformed payload or scope, an empty `upstreamId`, and
+ *   an `occurredAtMs` that is NaN, infinite or outside the JS Date range
+ *   (+/-8.64e15 ms) all come back as a status. `requireTenant` and
+ *   `resolveLimits` DO raise: they are host configuration errors (no tenant,
+ *   malformed limits), not a problem with the event.
  *
  * - `tenant` is required: only subscriptions of that tenant can match, so an
  *   event can never reach another tenant's subscriber.
@@ -66,9 +76,6 @@ export const emit = mutation({
 	returns: emitReturns,
 	handler: async (ctx, args) => {
 		requireTenant(args.tenant, "final");
-		if (args.upstreamId.trim() === "") {
-			return refuse("InvalidParams", "upstreamId must not be empty");
-		}
 		const limits = resolveLimits(args.limits, "final");
 		const outcome = (
 			status: "ok" | "unknown_event" | "invalid_payload" | "payload_too_large",
@@ -76,6 +83,17 @@ export const emit = mutation({
 			sizeBytes: number,
 			fanoutCapped = false,
 		) => ({ status, eventId: args.upstreamId, matched, sizeBytes, fanoutCapped });
+
+		// A bad event is reported, never thrown: the host calls this in its own
+		// transaction and a throw would roll its write back.
+		if (args.upstreamId.trim() === "") return outcome("invalid_payload", 0, 0);
+		if (
+			args.occurredAtMs !== undefined &&
+			!(Math.abs(args.occurredAtMs) <= MAX_TIMESTAMP_MS)
+		) {
+			// Also catches NaN (the comparison is false) and +/-Infinity.
+			return outcome("invalid_payload", 0, 0);
+		}
 
 		const descriptor = await getDescriptor(ctx, args.eventName);
 		if (descriptor === null) return outcome("unknown_event", 0, 0);
