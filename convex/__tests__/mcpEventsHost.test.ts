@@ -20,7 +20,7 @@
 //   DEFAULT     an event with no host rule is refused (deny by default);
 //   DELIVERY    the delivery-time authorize re-decides from live rows.
 
-import { ConvexError } from "convex/values";
+import { ConvexError, type Value } from "convex/values";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -156,19 +156,19 @@ const pollArgs = (over: Record<string, unknown> = {}) => ({
 });
 
 /** convex-test hands a structured ConvexError payload back as JSON text. */
-function structured(e: ConvexError<unknown>): { kind: string; code: number } {
+function structured(e: ConvexError<Value>): { kind: string; code: number } {
 	let d: unknown = e.data;
 	// The text may be encoded more than once on its way out of the component.
 	while (typeof d === "string") d = JSON.parse(d);
 	return d as { kind: string; code: number };
 }
 
-async function refusal(run: () => Promise<unknown>): Promise<ConvexError<unknown>> {
+async function refusal(run: () => Promise<unknown>): Promise<ConvexError<Value>> {
 	try {
 		await run();
 	} catch (e) {
 		expect(e).toBeInstanceOf(ConvexError);
-		return e as ConvexError<unknown>;
+		return e as ConvexError<Value>;
 	}
 	throw new Error("expected a refusal, got a success");
 }

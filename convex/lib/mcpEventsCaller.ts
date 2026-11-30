@@ -1,5 +1,5 @@
 import { personActorName, sameOrg } from "@vantageos/cloud-identity";
-import { ConvexError, type Infer, v } from "convex/values";
+import { ConvexError, type Infer } from "convex/values";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
 	requireAgentCredentialMatch,
@@ -31,13 +31,6 @@ import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./verifiedOrg";
 //              organisation-wide principal would let one agent end another's
 //              subscription.
 // ─────────────────────────────────────────────────────────────────────────────
-
-/** The claims an events door accepts, spread from the MCP's door claim. */
-export const eventsCallerArgs = {
-	verifiedOrg: v.optional(verifiedOrgValidator),
-	verifiedPerson: v.optional(verifiedPersonValidator),
-	verifiedActor: v.optional(verifiedActorValidator),
-};
 
 export type EventsCallerArgs = {
 	verifiedOrg?: Infer<typeof verifiedOrgValidator>;
