@@ -279,7 +279,11 @@ function adapterOver(caller: OAuthContext, raw: Record<string, unknown> = {}) {
 		createDoorClient(backend as never, verifiedCallerOf(caller)),
 	);
 	const handler = createMcpHandler(() => server);
-	return { backend, call: (m: string, p: Record<string, unknown>) => rawRpc(handler.fetch, m, p) };
+	return {
+		backend,
+		call: (m: string, p: Record<string, unknown>) =>
+			rawRpc(handler.fetch, m, p),
+	};
 }
 
 const subscribeParams = {
@@ -399,7 +403,9 @@ describe("layer 2: what the adapter sends and answers", () => {
 			cursor: "c2",
 			hasMore: false,
 			truncated: false,
-			events: [{ eventId: "e1", name: "evt.demo", data: { n: 1 }, cursor: "c2" }],
+			events: [
+				{ eventId: "e1", name: "evt.demo", data: { n: 1 }, cursor: "c2" },
+			],
 		});
 		const [door, wire] = backend.query.mock.calls[0] as unknown as [
 			string,

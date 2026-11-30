@@ -73,7 +73,9 @@ const pollParams = z.looseObject({
 });
 
 /** The host class a client selects a delivery profile by; undefined keeps the default profile. */
-export function hostClassOfClient(clientName: string | undefined): string | undefined {
+export function hostClassOfClient(
+	clientName: string | undefined,
+): string | undefined {
 	if (clientName === undefined) return undefined;
 	return /chatgpt|openai/i.test(clientName) ? "chatgpt" : undefined;
 }
@@ -150,31 +152,38 @@ export function registerEventsWire(
 		return h === undefined ? {} : { hostClass: h };
 	};
 
-	low.setRequestHandler("events/list", { params: listParams }, async (params) => {
-		try {
-			const page = await convex.query("mcpEvents:listEvents", {
-				paginationOpts: { numItems: PAGE_SIZE, cursor: params.cursor ?? null },
-				...hostClass(),
-				...doorClaim(convex, "mcpEvents:listEvents"),
-			});
-			return {
-				resultType: "complete" as const,
-				events: (page.page as Array<Record<string, unknown>>).map((d) => ({
-					name: d.name,
-					description: d.description,
-					...(d.descriptionI18n === undefined
-						? {}
-						: { descriptionI18n: d.descriptionI18n }),
-					delivery: d.delivery,
-					inputSchema: parseJson(String(d.inputSchemaJson)),
-					payloadSchema: parseJson(String(d.payloadSchemaJson)),
-				})),
-				...(page.isDone ? {} : { nextCursor: page.continueCursor as string }),
-			};
-		} catch (err) {
-			return wireError(err);
-		}
-	});
+	low.setRequestHandler(
+		"events/list",
+		{ params: listParams },
+		async (params) => {
+			try {
+				const page = await convex.query("mcpEvents:listEvents", {
+					paginationOpts: {
+						numItems: PAGE_SIZE,
+						cursor: params.cursor ?? null,
+					},
+					...hostClass(),
+					...doorClaim(convex, "mcpEvents:listEvents"),
+				});
+				return {
+					resultType: "complete" as const,
+					events: (page.page as Array<Record<string, unknown>>).map((d) => ({
+						name: d.name,
+						description: d.description,
+						...(d.descriptionI18n === undefined
+							? {}
+							: { descriptionI18n: d.descriptionI18n }),
+						delivery: d.delivery,
+						inputSchema: parseJson(String(d.inputSchemaJson)),
+						payloadSchema: parseJson(String(d.payloadSchemaJson)),
+					})),
+					...(page.isDone ? {} : { nextCursor: page.continueCursor as string }),
+				};
+			} catch (err) {
+				return wireError(err);
+			}
+		},
+	);
 
 	low.setRequestHandler(
 		"events/subscribe",
@@ -228,34 +237,42 @@ export function registerEventsWire(
 		},
 	);
 
-	low.setRequestHandler("events/poll", { params: pollParams }, async (params) => {
-		try {
-			const r = await convex.query("mcpEvents:poll", {
-				eventName: params.name,
-				argumentsJson: JSON.stringify(params.arguments),
-				cursor: params.cursor ?? null,
-				...(params.maxEvents === undefined ? {} : { maxEvents: params.maxEvents }),
-				...(params.maxAgeMs === undefined ? {} : { maxAgeMs: params.maxAgeMs }),
-				nowMs: Date.now(),
-				...hostClass(),
-				...doorClaim(convex, "mcpEvents:poll"),
-			});
-			return {
-				resultType: "complete" as const,
-				events: (r.events as Array<Record<string, unknown>>).map((e) => ({
-					eventId: e.eventId,
-					name: e.name,
-					timestamp: e.timestamp,
-					data: parseJson(String(e.dataJson)),
-					cursor: e.cursor,
-				})),
-				cursor: r.cursor as string | null,
-				hasMore: r.hasMore as boolean,
-				truncated: r.truncated as boolean,
-				nextPollMs: r.nextPollMs as number,
-			};
-		} catch (err) {
-			return wireError(err);
-		}
-	});
+	low.setRequestHandler(
+		"events/poll",
+		{ params: pollParams },
+		async (params) => {
+			try {
+				const r = await convex.query("mcpEvents:poll", {
+					eventName: params.name,
+					argumentsJson: JSON.stringify(params.arguments),
+					cursor: params.cursor ?? null,
+					...(params.maxEvents === undefined
+						? {}
+						: { maxEvents: params.maxEvents }),
+					...(params.maxAgeMs === undefined
+						? {}
+						: { maxAgeMs: params.maxAgeMs }),
+					nowMs: Date.now(),
+					...hostClass(),
+					...doorClaim(convex, "mcpEvents:poll"),
+				});
+				return {
+					resultType: "complete" as const,
+					events: (r.events as Array<Record<string, unknown>>).map((e) => ({
+						eventId: e.eventId,
+						name: e.name,
+						timestamp: e.timestamp,
+						data: parseJson(String(e.dataJson)),
+						cursor: e.cursor,
+					})),
+					cursor: r.cursor as string | null,
+					hasMore: r.hasMore as boolean,
+					truncated: r.truncated as boolean,
+					nextPollMs: r.nextPollMs as number,
+				};
+			} catch (err) {
+				return wireError(err);
+			}
+		},
+	);
 }
