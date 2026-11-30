@@ -197,6 +197,10 @@ export const subscribe = mutation({
 			active: true,
 			refreshBefore,
 			updatedAt: now,
+			// a successful refresh reactivates a suspended or ended subscription (R56)
+			suspendedAt: undefined,
+			recentOutcomes: undefined,
+			endedReason: undefined,
 			...(rotating
 				? {
 						previousSecret: existing.secret,
@@ -335,12 +339,17 @@ export const deliveryStatus = query({
 		const pending = await byStatus("pending").take(100);
 		const lastDelivered = await byStatus("delivered").order("desc").first();
 		const lastFailed = await byStatus("failed").order("desc").first();
+		const suspended = sub.suspendedAt !== undefined;
+		// sub.lastError: a category, null once a later delivery succeeded; undefined
+		// (never written) falls back to the newest failed outbox row.
+		const lastError =
+			sub.lastError !== undefined ? sub.lastError : (lastFailed?.lastError ?? null);
 		return {
-			active: sub.active && sub.refreshBefore > args.nowMs,
+			active: sub.active && sub.refreshBefore > args.nowMs && !suspended,
 			pending: pending.length,
 			lastDeliveryAt: lastDelivered?.deliveredAt ?? null,
-			lastError: lastFailed?.lastError ?? null,
-			throttled: false,
+			lastError,
+			throttled: suspended,
 			retryAfterMs: null,
 		};
 	},

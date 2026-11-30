@@ -15,6 +15,7 @@
  */
 import type {
 	FunctionReference,
+	GenericActionCtx,
 	GenericMutationCtx,
 	GenericQueryCtx,
 	GenericDataModel,
@@ -117,6 +118,24 @@ export type McpEventsComponent = {
 			EmitResult
 		>;
 	};
+	config: {
+		registerAuthorize: Ref<"mutation", { handle: string }, null>;
+		enableDelivery: Ref<"mutation", Record<string, never>, null>;
+	},
+	senderNode: {
+		verifyEndpoint: FunctionReference<
+			"action",
+			"internal",
+			{
+				principal: string;
+				tenant: string;
+				url: string;
+				secret: string;
+				previousSecret?: string;
+			},
+			{ verified: true }
+		>;
+	},
 	poll: {
 		poll: Ref<
 			"query",
@@ -156,6 +175,7 @@ export type McpEventsOptions<Ctx> = {
 
 type RunQuery = Pick<GenericQueryCtx<GenericDataModel>, "runQuery">;
 type RunMutation = Pick<GenericMutationCtx<GenericDataModel>, "runMutation">;
+type RunAction = Pick<GenericActionCtx<GenericDataModel>, "runAction">;
 
 export type Caller = { principal: string; tenant: string; hostClass?: string };
 
@@ -237,6 +257,40 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 			eventName: input.eventName,
 			argumentsJson: JSON.stringify(input.arguments),
 			nowMs: Date.now(),
+		});
+	}
+
+	/**
+	 * Register the host's delivery-time authorize (X17): `handle` is
+	 * `createFunctionHandle(<host query>)`, a query taking
+	 * `{principal, tenant, eventName, argumentsJson}` and returning a boolean.
+	 * The sender calls it before every delivery; `false` ends the subscription
+	 * per the host profile; a throw is a deny for that round.
+	 */
+	registerAuthorize(ctx: RunMutation, handle: string) {
+		return ctx.runMutation(this.component.config.registerAuthorize, { handle });
+	}
+
+	/** Opt in to the scheduled delivery loop (emit then wakes the sender). */
+	enableDelivery(ctx: RunMutation) {
+		return ctx.runMutation(this.component.config.enableDelivery, {});
+	}
+
+	/**
+	 * Confirm the callback endpoint (R59-R63) before subscribing. Raises
+	 * CallbackEndpointError with a category reason when the endpoint fails it.
+	 */
+	verifyEndpoint(
+		ctx: RunAction,
+		caller: Caller,
+		input: { url: string; secret: string; previousSecret?: string },
+	) {
+		return ctx.runAction(this.component.senderNode.verifyEndpoint, {
+			principal: caller.principal,
+			tenant: caller.tenant,
+			url: input.url,
+			secret: input.secret,
+			previousSecret: input.previousSecret,
 		});
 	}
 
