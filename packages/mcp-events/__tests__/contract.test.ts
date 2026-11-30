@@ -776,6 +776,59 @@ describe("emit (R15, X06)", () => {
 		});
 	});
 
+	test.each([
+		["NaN", { occurredAtMs: Number.NaN }],
+		["Infinity", { occurredAtMs: Number.POSITIVE_INFINITY }],
+		["-Infinity", { occurredAtMs: Number.NEGATIVE_INFINITY }],
+		["1e20", { occurredAtMs: 1e20 }],
+		["an empty upstreamId", { upstreamId: "" }],
+		["a blank upstreamId", { upstreamId: "   " }],
+	])("%s is reported as invalid_payload, not thrown", async (_label, over) => {
+		const t = fresh();
+		await seed(t);
+		await t.mutation(subscribe, subArgs({ argumentsJson: "{}" }));
+		expect(await t.mutation(emit, emitArgs(over))).toMatchObject({
+			status: "invalid_payload",
+			matched: 0,
+		});
+		expect(await outboxRows(t)).toHaveLength(0);
+		const log = await t.run(async (ctx) => await ctx.db.query("eventLog").collect());
+		expect(log).toHaveLength(0);
+	});
+
+	test("control: a timestamp at the Date limit and a valid id are accepted", async () => {
+		const t = fresh();
+		await seed(t);
+		await t.mutation(subscribe, subArgs({ argumentsJson: "{}" }));
+		expect(
+			await t.mutation(emit, emitArgs({ occurredAtMs: 8.64e15 })),
+		).toMatchObject({ status: "ok", matched: 1 });
+		expect(
+			await t.mutation(emit, emitArgs({ upstreamId: "up_2", occurredAtMs: T0 })),
+		).toMatchObject({ status: "ok", matched: 1 });
+	});
+
+	test("cross-tenant: tenant A's event reaches A's subscription and never B's (same event, same arguments)", async () => {
+		const t = fresh();
+		await seed(t);
+		await t.mutation(
+			subscribe,
+			subArgs({ principal: "uA", tenant: "org_A", argumentsJson: "{}" }),
+		);
+		await t.mutation(
+			subscribe,
+			subArgs({ principal: "uB", tenant: "org_B", argumentsJson: "{}" }),
+		);
+		expect(await t.mutation(emit, emitArgs({ tenant: "org_A" }))).toMatchObject({
+			status: "ok",
+			matched: 1,
+		});
+		const rows = await outboxRows(t);
+		expect(rows.filter((r) => r.tenant === "org_A")).toHaveLength(1);
+		expect(rows.filter((r) => r.tenant === "org_B")).toHaveLength(0);
+		expect(rows).toHaveLength(1);
+	});
+
 	test("only replay types are logged", async () => {
 		const t = fresh();
 		await seed(t);
