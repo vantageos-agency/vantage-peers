@@ -113,7 +113,8 @@ describe("C-11: every list and search tool declares its paging", () => {
 
 	it("names every cursor-less list or search tool, and only those", () => {
 		const cursorless = paginable.filter(
-			(n) => !("cursor" in (servedInput(tools.get(n) as Config).properties ?? {})),
+			(n) =>
+				!("cursor" in (servedInput(tools.get(n) as Config).properties ?? {})),
 		);
 		expect(cursorless).toEqual(NO_CURSOR_TOOLS);
 	});
