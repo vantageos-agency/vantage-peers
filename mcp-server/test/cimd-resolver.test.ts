@@ -154,6 +154,66 @@ describe("SSRF — address policy", () => {
 		});
 	}
 
+	// One representative per entry of the address table in src/pinnedRequest.ts
+	// (BLOCKED_V4 and BLOCKED_V6), so deleting any single entry fails a test.
+	const perEntry: [string, string][] = [
+		["0.0.0.0/8", "0.1.2.3"],
+		["10.0.0.0/8", "10.255.255.254"],
+		["100.64.0.0/10", "100.127.255.254"],
+		["127.0.0.0/8", "127.255.255.254"],
+		["169.254.0.0/16", "169.254.1.1"],
+		["172.16.0.0/12", "172.20.0.1"],
+		["192.0.0.0/24", "192.0.0.8"],
+		["192.0.2.0/24", "192.0.2.1"],
+		["192.88.99.0/24", "192.88.99.1"],
+		["192.168.0.0/16", "192.168.255.254"],
+		["198.18.0.0/15", "198.19.255.254"],
+		["198.51.100.0/24", "198.51.100.7"],
+		["203.0.113.0/24", "203.0.113.9"],
+		["224.0.0.0/4", "231.1.2.3"],
+		["240.0.0.0/4", "240.0.0.1"],
+		["::/128", "::"],
+		["::1/128", "::1"],
+		["::ffff:0:0:0/96 (SIIT)", "::ffff:0:0:1"],
+		["64:ff9b::/96 (NAT64)", "64:ff9b::a00:1"],
+		["64:ff9b:1::/48", "64:ff9b:1::1"],
+		["100::/64", "100::1"],
+		["2001::/32 (Teredo)", "2001::1"],
+		["2001:10::/28 (ORCHID)", "2001:1f::1"],
+		["2001:20::/28 (ORCHIDv2)", "2001:2f::1"],
+		["3fff::/20", "3fff:0fff::1"],
+		["2001:db8::/32", "2001:db8::1"],
+		["2002::/16 (6to4)", "2002:a00:1::1"],
+		["fc00::/7", "fd12:3456::1"],
+		["fe80::/10", "febf::1"],
+		["fec0::/10", "fec0::1"],
+		["ff00::/8", "ff02::1"],
+	];
+	for (const [entry, ip] of perEntry) {
+		it(`the table entry ${entry} blocks ${ip}`, async () => {
+			cimd = await loadCimd();
+			expect(cimd.isBlockedAddress(ip)).toBe(true);
+		});
+	}
+	// Public addresses next to the special-purpose ranges: the table is not
+	// simply refusing everything.
+	for (const ip of [
+		"192.0.1.1",
+		"192.88.100.1",
+		"198.51.101.1",
+		"203.0.114.1",
+		"1.1.1.1",
+		"2001:1::1",
+		"2001:db9::1",
+		"64:ff9b:2::1",
+		"2606:4700:4700::1111",
+	]) {
+		it(`the public neighbour ${ip} is allowed`, async () => {
+			cimd = await loadCimd();
+			expect(cimd.isBlockedAddress(ip)).toBe(false);
+		});
+	}
+
 	it("refuses a host that resolves to a private address, before any request", async () => {
 		const rec = await install({
 			dns: { "app.example.com": [{ address: "10.0.0.5", family: 4 }] },
