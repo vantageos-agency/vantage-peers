@@ -95,12 +95,22 @@ function shim(log: Exchange[]) {
 		}
 		const res = await app.fetch(new Request(url, { ...init, headers }));
 		const entry: Exchange = { method };
-		if (res.headers.get("content-type")?.includes("application/json")) {
-			try {
+		const type = res.headers.get("content-type") ?? "";
+		try {
+			if (type.includes("application/json")) {
 				entry.body = (await res.clone().json()) as Record<string, unknown>;
-			} catch {
-				entry.body = undefined;
+			} else if (type.includes("text/event-stream")) {
+				// The served frame as written on the wire, before any client parsing.
+				const frame = (await res.clone().text())
+					.split("\n")
+					.find((l) => l.startsWith("data:"));
+				entry.body =
+					frame === undefined
+						? undefined
+						: (JSON.parse(frame.slice(5).trim()) as Record<string, unknown>);
 			}
+		} catch {
+			entry.body = undefined;
 		}
 		log.push(entry);
 		return res;
@@ -178,10 +188,11 @@ describe("layer 1: the served surface of the real app", () => {
 	it("the served server/discover result carries BOTH capability forms", async () => {
 		const { client, log } = await connect("auto");
 		expect(log[0]?.method).toBe("server/discover");
-		const caps = client.getDiscoverResult()?.capabilities as unknown as Record<
-			string,
-			unknown
-		>;
+		const served = log[0]?.body?.result as
+			| { capabilities?: Record<string, unknown> }
+			| undefined;
+		expect(served, "server/discover was answered").toBeDefined();
+		const caps = served?.capabilities ?? {};
 		expect(caps.events, "top-level events key").toBeDefined();
 		expect(
 			(caps.extensions as Record<string, unknown> | undefined)?.[
