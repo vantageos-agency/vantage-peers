@@ -781,6 +781,7 @@ describe("emit (R15, X06)", () => {
 		["Infinity", { occurredAtMs: Number.POSITIVE_INFINITY }],
 		["-Infinity", { occurredAtMs: Number.NEGATIVE_INFINITY }],
 		["1e20", { occurredAtMs: 1e20 }],
+		["8.64e15 + 1 (ceiling pinned from above)", { occurredAtMs: 8.64e15 + 1 }],
 		["an empty upstreamId", { upstreamId: "" }],
 		["a blank upstreamId", { upstreamId: "   " }],
 	])("%s is reported as invalid_payload, not thrown", async (_label, over) => {
