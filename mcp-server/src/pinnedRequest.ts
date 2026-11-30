@@ -184,7 +184,10 @@ export type PinnedInit = {
 	 * throw a `PinnedRefusal` (a status or content-type policy). A body that a
 	 * policy refuses is never read.
 	 */
-	inspect?: (res: { status: number; headers: Record<string, string | undefined> }) => void;
+	inspect?: (res: {
+		status: number;
+		headers: Record<string, string | undefined>;
+	}) => void;
 	/** False: the body is never read (the caller wants the status only). Default true. */
 	readBody?: boolean;
 };
@@ -200,7 +203,8 @@ export type PinnedResult = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const TLS_CODE = /CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY|HOSTNAME_MISMATCH/i;
-const REFUSED_CODE = /^(ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE)$/;
+const REFUSED_CODE =
+	/^(ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|EPIPE)$/;
 
 function classify(err: unknown): TransportKind {
 	const code = (err as { code?: unknown } | null)?.code;
@@ -211,7 +215,9 @@ function classify(err: unknown): TransportKind {
 }
 
 /** HTTPS to a pre-validated address; the certificate is checked against the hostname. */
-export function pinnedHttpsRequest(req: PinnedRequest): Promise<PinnedResponse> {
+export function pinnedHttpsRequest(
+	req: PinnedRequest,
+): Promise<PinnedResponse> {
 	return new Promise((resolve, reject) => {
 		const headers: Record<string, string> = {
 			...req.headers,
@@ -308,7 +314,10 @@ export async function pinnedExchange(
 	try {
 		let answers: { address: string; family: number }[];
 		try {
-			answers = await Promise.race([deps.resolveHost(target.hostname), aborted]);
+			answers = await Promise.race([
+				deps.resolveHost(target.hostname),
+				aborted,
+			]);
 		} catch (err) {
 			if (err instanceof PinnedRefusal) throw err;
 			throw new PinnedRefusal("dns-failure", true);
@@ -340,7 +349,11 @@ export async function pinnedExchange(
 		}
 		init.inspect?.({ status: res.status, headers: res.headers });
 		if (init.readBody === false)
-			return { status: res.status, headers: res.headers, body: new Uint8Array(0) };
+			return {
+				status: res.status,
+				headers: res.headers,
+				body: new Uint8Array(0),
+			};
 		let body: Uint8Array;
 		try {
 			body = await readCapped(res, deps.maxBytes, aborted);
