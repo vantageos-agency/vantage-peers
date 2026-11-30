@@ -86,6 +86,8 @@ import type * as lib_inboxReader from "../lib/inboxReader.js";
 import type * as lib_knownErrorCodes from "../lib/knownErrorCodes.js";
 import type * as lib_license from "../lib/license.js";
 import type * as lib_memberScopes from "../lib/memberScopes.js";
+import type * as lib_mcpEventsAuthorize from "../lib/mcpEventsAuthorize.js";
+import type * as lib_mcpEventsCaller from "../lib/mcpEventsCaller.js";
 import type * as lib_memoryTenant from "../lib/memoryTenant.js";
 import type * as lib_messageTenant from "../lib/messageTenant.js";
 import type * as lib_missionActors from "../lib/missionActors.js";
@@ -131,6 +133,7 @@ import type * as memberWriterRoles from "../memberWriterRoles.js";
 import type * as memories from "../memories.js";
 import type * as memoriesScoped from "../memoriesScoped.js";
 import type * as messages from "../messages.js";
+import type * as mcpEvents from "../mcpEvents.js";
 import type * as meta from "../meta.js";
 import type * as migrations from "../migrations.js";
 import type * as migrations_agentIdentityRows from "../migrations/agentIdentityRows.js";
@@ -289,6 +292,8 @@ declare const fullApi: ApiFromModules<{
   "lib/knownErrorCodes": typeof lib_knownErrorCodes;
   "lib/license": typeof lib_license;
   "lib/memberScopes": typeof lib_memberScopes;
+  "lib/mcpEventsAuthorize": typeof lib_mcpEventsAuthorize;
+  "lib/mcpEventsCaller": typeof lib_mcpEventsCaller;
   "lib/memoryTenant": typeof lib_memoryTenant;
   "lib/messageTenant": typeof lib_messageTenant;
   "lib/missionActors": typeof lib_missionActors;
@@ -334,6 +339,7 @@ declare const fullApi: ApiFromModules<{
   memories: typeof memories;
   memoriesScoped: typeof memoriesScoped;
   messages: typeof messages;
+  mcpEvents: typeof mcpEvents;
   meta: typeof meta;
   migrations: typeof migrations;
   "migrations/agentIdentityRows": typeof migrations_agentIdentityRows;
@@ -437,4 +443,5 @@ export declare const internal: FilterApi<
 export declare const components: {
   rag: import("@convex-dev/rag/_generated/component.js").ComponentApi<"rag">;
   agentEngine: import("@vantageos/agent-engine/_generated/component.js").ComponentApi<"agentEngine">;
+  mcpEvents: import("../../packages/mcp-events/src/client.js").McpEventsComponent;
 };
