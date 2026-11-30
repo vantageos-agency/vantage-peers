@@ -41,6 +41,7 @@ export const BACKEND_FUNCTIONS: readonly string[] = [
 	"businessUnits:update",
 	"clientOrgMapping:getByClerkOrgId",
 	"clientOrgMapping:getByClerkSlug",
+	"clientOrgMapping:getQueueCoordinators",
 	"clientOrgMapping:setQueueCoordinators",
 	"credentials:revokeMyBearers",
 	"dashboard:getDashboardSummary",

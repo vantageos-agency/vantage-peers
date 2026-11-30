@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **VantagePeers Cloud and Self-host: `clientOrgMapping:getQueueCoordinators`, the read twin of `setQueueCoordinators` (task k176g8v3gv9ggbtq1mpxpsxfts8k6g4z).** A public query returning `{ clerkOrgId, coordinatorAgentIds }` for the caller's own verified organisation, so the dashboard form can pre-select the current queue coordinators. It admits exactly the population the writer admits (an administrator of the organisation, same `resolveSessionCaller` + `assertOrgAdmin`) and takes no organisation argument. An organisation with no coordinator row answers an empty array; an anonymous, no-organisation or non-administrator caller is raised `RBAC_DENIED` naming the door, never an empty success. Pinned by `convex/__tests__/queueCoordinatorsRead.test.ts` (admit, absent, anonymous, member, cross-org). The MCP does not call it: no contract bump.

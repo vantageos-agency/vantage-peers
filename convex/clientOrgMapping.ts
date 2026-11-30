@@ -813,3 +813,40 @@ export const setQueueCoordinators = mutation({
 		};
 	},
 });
+
+// getQueueCoordinators — the read twin of setQueueCoordinators: the agents currently
+// listed as queue coordinators of the CALLER'S organisation, so the dashboard form can
+// pre-select them. It admits exactly the population the writer admits (an administrator
+// of the organisation, by the same resolveSessionCaller + assertOrgAdmin) and takes NO
+// organisation argument: the organisation is the verified principal's own, so one
+// organisation's admin can never read another's list. An organisation with no row is a
+// genuine absence ([]); every refusal raises RBAC_DENIED naming this door.
+export const getQueueCoordinators = query({
+	args: {},
+	returns: v.object({
+		clerkOrgId: v.string(),
+		coordinatorAgentIds: v.array(v.id("agents")),
+	}),
+	handler: async (ctx) => {
+		// isolation-contract: NO reactive subscriber yet — the dashboard adds one, and its
+		// org gate (lib/auth/dashboardGate.ts) refuses a no-organisation session before any
+		// page mounts. The refusal stays a RAISE: `resolveSessionCaller` throws RBAC_DENIED
+		// for the anonymous and the no-organisation caller, `assertOrgAdmin` for a member
+		// without the administrator role; no render exists for a throw to crash.
+		const door = "clientOrgMapping:getQueueCoordinators";
+		const caller = await resolveSessionCaller(ctx, door);
+		const admin = assertOrgAdmin(caller.principal, caller.org.id, {
+			adminRoles: ORG_ADMIN_ROLES,
+			door: door,
+		});
+		if (!admin.ok) throw refusalError(admin.refusal);
+		const rows = await ctx.db
+			.query("queue_coordinators")
+			.withIndex("by_clerk_org_id", (q) => q.eq("clerkOrgId", caller.org.id))
+			.take(QUEUE_COORDINATORS_MAX + 1);
+		return {
+			clerkOrgId: caller.org.id,
+			coordinatorAgentIds: rows.map((row) => row.agentId),
+		};
+	},
+});
