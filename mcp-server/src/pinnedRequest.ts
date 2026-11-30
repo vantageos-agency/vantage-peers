@@ -79,7 +79,7 @@ for (const [net6, prefix] of BLOCKED_V6)
 	blockList.addSubnet(net6, prefix, "ipv6");
 
 /** The 8 groups of an IPv6 address, or null when it does not parse. */
-function ipv6Groups(ip: string): number[] | null {
+export function ipv6Groups(ip: string): number[] | null {
 	const bare = ip.split("%")[0].toLowerCase();
 	let text = bare;
 	const dotted = text.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);
