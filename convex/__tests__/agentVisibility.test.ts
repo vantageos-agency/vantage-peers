@@ -29,6 +29,8 @@ import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { holdsFleetReader } from "../lib/fleetVisibility";
+import type { ProfileAgent } from "../lib/profileActors";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -205,13 +207,16 @@ describe("profiles:listProfiles — only a flagged agent sees every organisation
 		);
 	});
 
-	test("INACTIVE: a deactivated actor whose row still carries fleetReader=true is narrowed to its own org", async () => {
+	test("INACTIVE: a deactivated actor whose row still carries fleetReader=true is refused, never served a foreign org's agents", async () => {
 		const w = await world();
 		await flagThenDeactivate(w, OP, "opa");
-		const rows = await q(asMaster(w.t), api.profiles.listProfiles, {
-			verifiedActor: actor(w, OP, "opa"),
-		});
-		expect(idsOf(rows)).toEqual([w.profile.opa]);
+		const out = await codeOf(
+			q(asMaster(w.t), api.profiles.listProfiles, {
+				verifiedActor: actor(w, OP, "opa"),
+			}),
+		);
+		expect(out).toContain("VERIFIED_ACTOR_INACTIVE");
+		expect(out).toContain("profiles:listProfiles");
 	});
 
 	test("CLAIMLESS: an MCP-bound master with no actor is REFUSED, typed, not an empty success", async () => {
@@ -240,6 +245,27 @@ describe("profiles:listProfiles — only a flagged agent sees every organisation
 			verifiedActor: actor(w, B, "bob"),
 		});
 		expect(rows).toEqual([]);
+	});
+});
+
+describe("holdsFleetReader — the flag counts only on an active agent row", () => {
+	const holds = async (w: World, active: boolean) => {
+		await flag(w, OP, "opa", true);
+		await w.t.run((ctx) =>
+			ctx.db.patch(w.ids[`${OP}/opa`], { isActive: active }),
+		);
+		return w.t.run(async (ctx) => {
+			const agent = await ctx.db.get(w.ids[`${OP}/opa`]);
+			return holdsFleetReader({ agent } as unknown as ProfileAgent);
+		});
+	};
+
+	test("an active flagged agent holds the right", async () => {
+		expect(await holds(await world(), true)).toBe(true);
+	});
+
+	test("DENY: a deactivated agent whose row still carries fleetReader=true does not hold it", async () => {
+		expect(await holds(await world(), false)).toBe(false);
 	});
 });
 
@@ -335,8 +361,8 @@ describe("orgRoster:getMyAgentDirectory — the directory of the org asked for, 
 		const out = await codeOf(
 			dir(w, { verifiedOrg: claim(A), verifiedActor: actor(w, OP, "opa") }),
 		);
-		expect(out).toContain("RBAC_DENIED");
-		expect(out).toContain("actor-outside-org");
+		expect(out).toContain("VERIFIED_ACTOR_INACTIVE");
+		expect(out).toContain("orgRoster:getMyAgentDirectory");
 	});
 
 	test("CLAIMLESS: a master with a verified org and no actor is REFUSED, typed", async () => {
@@ -400,8 +426,8 @@ describe("orgRoster:getAgentDirectoryForAccessToken — same narrowing by the to
 				verifiedActor: actor(w, OP, "opa"),
 			}),
 		);
-		expect(out).toContain("RBAC_DENIED");
-		expect(out).toContain("actor-outside-org");
+		expect(out).toContain("VERIFIED_ACTOR_INACTIVE");
+		expect(out).toContain("orgRoster:getAgentDirectoryForAccessToken");
 	});
 
 	test("CLAIMLESS: a master with a token and no actor is REFUSED, typed", async () => {
