@@ -34,7 +34,7 @@ app.use(agentEngine); // registered under the default name "agentEngine"
 // SEAM: mcpEvents. Authority tier: fleet-internal. The component owns its tables
 // and no public function of the host exposes them; every call goes through the
 // four doors of convex/mcpEvents.ts, each of which resolves the caller with
-// `resolveEventsCaller` (convex/lib/mcpEventsCaller.ts) first. Boundary keys:
+// `eventsCallerOf` (convex/lib/mcpEventsCaller.ts) first. Boundary keys:
 // the verified `principal` and the permanent org ID `tenant`, never an argument.
 app.use(mcpEvents); // registered under the component's own name "mcpEvents"
 

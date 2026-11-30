@@ -1312,28 +1312,28 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		severity: null,
 		basis: "measured",
 		reason:
-			"events/list: catalogue read, the caller must resolve. The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by resolveEventsCaller (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
+			"events/list: catalogue read, the caller must resolve. The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by eventsCallerOf (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
 	},
 	"adapter.ts|mcpEvents:subscribe": {
 		class: "traced",
 		severity: null,
 		basis: "measured",
 		reason:
-			"events/subscribe: the row is keyed by the verified (principal, tenant). The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by resolveEventsCaller (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
+			"events/subscribe: the row is keyed by the verified (principal, tenant). The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by eventsCallerOf (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
 	},
 	"adapter.ts|mcpEvents:unsubscribe": {
 		class: "traced",
 		severity: null,
 		basis: "measured",
 		reason:
-			"events/unsubscribe: the id derives from the verified principal, another principal's row is unreachable. The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by resolveEventsCaller (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
+			"events/unsubscribe: the id derives from the verified principal, another principal's row is unreachable. The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by eventsCallerOf (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
 	},
 	"adapter.ts|mcpEvents:poll": {
 		class: "traced",
 		severity: null,
 		basis: "measured",
 		reason:
-			"events/poll: reads the verified tenant's replay log only. The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by resolveEventsCaller (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
+			"events/poll: reads the verified tenant's replay log only. The MCP site is src/events/adapter.ts, reached only through the door call path (claimOrDenial: the caller's verified claim, a caller with no organisation refused before Convex). Convex convex/mcpEvents.ts resolves (principal, tenant) from that claim by eventsCallerOf (convex/lib/mcpEventsCaller.ts), never from an argument; pinned both directions by convex/__tests__/mcpEventsHost.test.ts",
 	},
 	"backendContract.ts|meta:backendContract": {
 		class: "safe",
