@@ -1,15 +1,17 @@
 import { personActorName, sameOrg } from "@vantageos/cloud-identity";
-import { ConvexError, type Infer } from "convex/values";
+import type { Infer } from "convex/values";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import {
+	isMcpBoundMaster,
+	isServiceTransport,
+	type OrgScope,
 	requireAgentCredentialMatch,
-	requireResolvedCaller,
 	verifiedActorValidator,
-	withOrgScope,
 } from "./auth";
+import { rbacDenied } from "./inboxReader";
 import { AGENT_PRINCIPAL_PREFIX } from "./mcpEventsAuthorize";
-import { resolveVerifiedPerson, verifiedPersonValidator } from "./personPrincipal";
-import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./verifiedOrg";
+import { verifiedPersonValidator } from "./personPrincipal";
+import { verifiedOrgValidator } from "./verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Who is calling an events door, and for which tenant.
@@ -20,6 +22,12 @@ import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./verifiedOrg";
 // `verifiedActor`: believed from the service account only, each resolved against
 // live rows). The component keys every subscription and event by
 // (principal, tenant), so this is the one place they are decided.
+//
+// The doors resolve the transport scope and the claimed scope THEMSELVES
+// (`withOrgScope`, `resolveVerifiedPerson` / `resolveVerifiedOrgScope`, the
+// door pattern of convex/diary.ts): a helper here that consumed those resolvers'
+// results would be a second identity layer (R-53 (d)). This module only refuses
+// the claimless service account and turns the resolved scope into the key.
 //
 //   tenant     the permanent Clerk org ID of the resolved scope (`orgClerkId`).
 //              The fleet master has no tenant and is refused: events are per
@@ -32,47 +40,53 @@ import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./verifiedOrg";
 //              subscription.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type EventsCallerArgs = {
-	verifiedOrg?: Infer<typeof verifiedOrgValidator>;
-	verifiedPerson?: Infer<typeof verifiedPersonValidator>;
-	verifiedActor?: Infer<typeof verifiedActorValidator>;
-};
-
 export type EventsCaller = { principal: string; tenant: string };
 
-function deny(door: string, reason: string, detail: string): never {
-	throw new ConvexError(
-		`RBAC_DENIED: ${detail} — ${JSON.stringify({ door, reason })}`,
-	);
+/**
+ * R-54: the fleet service account that carries no verified claim at all is
+ * refused, never served as master. Every other caller is untouched here.
+ */
+export function requireEventsClaim(
+	transport: OrgScope,
+	args: EventsCallerArgs,
+	door: string,
+): void {
+	if (
+		isMcpBoundMaster(transport) &&
+		args.verifiedOrg === undefined &&
+		args.verifiedPerson === undefined &&
+		args.verifiedActor === undefined
+	) {
+		throw rbacDenied(
+			door,
+			"verified-claim-required",
+			"the service account must carry a verified organisation, person or agent claim",
+		);
+	}
 }
 
 /**
- * The caller of an events door that serves a tenant's data. Raises RBAC_DENIED
- * (carrying the door) for an anonymous caller, the fleet master, a caller whose
- * organisation has no permanent ID, and a caller with no principal.
+ * The (principal, tenant) key of an events door that serves a tenant's data, from
+ * the scope the door resolved (`transport` from `withOrgScope`, `scope` from the
+ * claim). Raises RBAC_DENIED (carrying the door) for a caller whose scope has no
+ * organisation with a permanent ID (the fleet master has none), and for a seat
+ * with no principal proof.
  */
-export async function resolveEventsCaller(
+export async function eventsCallerOf(
 	ctx: QueryCtx | MutationCtx,
+	transport: OrgScope,
+	scope: OrgScope,
 	args: EventsCallerArgs,
 	door: string,
 ): Promise<EventsCaller> {
-	const transport = await withOrgScope(ctx);
-	requireResolvedCaller(transport, door);
-	const scope =
-		args.verifiedPerson !== undefined
-			? await resolveVerifiedPerson(ctx, transport, args.verifiedPerson, {
-					door,
-					agentProof: args.verifiedActor !== undefined,
-				})
-			: await resolveVerifiedOrgScope(ctx, transport, args.verifiedOrg, door);
-	if (scope.isMaster || scope.orgClerkId === undefined) {
-		return deny(
+	const tenant = scope.orgClerkId;
+	if (tenant === undefined) {
+		throw rbacDenied(
 			door,
 			"no-tenant",
 			"events are served per organisation; the caller resolves no organisation with a permanent ID",
 		);
 	}
-	const tenant = scope.orgClerkId;
 
 	if (args.verifiedPerson !== undefined) {
 		return { principal: personActorName(scope.userId), tenant };
@@ -86,7 +100,7 @@ export async function resolveEventsCaller(
 		});
 		const agent = await ctx.db.get(args.verifiedActor.agentId);
 		if (agent === null || !sameOrg({ id: agent.clerkOrgId }, { id: tenant })) {
-			return deny(
+			throw rbacDenied(
 				door,
 				"agent-outside-tenant",
 				"the verified agent is not an agent of the caller's organisation",
@@ -97,26 +111,12 @@ export async function resolveEventsCaller(
 			tenant,
 		};
 	}
-	if (transport.isMaster || transport.serviceTransport === true) {
-		return deny(
+	if (isServiceTransport(transport)) {
+		throw rbacDenied(
 			door,
 			"principal-required",
 			"a seat subscribes as the agent it verified; no agent proof was carried",
 		);
 	}
 	return { principal: personActorName(scope.userId), tenant };
-}
-
-/**
- * The caller of the descriptor list: any RESOLVED caller (descriptors are
- * catalogue data, no tenant rows). Raises RBAC_DENIED for an anonymous caller.
- */
-export async function requireEventsReader(
-	ctx: QueryCtx,
-	args: Pick<EventsCallerArgs, "verifiedOrg">,
-	door: string,
-): Promise<void> {
-	const transport = await withOrgScope(ctx);
-	requireResolvedCaller(transport, door);
-	await resolveVerifiedOrgScope(ctx, transport, args.verifiedOrg, door);
 }

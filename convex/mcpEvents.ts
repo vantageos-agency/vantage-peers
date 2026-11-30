@@ -8,10 +8,17 @@ import { components, internal } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { authorizeEvent } from "./lib/mcpEventsAuthorize";
-import { verifiedActorValidator } from "./lib/auth";
-import { requireEventsReader, resolveEventsCaller } from "./lib/mcpEventsCaller";
-import { verifiedPersonValidator } from "./lib/personPrincipal";
-import { verifiedOrgValidator } from "./lib/verifiedOrg";
+import {
+	requireResolvedCaller,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
+import { eventsCallerOf, requireEventsClaim } from "./lib/mcpEventsCaller";
+import {
+	resolveVerifiedPerson,
+	verifiedPersonValidator,
+} from "./lib/personPrincipal";
+import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 import { mutation, query } from "./lib/functions";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -94,7 +101,17 @@ export const listEvents = query({
 		),
 	}),
 	handler: async (ctx, args) => {
-		await requireEventsReader(ctx, args, "mcpEvents:listEvents");
+		// Descriptors are catalogue data (no tenant rows): any RESOLVED caller reads
+		// them, and a claim, when carried, is resolved like at every events door.
+		const transport = await withOrgScope(ctx);
+		requireResolvedCaller(transport, "mcpEvents:listEvents");
+		requireEventsClaim(transport, args, "mcpEvents:listEvents");
+		await resolveVerifiedOrgScope(
+			ctx,
+			transport,
+			args.verifiedOrg,
+			"mcpEvents:listEvents",
+		);
 		return await events.listEvents(ctx, {
 			paginationOpts: args.paginationOpts,
 			hostClass: args.hostClass,
@@ -125,7 +142,28 @@ export const subscribe = mutation({
 	}),
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — called by mcp-server/src/events/adapter.ts (imperative events/subscribe), no dashboard subscriber; a refusal is a coded RBAC_DENIED or a component error (data.code), never a render crash.
-		const caller = await resolveEventsCaller(ctx, args, "mcpEvents:subscribe");
+		const transport = await withOrgScope(ctx);
+		requireResolvedCaller(transport, "mcpEvents:subscribe");
+		requireEventsClaim(transport, args, "mcpEvents:subscribe");
+		const scope =
+			args.verifiedPerson !== undefined
+				? await resolveVerifiedPerson(ctx, transport, args.verifiedPerson, {
+						door: "mcpEvents:subscribe",
+						agentProof: args.verifiedActor !== undefined,
+					})
+				: await resolveVerifiedOrgScope(
+						ctx,
+						transport,
+						args.verifiedOrg,
+						"mcpEvents:subscribe",
+					);
+		const caller = await eventsCallerOf(
+			ctx,
+			transport,
+			scope,
+			args,
+			"mcpEvents:subscribe",
+		);
 		return await events.subscribe(
 			ctx,
 			{ ...caller, hostClass: args.hostClass },
@@ -155,7 +193,28 @@ export const unsubscribe = mutation({
 	returns: v.object({ removed: v.boolean() }),
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — called by mcp-server/src/events/adapter.ts (imperative events/unsubscribe), no dashboard subscriber; a refusal is a coded RBAC_DENIED, never a render crash.
-		const caller = await resolveEventsCaller(ctx, args, "mcpEvents:unsubscribe");
+		const transport = await withOrgScope(ctx);
+		requireResolvedCaller(transport, "mcpEvents:unsubscribe");
+		requireEventsClaim(transport, args, "mcpEvents:unsubscribe");
+		const scope =
+			args.verifiedPerson !== undefined
+				? await resolveVerifiedPerson(ctx, transport, args.verifiedPerson, {
+						door: "mcpEvents:unsubscribe",
+						agentProof: args.verifiedActor !== undefined,
+					})
+				: await resolveVerifiedOrgScope(
+						ctx,
+						transport,
+						args.verifiedOrg,
+						"mcpEvents:unsubscribe",
+					);
+		const caller = await eventsCallerOf(
+			ctx,
+			transport,
+			scope,
+			args,
+			"mcpEvents:unsubscribe",
+		);
 		return await events.unsubscribe(ctx, caller, {
 			url: args.url,
 			eventName: args.eventName,
@@ -197,7 +256,28 @@ export const poll = query({
 		nextPollMs: v.number(),
 	}),
 	handler: async (ctx, args) => {
-		const caller = await resolveEventsCaller(ctx, args, "mcpEvents:poll");
+		const transport = await withOrgScope(ctx);
+		requireResolvedCaller(transport, "mcpEvents:poll");
+		requireEventsClaim(transport, args, "mcpEvents:poll");
+		const scope =
+			args.verifiedPerson !== undefined
+				? await resolveVerifiedPerson(ctx, transport, args.verifiedPerson, {
+						door: "mcpEvents:poll",
+						agentProof: args.verifiedActor !== undefined,
+					})
+				: await resolveVerifiedOrgScope(
+						ctx,
+						transport,
+						args.verifiedOrg,
+						"mcpEvents:poll",
+					);
+		const caller = await eventsCallerOf(
+			ctx,
+			transport,
+			scope,
+			args,
+			"mcpEvents:poll",
+		);
 		return await events.pollRaw(
 			ctx,
 			{ ...caller, hostClass: args.hostClass },

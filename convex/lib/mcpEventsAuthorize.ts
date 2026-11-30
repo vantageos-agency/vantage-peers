@@ -1,6 +1,6 @@
-import { sameOrg } from "@vantageos/cloud-identity";
+import { resolveOrgFromClaim, sameOrg } from "@vantageos/cloud-identity";
 import type { QueryCtx } from "../_generated/server";
-import { lookupOrgMapping } from "./auth";
+import { orgMappingLookups } from "./authOrgMapping";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The host's authorize decision for the shared MCP Events component
@@ -9,8 +9,12 @@ import { lookupOrgMapping } from "./auth";
 // event with given arguments. The same function answers at subscribe time and
 // poll time (through the typed client) AND at delivery time (the function handle
 // the component calls before every delivery, convex/mcpEvents.ts
-// `authorizeDelivery`), so a grant that was revoked after the subscription was
-// made stops the delivery on the next round.
+// `authorizeDelivery`). For an AGENT principal a grant revoked after the
+// subscription was made stops the delivery on the next round (the agents row is
+// read by ID). For a `user:` principal only the tenant's live organisation
+// mapping is re-checked: a removed member's subscription keeps delivering until
+// it expires (the TTL ceiling). Event rules registered for person events (E2)
+// must re-check the person themselves.
 //
 // rights-derivation: every answer is derived at request time from the live
 // organisation mapping and the live agents row; no grant is copied onto the
@@ -85,8 +89,14 @@ export async function authorizeEvent(
 	request: EventAuthorizeRequest,
 ): Promise<boolean> {
 	if (request.tenant.trim() === "") return false;
-	const mapping = await lookupOrgMapping(ctx, { clerkOrgId: request.tenant });
-	if (mapping === null || !mapping.isActive) return false;
+	// The tenant's permanent ID resolved through the package (the mapping row must
+	// exist and be active); a refusal, or an ID that names nothing, is a no.
+	const org = await resolveOrgFromClaim(
+		{ org_id: request.tenant },
+		orgMappingLookups(ctx),
+		{ door: "mcpEvents:authorize" },
+	);
+	if (!org.ok) return false;
 	if (!(await principalBelongsToTenant(ctx, request.principal, request.tenant))) {
 		return false;
 	}
