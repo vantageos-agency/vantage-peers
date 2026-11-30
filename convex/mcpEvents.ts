@@ -8,11 +8,10 @@ import { components, internal } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { authorizeEvent } from "./lib/mcpEventsAuthorize";
-import {
-	eventsCallerArgs,
-	requireEventsReader,
-	resolveEventsCaller,
-} from "./lib/mcpEventsCaller";
+import { verifiedActorValidator } from "./lib/auth";
+import { requireEventsReader, resolveEventsCaller } from "./lib/mcpEventsCaller";
+import { verifiedPersonValidator } from "./lib/personPrincipal";
+import { verifiedOrgValidator } from "./lib/verifiedOrg";
 import { mutation, query } from "./lib/functions";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -79,7 +78,7 @@ export const listEvents = query({
 	args: {
 		paginationOpts: paginationOptsValidator,
 		hostClass: v.optional(v.string()),
-		verifiedOrg: eventsCallerArgs.verifiedOrg,
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: v.object({
 		page: v.array(descriptorValidator),
@@ -112,7 +111,11 @@ export const subscribe = mutation({
 		secret: v.string(),
 		ttlMs: v.optional(v.union(v.number(), v.null())),
 		hostClass: v.optional(v.string()),
-		...eventsCallerArgs,
+		// The transport's verified claims (door call path, S-28): believed from the
+		// service account only, resolved against live rows; never "who am I" by argument.
+		verifiedOrg: v.optional(verifiedOrgValidator),
+		verifiedPerson: v.optional(verifiedPersonValidator),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.object({
 		id: v.string(),
@@ -143,7 +146,11 @@ export const unsubscribe = mutation({
 		url: v.string(),
 		eventName: v.string(),
 		argumentsJson: v.string(),
-		...eventsCallerArgs,
+		// The transport's verified claims (door call path, S-28): believed from the
+		// service account only, resolved against live rows; never "who am I" by argument.
+		verifiedOrg: v.optional(verifiedOrgValidator),
+		verifiedPerson: v.optional(verifiedPersonValidator),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.object({ removed: v.boolean() }),
 	handler: async (ctx, args) => {
@@ -168,7 +175,11 @@ export const poll = query({
 		// Passed in: a query must be deterministic.
 		nowMs: v.number(),
 		hostClass: v.optional(v.string()),
-		...eventsCallerArgs,
+		// The transport's verified claims (door call path, S-28): believed from the
+		// service account only, resolved against live rows; never "who am I" by argument.
+		verifiedOrg: v.optional(verifiedOrgValidator),
+		verifiedPerson: v.optional(verifiedPersonValidator),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.object({
 		events: v.array(
