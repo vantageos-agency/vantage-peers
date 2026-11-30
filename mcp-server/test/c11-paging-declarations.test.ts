@@ -130,7 +130,9 @@ describe("C-11: the static reader can follow each registration", () => {
 		const offenders = src
 			.split("\n")
 			.flatMap((line, i) =>
-				/^\s*`\$\{listContract\(.*`\s*\+\s*$/.test(line) ? [`tools.ts:${i + 1}`] : [],
+				/^\s*`\$\{listContract\(.*`\s*\+\s*$/.test(line)
+					? [`tools.ts:${i + 1}`]
+					: [],
 			);
 		expect(offenders).toEqual([]);
 	});
