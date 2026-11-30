@@ -41,6 +41,8 @@ import {
 } from "@vantageos/cloud-identity";
 import { z } from "zod";
 import {
+	AGENT_DIRECTORY_DOOR,
+	type DirectoryClaim,
 	decideActingNameForResolvedAgent,
 	type ResolvedAgent,
 } from "./actorFromAgentId.js";
@@ -58,7 +60,9 @@ import {
 	seatAgentOf,
 	toPackageOAuthCtx,
 } from "./auth.js";
+import { claimFor, verifiedCallerOf } from "./doorCall.js";
 import { isClerkMember } from "./memberAuthor.js";
+import { verifiedActorOf } from "./verifiedActor.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Scope declaration — a discriminated union. Every registration MUST pick one.
@@ -389,10 +393,24 @@ async function bindActingNames(
 				? seatAgentOf(oauthCtx)
 				: undefined;
 		if (oauthCtx && resolved !== undefined) {
+			// The directory door's claim, read here where the identity is already resolved: the caller's
+			// organisation (claimFor) and the acting agent. No organisation -> no claim -> the directory
+			// reads as unreadable and the decision refuses closed (actorFromAgentId.ts).
+			let directoryClaim: DirectoryClaim | undefined;
+			try {
+				const verified = verifiedActorOf(oauthCtx);
+				directoryClaim = {
+					...claimFor(verifiedCallerOf(oauthCtx), AGENT_DIRECTORY_DOOR),
+					...(verified !== undefined ? { verifiedActor: verified } : {}),
+				};
+			} catch {
+				directoryClaim = undefined;
+			}
 			const byId = await decideActingNameForResolvedAgent(
 				oauthCtx,
 				resolved,
 				String(claimed),
+				directoryClaim,
 			);
 			if (!byId.ok) return { denied: mcpError(byId.error) };
 			bound = { ...bound, [key]: byId.label };
