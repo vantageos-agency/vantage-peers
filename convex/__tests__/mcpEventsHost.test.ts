@@ -157,8 +157,10 @@ const pollArgs = (over: Record<string, unknown> = {}) => ({
 
 /** convex-test hands a structured ConvexError payload back as JSON text. */
 function structured(e: ConvexError<unknown>): { kind: string; code: number } {
-	const d = e.data;
-	return (typeof d === "string" ? JSON.parse(d) : d) as { kind: string; code: number };
+	let d: unknown = e.data;
+	// The text may be encoded more than once on its way out of the component.
+	while (typeof d === "string") d = JSON.parse(d);
+	return d as { kind: string; code: number };
 }
 
 async function refusal(run: () => Promise<unknown>): Promise<ConvexError<unknown>> {
