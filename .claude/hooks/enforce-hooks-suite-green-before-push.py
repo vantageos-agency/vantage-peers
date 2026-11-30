@@ -33,6 +33,15 @@ Pass conditions:
   - `python3 -m pytest .claude/hooks -q` (run from the payload's own
     resolved repo) reports 0 failed
 
+Where the suite runs:
+  - On a fleet host (one carrying /usr/local/bin/boat-test-run, the same
+    derivation as enforce-tests-on-boat), the suite of the pushed HEAD runs
+    on Boat through boat-test-run, never on the host (tests-run-on-boat
+    rule 1). A Boat refusal (exit 3), a timeout, or an output with no pytest
+    summary is a could-not-judge and refuses the push; there is no fallback
+    to a host run.
+  - Elsewhere the suite runs locally, as before.
+
 Exit codes:
   0 = allow
   2 = block (suite is red, or the repository being pushed could not be
@@ -198,6 +207,79 @@ def _run_pytest(repo: str) -> tuple[int, list[str], str]:
     return failed, failing, combined
 
 
+
+# --- where the suite runs: on Boat when this is a fleet host -------------------------
+#
+# On a fleet host the hooks suite is a verification run, and tests-run-on-boat rule 1
+# allows it on Boat only. Running it here put dozens of pytest trees in the shared /tmp
+# at every push, and enforce-tests-on-boat never saw it because a hook, not a typed Bash
+# command, spawned it. The fleet host is derived exactly as enforce-tests-on-boat
+# derives it: the host carries the Boat host command. Off a fleet host nothing changes.
+
+BOAT_HOST_COMMAND = "/usr/local/bin/boat-test-run"
+BOAT_COULD_NOT_JUDGE = 3
+# Below the 180 s the wiring gives this hook, so a slow run is reported, never killed.
+BOAT_TIMEOUT_SECONDS = 170
+
+
+def _on_fleet_host() -> bool:
+    return os.path.exists(BOAT_HOST_COMMAND)
+
+
+def _head_sha(repo: str) -> str:
+    try:
+        run = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True,
+                             text=True, cwd=repo, timeout=10)
+    except Exception as exc:
+        raise RepoResolutionError(f"could-not-judge: git rev-parse HEAD raised in {repo!r}: {exc}") from exc
+    sha = run.stdout.strip()
+    if run.returncode != 0 or not sha:
+        raise RepoResolutionError(
+            f"could-not-judge: no commit to test in {repo!r} (git rev-parse HEAD exit={run.returncode})")
+    return sha
+
+
+def _run_pytest_on_boat(repo: str) -> tuple[int, list[str], str]:
+    """Run the hooks suite of the pushed HEAD on Boat. A Boat refusal, a timeout or an
+    output with no readable pytest summary is a could-not-judge, raised as a refusal.
+    It never falls back to a run on this host."""
+    sha = _head_sha(repo)
+    env = dict(os.environ)
+    if not env.get("BOAT_STATION_ROOT") and env.get("CLAUDE_PROJECT_DIR"):
+        # boat-test-run names the station from its session root; a hook is called with
+        # the session's project directory, which is that root.
+        env["BOAT_STATION_ROOT"] = env["CLAUDE_PROJECT_DIR"]
+    argv = [BOAT_HOST_COMMAND, repo, sha, "--",
+            "python3", "-m", "pytest", ".claude/hooks", "-q", "-p", "no:cacheprovider"]
+    try:
+        result = subprocess.run(argv, capture_output=True, text=True, cwd=repo,
+                                env=env, timeout=BOAT_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        raise RepoResolutionError(
+            f"could-not-judge: the Boat run of {sha} did not finish within "
+            f"{BOAT_TIMEOUT_SECONDS}s") from exc
+    except Exception as exc:
+        raise RepoResolutionError(f"could-not-judge: {BOAT_HOST_COMMAND} could not be run: {exc}") from exc
+    combined = result.stdout + "\n" + result.stderr
+    if result.returncode == BOAT_COULD_NOT_JUDGE:
+        raise RepoResolutionError(
+            f"could-not-judge: boat-test-run exit {BOAT_COULD_NOT_JUDGE} for {sha}; "
+            f"the suite was not run anywhere.\n{combined[-2000:]}")
+    m = _SUMMARY_RE.search(combined)
+    if result.returncode == 0:
+        return 0, [], combined
+    if not m:
+        raise RepoResolutionError(
+            f"could-not-judge: boat-test-run exit {result.returncode} with no pytest "
+            f"summary for {sha}.\n{combined[-2000:]}")
+    return int(m.group(1)), _FAILED_LINE_RE.findall(combined), combined
+
+
+def _run_suite(repo: str) -> tuple[int, list[str], str]:
+    if _on_fleet_host():
+        return _run_pytest_on_boat(repo)
+    return _run_pytest(repo)
+
 # --- jurisdiction, derived from the repository rather than from a name --------------
 
 LITERAL_REPO_FLAG_RE = re.compile(
@@ -325,7 +407,7 @@ def main() -> int:
                     "judge. This push is NOT certified green; the rule did not apply.\n"
                 )
                 return 0
-            failed, failing, output = _run_pytest(repo)
+            failed, failing, output = _run_suite(repo)
         except RepoResolutionError as exc:
             sys.stderr.write(
                 "BLOCKED: enforce-hooks-suite-green-before-push could not "
