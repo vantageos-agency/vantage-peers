@@ -3,8 +3,10 @@
  *
  * OpenAI's ChatGPT may lose access to a connector whose authorization server
  * does not advertise `offline_access`. This file pins:
- *   1. the RFC 8414 and RFC 9728 metadata documents (and the OIDC one)
- *      advertise it;
+ *   1. the RFC 8414 authorization-server document (and the OIDC one)
+ *      advertise it, and the RFC 9728 protected-resource documents do NOT
+ *      (SEP-2207: offline_access is an authorization-server concern, not a
+ *      property of the resource);
  *   2. /authorize accepts a request whose scope includes it (no invalid_scope);
  *   3. it widens nothing: the minted access token never carries `offline_access`
  *      among its scopes, and the granted authority is identical with or without
@@ -63,7 +65,7 @@ function bridge(t: T) {
 	};
 }
 
-describe("metadata documents advertise offline_access", () => {
+describe("offline_access is advertised by the authorization server only", () => {
 	it("authorization-server metadata: scopes_supported has offline_access and mcp:full, grants unchanged", async () => {
 		const res = await app.request(
 			`${BASE}/.well-known/oauth-authorization-server`,
@@ -81,12 +83,10 @@ describe("metadata documents advertise offline_access", () => {
 	it.each([
 		"/.well-known/oauth-protected-resource",
 		"/.well-known/oauth-protected-resource/mcp",
-	])("protected-resource metadata %s: scopes_supported has offline_access", async (path) => {
+	])("protected-resource metadata %s: scopes_supported omits offline_access (SEP-2207)", async (path) => {
 		const res = await app.request(`${BASE}${path}`);
 		const doc = (await res.json()) as Record<string, string[]>;
-		expect(doc.scopes_supported).toEqual(
-			expect.arrayContaining(["mcp:full", "offline_access"]),
-		);
+		expect(doc.scopes_supported).toEqual(["mcp:full"]);
 	});
 });
 
