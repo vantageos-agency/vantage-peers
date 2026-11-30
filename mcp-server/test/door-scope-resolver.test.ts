@@ -30,6 +30,7 @@ import * as issues from "../../convex/issues";
 import * as kb from "../../convex/kb";
 import * as kbMutations from "../../convex/kbMutations";
 import * as mandates from "../../convex/mandates";
+import * as mcpEvents from "../../convex/mcpEvents";
 import * as memories from "../../convex/memories";
 import * as messages from "../../convex/messages";
 import * as missions from "../../convex/missions";
@@ -92,6 +93,7 @@ const MODULES: Record<string, Record<string, unknown>> = {
 	kb,
 	kbMutations,
 	mandates,
+	mcpEvents,
 	memories,
 	messages,
 	missions,
