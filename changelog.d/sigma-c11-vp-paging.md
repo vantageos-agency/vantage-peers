@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **Every list and search tool declares its paging where the C-11 reader looks (task k176tmt0k18m8kqpxhjtfrxpz18fc9qz).** The 24 `list_*` / `search_*` tools now carry `paginationCursor`, `paginationDefault` and `paginationMax` (finite, 200) in their annotations, `list_mandates`, `list_bus`, `list_issues` and `list_errors` serve `limit.default` 20 in their inputSchema (it was prose only), and the twelve descriptions that interpolate `listContract(...)` are one template literal so the static reader no longer takes the description for the input schema. No handler, argument or backend call changes. Eight bounded reads whose Convex door has no continuation (`list_blocked_on_me`, `list_broadcast_status` and six `search_*_by_keyword`/`semantic` tools) declare `paginationCursor: false`; `test/c11-paging-declarations.test.ts` names them and fails if the set grows.
