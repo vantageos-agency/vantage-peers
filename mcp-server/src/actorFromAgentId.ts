@@ -76,20 +76,29 @@ function refuse(
 	};
 }
 
+/**
+ * The claim arguments the directory door is called with: the caller's organisation claim (claimFor,
+ * doorCall.ts) and the acting agent (`verifiedActor`). Resolved by the caller of the decision, where the
+ * identity is already read, so this module decides no identity itself (backend-doctor R-53). `undefined`
+ * (no organisation, or no claim to build) reads as no directory: fail closed.
+ */
+export type DirectoryClaim = Readonly<Record<string, unknown>>;
+
 async function readDirectory(
 	ctx: OAuthContext,
+	claim: DirectoryClaim | undefined,
 ): Promise<DirectoryEntry[] | null> {
 	// The directory is the TOKEN's organisation (derived from its hash by Convex).
 	// That is the resolved agent's own organisation: the bearer boundary refuses a
 	// credential whose organisation differs from the token's, and seatAgentOf
 	// believes a stamp only in the token's own organisation. Without a token hash
-	// there is no door to ask.
-	if (ctx.accessTokenHash === undefined) return null;
+	// or a claim there is no door to ask.
+	if (ctx.accessTokenHash === undefined || claim === undefined) return null;
 	try {
 		const raw: unknown = await internalClient().query(
 			// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 			AGENT_DIRECTORY_DOOR as any,
-			{ tokenHash: ctx.accessTokenHash },
+			{ tokenHash: ctx.accessTokenHash, ...claim },
 		);
 		if (!Array.isArray(raw)) return null;
 		const out: DirectoryEntry[] = [];
@@ -135,6 +144,7 @@ export async function decideActingNameForResolvedAgent(
 	ctx: OAuthContext,
 	resolved: ResolvedAgent,
 	claimed: string,
+	directoryClaim: DirectoryClaim | undefined,
 ): Promise<ActorFromIdDecision> {
 	// The agent itself: by its ID, or by its label through the package's own
 	// comparator (the same probe the directory entries get below).
@@ -147,7 +157,7 @@ export async function decideActingNameForResolvedAgent(
 	) {
 		return { ok: true, label: resolved.agentName };
 	}
-	const directory = await readDirectory(ctx);
+	const directory = await readDirectory(ctx, directoryClaim);
 	if (directory === null) {
 		return refuse(
 			claimed,

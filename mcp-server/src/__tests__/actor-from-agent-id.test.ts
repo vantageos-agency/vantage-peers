@@ -201,10 +201,14 @@ describe("send_message: the actor is the resolved agent ID", () => {
 		expect(sent(h.mutations)).toHaveLength(0);
 	});
 
-	it("(4c) the directory is asked with the token hash only, never an org or a name from the call", async () => {
+	it("(4c) the directory is asked with the token hash and the resolved agent as verifiedActor, never an org or a name from the call", async () => {
 		const h = harness(marieToken());
 		await h.tools.get("send_message")?.(sendArgs({ from: "Helios" }));
-		expect(directoryCalls).toEqual([{ tokenHash: "hash-marie" }]);
+		expect(directoryCalls).toHaveLength(1);
+		expect(directoryCalls[0]).toMatchObject({
+			tokenHash: "hash-marie",
+			verifiedActor: { agentId: HELIOS_ID, orgSlug: "iris-rh" },
+		});
 	});
 
 	it("(5) POLE: a caller with NO agent ID keeps today's behaviour (a typed agent name needs the agent's credential)", async () => {
