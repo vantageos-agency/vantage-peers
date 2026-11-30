@@ -81,7 +81,16 @@ export function hostClassOfClient(clientName: string | undefined): string | unde
 /** A refusal or a Convex error, as the JSON-RPC error the client branches on. */
 function wireError(err: unknown): never {
 	if (err instanceof ProtocolError) throw err;
-	const data = (err as { data?: unknown } | null)?.data;
+	const raw = (err as { data?: unknown } | null)?.data;
+	// A structured payload may arrive as JSON text (the test backend does).
+	let data: unknown = raw;
+	if (typeof raw === "string" && raw.startsWith("{")) {
+		try {
+			data = JSON.parse(raw);
+		} catch {
+			data = raw;
+		}
+	}
 	if (typeof data === "object" && data !== null) {
 		const d = data as { code?: unknown; kind?: unknown; message?: unknown };
 		if (typeof d.code === "number") {

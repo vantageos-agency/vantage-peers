@@ -155,6 +155,12 @@ const pollArgs = (over: Record<string, unknown> = {}) => ({
 	...over,
 });
 
+/** convex-test hands a structured ConvexError payload back as JSON text. */
+function structured(e: ConvexError<unknown>): { kind: string; code: number } {
+	const d = e.data;
+	return (typeof d === "string" ? JSON.parse(d) : d) as { kind: string; code: number };
+}
+
 async function refusal(run: () => Promise<unknown>): Promise<ConvexError<unknown>> {
 	try {
 		await run();
@@ -347,11 +353,11 @@ describe("DEFAULT: an event with no host rule is refused", () => {
 		const forbidden = await refusal(() =>
 			a.mutation(api.mcpEvents.subscribe, subArgs({ eventName: NO_RULE_EVENT })),
 		);
-		expect((forbidden.data as { kind: string }).kind).toBe("Forbidden");
+		expect(structured(forbidden)).toMatchObject({ kind: "Forbidden", code: -32024 });
 		const missing = await refusal(() =>
 			a.mutation(api.mcpEvents.subscribe, subArgs({ eventName: "evt.unknown" })),
 		);
-		expect((missing.data as { kind: string }).kind).toBe("NotFound");
+		expect(structured(missing)).toMatchObject({ kind: "NotFound", code: -32023 });
 	});
 });
 
