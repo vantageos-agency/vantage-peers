@@ -57,3 +57,7 @@ and `unprovenCursor` (unproven mappings) and returns `nextCursor` and
 cursor), `null` means that list is exhausted. An unproven-mappings page scans
 `limit` mapping rows, so a page may hold fewer items than `limit` (or none) while
 its cursor is still a string.
+
+## Related
+
+- [Route your repositories to an owner and a reviewer](./repo-routing.md): declare repositories once their owner is bound, and read or check the routing table.
