@@ -68,6 +68,7 @@ import {
 } from "./src/auth.js";
 import { selectConvexClientForRequest } from "./src/authenticatedConvexClient.js";
 import { createDoorClient, verifiedCallerOf } from "./src/doorCall.js";
+import { registerEventsWire } from "./src/events/adapter.js";
 import {
 	type AuthorizeRuntime,
 	buildAuthorizeRuntime,
@@ -1676,6 +1677,12 @@ function buildMcpServer(
 		oauthCtx,
 		{ master, callerIdentities },
 		iconOrigin,
+	);
+	// MCP Events wire (SEP-3415): events/list|subscribe|unsubscribe|poll and both
+	// capability forms, over the same door call path and this request's caller.
+	registerEventsWire(
+		server,
+		createDoorClient(convex, verifiedCallerOf(oauthCtx)),
 	);
 	return server;
 }
