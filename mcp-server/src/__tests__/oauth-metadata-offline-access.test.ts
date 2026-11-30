@@ -199,3 +199,32 @@ describe("a request naming offline_access is accepted and widens nothing", () =>
 		expect(sans(withOffline.scopes)).toEqual(sans(without.scopes));
 	});
 });
+
+describe("the OIDC discovery document advertises offline_access", () => {
+	let harness: Harness;
+
+	beforeEach(async () => {
+		harness = await installAuthorizeHarness();
+	});
+
+	afterEach(() => {
+		harness.restore();
+	});
+
+	it("openid-configuration: 200, scopes_supported has offline_access and mcp:full", async () => {
+		const res = await app.request(
+			"https://mcp.test.example/.well-known/openid-configuration",
+			{
+				headers: {
+					host: "mcp.test.example",
+					"x-forwarded-proto": "https",
+				},
+			},
+		);
+		expect(res.status).toBe(200);
+		const doc = (await res.json()) as Record<string, string[]>;
+		expect(doc.scopes_supported).toEqual(
+			expect.arrayContaining(["offline_access", "mcp:full"]),
+		);
+	});
+});
