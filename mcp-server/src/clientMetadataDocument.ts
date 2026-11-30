@@ -53,6 +53,7 @@
 import net from "node:net";
 import { getDomain } from "tldts";
 import {
+	ipv6Groups,
 	isBlockedAddress,
 	type PinnedRequest,
 	type PinnedResponse,
