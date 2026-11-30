@@ -78,7 +78,7 @@
 			"modules": {}
 		},
 		"R-54": {
-			"count": 107,
+			"count": 105,
 			"measured_tree_sha": "0a124cc284bcd53811ceb3178126b203f03c3bb6",
 			"cli_commit": "60c63097c7404d7c54e8245bd091950078d799f8",
 			"command": "npx -y @vantageos/backend-doctor@0.10.1 <vantage-peers clean full checkout @0a124cc2 on Boat (task k17bh6sk98p2ehbx1qpafzf8ch8k6e1b), deps installed> --json-evidence <dir>/",

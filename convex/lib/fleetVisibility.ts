@@ -18,14 +18,12 @@
 // Nothing in this file names a coordinator.
 
 import { sameOrg } from "@vantageos/cloud-identity";
-import { ConvexError } from "convex/values";
 import { isMcpBoundMaster, type OrgScope } from "./auth";
+import { rbacDenied } from "./inboxReader";
 import type { ProfileAgent } from "./profileActors";
 
 function refuse(reason: string, door: string, detail: string): never {
-	throw new ConvexError(
-		`RBAC_DENIED: ${detail} — ${JSON.stringify({ reason, door })}`,
-	);
+	throw rbacDenied(door, reason, detail);
 }
 
 /** True when the verified actor's agent row, read now, carries the flag and is active. */

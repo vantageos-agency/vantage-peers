@@ -158,6 +158,14 @@ const flag = (w: World, slug: string, name: string, on: boolean) =>
 		fleetReader: on,
 	});
 
+// A flagged agent that was then deactivated: the row still says fleetReader=true.
+const flagThenDeactivate = async (w: World, slug: string, name: string) => {
+	await flag(w, slug, name, true);
+	await w.t.run((ctx) =>
+		ctx.db.patch(w.ids[`${slug}/${name}`], { isActive: false }),
+	);
+};
+
 const idsOf = (rows: unknown) =>
 	(rows as Array<{ _id: Id<"profiles"> }>).map((r) => r._id).sort();
 
@@ -195,6 +203,15 @@ describe("profiles:listProfiles — only a flagged agent sees every organisation
 		expect(idsOf(rows)).toEqual(
 			[w.profile.opa, w.profile.alice, w.profile.bob].sort(),
 		);
+	});
+
+	test("INACTIVE: a deactivated actor whose row still carries fleetReader=true is narrowed to its own org", async () => {
+		const w = await world();
+		await flagThenDeactivate(w, OP, "opa");
+		const rows = await q(asMaster(w.t), api.profiles.listProfiles, {
+			verifiedActor: actor(w, OP, "opa"),
+		});
+		expect(idsOf(rows)).toEqual([w.profile.opa]);
 	});
 
 	test("CLAIMLESS: an MCP-bound master with no actor is REFUSED, typed, not an empty success", async () => {
@@ -312,6 +329,16 @@ describe("orgRoster:getMyAgentDirectory — the directory of the org asked for, 
 		expect(r.map((e) => e.name)).toEqual(["alice"]);
 	});
 
+	test("INACTIVE: a deactivated actor whose row still carries fleetReader=true is REFUSED a foreign org", async () => {
+		const w = await world();
+		await flagThenDeactivate(w, OP, "opa");
+		const out = await codeOf(
+			dir(w, { verifiedOrg: claim(A), verifiedActor: actor(w, OP, "opa") }),
+		);
+		expect(out).toContain("RBAC_DENIED");
+		expect(out).toContain("actor-outside-org");
+	});
+
 	test("CLAIMLESS: a master with a verified org and no actor is REFUSED, typed", async () => {
 		const w = await world();
 		const out = await codeOf(dir(w, { verifiedOrg: claim(A) }));
@@ -361,6 +388,20 @@ describe("orgRoster:getAgentDirectoryForAccessToken — same narrowing by the to
 			verifiedActor: actor(w, OP, "opa"),
 		});
 		expect(r.map((e) => e.name)).toEqual(["bob"]);
+	});
+
+	test("INACTIVE: a deactivated actor whose row still carries fleetReader=true is REFUSED a foreign token's org", async () => {
+		const w = await world();
+		await flagThenDeactivate(w, OP, "opa");
+		const out = await codeOf(
+			dir(w, {
+				tokenHash: `tok-${B}`,
+				verifiedOrg: claim(B),
+				verifiedActor: actor(w, OP, "opa"),
+			}),
+		);
+		expect(out).toContain("RBAC_DENIED");
+		expect(out).toContain("actor-outside-org");
 	});
 
 	test("CLAIMLESS: a master with a token and no actor is REFUSED, typed", async () => {
