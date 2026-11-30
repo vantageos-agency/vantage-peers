@@ -35,7 +35,8 @@ export function refuse(
 	kind: ErrorKind,
 	message: string,
 	setName: string = DEFAULT_ERROR_CODE_SET,
+	extra: Record<string, string> = {},
 ): never {
 	const set = ERROR_CODES[setName] ?? ERROR_CODES[DEFAULT_ERROR_CODE_SET];
-	throw new ConvexError({ code: set[kind], kind, message });
+	throw new ConvexError({ ...extra, code: set[kind], kind, message });
 }

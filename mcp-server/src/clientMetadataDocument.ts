@@ -50,10 +50,25 @@
  * flight is bounded.
  */
 
-import dns from "node:dns";
-import https from "node:https";
 import net from "node:net";
 import { getDomain } from "tldts";
+import {
+	isBlockedAddress,
+	type PinnedRequest,
+	type PinnedResponse,
+	PinnedRefusal,
+	pinnedExchange,
+	pinnedHttpsRequest,
+	pinnedResolveHost,
+} from "./pinnedRequest.js";
+
+// The address policy and the transport moved to ./pinnedRequest.ts, shared with
+// the MCP Events webhook sender. Re-exported so this module's surface is unchanged.
+export { isBlockedAddress };
+export type { PinnedRequest, PinnedResponse };
+
+/** This resolver's name for a refusal; the core's class, kept under its old name. */
+const Refused = PinnedRefusal;
 
 /** Largest document accepted (draft §6.6 recommends 5 kilobytes). */
 export const CIMD_MAX_BYTES = 5 * 1024;
@@ -146,22 +161,6 @@ export type ResolveResult =
 	| { ok: true; client: ClientMetadata }
 	| { ok: false; reason: string; retryable: boolean };
 
-export type PinnedRequest = {
-	hostname: string;
-	/** The address validated as public; the socket is opened to this and nothing else. */
-	ip: string;
-	family: 4 | 6;
-	path: string;
-	signal: AbortSignal;
-};
-
-export type PinnedResponse = {
-	status: number;
-	headers: Record<string, string | undefined>;
-	body: AsyncIterable<Uint8Array>;
-	destroy(): void;
-};
-
 export type FetchDeps = {
 	resolveHost(hostname: string): Promise<{ address: string; family: number }[]>;
 	get(req: PinnedRequest): Promise<PinnedResponse>;
@@ -187,107 +186,6 @@ export type ResolveOptions = {
 	/** Which pool the fetch draws from; `authorize` is the default. */
 	purpose?: "authorize" | "token" | "refresh";
 };
-
-// ─────────────────────────────────────────────────────────────────────────────
-// Address policy
-// ─────────────────────────────────────────────────────────────────────────────
-
-const BLOCKED_V4: [string, number][] = [
-	["0.0.0.0", 8],
-	["10.0.0.0", 8],
-	["100.64.0.0", 10], // CGNAT
-	["127.0.0.0", 8],
-	["169.254.0.0", 16], // link-local, cloud metadata 169.254.169.254
-	["172.16.0.0", 12],
-	["192.0.0.0", 24],
-	["192.0.2.0", 24],
-	["192.88.99.0", 24],
-	["192.168.0.0", 16],
-	["198.18.0.0", 15],
-	["198.51.100.0", 24],
-	["203.0.113.0", 24],
-	["224.0.0.0", 4], // multicast
-	["240.0.0.0", 4], // reserved + broadcast
-];
-
-const BLOCKED_V6: [string, number][] = [
-	["::", 128],
-	["::1", 128],
-	// IPv4-mapped ::ffff:0:0/96 is refused in isBlockedAddress itself, NOT here:
-	// node's BlockList checks an IPv4 address against IPv6 rules as its mapped
-	// form ::ffff:a.b.c.d, so a ::ffff:0:0/96 rule in this list would match
-	// EVERY IPv4 address. The SIIT range below (::ffff:0:0:0/96) is a different
-	// range and is safe to list.
-	["::ffff:0:0:0", 96], // SIIT (RFC 7915)
-	["64:ff9b::", 96], // NAT64
-	["64:ff9b:1::", 48],
-	["100::", 64], // discard
-	["2001::", 32], // Teredo
-	["2001:10::", 28], // ORCHID (deprecated)
-	["2001:20::", 28], // ORCHIDv2
-	["3fff::", 20], // documentation (RFC 9637)
-	["2001:db8::", 32],
-	["2002::", 16], // 6to4
-	["fc00::", 7], // unique local (includes AWS fd00:ec2::254)
-	["fe80::", 10], // link-local
-	["fec0::", 10], // site-local
-	["ff00::", 8], // multicast
-];
-
-const blockList = new net.BlockList();
-for (const [net4, prefix] of BLOCKED_V4)
-	blockList.addSubnet(net4, prefix, "ipv4");
-for (const [net6, prefix] of BLOCKED_V6)
-	blockList.addSubnet(net6, prefix, "ipv6");
-
-/** The 8 groups of an IPv6 address, or null when it does not parse. */
-function ipv6Groups(ip: string): number[] | null {
-	const bare = ip.split("%")[0].toLowerCase();
-	let text = bare;
-	const dotted = text.match(/^(.*:)(\d+\.\d+\.\d+\.\d+)$/);
-	if (dotted) {
-		if (!net.isIPv4(dotted[2])) return null;
-		const [a, b, c, d] = dotted[2].split(".").map(Number);
-		text = `${dotted[1]}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
-	}
-	const halves = text.split("::");
-	if (halves.length > 2) return null;
-	const head = halves[0] ? halves[0].split(":") : [];
-	const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
-	const missing = 8 - head.length - tail.length;
-	if (halves.length === 1 ? missing !== 0 : missing < 1) return null;
-	const all = [
-		...head,
-		...Array(halves.length === 2 ? missing : 0).fill("0"),
-		...tail,
-	];
-	if (all.length !== 8) return null;
-	const out = all.map((g) =>
-		/^[0-9a-f]{1,4}$/.test(g) ? Number.parseInt(g, 16) : Number.NaN,
-	);
-	return out.some(Number.isNaN) ? null : out;
-}
-
-/**
- * True when `ip` must never be fetched: private, loopback, link-local, CGNAT,
- * multicast, reserved, cloud-metadata, or an IPv6 form that embeds such an
- * IPv4 address (mapped, compatible). Anything that does not parse is blocked.
- */
-export function isBlockedAddress(ip: string): boolean {
-	if (net.isIPv4(ip)) return blockList.check(ip, "ipv4");
-	if (!net.isIPv6(ip)) return true;
-	const g = ipv6Groups(ip);
-	if (!g) return true;
-	// IPv4-mapped (::ffff:a.b.c.d): a resolver never answers with one for a
-	// public host, so the whole range is refused.
-	if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return true;
-	const embedsV4 = g.slice(0, 6).every((x) => x === 0);
-	if (embedsV4) {
-		const v4 = `${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`;
-		return blockList.check(v4, "ipv4");
-	}
-	return blockList.check(g.map((x) => x.toString(16)).join(":"), "ipv6");
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // URL shape (draft §3)
@@ -438,47 +336,9 @@ function validateDocument(
 // Transport — the only network code in this file
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** GET over TLS to a pre-validated address; the certificate is checked against the hostname. */
-function pinnedGet(req: PinnedRequest): Promise<PinnedResponse> {
-	return new Promise((resolve, reject) => {
-		const r = https.request(
-			{
-				host: req.ip,
-				family: req.family,
-				port: 443,
-				servername: req.hostname,
-				path: req.path,
-				method: "GET",
-				agent: false,
-				signal: req.signal,
-				headers: {
-					Host: req.hostname,
-					Accept: "application/json",
-					"Accept-Encoding": "identity",
-					"User-Agent": "VantagePeers-CIMD/1",
-				},
-			},
-			(res) => {
-				const headers: Record<string, string | undefined> = {};
-				for (const [k, v] of Object.entries(res.headers))
-					headers[k] = Array.isArray(v) ? v.join(", ") : v;
-				resolve({
-					status: res.statusCode ?? 0,
-					headers,
-					body: res,
-					destroy: () => res.destroy(),
-				});
-			},
-		);
-		r.on("error", reject);
-		r.end();
-	});
-}
-
 const realDeps: FetchDeps = {
-	resolveHost: (hostname) =>
-		dns.promises.lookup(hostname, { all: true, verbatim: true }),
-	get: pinnedGet,
+	resolveHost: pinnedResolveHost,
+	get: pinnedHttpsRequest,
 	now: () => Date.now(),
 	timeoutMs: CIMD_TIMEOUT_MS,
 	maxBytes: CIMD_MAX_BYTES,
@@ -596,121 +456,68 @@ function remember(url: string, client: ClientMetadata, ttlMs: number): void {
 	cache.set(url, { client, expiresAt: deps.now() + ttlMs });
 }
 
-class Refused extends Error {
-	constructor(
-		readonly reason: string,
-		readonly retryable = false,
-	) {
-		super(reason);
-	}
-}
-
-async function readCapped(
-	res: PinnedResponse,
-	maxBytes: number,
-	aborted: Promise<never>,
-): Promise<string> {
-	const declared = Number(res.headers["content-length"]);
-	if (Number.isFinite(declared) && declared > maxBytes)
-		throw new Refused("document-too-large");
-	const chunks: Uint8Array[] = [];
-	let total = 0;
-	const it = res.body[Symbol.asyncIterator]();
-	for (;;) {
-		const step = await Promise.race([it.next(), aborted]);
-		if (step.done) break;
-		total += step.value.byteLength;
-		if (total > maxBytes) throw new Refused("document-too-large");
-		chunks.push(step.value);
-	}
-	return Buffer.concat(chunks).toString("utf8");
-}
-
 async function fetchDocument(
 	url: URL,
 	clientId: string,
 ): Promise<ResolveResult> {
-	const controller = new AbortController();
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const aborted = new Promise<never>((_, reject) => {
-		timer = setTimeout(() => {
-			controller.abort();
-			reject(new Refused("fetch-timeout", true));
-		}, deps.timeoutMs);
-	});
-	aborted.catch(() => undefined); // never an unhandled rejection when nobody is racing
-	let res: PinnedResponse | undefined;
 	try {
-		const hostname = url.hostname;
-		let answers: { address: string; family: number }[];
-		try {
-			answers = await Promise.race([deps.resolveHost(hostname), aborted]);
-		} catch (err) {
-			if (err instanceof Refused) throw err;
-			throw new Refused("dns-failure", true);
-		}
-		if (answers.length === 0) throw new Refused("dns-failure", true);
-		// EVERY answer must be public: a host that also resolves to an internal
-		// address is refused, whichever one the connection would have picked.
-		if (answers.some((a) => isBlockedAddress(a.address)))
-			throw new Refused("address-blocked");
-		const first = answers[0];
-		try {
-			res = await Promise.race([
-				deps.get({
-					hostname,
-					ip: first.address,
-					family: net.isIPv6(first.address) ? 6 : 4,
-					path: `${url.pathname}${url.search}`,
-					signal: controller.signal,
-				}),
-				aborted,
-			]);
-		} catch (err) {
-			if (err instanceof Refused) throw err;
-			throw new Refused("fetch-failed", true);
-		}
-		if (res.status >= 300 && res.status < 400)
-			throw new Refused("redirect-refused");
-		if (res.status !== 200) throw new Refused("bad-status", res.status >= 500);
-		const type = (res.headers["content-type"] ?? "")
-			.split(";")[0]
-			.trim()
-			.toLowerCase();
-		if (
-			type !== "application/json" &&
-			!(type.startsWith("application/") && type.endsWith("+json"))
-		)
-			throw new Refused("bad-content-type");
-		let text: string;
-		try {
-			text = await readCapped(res, deps.maxBytes, aborted);
-		} catch (err) {
-			if (err instanceof Refused) throw err;
-			throw new Refused("fetch-failed", true);
-		}
+		const out = await pinnedExchange(
+			{
+				hostname: url.hostname,
+				port: 443,
+				path: `${url.pathname}${url.search}`,
+			},
+			{
+				method: "GET",
+				headers: {
+					Accept: "application/json",
+					"User-Agent": "VantagePeers-CIMD/1",
+				},
+				inspect: (res) => {
+					if (res.status >= 300 && res.status < 400)
+						throw new Refused("redirect-refused");
+					if (res.status !== 200)
+						throw new Refused("bad-status", res.status >= 500);
+					const type = (res.headers["content-type"] ?? "")
+						.split(";")[0]
+						.trim()
+						.toLowerCase();
+					if (
+						type !== "application/json" &&
+						!(type.startsWith("application/") && type.endsWith("+json"))
+					)
+						throw new Refused("bad-content-type");
+				},
+			},
+			{
+				resolveHost: deps.resolveHost,
+				request: deps.get,
+				timeoutMs: deps.timeoutMs,
+				maxBytes: deps.maxBytes,
+			},
+		);
 		let json: unknown;
 		try {
-			json = JSON.parse(text);
+			json = JSON.parse(Buffer.from(out.body).toString("utf8"));
 		} catch {
 			throw new Refused("invalid-json");
 		}
-		const verdict = validateDocument(clientId, hostname, json);
+		const verdict = validateDocument(clientId, url.hostname, json);
 		if (verdict.ok)
 			remember(
 				clientId,
 				verdict.client,
-				ttlFromHeaders(res.headers["cache-control"]),
+				ttlFromHeaders(out.headers["cache-control"]),
 			);
 		return verdict;
 	} catch (err) {
 		if (err instanceof Refused)
-			return { ok: false, reason: err.reason, retryable: err.retryable };
+			return {
+				ok: false,
+				reason: err.reason === "response-too-large" ? "document-too-large" : err.reason,
+				retryable: err.retryable,
+			};
 		return { ok: false, reason: "fetch-failed", retryable: true };
-	} finally {
-		if (timer) clearTimeout(timer);
-		controller.abort();
-		res?.destroy();
 	}
 }
 

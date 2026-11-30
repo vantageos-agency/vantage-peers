@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { mutation } from "./_generated/server";
+import { kickDelivery } from "./config";
 import { type JsonObject, matchesArguments } from "./lib/args";
 import { limitsValidator, resolveLimits } from "./lib/limits";
 import { requireTenant } from "./lib/principal";
@@ -186,6 +187,7 @@ export const emit = mutation({
 			});
 			matched++;
 		}
+		if (matched > 0) await kickDelivery(ctx, now);
 		return outcome("ok", matched, sizeBytes, fanoutCapped);
 	},
 });

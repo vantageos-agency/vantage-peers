@@ -69,6 +69,16 @@ export default defineSchema({
 		refreshBefore: v.number(),
 		createdAt: v.number(),
 		updatedAt: v.number(),
+		// Delivery state (slice 2). `lastError`: a category, or null once a later
+		// delivery succeeded; undefined = never written (read the outbox instead).
+		lastError: v.optional(v.union(failureCategory, v.null())),
+		// Suspension after a sustained failure rate over a sample (X15).
+		suspendedAt: v.optional(v.number()),
+		// Bounded ring of recent attempt outcomes (true = failed).
+		recentOutcomes: v.optional(v.array(v.boolean())),
+		// A control `gap` envelope is owed before the next event (D06, X16).
+		gapPending: v.optional(v.boolean()),
+		endedReason: v.optional(v.union(v.literal("revoked"), v.literal("gone"))),
 	})
 		.index("by_subscriptionId", ["subscriptionId"])
 		.index("by_principal_and_active_and_refreshBefore", [
@@ -114,4 +124,31 @@ export default defineSchema({
 	})
 		.index("by_subscription_and_status", ["subscription", "status"])
 		.index("by_status_and_nextAttemptAt", ["status", "nextAttemptAt"]),
+
+	// Endpoint verification cache, one row per (principal, url) (R59-R62, X11).
+	// Only the SHA-256 of an open challenge is stored, never the challenge.
+	verifications: defineTable({
+		principal: v.string(),
+		tenant: v.string(),
+		url: v.string(),
+		status: v.union(v.literal("pending"), v.literal("verified")),
+		challengeHash: v.optional(v.string()),
+		challengeExpiresAt: v.optional(v.number()),
+		verifiedAt: v.optional(v.number()),
+		updatedAt: v.number(),
+	}).index("by_principal_and_url", ["principal", "url"]),
+
+	// Host-level configuration, a single row keyed "host" (X17).
+	hostConfig: defineTable({
+		key: v.literal("host"),
+		authorizeHandle: v.optional(v.string()),
+		deliveryEnabled: v.boolean(),
+		updatedAt: v.number(),
+	}).index("by_key", ["key"]),
+
+	// The one scheduled delivery run, if any (single-flight loop).
+	deliveryLoop: defineTable({
+		key: v.literal("loop"),
+		runAt: v.number(),
+	}).index("by_key", ["key"]),
 });
