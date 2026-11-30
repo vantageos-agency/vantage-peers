@@ -291,5 +291,55 @@ class TestFleetHostRunsTheSuiteOnBoat(unittest.TestCase):
         self.assertIn("could-not-judge", err)
 
 
+class TestBoatRunThatCannotFinishOrStart(unittest.TestCase):
+    """The two refusals the PR names: a Boat run that outlives the cap, and a Boat
+    command that cannot be executed. Each must block as could-not-judge and must never
+    turn into a pass or into a pytest run on this host."""
+
+    def _host_pytest_spy(self, module, boat):
+        real_run = subprocess.run
+        host_pytest = []
+
+        def spy(argv, *a, **kw):
+            if isinstance(argv, (list, tuple)) and "pytest" in argv and argv[0] != boat:
+                host_pytest.append(list(argv))
+            return real_run(argv, *a, **kw)
+
+        return spy, host_pytest
+
+    def test_a_boat_run_past_the_cap_blocks_as_could_not_judge(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        d = _fresh_dir()
+        boat = os.path.join(d, "boat-test-run")
+        with open(boat, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport time\ntime.sleep(10)\nprint('1 passed in 9.9s')\n")
+        os.chmod(boat, os.stat(boat).st_mode | stat.S_IEXEC)
+        spy, host_pytest = self._host_pytest_spy(module, boat)
+        with mock.patch.object(module, "BOAT_TIMEOUT_SECONDS", 1), \
+             mock.patch.object(module.subprocess, "run", side_effect=spy):
+            rc, err = _main_on_fleet_host(module, boat, repo)
+        self.assertEqual(rc, 2, "a Boat run past the cap was read as a pass: " + err)
+        self.assertIn("could-not-judge", err)
+        self.assertIn("did not finish", err)
+        self.assertEqual(host_pytest, [], "a timed-out Boat run fell back to a host run")
+
+    def test_an_unrunnable_boat_command_blocks_and_never_runs_pytest_on_the_host(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        d = _fresh_dir()
+        boat = os.path.join(d, "boat-test-run")
+        with open(boat, "w") as f:
+            f.write("#!/usr/bin/env python3\nprint('1 passed in 0.01s')\n")
+        os.chmod(boat, 0o644)  # present (so this is a fleet host) but not executable
+        spy, host_pytest = self._host_pytest_spy(module, boat)
+        with mock.patch.object(module.subprocess, "run", side_effect=spy):
+            rc, err = _main_on_fleet_host(module, boat, repo)
+        self.assertEqual(rc, 2, "an unrunnable Boat command was read as a pass: " + err)
+        self.assertIn("could-not-judge", err)
+        self.assertIn("could not be run", err)
+        self.assertEqual(host_pytest, [], "an unrunnable Boat command fell back to a host pytest run")
+
+
 if __name__ == "__main__":
     unittest.main()
