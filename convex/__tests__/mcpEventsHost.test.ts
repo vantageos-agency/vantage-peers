@@ -238,16 +238,35 @@ describe("IDENTITY: principal and tenant come from the verified caller", () => {
 		expect(await stored(t, "user:victim")).toBeNull();
 	});
 
-	test("the fleet master resolves no tenant and is refused at subscribe, while it may read the catalogue", async () => {
+	test("the claimless service account is refused at every door (R-54), the catalogue included; with a verified organisation it reads the catalogue", async () => {
 		const { t } = await world();
 		const m = asService(t);
 		const e = await refusal(() => m.mutation(api.mcpEvents.subscribe, subArgs()));
 		expect(String(e.data)).toContain("RBAC_DENIED");
-		expect(String(e.data)).toContain("no-tenant");
+		expect(String(e.data)).toContain("verified-claim-required");
+		const listed = await refusal(() =>
+			m.query(api.mcpEvents.listEvents, {
+				paginationOpts: { numItems: 10, cursor: null },
+			}),
+		);
+		expect(String(listed.data)).toContain("verified-claim-required");
 		const page = await m.query(api.mcpEvents.listEvents, {
 			paginationOpts: { numItems: 10, cursor: null },
+			verifiedOrg: { orgSlug: A_SLUG, orgId: A_ID },
 		});
 		expect(page.page.map((d) => d.name).sort()).toEqual([EVENT, NO_RULE_EVENT].sort());
+	});
+
+	test("a verified organisation alone gives the service account a tenant but no principal: refused at subscribe", async () => {
+		const { t } = await world();
+		const m = asService(t);
+		const e = await refusal(() =>
+			m.mutation(api.mcpEvents.subscribe, {
+				...subArgs(),
+				verifiedOrg: { orgSlug: A_SLUG, orgId: A_ID },
+			}),
+		);
+		expect(String(e.data)).toContain("principal-required");
 	});
 });
 

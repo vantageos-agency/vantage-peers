@@ -40,6 +40,12 @@ import { verifiedOrgValidator } from "./verifiedOrg";
 //              subscription.
 // ─────────────────────────────────────────────────────────────────────────────
 
+export type EventsCallerArgs = {
+	verifiedOrg?: Infer<typeof verifiedOrgValidator>;
+	verifiedPerson?: Infer<typeof verifiedPersonValidator>;
+	verifiedActor?: Infer<typeof verifiedActorValidator>;
+};
+
 export type EventsCaller = { principal: string; tenant: string };
 
 /**
