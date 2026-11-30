@@ -751,6 +751,43 @@ describe("delivery-time authorize (R67, R68, X17)", () => {
 		expect(events(rec)[0].path).toBe("/b");
 	});
 
+	test("a claimed row with no signing secret (unsubscribed after queueing) is released, nothing is posted for it, and the next row in the run is still delivered", async () => {
+		const t = fresh();
+		await seed(t);
+		await t.mutation(subscribe, subArgs());
+		await t.mutation(
+			subscribe,
+			subArgs({
+				principal: "user_B",
+				secret: SECRET_B,
+				url: "https://hooks.example.com/b",
+			}),
+		);
+		await t.mutation(emit, emitArgs());
+		const subs = await subRows(t);
+		const subA = subs.find((s) => s.principal === "user_A")?.subscriptionId;
+		expect(subA).toBeDefined();
+		const { makePort } = await loadPort();
+		const base = makePort(runner(t));
+		const secrets = vi.fn(async (subscriptionId: string, nowMs: number) =>
+			subscriptionId === subA ? [] : await base.secrets(subscriptionId, nowMs),
+		);
+		const rec = scripted({ reply: receiver() });
+		const summary = await runAt(t, rec, T0 + 1000, { port: { secrets } });
+		expect(summary.claimed).toBe(2);
+		expect(summary.delivered).toBe(1);
+		// nothing was posted for the row without a secret, the other row went out
+		expect(rec.requests.filter((r) => r.path === "/a")).toHaveLength(0);
+		expect(events(rec)).toHaveLength(1);
+		expect(events(rec)[0].path).toBe("/b");
+		const rows = await outboxRows(t);
+		const rowA = rows.find((r) => r.principal === "user_A");
+		const rowB = rows.find((r) => r.principal === "user_B");
+		// released: back to pending, no lease, not counted as a failed attempt
+		expect(rowA?.status).toBe("pending");
+		expect(rowB?.status).toBe("delivered");
+	});
+
 	test("the host registers one function handle in the component; the delivery path calls it before each delivery", async () => {
 		const t = fresh();
 		await seed(t);
