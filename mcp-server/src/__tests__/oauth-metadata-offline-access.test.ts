@@ -83,11 +83,14 @@ describe("offline_access is advertised by the authorization server only", () => 
 	it.each([
 		"/.well-known/oauth-protected-resource",
 		"/.well-known/oauth-protected-resource/mcp",
-	])("protected-resource metadata %s: scopes_supported omits offline_access (SEP-2207)", async (path) => {
-		const res = await app.request(`${BASE}${path}`);
-		const doc = (await res.json()) as Record<string, string[]>;
-		expect(doc.scopes_supported).toEqual(["mcp:full"]);
-	});
+	])(
+		"protected-resource metadata %s: scopes_supported omits offline_access (SEP-2207)",
+		async (path) => {
+			const res = await app.request(`${BASE}${path}`);
+			const doc = (await res.json()) as Record<string, string[]>;
+			expect(doc.scopes_supported).toEqual(["mcp:full"]);
+		},
+	);
 });
 
 describe("a request naming offline_access is accepted and widens nothing", () => {
