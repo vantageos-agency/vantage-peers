@@ -885,7 +885,7 @@ for (const site of MASTER_ONLY_SITES) {
 			const t = createT();
 			await site.seed(t);
 
-			expect(site.nonEmpty(await site.read(asMaster(t) as unknown as T))).toBe(
+			expect(site.nonEmpty(await site.read(withFleetClaim(asMaster(t)) as unknown as T))).toBe(
 				true,
 			);
 		});
@@ -894,7 +894,7 @@ for (const site of MASTER_ONLY_SITES) {
 		test("ABSENT — the fleet master over a genuinely EMPTY table still gets a SUCCESS with no refusal marker", async () => {
 			const t = createT();
 
-			const v = await site.read(asMaster(t) as unknown as T);
+			const v = await site.read(withFleetClaim(asMaster(t)) as unknown as T);
 			expect(v).toEqual(site.absent);
 			expect(
 				(v as { refused?: unknown } | null)?.refused,
@@ -917,7 +917,7 @@ describe("refusal vs absence, ADJACENT — an ordinary member and a reader of an
 
 			// (b) ABSENT — fleet master, nothing to show.
 			const absentT = createT();
-			const absent = await site.read(asMaster(absentT) as unknown as T);
+			const absent = await site.read(withFleetClaim(asMaster(absentT)) as unknown as T);
 
 			expect(JSON.stringify(refused)).toBe('{"items":[],"refused":true}');
 			expect(JSON.stringify(absent)).toBe("[]");
