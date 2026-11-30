@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **`packages/mcp-events`: one shared MCP Events Convex component, slice 1 of 3 (task k1764xw6f0gt278k1ew4r1nqcn8fjach).** `defineComponent("mcpEvents")` with the descriptor registry and host profiles as data, one error-code table (final codes -32023..-32027), subscriptions (canonical-JSON key, derived id, clamped finite TTL, per-principal cap, dual-secret rotation), `emit` writing one outbox row per matching subscription, `poll` with watermark cursors, `maxAgeMs` and `truncated`, `deliveryStatus`, and a typed host client. Every read and write is keyed by the principal and tenant the host passes in. Not wired into `convex/convex.config.ts` yet; the signed sender (slice 2) and the wire adapters with the VantagePeers consumer (slice 3) follow. Contract: `packages/mcp-events/__tests__/contract.test.ts`.
