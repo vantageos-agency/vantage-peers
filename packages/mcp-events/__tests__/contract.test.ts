@@ -100,14 +100,19 @@ async function refusal(p: Promise<unknown>): Promise<Record<string, unknown>> {
 	try {
 		await p;
 	} catch (e) {
-		if (e instanceof ConvexError) return e.data as Record<string, unknown>;
+		if (e instanceof ConvexError) {
+			const data: unknown = e.data;
+			// convex-test hands structured error data back as JSON text.
+			const value = typeof data === "string" ? JSON.parse(data) : data;
+			return value as Record<string, unknown>;
+		}
 		throw e;
 	}
 	throw new Error("expected a refusal, the call succeeded");
 }
 
-type T = ReturnType<typeof convexTest>;
-const fresh = (): T => convexTest(schema, modules);
+const fresh = () => convexTest(schema, modules);
+type T = ReturnType<typeof fresh>;
 
 async function seed(t: T) {
 	await t.mutation(upsertDescriptor, descriptor("evt.alpha"));
