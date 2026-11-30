@@ -106,7 +106,7 @@ function wireError(err: unknown): never {
 	if (typeof data === "string" && data.startsWith("RBAC_DENIED")) {
 		throw new ProtocolError(CODE.Forbidden, "not authorized for this event", {
 			kind: "Forbidden",
-			reason: "RBAC_DENIED",
+			reason: "forbidden",
 		});
 	}
 	throw err;
@@ -119,7 +119,7 @@ function doorClaim(convex: EventsDoor, name: string): ClaimedArgs {
 	if ("denied" in resolved) {
 		throw new ProtocolError(CODE.Forbidden, resolved.denied, {
 			kind: "Forbidden",
-			reason: "RBAC_DENIED",
+			reason: "forbidden",
 		});
 	}
 	return resolved.claim as unknown as ClaimedArgs;

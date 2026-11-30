@@ -28,10 +28,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { app } from "../server-http.js";
 import type { OAuthContext } from "../src/auth.js";
 import { createDoorClient, verifiedCallerOf } from "../src/doorCall.js";
-import {
-	EVENTS_EXTENSION_ID,
-	registerEventsWire,
-} from "../src/events/adapter.js";
+import { registerEventsWire } from "../src/events/adapter.js";
 import {
 	_resetServiceAccountCacheForTest,
 	_setServiceAccountDepsForTest,
@@ -176,12 +173,17 @@ describe("layer 1: the served surface of the real app", () => {
 			| undefined;
 		expect(init, "initialize was answered").toBeDefined();
 		const caps = init?.capabilities ?? {};
-		expect(caps.events, "top-level events key (ChatGPT)").toBeDefined();
+		// The LITERAL names the SEP and the prototype readers use, never the
+		// adapter's own constant: a constant compared with itself passes whatever
+		// string it holds.
+		expect(Object.keys(caps), "top-level events key (ChatGPT)").toContain(
+			"events",
+		);
 		const extensions = caps.extensions as Record<string, unknown> | undefined;
 		expect(
-			extensions?.[EVENTS_EXTENSION_ID],
-			"capabilities.extensions[io.modelcontextprotocol/events]",
-		).toBeDefined();
+			Object.keys(extensions ?? {}),
+			"capabilities.extensions carries the literal id",
+		).toContain("io.modelcontextprotocol/events");
 		await client.close();
 	});
 
@@ -193,12 +195,13 @@ describe("layer 1: the served surface of the real app", () => {
 			| undefined;
 		expect(served, "server/discover was answered").toBeDefined();
 		const caps = served?.capabilities ?? {};
-		expect(caps.events, "top-level events key").toBeDefined();
+		expect(Object.keys(caps), "top-level events key").toContain("events");
 		expect(
-			(caps.extensions as Record<string, unknown> | undefined)?.[
-				EVENTS_EXTENSION_ID
-			],
-		).toBeDefined();
+			Object.keys(
+				(caps.extensions as Record<string, unknown> | undefined) ?? {},
+			),
+			"capabilities.extensions carries the literal id",
+		).toContain("io.modelcontextprotocol/events");
 		await client.close();
 	});
 
