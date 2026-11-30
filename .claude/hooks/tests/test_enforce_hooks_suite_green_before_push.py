@@ -173,5 +173,123 @@ class TestHooksSuiteGreenBeforePush(unittest.TestCase):
         self.assertEqual(rc, 2, out)
 
 
+
+# -- Fleet host: the suite runs on Boat, never on the shared host ---------------
+#
+# The guard used to call `python3 -m pytest .claude/hooks` on the host at every push.
+# On a fleet host that is a verification run on the shared machine (tests-run-on-boat
+# rule 1), invisible to enforce-tests-on-boat because a hook spawned it. These tests
+# load the hook as a module, point its Boat command at a fake script, mark the host as
+# a fleet host, and read what the fake recorded.
+
+import importlib.util
+import io
+import stat
+from unittest import mock
+
+
+def _load_hook_module():
+    spec = importlib.util.spec_from_file_location("hooks_suite_gate_under_test", HOOK)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _fake_boat(exit_code: int, output: str) -> tuple[str, str]:
+    """A stand-in for /usr/local/bin/boat-test-run that records its argv and env."""
+    d = _fresh_dir()
+    record = os.path.join(d, "argv.json")
+    script = os.path.join(d, "boat-test-run")
+    with open(script, "w") as f:
+        f.write(
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            f"json.dump({{'argv': sys.argv, 'station_root': os.environ.get('BOAT_STATION_ROOT', '')}}, open({record!r}, 'w'))\n"
+            f"sys.stdout.write({output!r})\n"
+            f"sys.exit({exit_code})\n"
+        )
+    os.chmod(script, os.stat(script).st_mode | stat.S_IEXEC)
+    return script, record
+
+
+def _main_on_fleet_host(module, boat_script: str, repo: str, env: dict | None = None) -> tuple[int, str]:
+    payload = json.dumps(
+        {"tool_name": "Bash", "tool_input": {"command": "git push origin main"}, "cwd": repo}
+    )
+    err = io.StringIO()
+    with mock.patch.object(module, "BOAT_HOST_COMMAND", boat_script, create=True), \
+         mock.patch.object(module.sys, "stdin", io.StringIO(payload)), \
+         mock.patch.object(module.sys, "stderr", err), \
+         mock.patch.dict(os.environ, env or {}, clear=False):
+        rc = module.main()
+    return rc, err.getvalue()
+
+
+class TestFleetHostRunsTheSuiteOnBoat(unittest.TestCase):
+
+    def test_fleet_host_runs_the_suite_through_boat_and_never_on_the_host(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo,
+                              capture_output=True, text=True, check=True).stdout.strip()
+        boat, record = _fake_boat(0, "1 passed in 0.01s\nBOAT x exit=0\n")
+        real_run = subprocess.run
+        host_pytest = []
+
+        def spy(argv, *a, **kw):
+            if isinstance(argv, (list, tuple)) and "pytest" in argv and argv[0] != boat:
+                host_pytest.append(argv)
+            return real_run(argv, *a, **kw)
+
+        with mock.patch.object(module.subprocess, "run", side_effect=spy):
+            rc, err = _main_on_fleet_host(module, boat, repo,
+                                          {"CLAUDE_PROJECT_DIR": "/srv/station-root"})
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(host_pytest, [], "the suite ran on the host")
+        self.assertTrue(os.path.exists(record), "boat-test-run was never called")
+        called = json.load(open(record))
+        self.assertEqual(called["argv"][1:3], [repo, head])
+        tail = called["argv"][called["argv"].index("--") + 1:]
+        self.assertEqual(tail[:4], ["python3", "-m", "pytest", ".claude/hooks"])
+        self.assertEqual(called["station_root"], "/srv/station-root")
+
+    def test_a_red_suite_on_boat_blocks_the_push_and_names_the_failure(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        boat, _ = _fake_boat(
+            1, "FAILED .claude/hooks/test_synthetic.py::test_x - boom\n1 failed, 2 passed in 0.1s\n"
+        )
+        rc, err = _main_on_fleet_host(module, boat, repo)
+        self.assertEqual(rc, 2, err)
+        self.assertIn("1 failed", err)
+        self.assertIn("test_synthetic.py", err)
+
+    def test_boat_could_not_judge_blocks_and_never_falls_back_to_the_host(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        boat, _ = _fake_boat(3, "could-not-judge: sandbox refused\n")
+        real_run = subprocess.run
+        host_pytest = []
+
+        def spy(argv, *a, **kw):
+            if isinstance(argv, (list, tuple)) and "pytest" in argv and argv[0] != boat:
+                host_pytest.append(argv)
+            return real_run(argv, *a, **kw)
+
+        with mock.patch.object(module.subprocess, "run", side_effect=spy):
+            rc, err = _main_on_fleet_host(module, boat, repo)
+        self.assertEqual(rc, 2, err)
+        self.assertIn("could-not-judge", err)
+        self.assertEqual(host_pytest, [], "a Boat refusal fell back to a host run")
+
+    def test_boat_exit_without_a_readable_summary_is_a_refusal_not_a_pass(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        boat, _ = _fake_boat(1, "something went wrong before pytest started\n")
+        rc, err = _main_on_fleet_host(module, boat, repo)
+        self.assertEqual(rc, 2, err)
+        self.assertIn("could-not-judge", err)
+
+
 if __name__ == "__main__":
     unittest.main()
