@@ -515,7 +515,10 @@ async function fetchDocument(
 		if (err instanceof Refused)
 			return {
 				ok: false,
-				reason: err.reason === "response-too-large" ? "document-too-large" : err.reason,
+				reason:
+					err.reason === "response-too-large"
+						? "document-too-large"
+						: err.reason,
 				retryable: err.retryable,
 			};
 		return { ok: false, reason: "fetch-failed", retryable: true };
