@@ -209,7 +209,11 @@ describe("2. MCP Server Card, public", () => {
 					string,
 					unknown
 				>;
-				expect(card.capabilities, path).toEqual(capabilities);
+				// The SDK CLIENT's ServerCapabilities schema drops the top-level `events`
+				// key (the form ChatGPT reads) when it parses initialize; the server
+				// serves it, and the card is read from the served frame, so it carries it
+				// (test/events-wire-adapter.test.ts reads the frame itself).
+				expect(card.capabilities, path).toEqual({ ...capabilities, events: {} });
 				expect(card.tools, path).toEqual(listed);
 			}
 		} finally {

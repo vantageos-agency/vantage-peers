@@ -112,8 +112,8 @@ function wireError(err: unknown): never {
 
 type EventsDoor = Pick<DoorClient, "query" | "mutation" | "caller">;
 
-function claimed(door: EventsDoor, name: string): ClaimedArgs {
-	const resolved = claimOrDenial(door.caller, name);
+function doorClaim(convex: EventsDoor, name: string): ClaimedArgs {
+	const resolved = claimOrDenial(convex.caller, name);
 	if ("denied" in resolved) {
 		throw new ProtocolError(CODE.Forbidden, resolved.denied, {
 			kind: "Forbidden",
@@ -135,7 +135,10 @@ function parseJson(text: string): unknown {
  * Register the four events methods and both capability forms on `server`, over
  * `door` (the call path of this request's verified caller).
  */
-export function registerEventsWire(server: McpServer, door: EventsDoor): void {
+export function registerEventsWire(
+	server: McpServer,
+	convex: EventsDoor,
+): void {
 	const low = server.server;
 	low.registerCapabilities({
 		events: {},
@@ -149,10 +152,10 @@ export function registerEventsWire(server: McpServer, door: EventsDoor): void {
 
 	low.setRequestHandler("events/list", { params: listParams }, async (params) => {
 		try {
-			const page = await door.query("mcpEvents:listEvents", {
+			const page = await convex.query("mcpEvents:listEvents", {
 				paginationOpts: { numItems: PAGE_SIZE, cursor: params.cursor ?? null },
 				...hostClass(),
-				...claimed(door, "mcpEvents:listEvents"),
+				...doorClaim(convex, "mcpEvents:listEvents"),
 			});
 			return {
 				resultType: "complete" as const,
@@ -185,14 +188,14 @@ export function registerEventsWire(server: McpServer, door: EventsDoor): void {
 				);
 			}
 			try {
-				const r = await door.mutation("mcpEvents:subscribe", {
+				const r = await convex.mutation("mcpEvents:subscribe", {
 					url: params.delivery.url,
 					eventName: params.name,
 					argumentsJson: JSON.stringify(params.arguments),
 					secret: params.delivery.secret,
 					...(params.ttlMs === undefined ? {} : { ttlMs: params.ttlMs }),
 					...hostClass(),
-					...claimed(door, "mcpEvents:subscribe"),
+					...doorClaim(convex, "mcpEvents:subscribe"),
 				});
 				return {
 					resultType: "complete" as const,
@@ -212,11 +215,11 @@ export function registerEventsWire(server: McpServer, door: EventsDoor): void {
 		{ params: unsubscribeParams },
 		async (params) => {
 			try {
-				await door.mutation("mcpEvents:unsubscribe", {
+				await convex.mutation("mcpEvents:unsubscribe", {
 					url: params.delivery.url,
 					eventName: params.name,
 					argumentsJson: JSON.stringify(params.arguments),
-					...claimed(door, "mcpEvents:unsubscribe"),
+					...doorClaim(convex, "mcpEvents:unsubscribe"),
 				});
 				return { resultType: "complete" as const };
 			} catch (err) {
@@ -227,7 +230,7 @@ export function registerEventsWire(server: McpServer, door: EventsDoor): void {
 
 	low.setRequestHandler("events/poll", { params: pollParams }, async (params) => {
 		try {
-			const r = await door.query("mcpEvents:poll", {
+			const r = await convex.query("mcpEvents:poll", {
 				eventName: params.name,
 				argumentsJson: JSON.stringify(params.arguments),
 				cursor: params.cursor ?? null,
@@ -235,7 +238,7 @@ export function registerEventsWire(server: McpServer, door: EventsDoor): void {
 				...(params.maxAgeMs === undefined ? {} : { maxAgeMs: params.maxAgeMs }),
 				nowMs: Date.now(),
 				...hostClass(),
-				...claimed(door, "mcpEvents:poll"),
+				...doorClaim(convex, "mcpEvents:poll"),
 			});
 			return {
 				resultType: "complete" as const,
