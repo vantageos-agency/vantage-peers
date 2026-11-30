@@ -270,6 +270,67 @@ describe("IDENTITY: principal and tenant come from the verified caller", () => {
 	});
 });
 
+describe("CLAIM GUARD: the claimless service account is refused at each of the four doors", () => {
+	const doorCalls = (m: ReturnType<typeof asService>) =>
+		[
+			[
+				"mcpEvents:listEvents",
+				() => m.query(api.mcpEvents.listEvents, { paginationOpts: { numItems: 5, cursor: null } }),
+			],
+			["mcpEvents:subscribe", () => m.mutation(api.mcpEvents.subscribe, subArgs())],
+			["mcpEvents:unsubscribe", () => m.mutation(api.mcpEvents.unsubscribe, keyArgs())],
+			["mcpEvents:poll", () => m.query(api.mcpEvents.poll, pollArgs())],
+		] as const;
+
+	for (const door of [
+		"mcpEvents:listEvents",
+		"mcpEvents:subscribe",
+		"mcpEvents:unsubscribe",
+		"mcpEvents:poll",
+	]) {
+		test(`${door}: RBAC_DENIED verified-claim-required, naming the door`, async () => {
+			const { t } = await world();
+			const call = doorCalls(asService(t)).find(([name]) => name === door);
+			if (call === undefined) throw new Error(`no call for ${door}`);
+			const e = await refusal(call[1]);
+			const data = String(e.data);
+			expect(data).toContain("RBAC_DENIED");
+			expect(data).toContain(door);
+			expect(data).toContain("verified-claim-required");
+		});
+	}
+});
+
+describe("NO TENANT: a resolved scope with no permanent organisation ID is refused", () => {
+	// Reached through the doors: a mapping row whose clerkOrgId is not filled yet
+	// (expand phase) is resolved by its slug and carries a verified organisation
+	// claim, so the claim guard passes and only the no-tenant refusal stands.
+	test("a service account claiming an organisation whose mapping has no clerkOrgId is refused at subscribe and poll", async () => {
+		const { t } = await world();
+		await t.run((ctx) =>
+			ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: "ev-c",
+				allowedOrchestrators: [],
+				allowedAgentIds: [],
+				scopes: ["view-own-tasks"],
+				displayName: "ev-c",
+				isActive: true,
+				createdAt: NOW,
+			}),
+		);
+		const m = asService(t);
+		const claim = { verifiedOrg: { orgSlug: "ev-c" } };
+		const sub = await refusal(() =>
+			m.mutation(api.mcpEvents.subscribe, { ...subArgs(), ...claim }),
+		);
+		expect(String(sub.data)).toContain("no-tenant");
+		const polled = await refusal(() =>
+			m.query(api.mcpEvents.poll, { ...pollArgs(), ...claim }),
+		);
+		expect(String(polled.data)).toContain("no-tenant");
+	});
+});
+
 describe("ISOLATION: two principals, two tenants, both directions", () => {
 	test("each holds its own subscription; neither ends or reads the other's", async () => {
 		const { t } = await world();
