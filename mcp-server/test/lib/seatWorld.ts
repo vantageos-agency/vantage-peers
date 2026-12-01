@@ -104,15 +104,12 @@ export async function freshBackend(
 		let out: unknown;
 		switch (kind) {
 			case "query":
-				// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 				out = await asService.query(ref, args);
 				break;
 			case "action":
-				// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 				out = await asService.action(ref, args);
 				break;
 			default:
-				// s28-exempt: test harness on the convex-test client (no MCP caller, no data path of the server)
 				out = await asService.mutation(ref, args);
 		}
 		return ids.fromBackend(out);
