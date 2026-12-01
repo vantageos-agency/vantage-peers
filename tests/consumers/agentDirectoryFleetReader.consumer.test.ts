@@ -173,8 +173,11 @@ describe("list_peers consumer of the agent-visibility doors (verifiedActor, flee
 		);
 	});
 
-	test("(d) claimless service account: RBAC_DENIED actor-required on all three doors, never an empty success", async () => {
+	test("(d) claimless service account, switch ON: RBAC_DENIED actor-required on all three doors, never an empty success", async () => {
 		const { t } = await world();
+		await t.mutation(internal.fleetVisibility.setClaimlessMasterRefused, {
+			refused: true,
+		});
 		const doors: Array<[string, Promise<unknown>]> = [
 			[
 				"orgRoster:getAgentDirectoryForAccessToken",
@@ -194,5 +197,52 @@ describe("list_peers consumer of the agent-visibility doors (verifiedActor, flee
 			expect(out).toContain("actor-required");
 			expect(out).toContain(door);
 		}
+	});
+	test("(e) switch OFF (no row, the default): a claimless service account is served as before the refusal existed, on all three doors", async () => {
+		const { t, profile } = await world();
+		const byToken = await asMcp(t).query(
+			api.orgRoster.getAgentDirectoryForAccessToken,
+			{ tokenHash: `tok-${A}` },
+		);
+		expect(byToken.map((e) => e.name)).toEqual(["alice"]);
+		const mine = await asMcp(t).query(api.orgRoster.getMyAgentDirectory, {
+			verifiedOrg: claim(A),
+		});
+		expect(mine.map((e) => e.name)).toEqual(["alice"]);
+		const all = await asMcp(t).query(api.profiles.listProfiles, {});
+		expect(Array.isArray(all)).toBe(true);
+		expect((all as Array<{ _id: string }>).map((p) => p._id).sort()).toEqual(
+			[profile.opa, profile.alice].sort(),
+		);
+	});
+
+	test("(f) switch set ON then OFF again: the claimless call is served again; the writer reports previous/current", async () => {
+		const { t, profile } = await world();
+		const on = await t.mutation(internal.fleetVisibility.setClaimlessMasterRefused, {
+			refused: true,
+		});
+		expect(on).toEqual({ previous: false, current: true, changed: true });
+		expect(await refusal(asMcp(t).query(api.profiles.listProfiles, {}))).toContain(
+			"actor-required",
+		);
+		const off = await t.mutation(internal.fleetVisibility.setClaimlessMasterRefused, {
+			refused: false,
+		});
+		expect(off).toEqual({ previous: true, current: false, changed: true });
+		const all = await asMcp(t).query(api.profiles.listProfiles, {});
+		expect((all as Array<{ _id: string }>).length).toBe(2);
+		expect(profile.opa).toBeDefined();
+	});
+
+	test("(g) switch ON does not widen or narrow an actor-carrying caller: the unflagged agent still sees its own org only", async () => {
+		const { t, ids } = await world();
+		await t.mutation(internal.fleetVisibility.setClaimlessMasterRefused, {
+			refused: true,
+		});
+		const mine = await asMcp(t).query(api.orgRoster.getMyAgentDirectory, {
+			verifiedOrg: claim(A),
+			verifiedActor: actorOf(ids, A, "alice"),
+		});
+		expect(mine.map((e) => e.name)).toEqual(["alice"]);
 	});
 });
