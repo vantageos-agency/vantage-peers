@@ -44,3 +44,8 @@ run migrations/stampRepoMappingAgentIds:run
 run migrations/stampRepoMappingAgentIds:revert
 run migrations/moveRepoMappingToOrg:run
 run migrations/moveRepoMappingToOrg:revert
+run oauth:revokePersonRefreshTokens
+run errorMonitor:listDeployments
+data monitoredDeployments
+data errorLogs
+data githubRepoMapping
