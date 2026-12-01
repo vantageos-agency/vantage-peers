@@ -133,7 +133,6 @@ export function registerExportOkfBundle(
 				// okfBundleNode.ts (the V8-runtime module convex/okfBundle.ts only
 				// exports the internal queries / mutation + pure helpers). The door
 				// takes no claim argument: it is called through noClaim (doorCall.ts).
-				// s28-exempt: okfBundleNode:exportOkfBundle declares no claim argument; it resolves its caller from the acting organisation every non-master call carries (__actingOrg, authenticatedConvexClient.ts) through resolveOkfCallerScope (convex/okfBundleNode.ts assertCanExportNamespace), which the scan does not follow
 				const result = (await convex.action("okfBundleNode:exportOkfBundle", {
 					namespace,
 					types: types ?? null,

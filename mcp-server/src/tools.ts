@@ -9554,7 +9554,6 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const fulfillerDenied = await guardAssignee("fulfilledBy", fulfilledBy);
 				if (fulfillerDenied) return fulfillerDenied;
 
-				// s28-exempt: master-only door: convex/mandates.ts create calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				const mandateId = await convex.mutation("mandates:create" as any, {
 					requestedBy,
 					fulfilledBy,
@@ -11467,7 +11466,6 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			const masterDenied = guardMasterOnly("update_issue_status");
 			if (masterDenied) return masterDenied;
 			try {
-				// s28-exempt: master-only door: convex/issues.ts updateStatus calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("issues:updateStatus" as any, {
 					repo,
 					issueNumber,
@@ -11520,7 +11518,6 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		},
 		async ({ repo, issueNumber, commitSha, fixedBy }) => {
 			try {
-				// s28-exempt: master-only door: convex/issues.ts linkCommit calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("issues:linkCommit" as any, {
 					repo,
 					issueNumber,
@@ -11576,7 +11573,6 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		},
 		async ({ repo, issueNumber, verifiedBy }) => {
 			try {
-				// s28-exempt: master-only door: convex/issues.ts verify calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("issues:verify" as any, {
 					repo,
 					issueNumber,
@@ -11722,7 +11718,6 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			linkedIssueIds,
 		}) => {
 			try {
-				// s28-exempt: master-only door: convex/fixPatterns.ts create calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				const patternId = await convex.mutation("fixPatterns:create" as any, {
 					symptom,
 					rootCause,
@@ -11843,7 +11838,6 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			const masterDenied = guardMasterOnly("validate_fix");
 			if (masterDenied) return masterDenied;
 			try {
-				// s28-exempt: master-only door: convex/fixPatterns.ts validate calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("fixPatterns:validate" as any, {
 					patternId: patternId as never,
 					validatedFix,
@@ -11923,7 +11917,6 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		async ({ query, limit, fields }) => {
 			try {
 				// S3.1.C3 — scope-aware filter replaces guardMasterOnly.
-				// s28-exempt: search:searchFixPatterns declares no claim argument; resolveSearchNamespace (convex/search.ts) serves the fleet master and refuses every organisation caller, so no claim could widen or narrow it (the scan does not follow that helper)
 				const results = await convex.action("search:searchFixPatterns" as any, {
 					query,
 					limit: limit ?? 20,
@@ -12111,7 +12104,6 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			const masterDenied = guardMasterOnly("link_issue_to_pattern");
 			if (masterDenied) return masterDenied;
 			try {
-				// s28-exempt: master-only door: convex/fixPatterns.ts linkIssue calls requireFleetMaster before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("fixPatterns:linkIssue" as any, {
 					patternId: patternId as never,
 					issueId,
@@ -12534,7 +12526,6 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			const masterDenied = guardMasterOnly("add_deployment");
 			if (masterDenied) return masterDenied;
 			try {
-				// s28-exempt: master-only door: convex/errorMonitor.ts addDeployment calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				const id = await convex.mutation("errorMonitor:addDeployment" as any, {
 					name,
 					deploymentUrl,
@@ -12594,7 +12585,6 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			const masterDenied = guardMasterOnly("remove_deployment");
 			if (masterDenied) return masterDenied;
 			try {
-				// s28-exempt: master-only door: convex/errorMonitor.ts removeDeployment calls requireMasterScope before anything else, so it serves the fleet master alone, which carries no organisation claim; every other caller reaches Convex acting for its own organisation and is refused there (the scan does not follow that helper)
 				await convex.mutation("errorMonitor:removeDeployment" as any, { name, ...noClaim("errorMonitor:removeDeployment") });
 				const structured = { removed: name };
 				return {
