@@ -823,7 +823,6 @@ app.get("/authorize", async (c) => {
 		currentAuthorizeOverrides(),
 	);
 	if (!settings.ok) return authorizeUnavailable(c, settings.missing);
-	// s28-exempt: Hono request query string (c.req.query), not a Convex door
 	const query = c.req.query();
 	const source = clientIpForRateLimit((n) => c.req.header(n));
 	// A URL client_id is a Client ID Metadata Document: refuse a bad one with
@@ -869,7 +868,6 @@ app.get("/authorize/callback", async (c) => {
 		currentAuthorizeOverrides(),
 	);
 	if (!settings.ok) return authorizeUnavailable(c, settings.missing);
-	// s28-exempt: Hono request query string (c.req.query), not a Convex door
 	const state = c.req.query("authorize_state");
 	const runtime = buildAuthorizeRuntime(
 		settings.settings,
