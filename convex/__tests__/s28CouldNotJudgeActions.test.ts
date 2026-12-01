@@ -78,4 +78,15 @@ describe("S-28 could-not-judge: action doors", () => {
 		);
 		expect(got).toBe("RESOLVED []");
 	});
+
+	// Grant direction: the service account is NOT answered with the gate's typed empty array.
+	// An always-empty searchFixPatterns would give both callers "RESOLVED []"; the service account
+	// passes the namespace gate and meets the search itself, which answers differently here.
+	test("searchFixPatterns: the service account is not answered with the member's typed empty array", async () => {
+		const t = await world();
+		const svc = t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+		const got = await outcome(svc.action(api.search.searchFixPatterns as never, { query: "anything" } as never));
+		console.log("PROBE service searchFixPatterns", got.slice(0, 200));
+		expect(got).not.toBe("RESOLVED []");
+	});
 });
