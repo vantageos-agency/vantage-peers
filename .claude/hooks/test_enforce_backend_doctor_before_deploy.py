@@ -490,8 +490,16 @@ MEASURED_73465351_050_RULE_COUNTS = {"CR-3": 16}
 # 0 FALLBACK; R-56 no longer prints (task k175a6cfcq9qz2xcct7jskejm18jxc45). The live
 # ceilings of these three may never exceed it.
 MEASURED_915E1F11_090_RULE_COUNTS = {"R-4": 33, "R-60": 11, "R-61": 13}
+# backend-doctor 0.10.2 (npm latest, gitHead 5d36d755) prints a fourth mechanical rule, CR-4
+# (a public door's secret-named argument compared with a server secret; ceiling 0). Measured
+# on a clean full checkout of vantage-peers cd80257d with deps installed, `npx -y
+# @vantageos/backend-doctor@0.10.2 . --json-evidence <dir>/` -> `MECHANICAL RULE COUNTS: CR-2 235,
+# CR-3 13, CR-4 1, R-4 33, R-5 62, R-53 311, R-54 105, R-55 22, R-60 11, R-61 13`, 0 FALLBACK;
+# its one site is convex/oauth.ts:772 provisionOrganization callerToken (task
+# k17575ttb1yyrtxtbmp9bz35md8k9dyw). The live ceiling of CR-4 may never exceed it.
+MEASURED_CD80257D_0102_RULE_COUNTS = {"CR-4": 1}
 LIVE_CEILINGS = {**MEASURED_2260673_RULE_COUNTS, **MEASURED_73465351_050_RULE_COUNTS,
-                 **MEASURED_915E1F11_090_RULE_COUNTS}
+                 **MEASURED_915E1F11_090_RULE_COUNTS, **MEASURED_CD80257D_0102_RULE_COUNTS}
 
 
 def _ratchet_repo(tmp, main_baseline=None, head_baseline=None):
@@ -559,14 +567,14 @@ def test_ratchet_baseline_values_carry_their_command():
 
 def test_ratchet_live_baseline_carries_its_command_and_never_rose():
     live = json.loads(REAL_BASELINE.read_text())
-    # the ceilings below were measured with the published latest (0.10.1), and the file says so
-    assert live["doctor_version"] == "0.10.1"
+    # the ceilings below were measured with the published latest (0.10.2), and the file says so
+    assert live["doctor_version"] == "0.10.2"
     assert set(live["rules"]) <= set(LIVE_CEILINGS)
     for rule, entry in live["rules"].items():
         assert entry["command"].startswith(
             f"npx -y @vantageos/backend-doctor@{live['doctor_version']} ")
-        # 0.10.1 was published from backend-doctor 60c63097 (npm gitHead; task k17bh6sk98p2ehbx1qpafzf8ch8k6e1b)
-        assert entry["cli_commit"] == "60c63097c7404d7c54e8245bd091950078d799f8"
+        # 0.10.2 was published from backend-doctor 5d36d755 (npm gitHead; task k17575ttb1yyrtxtbmp9bz35md8k9dyw)
+        assert entry["cli_commit"] == "5d36d755ab96df61967c6438e4958c89ba4fd8bf"
         # R-53 was lowered by slice 1 of the deletion series, measured at 6058f82
         assert entry["measured_tree_sha"] in {
             "226067389ad98f0f56eccfad38d5f39ea6908542",
@@ -631,6 +639,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "bc7d12867478878f67e9ff621f9b175207f3559c",
             # re-baselined on 0.10.1, the published latest: every count identical to 0.10.0 (task k17bh6sk98p2ehbx1qpafzf8ch8k6e1b)
             "0a124cc284bcd53811ceb3178126b203f03c3bb6",
+            # re-baselined on 0.10.2, the published latest: CR-4 0 -> 1 added, the other nine identical to 0.10.1 (task k17575ttb1yyrtxtbmp9bz35md8k9dyw)
+            "cd80257d1867839101ac168dab61d1c5495ef54f",
         }
         line = entry["output_line"]
         assert line.startswith((f"{rule}: ", f"{rule} VERDICT: ")), rule
