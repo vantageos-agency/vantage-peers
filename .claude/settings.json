@@ -424,6 +424,15 @@
             "command": "python3 \"/root/coding/vantage-memory/.claude/hooks/enforce-work-under-task.py\""
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"/root/coding/vantage-memory/.claude/hooks/enforce-tests-on-boat.py\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
