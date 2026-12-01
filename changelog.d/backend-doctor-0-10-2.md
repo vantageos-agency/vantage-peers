@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **The backend-doctor deploy gate moves from 0.10.1 to 0.10.2 and gains the mechanical rule CR-4 (task k17575ttb1yyrtxtbmp9bz35md8k9dyw).** `.backend-doctor/ratchet.json` and `.claude/config/backend-doctor-baseline.json` are re-baselined on `@vantageos/backend-doctor@0.10.2` (gitHead 5d36d755), measured on the Boat at `cd80257d1867839101ac168dab61d1c5495ef54f`. CR-4 (a public door's secret-named argument compared with a server secret, ceiling 0) is new and prints 1 site, `convex/oauth.ts:772` `provisionOrganization` `callerToken` against `BEARER_SECRET_MASTER`; it is baselined at 1, licensed by the doctorVersion raise. The other nine counts are identical to 0.10.1 (CR-2 235, CR-3 13, R-4 33, R-5 62, R-53 311, R-54 105, R-55 22, R-60 11, R-61 13), 0 FALLBACK. Reproduce with `npx -y @vantageos/backend-doctor@0.10.2 . --json-evidence <dir>` at that commit and read `mechanical_rule_counts` in the file it writes.
