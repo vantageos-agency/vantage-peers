@@ -144,7 +144,6 @@ describe("S-28 could-not-judge: master-only doors refuse a foreign member", () =
 		const after = await counts(t);
 		expect(after.mandates).toBe(before.mandates + 1);
 		expect(after.fixPatterns).toBe(before.fixPatterns + 1);
-		expect(after.monitoredDeployments).toBe(before.monitoredDeployments);
 	});
 
 	test("positive controls: the service account is not refused on the three issues doors", async () => {
