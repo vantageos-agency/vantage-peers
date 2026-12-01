@@ -18,7 +18,8 @@
 //   SEAT      a client-org member                  -> own org only (unchanged)
 //   STATION   MCP-bound master + actor, no flag   -> own org only
 //   COORD     MCP-bound master + actor, flagged   -> every org
-//   CLAIMLESS MCP-bound master, no actor          -> REFUSED, typed (actor-required)
+//   CLAIMLESS MCP-bound master, no actor          -> REFUSED, typed (actor-required) while the
+//             claimless-master switch is ON; served (as before) while OFF, the default
 //   OPERATOR  operator-org admin Clerk session    -> whole fleet, unchanged
 //             (vantage-peers-dashboard components/orchestrators/orchestrators-grid.tsx:55
 //             calls listProfiles with this session and no actor)
@@ -160,6 +161,9 @@ const flag = (w: World, slug: string, name: string, on: boolean) =>
 		fleetReader: on,
 	});
 
+const setClaimlessRefused = (w: World, refused: boolean) =>
+	w.t.mutation(internal.fleetVisibility.setClaimlessMasterRefused, { refused });
+
 // A flagged agent that was then deactivated: the row still says fleetReader=true.
 const flagThenDeactivate = async (w: World, slug: string, name: string) => {
 	await flag(w, slug, name, true);
@@ -219,8 +223,9 @@ describe("profiles:listProfiles — only a flagged agent sees every organisation
 		expect(out).toContain("profiles:listProfiles");
 	});
 
-	test("CLAIMLESS: an MCP-bound master with no actor is REFUSED, typed, not an empty success", async () => {
+	test("CLAIMLESS, switch ON: an MCP-bound master with no actor is REFUSED, typed, not an empty success", async () => {
 		const w = await world();
+		await setClaimlessRefused(w, true);
 		const out = await codeOf(q(asMaster(w.t), api.profiles.listProfiles, {}));
 		expect(out).toContain("RBAC_DENIED");
 		expect(out).toContain("actor-required");
@@ -365,8 +370,9 @@ describe("orgRoster:getMyAgentDirectory — the directory of the org asked for, 
 		expect(out).toContain("orgRoster:getMyAgentDirectory");
 	});
 
-	test("CLAIMLESS: a master with a verified org and no actor is REFUSED, typed", async () => {
+	test("CLAIMLESS, switch ON: a master with a verified org and no actor is REFUSED, typed", async () => {
 		const w = await world();
+		await setClaimlessRefused(w, true);
 		const out = await codeOf(dir(w, { verifiedOrg: claim(A) }));
 		expect(out).toContain("RBAC_DENIED");
 		expect(out).toContain("actor-required");
@@ -430,8 +436,9 @@ describe("orgRoster:getAgentDirectoryForAccessToken — same narrowing by the to
 		expect(out).toContain("orgRoster:getAgentDirectoryForAccessToken");
 	});
 
-	test("CLAIMLESS: a master with a token and no actor is REFUSED, typed", async () => {
+	test("CLAIMLESS, switch ON: a master with a token and no actor is REFUSED, typed", async () => {
 		const w = await world();
+		await setClaimlessRefused(w, true);
 		const out = await codeOf(dir(w, { tokenHash: `tok-${B}` }));
 		expect(out).toContain("RBAC_DENIED");
 		expect(out).toContain("actor-required");
@@ -474,5 +481,28 @@ describe("orgRoster:getForAccessToken and getMyOrgRoster — proved to stay insi
 		expect(
 			await q(asMaster(w.t), api.orgRoster.getMyOrgRoster, { verifiedOrg: claim(A) }),
 		).toEqual(["alice"]);
+	});
+});
+
+describe("claimless-master switch default", () => {
+	test("DEFAULT OFF: with no switch row a claimless master is served on all three doors, not refused", async () => {
+		const w = await world();
+		const rows = await q(asMaster(w.t), api.profiles.listProfiles, {});
+		expect(Array.isArray(rows)).toBe(true);
+		expect(idsOf(rows)).toEqual(
+			[w.profile.opa, w.profile.alice, w.profile.bob].sort(),
+		);
+		const mine = await q<Array<{ name: string }>>(
+			asMaster(w.t),
+			api.orgRoster.getMyAgentDirectory,
+			{ verifiedOrg: claim(A) },
+		);
+		expect(Array.isArray(mine)).toBe(true);
+		const byToken = await q<Array<{ name: string }>>(
+			asMaster(w.t),
+			api.orgRoster.getAgentDirectoryForAccessToken,
+			{ tokenHash: `tok-${B}` },
+		);
+		expect(Array.isArray(byToken)).toBe(true);
 	});
 });
