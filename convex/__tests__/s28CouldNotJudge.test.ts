@@ -129,6 +129,38 @@ describe("S-28 could-not-judge: master-only doors refuse a foreign member", () =
 		}
 	});
 
+	// Grant direction, door by door: the service account must NOT be refused where the member is.
+	// A deny-all mutation of any one door fails here, not only the deny-half tests above.
+	test("positive controls: the service account is served on mandates:create and the pattern and deployment doors", async () => {
+		const t = await world();
+		const svc = asService(t);
+		const before = await counts(t);
+		await svc.mutation(api.mandates.create as never, { requestedBy: "alice", service: "s", budget: 1 } as never);
+		const id = await svc.mutation(api.fixPatterns.create as never, fpArgs as never);
+		await svc.mutation(api.fixPatterns.validate as never, { patternId: id, validatedFix: "v" } as never);
+		await svc.mutation(api.fixPatterns.linkIssue as never, { patternId: id, issueId: "1" } as never);
+		await svc.mutation(api.errorMonitor.addDeployment as never, depArgs as never);
+		await svc.mutation(api.errorMonitor.removeDeployment as never, { name: "mp-dep" } as never);
+		const after = await counts(t);
+		expect(after.mandates).toBe(before.mandates + 1);
+		expect(after.fixPatterns).toBe(before.fixPatterns + 1);
+		expect(after.monitoredDeployments).toBe(before.monitoredDeployments);
+	});
+
+	test("positive controls: the service account is not refused on the three issues doors", async () => {
+		const t = await world();
+		const svc = asService(t);
+		for (const [ref, args] of [
+			[api.issues.updateStatus, { repo: "o/r", issueNumber: 1, status: "fixed" }],
+			[api.issues.linkCommit, { repo: "o/r", issueNumber: 1, commitSha: "a".repeat(40), fixedBy: "alice" }],
+			[api.issues.verify, { repo: "o/r", issueNumber: 1, verifiedBy: "alice" }],
+		] as Array<[unknown, Record<string, unknown>]>) {
+			// No issue row is seeded: a served caller meets a different, non-RBAC outcome.
+			const got = await codeOf(svc.mutation(ref as never, args as never));
+			expect(got).not.toMatch(/RBAC_DENIED/);
+		}
+	});
+
 	test("positive controls: the service account is served (fixPatterns:create, errorMonitor:addDeployment)", async () => {
 		const t = await world();
 		const before = await counts(t);
