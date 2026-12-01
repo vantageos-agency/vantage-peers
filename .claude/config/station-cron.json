@@ -1,0 +1,11 @@
+{
+  "_doc": "Cadence of the /check-messages cron per station. Read by daily-start Step 2 and by the Pi session-start hook. A station not listed in overrides uses default. Set by the operator 2026-11-30.",
+  "prompt": "/check-messages",
+  "default": "*/5 * * * *",
+  "overrides": {
+    "pi": "*/3 * * * *",
+    "eta": "*/3 * * * *",
+    "argus": "*/3 * * * *",
+    "minos": "*/3 * * * *"
+  }
+}
