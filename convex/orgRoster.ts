@@ -266,7 +266,8 @@ export const getAgentDirectoryForAccessToken = query({
 			args.verifiedActor,
 			"orgRoster:getAgentDirectoryForAccessToken",
 		);
-		requireActorFromMcpMaster(
+		await requireActorFromMcpMaster(
+			ctx,
 			scope,
 			actor,
 			"orgRoster:getAgentDirectoryForAccessToken",
@@ -339,7 +340,8 @@ export const getMyAgentDirectory = query({
 			args.verifiedActor,
 			"orgRoster:getMyAgentDirectory",
 		);
-		requireActorFromMcpMaster(
+		await requireActorFromMcpMaster(
+			ctx,
 			transportScope,
 			actor,
 			"orgRoster:getMyAgentDirectory",

@@ -12,12 +12,18 @@
 //      actor is REFUSED, typed and fail-closed (`requireActorFromMcpMaster`): an
 //      empty success would be byte-identical to "no agents exist". The
 //      operator-admin Clerk session is the operator and is not judged here.
+//      The refusal is gated by a DATA switch (`taskClosureConfig` row
+//      CLAIMLESS_MASTER_REFUSED_KEY, value ["true"]); no row = OFF = the claimless
+//      master is served as before the refusal existed, so a backend deployed
+//      ahead of an MCP that forwards `verifiedActor` does not break list_peers.
+//      Set by `internal.fleetVisibility.setClaimlessMasterRefused`.
 //   3. An actor reads an organisation's agents only if it belongs to that
 //      organisation, unless it holds the flag (`requireActorOrgAdmits`).
 //
 // Nothing in this file names a coordinator.
 
 import { sameOrg } from "@vantageos/cloud-identity";
+import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { isMcpBoundMaster, type OrgScope } from "./auth";
 import { rbacDenied } from "./inboxReader";
 import type { ProfileAgent } from "./profileActors";
@@ -35,13 +41,36 @@ export function holdsFleetReader(actor: ProfileAgent | undefined): boolean {
 	);
 }
 
-/** Refuses an MCP-bound master that carries no verified actor. */
-export function requireActorFromMcpMaster(
+/** `taskClosureConfig` key of the claimless-master refusal switch. */
+export const CLAIMLESS_MASTER_REFUSED_KEY = "claimlessMasterRefused";
+
+/** True when the switch row exists and reads "true". No row = OFF. */
+export async function claimlessMasterIsRefused(
+	ctx: QueryCtx | MutationCtx,
+): Promise<boolean> {
+	const row = await ctx.db
+		.query("taskClosureConfig")
+		.withIndex("by_key", (q) => q.eq("key", CLAIMLESS_MASTER_REFUSED_KEY))
+		.unique();
+	return row !== null && row.value[0] === "true";
+}
+
+/**
+ * Refuses an MCP-bound master that carries no verified actor, while the switch
+ * is ON. With the switch OFF (the default) the claimless master is served as it
+ * was before the refusal existed. An actor-carrying caller is never affected.
+ */
+export async function requireActorFromMcpMaster(
+	ctx: QueryCtx | MutationCtx,
 	scope: Pick<OrgScope, "isMaster" | "fleetWide" | "masterSource">,
 	actor: ProfileAgent | undefined,
 	door: string,
-): void {
-	if (isMcpBoundMaster(scope) && actor === undefined) {
+): Promise<void> {
+	if (
+		isMcpBoundMaster(scope) &&
+		actor === undefined &&
+		(await claimlessMasterIsRefused(ctx))
+	) {
 		refuse(
 			"actor-required",
 			door,

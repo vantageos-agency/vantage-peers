@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **The refusal of an MCP-bound master that carries no verified actor is now gated by a data switch, default OFF (task k1703q64amp6dqfhf9tze7gm3n8k9xj8).** `profiles:listProfiles`, `orgRoster:getMyAgentDirectory` and `orgRoster:getAgentDirectoryForAccessToken` serve a claimless master as before the refusal existed until the `taskClosureConfig` row `claimlessMasterRefused` reads `["true"]`; this lets the backend deploy ahead of an MCP that forwards `verifiedActor` without breaking `list_peers`. An actor-carrying caller is narrowed to its own organisation (unless `fleetReader`) regardless of the switch. The operator sets it with the internal mutation `fleetVisibility:setClaimlessMasterRefused {refused: true|false}`, after the MCP is live. No schema change, no MCP tool change.

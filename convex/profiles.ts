@@ -591,7 +591,7 @@ export const listProfiles = query({
     // success); an acting agent sees its own organisation's agents unless its row
     // carries `fleetReader`. The operator-admin Clerk session (the dashboard's
     // orchestrators-grid, orchestrators-grid.tsx:55) is the operator: not judged.
-    requireActorFromMcpMaster(scope, actor, "profiles:listProfiles");
+    await requireActorFromMcpMaster(ctx, scope, actor, "profiles:listProfiles");
 
     const take = args.limit ?? 50;
     // Widen the fetch whenever a cursor is present, so the post-take
