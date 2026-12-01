@@ -135,7 +135,7 @@ describe("S-28 could-not-judge: master-only doors refuse a foreign member", () =
 		const t = await world();
 		const svc = asService(t);
 		const before = await counts(t);
-		await svc.mutation(api.mandates.create as never, { requestedBy: "alice", service: "s", budget: 1 } as never);
+		await svc.mutation(api.mandates.create as never, { requestedBy: "alice", fulfilledBy: "opa", service: "s", budget: 1 } as never);
 		const id = await svc.mutation(api.fixPatterns.create as never, fpArgs as never);
 		await svc.mutation(api.fixPatterns.validate as never, { patternId: id, validatedFix: "v" } as never);
 		await svc.mutation(api.fixPatterns.linkIssue as never, { patternId: id, issueId: "1" } as never);
