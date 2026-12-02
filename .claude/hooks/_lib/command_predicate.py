@@ -1075,32 +1075,75 @@ def prod_action_piped_into_shell(cmd: str, binary: str = "convex"):
 
 STDIN_ARGV_HEADS = {"xargs", "parallel"}
 
+# Value-taking flags of GNU parallel (the program starts after them).
+_PARALLEL_VALUE_FLAGS = {"-j", "--jobs", "-n", "--max-args", "-N", "-a", "--arg-file",
+                         "-S", "--sshlogin", "-I", "--replace", "--results", "--delay",
+                         "--timeout", "-d", "--delimiter", "--colsep", "-C"}
+
+
+def _stdin_argv_program(words, i):
+    """The program an `xargs`/`parallel` at words[i] will run: the first word
+    after the flags and their values, wrappers (`env`, `npx`, `bunx`, `pnpm exec`)
+    looked through. Returns a token list starting at that program, or []."""
+    head = os.path.basename(words[i])
+    rest = list(words[i + 1:])
+    if head == "xargs":
+        j = _skip_wrapper_flags(rest, 0, "xargs")
+    else:
+        j = 0
+        while j < len(rest) and rest[j].startswith("-"):
+            tok = rest[j]
+            j += 1
+            if tok in _PARALLEL_VALUE_FLAGS and j < len(rest):
+                j += 1
+        if j < len(rest) and rest[j] == ":::":
+            return []
+    return strip_transparent(rest[j:])
+
+
+def _stdin_argv_carries(words, binary):
+    """True when `words` holds an `xargs`/`parallel` (behind any wrapper, a
+    `busybox`, or in a quoted command string) whose PROGRAM is the CLI, or a
+    shell whose command string names the CLI. A program that merely mentions the
+    CLI as data (`xargs grep -l convex`, `xargs echo npx convex`) is not it."""
+    for i, tok in enumerate(words):
+        if os.path.basename(tok) not in STDIN_ARGV_HEADS:
+            continue
+        prog = _stdin_argv_program(words, i)
+        if not prog:
+            continue
+        if _strip_version_suffix(os.path.basename(prog[0])) == binary:
+            return True
+        if _strip_version_suffix(os.path.basename(prog[0])) in SHELLS:
+            for payload in [*command_string_payloads(prog), *quoted_string_payloads(prog)]:
+                if any(_strip_version_suffix(os.path.basename(t)) == binary for t in payload):
+                    return True
+    # a quoted command string handed to a shell may itself hold the pipeline tail
+    for payload in [*command_string_payloads(words), *quoted_string_payloads(words)]:
+        if payload != words and _stdin_argv_carries(payload, binary):
+            return True
+    return False
+
 
 def stdin_fed_cli(cmd: str, binary: str = "convex"):
-    """The CLI carried by a stage that turns the pipeline's stdin into ARGUMENTS
-    (`xargs`, `parallel`). The verb reaches the CLI through stdin, so no argv the
-    guard can read names it; the CLI is judged as the CLI with an UNKNOWN verb and
-    refused, unless that stage names a dev key inline. Returns a `ProdAction`
-    (verb path `<verb from stdin>`) or None."""
+    """The CLI run by a stage that turns the pipeline's stdin into ARGUMENTS
+    (`xargs`, `parallel`), behind any wrapper (`env`, `sudo`, `nice`, `command`,
+    `timeout`, `busybox`) or inside `sh -c '...'`. The verb reaches the CLI
+    through stdin, so no argv the guard can read names it; the CLI is judged as
+    the CLI with an UNKNOWN verb and refused, unless that stage names a dev key
+    inline. Judged on the PROGRAM the stage runs, never on a token anywhere in it.
+    Returns a `ProdAction` (verb path `<verb from stdin>`) or None."""
     cmd = strip_comments(normalize_line_continuations(cmd))
     for stages in _pipelines(cmd):
         for idx, stage in enumerate(stages):
             if idx == 0:
                 continue
             words = list(_stage_tokens(stage))
-            head = None
-            for w in words:
-                if "=" in w and not w.startswith("-") and w.split("=", 1)[0].isidentifier():
-                    continue
-                head = os.path.basename(w)
-                break
-            if head not in STDIN_ARGV_HEADS:
-                continue
             if any(w.startswith("CONVEX_DEPLOY_KEY=dev:") for w in words):
                 continue
             if HELP_FLAGS.intersection(words):
                 continue
-            if any(_strip_version_suffix(os.path.basename(t)) == binary for t in words):
+            if _stdin_argv_carries(words, binary):
                 return ProdAction(("<verb from stdin>",), True)
     return None
 
