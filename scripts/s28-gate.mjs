@@ -48,6 +48,13 @@ function fail(lines) {
 	process.exit(lines.some((l) => l.startsWith("S28-GATE REFUSED")) ? 2 : 1);
 }
 
+// A read that fails (package.json, a file the doctor named, the MCP tree) is a refusal to judge too:
+// left uncaught it would exit 1, the violation code. Name what could not be read, exit 2.
+process.on("uncaughtException", (e) => {
+	const what = e?.path ?? e?.message ?? String(e);
+	fail([`S28-GATE REFUSED: could not read ${what}: ${e?.message ?? e}`]);
+});
+
 // ── the pinned doctor ────────────────────────────────────────────────────────
 const pinned = JSON.parse(readFileSync(join(REPO, "package.json"), "utf8"))
 	.devDependencies?.[DOCTOR_PKG];
