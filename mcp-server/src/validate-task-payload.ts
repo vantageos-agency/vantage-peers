@@ -187,7 +187,7 @@ const EVIDENCE_PATTERNS: RegExp[] = [
 	/\b[a-z0-9]{20,}\b/, // VantagePeers / Convex ID
 	/\b\d+\s*\/\s*\d+\b/, // test / gate ratio
 	/\b\d+\s+(tests?|pass|passed|passing|green|errors?|rows?|lignes?|lines?|files?|fichiers?|issues?|commits?|insertions?|deletions?|tools?|gates?)\b/i,
-	/\b[\w./\-]+\.(png|jpe?g|gif|webp|svg|md|mdx|json|jsonl|xlsx|csv|html|pdf|tsx?|jsx?|py|sh|ya?ml|css|txt)\b/i,
+	/\b[\w./-]+\.(png|jpe?g|gif|webp|svg|md|mdx|json|jsonl|xlsx|csv|html|pdf|tsx?|jsx?|py|sh|ya?ml|css|txt)\b/i,
 ];
 
 const OPT_OUT_EVIDENCE = "allow-no-evidence:";
