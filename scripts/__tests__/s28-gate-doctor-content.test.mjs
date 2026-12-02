@@ -33,7 +33,7 @@ const tmp = (p) => {
 };
 
 // A temp repo: the real gate + hash module + pin file, the real package.json, the real node_modules.
-function repoCopy({ pinFile } = {}) {
+function repoCopy({ pinFile, packageJson } = {}) {
 	const root = tmp("s28-content-");
 	mkdirSync(join(root, "scripts"));
 	for (const f of ["s28-gate.mjs", "doctor-content-hash.mjs"])
@@ -42,7 +42,8 @@ function repoCopy({ pinFile } = {}) {
 		join(root, "scripts", "s28-doctor-content.json"),
 		pinFile ?? readFileSync(join(REPO, "scripts", "s28-doctor-content.json"), "utf8"),
 	);
-	copyFileSync(join(REPO, "package.json"), join(root, "package.json"));
+	if (packageJson === undefined) copyFileSync(join(REPO, "package.json"), join(root, "package.json"));
+	else if (packageJson !== null) writeFileSync(join(root, "package.json"), packageJson);
 	symlinkSync(join(REPO, "node_modules"), join(root, "node_modules"));
 	return root;
 }
@@ -116,5 +117,16 @@ describe("s28-gate doctor content pin", () => {
 		const r = gate(repoCopy({ pinFile: "{not json" }));
 		expect(r.status).toBe(2);
 		expect(r.stderr).toMatch(/s28-doctor-content\.json is unreadable/);
+	});
+	// A read that fails is a refusal to judge too: an uncaught exception would exit 1, the violation code.
+	it("MUST_REFUSE: a repository with no package.json exits 2, naming what could not be read", () => {
+		const r = gate(repoCopy({ packageJson: null }));
+		expect(r.status).toBe(2);
+		expect(r.stderr).toMatch(/S28-GATE REFUSED: could not read/);
+	});
+	it("MUST_REFUSE: an unreadable package.json exits 2, naming what could not be read", () => {
+		const r = gate(repoCopy({ packageJson: "{not json" }));
+		expect(r.status).toBe(2);
+		expect(r.stderr).toMatch(/S28-GATE REFUSED: could not read/);
 	});
 });
