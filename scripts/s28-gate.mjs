@@ -41,9 +41,11 @@ function arg(name, fallback) {
 const MCP = arg("--mcp", join(REPO, "mcp-server"));
 const BACKEND = arg("--backend", join(REPO, "convex"));
 
+// Three-state exit (.claude/rules/three-state-verdict.md): 1 = a violation was judged, 2 = the gate
+// refused to judge (doctor missing, pin unreadable, content differs, no result). CI reads them apart.
 function fail(lines) {
 	for (const l of lines) console.error(l);
-	process.exit(1);
+	process.exit(lines.some((l) => l.startsWith("S28-GATE REFUSED")) ? 2 : 1);
 }
 
 // ── the pinned doctor ────────────────────────────────────────────────────────
