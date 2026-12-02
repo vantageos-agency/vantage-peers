@@ -464,3 +464,50 @@ def test_hook_and_vp_identity_agree_on_the_template_default(vpi):
     guard._TESTING = True
     spec.loader.exec_module(guard)
     assert guard.CLERK_JWT_TEMPLATE_DEFAULT == vpi.CLERK_JWT_TEMPLATE_DEFAULT == "convex"
+
+
+# --- k173gje7: a verb produced by the shell is not judged by argv ------------
+
+@pytest.mark.parametrize("command", [
+    "for v in $(echo deploy); do npx convex $v; done",
+    "npx convex $(echo deploy)",
+    "echo deploy | while read v; do npx convex $v --prod; done",
+    "npx convex `echo deploy` --yes",
+    "V=deploy; npx convex $V --yes",
+    "npx convex ${V}",
+    "npx convex --prod $(echo env set X y)",
+])
+def test_verb_from_shell_expansion_is_refused(tmp_path, command):
+    proc = _run_hook(tmp_path, command)
+    assert proc.returncode == 2, (command, proc.stderr)
+
+
+@pytest.mark.parametrize("command", [
+    "npx convex --help",
+    "npx convex dev --once",
+    "CONVEX_DEPLOY_KEY=dev:x npx convex $v",
+    "npx convex run fn \"$(cat args.json)\"",
+    "echo $HOME",
+    "grep -rn convex $DIR",
+    "rg -n convex \"$DIR\"",
+    "git log --oneline -- convex $F",
+    "ls convex $X",
+    "npx tsc -p convex $FLAGS",
+    "wc -l convex $F",
+    "diff convex $OTHER",
+    "tar czf out.tgz convex $F",
+])
+def test_expansion_outside_the_verb_position_still_passes(tmp_path, command):
+    proc = _run_hook(tmp_path, command)
+    assert proc.returncode == 0, (command, proc.stderr)
+
+
+@pytest.mark.parametrize("command", [
+    "eval \"npx convex $V\"",
+    "bash -c 'npx convex $V'",
+    "bash -c \"npx convex $V\"",
+    "echo x | xargs npx convex $V",
+])
+def test_expanded_verb_inside_a_nested_payload_is_refused(tmp_path, command):
+    proc = _run_hook(tmp_path, command)
+    assert proc.returncode == 2, (command, proc.stderr)
