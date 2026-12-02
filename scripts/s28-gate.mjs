@@ -130,19 +130,20 @@ for (const s of sites) {
 	const where = `${s.anchor} ${s.door ?? "?"}${s.tool ? ` [${s.tool}]` : ""}`;
 	if (s.state === "non-conforming") {
 		const ex = WITHHELD.has(s.door) ? exemptionAt(rel, Number(lineText)) : null;
-		if (ex !== null && ex.reason.length >= MIN_REASON) {
-			used.add(`${rel}:${ex.at}`);
-			withheld++;
-		} else offending.push(`NON-CONFORMING ${where}: ${s.cause}`);
+		// A marker that reaches a site is consumed whatever its length: a short one is reported once, as the site's problem, never again as stale.
+		if (ex !== null) used.add(`${rel}:${ex.at}`);
+		if (ex !== null && ex.reason.length >= MIN_REASON) withheld++;
+		else offending.push(`NON-CONFORMING ${where}: ${s.cause}`);
 		continue;
 	}
 	if (s.state !== "could-not-judge") continue;
 	const ex = exemptionAt(rel, Number(lineText));
 	if (ex === null) {
 		offending.push(`COULD-NOT-JUDGE, NO WRITTEN EXEMPTION ${where}: ${s.cause}`);
-	} else if (ex.reason.length < MIN_REASON) {
-		offending.push(`COULD-NOT-JUDGE, EXEMPTION TOO SHORT ${where}: "${ex.reason}"`);
-	} else used.add(`${rel}:${ex.at}`);
+	} else {
+		used.add(`${rel}:${ex.at}`);
+		if (ex.reason.length < MIN_REASON) offending.push(`COULD-NOT-JUDGE, EXEMPTION TOO SHORT ${where}: "${ex.reason}"`);
+	}
 }
 
 // Every exemption written in the tree must exempt a could-not-judge site of this run.
