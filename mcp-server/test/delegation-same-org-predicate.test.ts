@@ -176,7 +176,7 @@ const PROMETHEUS_ORG_ROSTER = ["prometheus", "sigma-peer"];
 let createdTaskRow: Record<string, unknown> | null = null;
 let orgRosterQueryCalled = false;
 let tokenRosterQueryCalled = false;
-let tokenRosterArgs: unknown = undefined;
+let tokenRosterArgs: unknown;
 
 /** OAuth seat that belongs to an org — clerkJwt ABSENT, accessTokenHash SET. */
 function buildOrchAOauthCtx(

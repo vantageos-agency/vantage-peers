@@ -6,7 +6,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import type { ConvexHttpClient } from "convex/browser";
 import { describe, expect, it, vi } from "vitest";
-import { type OAuthContext } from "../src/auth.js";
+import type { OAuthContext } from "../src/auth.js";
 import { registerTools } from "../src/tools.js";
 
 type ToolHandler = (args: Record<string, unknown>) => Promise<unknown>;

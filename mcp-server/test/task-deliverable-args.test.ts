@@ -12,7 +12,7 @@
  *   CONTRACT  the new argument bumped the contract: MCP requires 7, Convex serves 7
  */
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
+import type { z } from "zod";
 import { BACKEND_CONTRACT_VERSION } from "../../convex/lib/backendManifest";
 import type { OAuthContext } from "../src/auth.js";
 import { REQUIRED_CONTRACT_VERSION } from "../src/backendContract";
