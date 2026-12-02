@@ -242,6 +242,7 @@ try:
         prod_action_in_heredoc_to_shell,
         prod_action_in_process_substitution,
         prod_action_piped_into_shell,
+        stdin_fed_cli,
         quoted_string_payloads,
         segment_has_unreadable_command_string,
     )
@@ -1151,6 +1152,7 @@ def is_prod_deploy(command: str) -> bool:
     piped = (
         heredoc_action
         or prod_action_piped_into_shell(raw_command)
+        or stdin_fed_cli(raw_command)
         or prod_action_in_process_substitution(raw_command)
     )
     if piped:
@@ -1298,6 +1300,38 @@ def deploy_is_dev_keyed(command: str) -> bool:
     return saw_deploy_verb
 
 
+_RUN_FN_RE = re.compile(r"^([\w./-]+):(\w+)$")
+
+
+def run_function_is_query(tokens) -> bool:
+    """True only when `convex run <module>:<fn>` names a function the repository
+    DECLARES as a query (`query(` / `internalQuery(` / `publicQuery(`-style
+    builders ending in `Query(`). Unreadable (module absent, name absent, kind
+    unknown) is False: the guard refuses to judge, never an unchecked pass."""
+    try:
+        i = list(tokens).index("run")
+    except ValueError:
+        return False
+    ref = next((t for t in tokens[i + 1:] if _RUN_FN_RE.match(t.strip("'\""))), None)
+    if ref is None:
+        return False
+    module, fn = _RUN_FN_RE.match(ref.strip("'\"")).groups()
+    if ".." in module.split("/"):
+        return False
+    roots = [os.environ.get("CLAUDE_PROJECT_DIR"), os.getcwd()]
+    for root in filter(None, roots):
+        for ext in (".ts", ".js"):
+            path = os.path.join(root, "convex", module + ext)
+            try:
+                with open(path, encoding="utf-8") as fh:
+                    src = fh.read()
+            except OSError:
+                continue
+            m = re.search(rf"export\s+const\s+{re.escape(fn)}\s*=\s*(\w+)\s*\(", src)
+            return bool(m) and (m.group(1) == "query" or m.group(1).endswith("Query"))
+    return False
+
+
 def is_convex_run_only(command: str) -> bool:
     """True if `command` targets prod WITHOUT pushing code -- the surface the
     audited `# read-only-query: <reason>` marker may cover (#210).
@@ -1336,6 +1370,8 @@ def is_convex_run_only(command: str) -> bool:
             continue
         if action.is_deploy or is_prod_write(action):
             is_deploy_class = True
+        elif tuple(action.verb_path[:1]) == ("run",) and not run_function_is_query(tokens):
+            is_deploy_class = True  # kind not provably a query: the marker admits nothing
         else:
             prod_read = True
     return prod_read and not is_deploy_class

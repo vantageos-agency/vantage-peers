@@ -316,9 +316,51 @@ def test_marker_refuses_writes_and_unknown_verbs(tmp_path, command):
     "npx convex run --prod leases:list # read-only-query: count",
 ])
 def test_marker_admits_the_closed_read_set(tmp_path, command):
+    _seed_convex(tmp_path)
+    proc = _run_hook(tmp_path, command)
+    assert proc.returncode == 0, (command, proc.stderr)
+
+
+# --- k1772dkp2: the two bypasses measured on #1664 -------------------------
+
+def _seed_convex(tmp_path):
+    d = tmp_path / "convex"
+    d.mkdir(exist_ok=True)
+    (d / "leases.ts").write_text(
+        "export const list = query({});\nexport const grant = mutation({});\n"
+        "export const peek = internalQuery({});\n")
+
+
+def _run_hook(tmp_path, command):
+    env = _base_env(tmp_path)
+    env["CLAUDE_PROJECT_DIR"] = str(tmp_path)
     payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
-    proc = subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True,
-                          text=True, timeout=15, env=_base_env(tmp_path))
+    return subprocess.run([sys.executable, str(HOOK)], input=payload, capture_output=True,
+                          text=True, timeout=15, env=env, cwd=str(tmp_path))
+
+
+@pytest.mark.parametrize("command", [
+    "echo deploy --yes | xargs npx convex",
+    "echo --prod | xargs npx convex deploy",
+    "printf 'run x' | parallel npx convex",
+    "npx convex run --prod leases:grant '{}' # read-only-query: peek",
+    "npx convex run --prod leases:missing '{}' # read-only-query: peek",
+    "npx convex run --prod nomodule:thing '{}' # read-only-query: peek",
+])
+def test_stdin_fed_cli_and_unproven_run_kind_are_refused(tmp_path, command):
+    _seed_convex(tmp_path)
+    proc = _run_hook(tmp_path, command)
+    assert proc.returncode == 2, (command, proc.stderr)
+
+
+@pytest.mark.parametrize("command", [
+    "npx convex run --prod leases:list # read-only-query: count",
+    "npx convex run --prod leases:peek # read-only-query: count",
+    "echo hi | xargs echo",
+])
+def test_legit_reads_and_dev_still_pass(tmp_path, command):
+    _seed_convex(tmp_path)
+    proc = _run_hook(tmp_path, command)
     assert proc.returncode == 0, (command, proc.stderr)
 
 

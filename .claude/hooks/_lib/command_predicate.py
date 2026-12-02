@@ -1073,6 +1073,38 @@ def prod_action_piped_into_shell(cmd: str, binary: str = "convex"):
     return None
 
 
+STDIN_ARGV_HEADS = {"xargs", "parallel"}
+
+
+def stdin_fed_cli(cmd: str, binary: str = "convex"):
+    """The CLI carried by a stage that turns the pipeline's stdin into ARGUMENTS
+    (`xargs`, `parallel`). The verb reaches the CLI through stdin, so no argv the
+    guard can read names it; the CLI is judged as the CLI with an UNKNOWN verb and
+    refused, unless that stage names a dev key inline. Returns a `ProdAction`
+    (verb path `<verb from stdin>`) or None."""
+    cmd = strip_comments(normalize_line_continuations(cmd))
+    for stages in _pipelines(cmd):
+        for idx, stage in enumerate(stages):
+            if idx == 0:
+                continue
+            words = list(_stage_tokens(stage))
+            head = None
+            for w in words:
+                if "=" in w and not w.startswith("-") and w.split("=", 1)[0].isidentifier():
+                    continue
+                head = os.path.basename(w)
+                break
+            if head not in STDIN_ARGV_HEADS:
+                continue
+            if any(w.startswith("CONVEX_DEPLOY_KEY=dev:") for w in words):
+                continue
+            if HELP_FLAGS.intersection(words):
+                continue
+            if any(_strip_version_suffix(os.path.basename(t)) == binary for t in words):
+                return ProdAction(("<verb from stdin>",), True)
+    return None
+
+
 def prod_action_in_process_substitution(cmd: str, binary: str = "convex"):
     """A process substitution `<(...)` whose output a shell can run: `bash <(...)`,
     `bash < <(...)`, `exec 3< <(...); bash <&3`. The redirect or descriptor that
