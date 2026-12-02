@@ -957,7 +957,7 @@ _DOT_SOURCE_RE = re.compile(r"(?:^|[;&|(\n])\s*\.\s+[</]")
 _SHELL_WORDS = SHELLS | MULTIPLEXERS | {"source"}
 
 
-def _pipelines(cmd: str):
+def _pipelines(cmd: str, multi_only: bool = True):
     """Split `cmd` into pipelines, each a list of stage texts. Quote-aware.
     `|` and `|&` separate stages; `;`, `&&`, `||`, `&` and newline separate
     pipelines. The `&` of a redirection (`2>&1`, `&>f`) is not a separator."""
@@ -1006,7 +1006,7 @@ def _pipelines(cmd: str):
             cur.append(ch)
         i += 1
     end_stage()
-    return [p for p in pipelines if len(p) > 1]
+    return [p for p in pipelines if len(p) > 1 or (not multi_only and p)]
 
 
 def _stage_tokens(stage: str):
@@ -1145,6 +1145,84 @@ def stdin_fed_cli(cmd: str, binary: str = "convex"):
                 continue
             if _stdin_argv_carries(words, binary):
                 return ProdAction(("<verb from stdin>",), True)
+    return None
+
+
+def _is_expansion(word: str) -> bool:
+    """A word the shell expands before the CLI sees it: `$(...)`, a backtick,
+    `$VAR`, `${VAR}`. Single-quoted text is literal and is not an expansion."""
+    if word.startswith("'"):
+        return False
+    return word.startswith(("$", "`", '"$', '"`')) or "$(" in word or "`" in word
+
+
+def _split_payload(tokens):
+    """A payload token list cut at `;`, `&&`, `||`, `|`, `&` into stages."""
+    stage = []
+    for t in tokens:
+        if t in {";", "&&", "||", "|", "|&", "&"}:
+            if stage:
+                yield stage
+            stage = []
+        else:
+            stage.append(t)
+    if stage:
+        yield stage
+
+
+def _executed_programs(words):
+    """Yield each token list that STARTS at a program `words` executes: the head
+    behind any wrapper (`env`, `sudo`, `npx`, `nice`), the program an `xargs` or
+    `parallel` runs, and the program of every command string a shell or `eval`
+    is handed (`bash -c '...'`, `eval "..."`). Judged on the program, never on a
+    token that merely sits somewhere in the stage (`grep -rn convex $DIR`)."""
+    prog = strip_transparent(list(words))
+    if not prog:
+        return
+    head = _strip_version_suffix(os.path.basename(prog[0]))
+    if head in STDIN_ARGV_HEADS:
+        inner = _stdin_argv_program(prog, 0)
+        if inner:
+            yield from _executed_programs(inner)
+        return
+    yield prog
+    if head in SHELLS or head == "eval":
+        payloads = [*command_string_payloads(prog)]
+        if head == "eval":
+            payloads.append(prog[1:])
+            try:
+                payloads.append(shlex.split(" ".join(prog[1:])))
+            except ValueError:
+                pass
+        for payload in payloads:
+            for stage in _split_payload(payload):
+                yield from _executed_programs(stage)
+
+
+def expanded_verb_cli(cmd: str, binary: str = "convex"):
+    """The CLI whose VERB is produced by the shell: `npx convex $(echo deploy)`,
+    `npx convex $v` inside `for v in ...; do ...; done`, a backtick, also inside
+    `eval "..."` and `bash -c '...'`. The verb is the first positional after the
+    binary of the PROGRAM the stage executes; when it is an expansion no argv
+    names it, so the CLI is judged as the CLI with an UNKNOWN verb and refused,
+    unless the stage names a dev key inline or only asks for help. A token equal
+    to the binary that is not the executed program (`grep -rn convex $DIR`) is
+    data and passes, as does an expansion in an ARGUMENT
+    (`run --prod fn "$(cat args.json)"`). Returns a `ProdAction` or None."""
+    cmd = strip_comments(normalize_line_continuations(cmd))
+    for stages in _pipelines(cmd, multi_only=False):
+        for stage in stages:
+            words = list(_stage_tokens(stage))
+            if any(w.startswith("CONVEX_DEPLOY_KEY=dev:") for w in words):
+                continue
+            if HELP_FLAGS.intersection(words):
+                continue
+            for prog in _executed_programs(words):
+                if _strip_version_suffix(os.path.basename(prog[0])) != binary:
+                    continue
+                verb = next((w for w in prog[1:] if not w.startswith("-")), None)
+                if verb is not None and _is_expansion(verb):
+                    return ProdAction(("<verb from shell expansion>",), True)
     return None
 
 
