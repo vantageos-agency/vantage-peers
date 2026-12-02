@@ -96,25 +96,25 @@ describe("s28-gate doctor content pin", () => {
 		const pin = JSON.stringify({ "@vantageos/mcp-doctor": { version: pinned["@vantageos/mcp-doctor"].version, sha256: wrong } });
 		expect(pin).toContain(wrong); // landing
 		const r = gate(repoCopy({ pinFile: pin }));
-		expect(r.status).toBe(1);
+		expect(r.status).toBe(2);
 		expect(r.stderr).toMatch(/S28-GATE REFUSED: the installed @vantageos\/mcp-doctor@\S+ is not the published package/);
 		expect(r.stderr).toContain(wrong);
 		expect(r.stderr).toContain(contentHash(join(REPO, "node_modules", "@vantageos", "mcp-doctor")));
 	});
 	it("MUST_REFUSE: a pin file with no entry for the doctor is refused, not skipped", () => {
 		const r = gate(repoCopy({ pinFile: "{}" }));
-		expect(r.status).toBe(1);
+		expect(r.status).toBe(2);
 		expect(r.stderr).toMatch(/holds no sha256 for @vantageos\/mcp-doctor@/);
 	});
 	it("MUST_REFUSE: a pin recorded for another version is refused", () => {
 		const pin = JSON.stringify({ "@vantageos/mcp-doctor": { version: "0.0.1", sha256: "a".repeat(64) } });
 		const r = gate(repoCopy({ pinFile: pin }));
-		expect(r.status).toBe(1);
+		expect(r.status).toBe(2);
 		expect(r.stderr).toMatch(/holds no sha256 for @vantageos\/mcp-doctor@/);
 	});
 	it("MUST_REFUSE: an unreadable pin file is refused", () => {
 		const r = gate(repoCopy({ pinFile: "{not json" }));
-		expect(r.status).toBe(1);
+		expect(r.status).toBe(2);
 		expect(r.stderr).toMatch(/s28-doctor-content\.json is unreadable/);
 	});
 });
