@@ -135,6 +135,14 @@ describe("s28-gate", () => {
 		expect(r.stderr).toMatch(/NON-CONFORMING src\/tools\.ts:5 widgets:list/);
 	});
 
+	it("MUST_BLOCK: a too-short marker on a CLAIM_WITHHELD site is reported once, not also stale", () => {
+		const src = `${header}export async function t() {\n\t// s28-exempt: nope\n\treturn convex.query("widgets:list" as any, {});\n}\n`;
+		const r = gate(tree(src, WITHHELD_TABLE));
+		expect(r.status).toBe(1);
+		expect(r.stderr).toMatch(/NON-CONFORMING/);
+		expect(r.stderr).not.toMatch(/STALE EXEMPTION/);
+	});
+
 	it("MUST_BLOCK: a could-not-judge site with no written exemption", () => {
 		const r = gate(
 			tree(
