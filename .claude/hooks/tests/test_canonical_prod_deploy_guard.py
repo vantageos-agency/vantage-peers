@@ -328,7 +328,11 @@ def _seed_convex(tmp_path):
     d.mkdir(exist_ok=True)
     (d / "leases.ts").write_text(
         "export const list = query({});\nexport const grant = mutation({});\n"
-        "export const peek = internalQuery({});\n")
+        "export const peek = internalQuery({});\n"
+        "// export const sneaky = query({});\nexport const sneaky = mutation({});\n"
+        "/* export const sneaky2 = query({}); */\nexport const sneaky2 = mutation({});\n"
+        "export const mixed = mutationWithQuery({});\n")
+    (d / "admin.ts").write_text("export const foo = query({});\n")
 
 
 def _run_hook(tmp_path, command):
@@ -346,6 +350,23 @@ def _run_hook(tmp_path, command):
     "npx convex run --prod leases:grant '{}' # read-only-query: peek",
     "npx convex run --prod leases:missing '{}' # read-only-query: peek",
     "npx convex run --prod nomodule:thing '{}' # read-only-query: peek",
+    # k1772 REVISE (Eta, PR 1868): a wrapper before the stdin-fed head
+    "echo deploy | env xargs npx convex",
+    "echo deploy | sudo xargs npx convex",
+    "echo deploy | nice xargs npx convex",
+    "echo deploy | command xargs npx convex",
+    "echo deploy | timeout 5 xargs npx convex",
+    "echo deploy | xargs -I{} sh -c 'npx convex {}'",
+    "echo deploy | busybox xargs npx convex",
+    "echo deploy | sh -c 'xargs npx convex'",
+    "echo deploy | xargs -n1 npx convex",
+    "echo deploy | parallel --pipe npx convex",
+    "echo deploy | xargs bunx convex",
+    # the marker on a mutation hidden by a comment, a flag value, a builder name
+    "npx convex run --prod leases:sneaky '{}' # read-only-query: peek",
+    "npx convex run --prod leases:sneaky2 '{}' # read-only-query: peek",
+    "npx convex run --prod --identity admin:foo leases:grant '{}' # read-only-query: peek",
+    "npx convex run --prod leases:mixed '{}' # read-only-query: peek",
 ])
 def test_stdin_fed_cli_and_unproven_run_kind_are_refused(tmp_path, command):
     _seed_convex(tmp_path)
@@ -357,6 +378,9 @@ def test_stdin_fed_cli_and_unproven_run_kind_are_refused(tmp_path, command):
     "npx convex run --prod leases:list # read-only-query: count",
     "npx convex run --prod leases:peek # read-only-query: count",
     "echo hi | xargs echo",
+    "git ls-files | xargs grep -l convex",
+    "ls | xargs echo npx convex",
+    "npx convex run --prod admin:foo '{}' # read-only-query: count",
 ])
 def test_legit_reads_and_dev_still_pass(tmp_path, command):
     _seed_convex(tmp_path)

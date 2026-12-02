@@ -1302,20 +1302,44 @@ def deploy_is_dev_keyed(command: str) -> bool:
 
 _RUN_FN_RE = re.compile(r"^([\w./-]+):(\w+)$")
 
+# Builders that DECLARE a query: a closed set, never a suffix match (a name like
+# `mutationWithQuery` is not a query). `customQuery` is the one custom builder
+# the repository defines.
+QUERY_BUILDERS = {"query", "internalQuery", "customQuery"}
+
+# `run` flags that take a VALUE; the value is never the function.
+_RUN_VALUE_FLAGS = {"--identity", "--admin-key", "--url", "--deployment-name",
+                    "--component", "--env-file", "--preview-name", "--deployment"}
+
+_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
+
 
 def run_function_is_query(tokens) -> bool:
     """True only when `convex run <module>:<fn>` names a function the repository
     DECLARES as a query (`query(` / `internalQuery(` / `publicQuery(`-style
     builders ending in `Query(`). Unreadable (module absent, name absent, kind
     unknown) is False: the guard refuses to judge, never an unchecked pass."""
+    tokens = [t.strip("'\"") for t in tokens]
     try:
-        i = list(tokens).index("run")
+        i = tokens.index("run")
     except ValueError:
         return False
-    ref = next((t for t in tokens[i + 1:] if _RUN_FN_RE.match(t.strip("'\""))), None)
-    if ref is None:
+    # The function is the first positional after `run`: flags and their values are
+    # skipped, and a second word shaped `module:fn` makes the command ambiguous.
+    refs, skip = [], False
+    for t in tokens[i + 1:]:
+        if skip:
+            skip = False
+            continue
+        if t.startswith("-"):
+            skip = t in _RUN_VALUE_FLAGS
+            continue
+        if _RUN_FN_RE.match(t):
+            refs.append(t)
+    if len(refs) != 1:
         return False
-    module, fn = _RUN_FN_RE.match(ref.strip("'\"")).groups()
+    module, fn = _RUN_FN_RE.match(refs[0]).groups()
     if ".." in module.split("/"):
         return False
     roots = [os.environ.get("CLAUDE_PROJECT_DIR"), os.getcwd(),
@@ -1328,8 +1352,9 @@ def run_function_is_query(tokens) -> bool:
                     src = fh.read()
             except OSError:
                 continue
-            m = re.search(rf"export\s+const\s+{re.escape(fn)}\s*=\s*(\w+)\s*\(", src)
-            return bool(m) and (m.group(1) == "query" or m.group(1).endswith("Query"))
+            src = _LINE_COMMENT_RE.sub("", _BLOCK_COMMENT_RE.sub("", src))
+            found = re.findall(rf"export\s+const\s+{re.escape(fn)}\s*=\s*(\w+)\s*\(", src)
+            return len(found) == 1 and found[0] in QUERY_BUILDERS
     return False
 
 
