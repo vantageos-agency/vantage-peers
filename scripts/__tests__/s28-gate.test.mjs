@@ -163,6 +163,8 @@ describe("s28-gate", () => {
 		);
 		expect(r.status).toBe(1);
 		expect(r.stderr).toMatch(/EXEMPTION TOO SHORT/);
+		// reported once: a marker that reached its site is consumed, so it is not also stale
+		expect(r.stderr).not.toMatch(/STALE EXEMPTION/);
 	});
 
 	it("MUST_BLOCK: a stale exemption that exempts no site", () => {
