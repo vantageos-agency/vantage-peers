@@ -1318,7 +1318,8 @@ def run_function_is_query(tokens) -> bool:
     module, fn = _RUN_FN_RE.match(ref.strip("'\"")).groups()
     if ".." in module.split("/"):
         return False
-    roots = [os.environ.get("CLAUDE_PROJECT_DIR"), os.getcwd()]
+    roots = [os.environ.get("CLAUDE_PROJECT_DIR"), os.getcwd(),
+             os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))]
     for root in filter(None, roots):
         for ext in (".ts", ".js"):
             path = os.path.join(root, "convex", module + ext)

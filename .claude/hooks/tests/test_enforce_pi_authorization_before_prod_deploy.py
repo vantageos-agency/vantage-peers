@@ -1228,7 +1228,7 @@ _READS_UNDER_MARKER = [
     "npx convex data --prod leases # read-only-query: G3 count of leases",
     "npx convex logs --prod # read-only-query: read the boot line",
     "npx convex env list --prod # read-only-query: names only",
-    "npx convex run --prod leases:list # read-only-query: G3 count",
+    "npx convex run --prod missions:list # read-only-query: G3 count",
     "npx convex env get FOO --prod # read-only-query: read one value",
     "npx convex function-spec --prod # read-only-query: list the functions",
     "npx convex insights --prod # read-only-query: read the insights",
