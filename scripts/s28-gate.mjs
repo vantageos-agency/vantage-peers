@@ -16,7 +16,7 @@
  *     `// s28-exempt: <reason of 20 characters or more>` on the site's line or in the
  *     run of comment lines directly above it;
  *   - on a written exemption that names no could-not-judge site (stale);
- *   - on a doctor whose installed version differs from the pin, a run that produced no
+ *   - on a doctor whose installed version or content hash differs from the pin, a run that produced no
  *     S-28 result, or a result whose state the gate does not know (fail closed).
  * Exit 0 only when all of the above hold. Output: one line per offending site, then the
  * counts.
@@ -26,6 +26,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { contentHash } from "./doctor-content-hash.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DOCTOR_PKG = "@vantageos/mcp-doctor";
@@ -60,6 +61,21 @@ try {
 const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
 if (pkg.version !== pinned)
 	fail([`S28-GATE REFUSED: installed ${DOCTOR_PKG}@${pkg.version} differs from the pin ${pinned}`]);
+// The version string does not prove the file: pin the CONTENT too (scripts/s28-doctor-content.json,
+// re-derived from the registry tarball with scripts/doctor-content-hash.mjs at every doctor bump).
+let contentPin;
+try {
+	contentPin = JSON.parse(readFileSync(join(REPO, "scripts", "s28-doctor-content.json"), "utf8"))[DOCTOR_PKG];
+} catch (e) {
+	fail([`S28-GATE REFUSED: scripts/s28-doctor-content.json is unreadable (${e.message})`]);
+}
+if (!contentPin || contentPin.version !== pinned || !/^[0-9a-f]{64}$/.test(contentPin.sha256 ?? ""))
+	fail([`S28-GATE REFUSED: scripts/s28-doctor-content.json holds no sha256 for ${DOCTOR_PKG}@${pinned} (found ${JSON.stringify(contentPin)}); re-pin with scripts/doctor-content-hash.mjs on the registry tarball`]);
+const installedHash = contentHash(dirname(pkgPath));
+if (installedHash !== contentPin.sha256)
+	fail([
+		`S28-GATE REFUSED: the installed ${DOCTOR_PKG}@${pkg.version} is not the published package: content sha256 ${installedHash} differs from the pinned ${contentPin.sha256}. Reinstall it (rm -rf node_modules/${DOCTOR_PKG} && bun install --frozen-lockfile).`,
+	]);
 const bin = join(dirname(pkgPath), typeof pkg.bin === "string" ? pkg.bin : pkg.bin["mcp-doctor"]);
 
 // ── the S-28 run ─────────────────────────────────────────────────────────────
