@@ -90,9 +90,10 @@ describe("getScopedUserToken", () => {
 			// (distinct from getServiceAccountToken's getSessionToken(id, "convex")).
 			expect(getNativeSessionToken).toHaveBeenCalledWith("sess_scoped_1");
 			expect(jwt).not.toBeNull();
+			if (jwt === null) throw new Error("jwt is null");
 
 			const payload = JSON.parse(
-				Buffer.from(jwt!.split(".")[1], "base64url").toString("utf-8"),
+				Buffer.from(jwt.split(".")[1], "base64url").toString("utf-8"),
 			);
 			expect(payload.org_id).toBe("org_perello");
 			expect(payload.org_role).toBe("org:admin");

@@ -25,6 +25,13 @@ import { describe, expect, it } from "vitest";
 import type { OAuthContext } from "../src/auth.js";
 import { registerTools } from "../src/tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 function masterCtx(): OAuthContext {
 	return {
 		clientId: "master",
@@ -127,7 +134,7 @@ const TASKS_FULL = [
 describe("LT — list_tasks row scoping (filtered door)", () => {
 	it("LT-T1 master → both rows visible", async () => {
 		const tools = captureTools({ "tasks:list": TASKS_FULL }, masterCtx());
-		const res = await tools.get("list_tasks")!.handler({});
+		const res = await registered(tools, "list_tasks").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("task_alpha");
 		expect(res.content[0].text).toContain("task_beta");
@@ -135,7 +142,7 @@ describe("LT — list_tasks row scoping (filtered door)", () => {
 
 	it("LT-ALLOW alpha caller → own-scope alpha task visible", async () => {
 		const tools = captureTools({ "tasks:list": TASKS_FULL }, alphaCtx());
-		const res = await tools.get("list_tasks")!.handler({});
+		const res = await registered(tools, "list_tasks").handler({});
 		expect(isForbidden(res)).toBe(false);
 		expect(res.content[0].text).toContain("task_alpha");
 	});
@@ -144,7 +151,7 @@ describe("LT — list_tasks row scoping (filtered door)", () => {
 		// RED before the fix: list_tasks returned every row → 'task_beta' leaked.
 		// GREEN after: scopeFilterList removes the out-of-scope row.
 		const tools = captureTools({ "tasks:list": TASKS_FULL }, alphaCtx());
-		const res = await tools.get("list_tasks")!.handler({});
+		const res = await registered(tools, "list_tasks").handler({});
 		expect(res.content[0].text).not.toContain("task_beta");
 	});
 });
@@ -174,7 +181,7 @@ describe("URT — update_recurring_task cross-scope mutation guard", () => {
 			{ "recurringTasks:getById": BETA_RECURRING },
 			masterCtx(),
 		);
-		const res = await tools.get("update_recurring_task")!.handler({
+		const res = await registered(tools, "update_recurring_task").handler({
 			recurringTaskId: "rt_beta",
 			priority: "high",
 		});
@@ -186,7 +193,7 @@ describe("URT — update_recurring_task cross-scope mutation guard", () => {
 			{ "recurringTasks:getById": ALPHA_RECURRING },
 			alphaCtx(),
 		);
-		const res = await tools.get("update_recurring_task")!.handler({
+		const res = await registered(tools, "update_recurring_task").handler({
 			recurringTaskId: "rt_alpha",
 			priority: "high",
 		});
@@ -201,7 +208,7 @@ describe("URT — update_recurring_task cross-scope mutation guard", () => {
 			{ "recurringTasks:getById": BETA_RECURRING },
 			alphaCtx(),
 		);
-		const res = await tools.get("update_recurring_task")!.handler({
+		const res = await registered(tools, "update_recurring_task").handler({
 			recurringTaskId: "rt_beta",
 			priority: "high",
 		});

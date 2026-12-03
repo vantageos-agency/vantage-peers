@@ -19,6 +19,13 @@ import {
 	harness,
 } from "./lib/s54Harness.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 describe("get_bulk_complete_run", () => {
 	const run = (over: Record<string, unknown> = {}) => ({
 		bulkRunId: "bulk-1760000000000-ab12cd34",
@@ -34,7 +41,7 @@ describe("get_bulk_complete_run", () => {
 
 	it("serves the run row to the master caller and queries tasks:getBulkCompleteRun by id", async () => {
 		const h = harness({ "tasks:getBulkCompleteRun": () => run() });
-		const res = await h.tools.get("get_bulk_complete_run")!.handler({
+		const res = await registered(h.tools, "get_bulk_complete_run").handler({
 			bulkRunId: "bulk-1760000000000-ab12cd34",
 		});
 		const out = expectServed(h.tools, "get_bulk_complete_run", res);
@@ -50,9 +57,9 @@ describe("get_bulk_complete_run", () => {
 
 	it("answers 'Bulk run not found' when no run has that id", async () => {
 		const h = harness({ "tasks:getBulkCompleteRun": () => null });
-		const res = await h.tools
-			.get("get_bulk_complete_run")!
-			.handler({ bulkRunId: "bulk-none" });
+		const res = await registered(h.tools, "get_bulk_complete_run").handler({
+			bulkRunId: "bulk-none",
+		});
 		expectRefused(res, /Bulk run not found: bulk-none/);
 	});
 
@@ -61,7 +68,7 @@ describe("get_bulk_complete_run", () => {
 		// refused typed (RBAC_DENIED verified-org-unresolved) before the door; it was
 		// answered "not found" by the door before, an error either way.
 		const h = harness({ "tasks:getBulkCompleteRun": () => run() }, CLIENT_CTX);
-		const res = await h.tools.get("get_bulk_complete_run")!.handler({
+		const res = await registered(h.tools, "get_bulk_complete_run").handler({
 			bulkRunId: "bulk-1760000000000-ab12cd34",
 		});
 		expectRefused(
@@ -75,7 +82,7 @@ describe("get_bulk_complete_run", () => {
 			{ "tasks:getBulkCompleteRun": () => run({ orgId: "other-org" }) },
 			{ ...CLIENT_CTX, clerkOrgSlug: "ops" },
 		);
-		const res = await h.tools.get("get_bulk_complete_run")!.handler({
+		const res = await registered(h.tools, "get_bulk_complete_run").handler({
 			bulkRunId: "bulk-1760000000000-ab12cd34",
 		});
 		expectRefused(res, /Bulk run not found/);
@@ -102,11 +109,13 @@ describe("billing_summary_by_project", () => {
 
 	it("forwards the period and project to tasks:billingSummaryByProject and serves the summary", async () => {
 		const h = harness({ "tasks:billingSummaryByProject": () => summary });
-		const res = await h.tools.get("billing_summary_by_project")!.handler({
-			project: "vantage-immo",
-			from: 1_000,
-			to: 2_000,
-		});
+		const res = await registered(h.tools, "billing_summary_by_project").handler(
+			{
+				project: "vantage-immo",
+				from: 1_000,
+				to: 2_000,
+			},
+		);
 		const out = expectServed(h.tools, "billing_summary_by_project", res);
 		expect(out).toEqual(summary);
 		expect(JSON.parse(res.content[0].text)).toEqual(summary);
@@ -132,9 +141,9 @@ describe("billing_summary_by_project", () => {
 			noDurationTasksTruncated: false,
 		};
 		const h = harness({ "tasks:billingSummaryByProject": () => withList });
-		const res = await h.tools
-			.get("billing_summary_by_project")!
-			.handler({ listNoDuration: true });
+		const res = await registered(h.tools, "billing_summary_by_project").handler(
+			{ listNoDuration: true },
+		);
 		const out = expectServed(h.tools, "billing_summary_by_project", res);
 		expect(out.noDurationTasks).toEqual(withList.noDurationTasks);
 		expect(h.calls[0].args.startDate).toBe(0);
@@ -147,7 +156,9 @@ describe("billing_summary_by_project", () => {
 			{ "tasks:billingSummaryByProject": () => summary },
 			CLIENT_CTX,
 		);
-		const res = await h.tools.get("billing_summary_by_project")!.handler({});
+		const res = await registered(h.tools, "billing_summary_by_project").handler(
+			{},
+		);
 		expectRefused(res, /requires master scope/);
 		expect(h.calls).toHaveLength(0);
 	});
@@ -169,9 +180,9 @@ describe("get_recurring_task", () => {
 
 	it("serves the stored template and queries recurringTasks:getById by id", async () => {
 		const h = harness({ "recurringTasks:getById": () => row });
-		const res = await h.tools
-			.get("get_recurring_task")!
-			.handler({ recurringTaskId: ID });
+		const res = await registered(h.tools, "get_recurring_task").handler({
+			recurringTaskId: ID,
+		});
 		const out = expectServed(h.tools, "get_recurring_task", res);
 		expect(out).toEqual(row);
 		expect(JSON.parse(res.content[0].text)).toEqual(row);
@@ -181,9 +192,9 @@ describe("get_recurring_task", () => {
 
 	it("answers 'Recurring task not found' when the door returns no row", async () => {
 		const h = harness({ "recurringTasks:getById": () => null });
-		const res = await h.tools
-			.get("get_recurring_task")!
-			.handler({ recurringTaskId: ID });
+		const res = await registered(h.tools, "get_recurring_task").handler({
+			recurringTaskId: ID,
+		});
 		expectRefused(res, /Recurring task not found/);
 	});
 });

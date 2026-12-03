@@ -91,7 +91,7 @@ describe("per-entity Convex ID schemas (Issues #996..#1063)", () => {
 				const result = schema.safeParse(TRUNCATED_ID);
 				expect(result.success).toBe(false);
 				if (!result.success) {
-					expect(result.error!.issues[0].message).toMatch(/32-char/i);
+					expect(result.error.issues[0].message).toMatch(/32-char/i);
 				}
 			});
 		});

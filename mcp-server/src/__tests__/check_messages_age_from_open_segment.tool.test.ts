@@ -23,6 +23,13 @@ import schema from "../../../convex/schema.js";
 import { LOCAL_STDIO_TRUST_CTX } from "../auth.js";
 import { registerTools } from "../tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 const modules = Object.fromEntries(
 	Object.entries(
 		import.meta.glob<Record<string, unknown>>("../../../convex/**/*.ts"),
@@ -135,7 +142,7 @@ describe("check_messages renders the age a station acts on", () => {
 			});
 		});
 
-		const text = await callText(tools.get("check_messages")!, {
+		const text = await callText(registered(tools, "check_messages"), {
 			recipient: "sigma",
 		});
 
@@ -204,7 +211,7 @@ describe("check_messages renders actionableStuckCount at the threshold boundary"
 			});
 		});
 
-		const text = await callText(tools.get("check_messages")!, {
+		const text = await callText(registered(tools, "check_messages"), {
 			recipient: "sigma",
 		});
 

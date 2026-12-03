@@ -312,9 +312,11 @@ describe("a seat that resolved no agent cannot act as one", () => {
 		expect(seatExempt(row, "clio")).toBe(true);
 		expect(seatExempt(row, "victor")).toBe(false);
 		expect(seatExempt({ ...row, seatAgent: null }, "clio")).toBe(false);
+		const seat = row.seatAgent;
+		if (!seat) throw new Error("fixture row has no seatAgent");
 		expect(
 			seatExempt(
-				{ ...row, seatAgent: { ...row.seatAgent!, orgId: "other-org" } },
+				{ ...row, seatAgent: { ...seat, orgId: "other-org" } },
 				"clio",
 			),
 		).toBe(false);

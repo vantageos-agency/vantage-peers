@@ -21,6 +21,13 @@ import { registerTools } from "../tools.js";
 import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents.js";
 import { seedBillableProjects } from "../../../tests/lib/seedBillableProjects.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 const modules = Object.fromEntries(
 	Object.entries(
 		import.meta.glob<Record<string, unknown>>("../../../convex/**/*.ts"),
@@ -92,7 +99,7 @@ describe("fail_task MCP tool — the third terminal state, distinguishable from 
 	});
 
 	it("fail_task returns status='failed', distinct from complete_task's 'done'", async () => {
-		const failCreate = await callText(tools.get("create_task")!, {
+		const failCreate = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "will-fail",
 			assignedTo: "sigma",
@@ -102,7 +109,7 @@ describe("fail_task MCP tool — the third terminal state, distinguishable from 
 		});
 		const failTaskId = JSON.parse(failCreate).taskId;
 
-		const doneCreate = await callText(tools.get("create_task")!, {
+		const doneCreate = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "will-succeed",
 			assignedTo: "sigma",
@@ -112,12 +119,12 @@ describe("fail_task MCP tool — the third terminal state, distinguishable from 
 		});
 		const doneTaskId = JSON.parse(doneCreate).taskId;
 
-		const failRes = await callText(tools.get("fail_task")!, {
+		const failRes = await callText(registered(tools, "fail_task"), {
 			taskId: failTaskId,
 			callerOrchestrator: "sigma",
 			failureNote: "Migration errored on row 4102, rolled back cleanly.",
 		});
-		const doneRes = await callText(tools.get("complete_task")!, {
+		const doneRes = await callText(registered(tools, "complete_task"), {
 			taskId: doneTaskId,
 			callerOrchestrator: "sigma",
 			completionNote: "Shipped and smoke-tested.",
@@ -126,7 +133,7 @@ describe("fail_task MCP tool — the third terminal state, distinguishable from 
 		expect(JSON.parse(failRes).status).toBe("failed");
 		expect(JSON.parse(doneRes).status).toBe("done");
 
-		const failRead = await callText(tools.get("get_task")!, {
+		const failRead = await callText(registered(tools, "get_task"), {
 			taskId: failTaskId,
 		});
 		expect(JSON.parse(failRead).status).toBe("failed");
@@ -134,7 +141,7 @@ describe("fail_task MCP tool — the third terminal state, distinguishable from 
 	});
 
 	it("update_task refuses status='failed' at the MCP boundary the same way it refuses 'blocked'", async () => {
-		const createRes = await callText(tools.get("create_task")!, {
+		const createRes = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "no-backdoor-to-failed",
 			assignedTo: "sigma",
@@ -148,14 +155,14 @@ describe("fail_task MCP tool — the third terminal state, distinguishable from 
 		// (mcp-server/src/tools.ts) — calling the underlying Convex mutation
 		// directly (bypassing the zod schema, as a malformed client could)
 		// still gets refused server-side.
-		const updateRes = await callText(tools.get("update_task")!, {
+		const updateRes = await callText(registered(tools, "update_task"), {
 			taskId,
 			callerOrchestrator: "sigma",
 			status: "failed",
 		});
 		expect(updateRes).toMatch(/FAILED_VIA_UPDATE_REFUSED/);
 
-		const read = await callText(tools.get("get_task")!, { taskId });
+		const read = await callText(registered(tools, "get_task"), { taskId });
 		expect(JSON.parse(read).status).toBe("todo");
 	});
 });
