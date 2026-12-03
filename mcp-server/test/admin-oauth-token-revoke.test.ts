@@ -53,7 +53,7 @@ beforeEach(() => {
 			state.calls.push({ name, args });
 			return state.impl(name, args);
 		},
-	} as any);
+	} as never);
 });
 
 function post(

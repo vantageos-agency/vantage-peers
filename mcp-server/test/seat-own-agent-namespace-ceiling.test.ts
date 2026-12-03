@@ -78,7 +78,7 @@ beforeEach(async () => {
 		mutation: async (name: string) => {
 			throw new Error(`unmocked mutation: ${name}`);
 		},
-	} as any);
+	} as never);
 });
 
 async function ctxOf(token: string): Promise<OAuthContext> {

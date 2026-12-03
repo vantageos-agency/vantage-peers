@@ -216,7 +216,7 @@ describe("list_messages — scopeFilterList symmetric audit", () => {
 	});
 
 	it("non-master: no rows → empty (no crash)", () => {
-		expect(scopeFilterList(ctx as any, [])).toHaveLength(0);
+		expect(scopeFilterList(ctx as never, [])).toHaveLength(0);
 	});
 });
 
