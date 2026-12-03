@@ -86,6 +86,13 @@ type CapturedTool = {
 	handler: (args: any) => any;
 };
 
+// Looks a registered tool up and fails loudly when it is absent.
+function tool(tools: Map<string, CapturedTool>, name: string): CapturedTool {
+	const found = tools.get(name);
+	if (found === undefined) throw new Error(`tool not registered: ${name}`);
+	return found;
+}
+
 function captureTools(
 	queryReturns: Record<string, unknown>,
 	oauthCtx: OAuthContext = masterCtx(),
@@ -155,7 +162,7 @@ describe("PROF — get_profile scope-aware", () => {
 			{ "profiles:getProfile": alphaProfile },
 			masterCtx(),
 		);
-		const res = await tools.get("get_profile")!.handler({
+		const res = await tool(tools, "get_profile").handler({
 			orchestratorId: "alpha-1",
 		});
 		expect(res.isError).not.toBe(true);
@@ -167,7 +174,7 @@ describe("PROF — get_profile scope-aware", () => {
 			{ "profiles:getProfile": alphaProfile },
 			alphaCtx(),
 		);
-		const res = await tools.get("get_profile")!.handler({
+		const res = await tool(tools, "get_profile").handler({
 			orchestratorId: "alpha-1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -175,7 +182,7 @@ describe("PROF — get_profile scope-aware", () => {
 
 	it("PROF-T3 master/local trust (explicit identity) → row returned", async () => {
 		const tools = captureTools({ "profiles:getProfile": betaProfile });
-		const res = await tools.get("get_profile")!.handler({
+		const res = await tool(tools, "get_profile").handler({
 			orchestratorId: "beta-1",
 		});
 		expect(res.isError).not.toBe(true);
@@ -187,7 +194,7 @@ describe("PROF — get_profile scope-aware", () => {
 			{ "profiles:getProfile": betaProfile },
 			alphaCtx(),
 		);
-		const res = await tools.get("get_profile")!.handler({
+		const res = await tool(tools, "get_profile").handler({
 			orchestratorId: "beta-1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -198,7 +205,7 @@ describe("PROF — get_profile scope-aware", () => {
 			{ "profiles:getProfile": alphaProfile },
 			alphaCtx(),
 		);
-		const res = await tools.get("get_profile")!.handler({
+		const res = await tool(tools, "get_profile").handler({
 			orchestratorId: "alpha-1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -235,7 +242,7 @@ describe("BCAST — list_broadcast_status scope-aware", () => {
 			{ "messages:listBroadcastStatus": BROADCAST_ENVELOPE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_broadcast_status")!.handler({
+		const res = await tool(tools, "list_broadcast_status").handler({
 			messageId: "m1",
 		});
 		expect(res.isError).not.toBe(true);
@@ -249,7 +256,7 @@ describe("BCAST — list_broadcast_status scope-aware", () => {
 			{ "messages:listBroadcastStatus": BROADCAST_ENVELOPE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_broadcast_status")!.handler({
+		const res = await tool(tools, "list_broadcast_status").handler({
 			messageId: "m1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -259,7 +266,7 @@ describe("BCAST — list_broadcast_status scope-aware", () => {
 		const tools = captureTools({
 			"messages:listBroadcastStatus": BROADCAST_ENVELOPE,
 		});
-		const res = await tools.get("list_broadcast_status")!.handler({
+		const res = await tool(tools, "list_broadcast_status").handler({
 			messageId: "m1",
 		});
 		expect(res.isError).not.toBe(true);
@@ -271,7 +278,7 @@ describe("BCAST — list_broadcast_status scope-aware", () => {
 			{ "messages:listBroadcastStatus": BROADCAST_ENVELOPE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_broadcast_status")!.handler({
+		const res = await tool(tools, "list_broadcast_status").handler({
 			messageId: "m1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -283,7 +290,7 @@ describe("BCAST — list_broadcast_status scope-aware", () => {
 			{ "messages:listBroadcastStatus": BROADCAST_ENVELOPE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_broadcast_status")!.handler({
+		const res = await tool(tools, "list_broadcast_status").handler({
 			messageId: "m1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -324,7 +331,7 @@ describe("LTBM — list_tasks_by_mission scope-aware", () => {
 			{ "tasks:listByMission": TASKS_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_tasks_by_mission")!.handler({
+		const res = await tool(tools, "list_tasks_by_mission").handler({
 			missionId: "m1",
 		});
 		expect(res.isError).not.toBe(true);
@@ -337,7 +344,7 @@ describe("LTBM — list_tasks_by_mission scope-aware", () => {
 			{ "tasks:listByMission": TASKS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_tasks_by_mission")!.handler({
+		const res = await tool(tools, "list_tasks_by_mission").handler({
 			missionId: "m1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -345,7 +352,7 @@ describe("LTBM — list_tasks_by_mission scope-aware", () => {
 
 	it("LTBM-T3 master/local trust → all rows visible", async () => {
 		const tools = captureTools({ "tasks:listByMission": TASKS_FIXTURE });
-		const res = await tools.get("list_tasks_by_mission")!.handler({
+		const res = await tool(tools, "list_tasks_by_mission").handler({
 			missionId: "m1",
 		});
 		expect(res.isError).not.toBe(true);
@@ -357,7 +364,7 @@ describe("LTBM — list_tasks_by_mission scope-aware", () => {
 			{ "tasks:listByMission": TASKS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_tasks_by_mission")!.handler({
+		const res = await tool(tools, "list_tasks_by_mission").handler({
 			missionId: "m1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -369,7 +376,7 @@ describe("LTBM — list_tasks_by_mission scope-aware", () => {
 			{ "tasks:listByMission": TASKS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_tasks_by_mission")!.handler({
+		const res = await tool(tools, "list_tasks_by_mission").handler({
 			missionId: "m1",
 		});
 		expect(isForbiddenResponse(res)).toBe(false);
@@ -398,33 +405,43 @@ const betaMission = {
 describe("GMIS — get_mission scope-aware", () => {
 	it("GMIS-T1 master scope → row returned", async () => {
 		const tools = captureTools({ "missions:get": alphaMission }, masterCtx());
-		const res = await tools.get("get_mission")!.handler({ missionId: "mis_a" });
+		const res = await tool(tools, "get_mission").handler({
+			missionId: "mis_a",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("Alpha Mission");
 	});
 
 	it("GMIS-T2 non-master in-scope → NOT Forbidden", async () => {
 		const tools = captureTools({ "missions:get": alphaMission }, alphaCtx());
-		const res = await tools.get("get_mission")!.handler({ missionId: "mis_a" });
+		const res = await tool(tools, "get_mission").handler({
+			missionId: "mis_a",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
 	it("GMIS-T3 master/local trust → row returned", async () => {
 		const tools = captureTools({ "missions:get": betaMission });
-		const res = await tools.get("get_mission")!.handler({ missionId: "mis_b" });
+		const res = await tool(tools, "get_mission").handler({
+			missionId: "mis_b",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("Beta Mission");
 	});
 
 	it("GMIS-M1 cross-tenant: alpha caller, beta mission → NOT Forbidden", async () => {
 		const tools = captureTools({ "missions:get": betaMission }, alphaCtx());
-		const res = await tools.get("get_mission")!.handler({ missionId: "mis_b" });
+		const res = await tool(tools, "get_mission").handler({
+			missionId: "mis_b",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
 	it("GMIS-M2 alpha caller, alpha mission → row content visible (no Forbidden)", async () => {
 		const tools = captureTools({ "missions:get": alphaMission }, alphaCtx());
-		const res = await tools.get("get_mission")!.handler({ missionId: "mis_a" });
+		const res = await tool(tools, "get_mission").handler({
+			missionId: "mis_a",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("Alpha Mission");
 	});
@@ -455,7 +472,7 @@ const betaDiary = {
 describe("GDIA — get_diary scope-aware", () => {
 	it("GDIA-T1 master scope → row returned", async () => {
 		const tools = captureTools({ "diary:get": alphaDiary }, masterCtx());
-		const res = await tools.get("get_diary")!.handler({
+		const res = await tool(tools, "get_diary").handler({
 			date: "2026-06-03",
 			orchestrator: "alpha",
 		});
@@ -465,7 +482,7 @@ describe("GDIA — get_diary scope-aware", () => {
 
 	it("GDIA-T2 non-master in-scope → NOT Forbidden", async () => {
 		const tools = captureTools({ "diary:get": alphaDiary }, alphaCtx());
-		const res = await tools.get("get_diary")!.handler({
+		const res = await tool(tools, "get_diary").handler({
 			date: "2026-06-03",
 			orchestrator: "alpha",
 		});
@@ -474,7 +491,7 @@ describe("GDIA — get_diary scope-aware", () => {
 
 	it("GDIA-T3 master/local trust → row returned", async () => {
 		const tools = captureTools({ "diary:get": betaDiary });
-		const res = await tools.get("get_diary")!.handler({
+		const res = await tool(tools, "get_diary").handler({
 			date: "2026-06-03",
 			orchestrator: "beta",
 		});
@@ -484,7 +501,7 @@ describe("GDIA — get_diary scope-aware", () => {
 
 	it("GDIA-M1 cross-tenant: alpha caller, beta diary → NOT Forbidden", async () => {
 		const tools = captureTools({ "diary:get": betaDiary }, alphaCtx());
-		const res = await tools.get("get_diary")!.handler({
+		const res = await tool(tools, "get_diary").handler({
 			date: "2026-06-03",
 			orchestrator: "beta",
 		});
@@ -493,7 +510,7 @@ describe("GDIA — get_diary scope-aware", () => {
 
 	it("GDIA-M2 alpha caller, alpha diary → content visible (no Forbidden)", async () => {
 		const tools = captureTools({ "diary:get": alphaDiary }, alphaCtx());
-		const res = await tools.get("get_diary")!.handler({
+		const res = await tool(tools, "get_diary").handler({
 			date: "2026-06-03",
 			orchestrator: "alpha",
 		});
