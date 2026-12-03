@@ -141,7 +141,7 @@ type CapturedTool = {
 	description: string;
 	schema: Record<string, unknown>;
 	annotations: Record<string, unknown>;
-	handler: (args: any) => any;
+	handler: (args: Record<string, unknown>) => unknown;
 };
 
 function captureRegisteredTools(
@@ -173,7 +173,7 @@ function captureRegisteredTools(
 			description: string,
 			schema: Record<string, unknown>,
 			annotations: Record<string, unknown>,
-			handler: (args: any) => any,
+			handler: (args: Record<string, unknown>) => unknown,
 		) => {
 			tools.set(name, {
 				name,
@@ -190,7 +190,7 @@ function captureRegisteredTools(
 				inputSchema?: Record<string, unknown>;
 				annotations?: Record<string, unknown>;
 			},
-			handler: (args: any) => any,
+			handler: (args: Record<string, unknown>) => unknown,
 		) => {
 			tools.set(name, {
 				name,
@@ -200,12 +200,12 @@ function captureRegisteredTools(
 				handler,
 			});
 		},
-	} as any;
+	} as never;
 	const mockConvex = {
 		query: async () => null,
 		mutation: async () => null,
 		action: async () => null,
-	} as any;
+	} as never;
 	registerTools(mockServer, mockConvex, oauthCtx);
 	return tools;
 }
