@@ -51,7 +51,7 @@ import {
 	type DoorScopeFacts,
 	resolveDoorScope,
 } from "../src/doorScope.js";
-import { verifiedActorOf } from "../src/verifiedActor.js";
+import { VERIFIED_ACTOR_DOORS, verifiedActorOf } from "../src/verifiedActor.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOLS_SRC = readFileSync(resolve(HERE, "../src/tools.ts"), "utf8");
@@ -116,7 +116,7 @@ describe("pin 2b — the KB tools (tools/kbIngest.ts) call their doors through t
 	);
 	const calls = [
 		...KB_SRC.matchAll(
-			/convex\.(?:mutation|action)\(\s*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
+			/convex\.(?:mutation|action)\(\s*(?:\/\/[^\n]*\s*|\/\*[\s\S]*?\*\/\s*)*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
 		),
 	];
 	it("finds the five KB door calls", () => {
@@ -142,7 +142,7 @@ describe("pin 2b — the KB tools (tools/kbIngest.ts) call their doors through t
 describe("pin 2 — every scope-taking door call goes through the resolver", () => {
 	const calls = [
 		...TOOLS_SRC.matchAll(
-			/convex\.(?:mutation|query|action)\(\s*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
+			/convex\.(?:mutation|query|action)\(\s*(?:\/\/[^\n]*\s*|\/\*[\s\S]*?\*\/\s*)*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
 		),
 	];
 
@@ -188,7 +188,13 @@ describe("pin 2 — every scope-taking door call goes through the resolver", () 
 		const undeclared = new Set<string>();
 		for (const m of calls) {
 			const door = `${m[1]}:${m[2]}`;
-			if (DOOR_SCOPE[door] !== undefined || MODULES[m[1]] === undefined)
+			// A verified-actor door is claimed by doorClaim (the agent ID), not by a
+			// DOOR_SCOPE entry: its validator may still list a scope argument.
+			if (
+				DOOR_SCOPE[door] !== undefined ||
+				VERIFIED_ACTOR_DOORS.has(door) ||
+				MODULES[m[1]] === undefined
+			)
 				continue;
 			if (acceptedScopeArgs(door).length > 0) undeclared.add(door);
 		}
