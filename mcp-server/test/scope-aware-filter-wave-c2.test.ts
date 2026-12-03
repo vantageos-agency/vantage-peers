@@ -105,6 +105,13 @@ type CapturedTool = {
 	handler: (args: any) => any;
 };
 
+// Looks a registered tool up and fails loudly when it is absent.
+function tool(tools: Map<string, CapturedTool>, name: string): CapturedTool {
+	const found = tools.get(name);
+	if (found === undefined) throw new Error(`tool not registered: ${name}`);
+	return found;
+}
+
 function captureTools(
 	queryReturns: Record<string, unknown>,
 	oauthCtx: OAuthContext = masterCtx(),
@@ -177,7 +184,7 @@ describe("LRCT — list_recurring_tasks scope-aware", () => {
 			{ "recurringTasks:list": RECURRING_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_recurring_tasks")!.handler({});
+		const res = await tool(tools, "list_recurring_tasks").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("rt_a1");
 		expect(res.content[0].text).toContain("rt_b1");
@@ -188,13 +195,13 @@ describe("LRCT — list_recurring_tasks scope-aware", () => {
 			{ "recurringTasks:list": RECURRING_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_recurring_tasks")!.handler({});
+		const res = await tool(tools, "list_recurring_tasks").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
 	it("LRCT-T3 master/local trust → all rows visible", async () => {
 		const tools = captureTools({ "recurringTasks:list": RECURRING_FIXTURE });
-		const res = await tools.get("list_recurring_tasks")!.handler({});
+		const res = await tool(tools, "list_recurring_tasks").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("rt_b1");
 	});
@@ -204,7 +211,7 @@ describe("LRCT — list_recurring_tasks scope-aware", () => {
 			{ "recurringTasks:list": RECURRING_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_recurring_tasks")!.handler({});
+		const res = await tool(tools, "list_recurring_tasks").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).not.toContain("rt_b1");
 	});
@@ -214,7 +221,7 @@ describe("LRCT — list_recurring_tasks scope-aware", () => {
 			{ "recurringTasks:list": RECURRING_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_recurring_tasks")!.handler({});
+		const res = await tool(tools, "list_recurring_tasks").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("rt_a1");
 	});
@@ -251,7 +258,7 @@ describe("LMND — list_mandates scope-aware", () => {
 			{ "mandates:list": MANDATES_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_mandates")!.handler({});
+		const res = await tool(tools, "list_mandates").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("mnd_a1");
 		expect(res.content[0].text).toContain("mnd_b1");
@@ -262,13 +269,13 @@ describe("LMND — list_mandates scope-aware", () => {
 			{ "mandates:list": MANDATES_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_mandates")!.handler({});
+		const res = await tool(tools, "list_mandates").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
 	it("LMND-T3 master/local trust → all rows visible", async () => {
 		const tools = captureTools({ "mandates:list": MANDATES_FIXTURE });
-		const res = await tools.get("list_mandates")!.handler({});
+		const res = await tool(tools, "list_mandates").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("mnd_b1");
 	});
@@ -278,7 +285,7 @@ describe("LMND — list_mandates scope-aware", () => {
 			{ "mandates:list": MANDATES_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_mandates")!.handler({});
+		const res = await tool(tools, "list_mandates").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).not.toContain("mnd_b1");
 	});
@@ -288,7 +295,7 @@ describe("LMND — list_mandates scope-aware", () => {
 			{ "mandates:list": MANDATES_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_mandates")!.handler({});
+		const res = await tool(tools, "list_mandates").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("mnd_a1");
 	});
@@ -315,33 +322,33 @@ const betaBu = {
 describe("GBU — get_bu scope-aware", () => {
 	it("GBU-T1 master scope → row returned", async () => {
 		const tools = captureTools({ "businessUnits:get": alphaBu }, masterCtx());
-		const res = await tools.get("get_bu")!.handler({ buId: "bu_a" });
+		const res = await tool(tools, "get_bu").handler({ buId: "bu_a" });
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("Alpha BU");
 	});
 
 	it("GBU-T2 non-master in-scope → NOT Forbidden", async () => {
 		const tools = captureTools({ "businessUnits:get": alphaBu }, alphaCtx());
-		const res = await tools.get("get_bu")!.handler({ buId: "bu_a" });
+		const res = await tool(tools, "get_bu").handler({ buId: "bu_a" });
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
 	it("GBU-T3 master/local trust → row returned", async () => {
 		const tools = captureTools({ "businessUnits:get": betaBu });
-		const res = await tools.get("get_bu")!.handler({ buId: "bu_b" });
+		const res = await tool(tools, "get_bu").handler({ buId: "bu_b" });
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("Beta BU");
 	});
 
 	it("GBU-M1 cross-tenant: alpha caller, beta BU → NOT Forbidden", async () => {
 		const tools = captureTools({ "businessUnits:get": betaBu }, alphaCtx());
-		const res = await tools.get("get_bu")!.handler({ buId: "bu_b" });
+		const res = await tool(tools, "get_bu").handler({ buId: "bu_b" });
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
 	it("GBU-M2 alpha caller, alpha BU → content visible (no Forbidden)", async () => {
 		const tools = captureTools({ "businessUnits:get": alphaBu }, alphaCtx());
-		const res = await tools.get("get_bu")!.handler({ buId: "bu_a" });
+		const res = await tool(tools, "get_bu").handler({ buId: "bu_a" });
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("Alpha BU");
 	});
@@ -378,7 +385,7 @@ describe("LBUS — list_bus scope-aware", () => {
 			{ "businessUnits:list": BUS_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_bus")!.handler({});
+		const res = await tool(tools, "list_bus").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("bu_a1");
 		expect(res.content[0].text).toContain("bu_b1");
@@ -389,13 +396,13 @@ describe("LBUS — list_bus scope-aware", () => {
 			{ "businessUnits:list": BUS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_bus")!.handler({});
+		const res = await tool(tools, "list_bus").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
 	it("LBUS-T3 master/local trust → all rows visible", async () => {
 		const tools = captureTools({ "businessUnits:list": BUS_FIXTURE });
-		const res = await tools.get("list_bus")!.handler({});
+		const res = await tool(tools, "list_bus").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("bu_b1");
 	});
@@ -405,7 +412,7 @@ describe("LBUS — list_bus scope-aware", () => {
 			{ "businessUnits:list": BUS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_bus")!.handler({});
+		const res = await tool(tools, "list_bus").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).not.toContain("bu_b1");
 	});
@@ -415,7 +422,7 @@ describe("LBUS — list_bus scope-aware", () => {
 			{ "businessUnits:list": BUS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_bus")!.handler({});
+		const res = await tool(tools, "list_bus").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("bu_a1");
 	});
@@ -452,7 +459,7 @@ describe("LRM — list_repo_mappings scope-aware", () => {
 			{ "githubRepoMapping:list": REPO_MAPPINGS_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_repo_mappings")!.handler({});
+		const res = await tool(tools, "list_repo_mappings").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("rm_a1");
 		expect(res.content[0].text).toContain("rm_b1");
@@ -463,7 +470,7 @@ describe("LRM — list_repo_mappings scope-aware", () => {
 			{ "githubRepoMapping:list": REPO_MAPPINGS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_repo_mappings")!.handler({});
+		const res = await tool(tools, "list_repo_mappings").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
@@ -471,7 +478,7 @@ describe("LRM — list_repo_mappings scope-aware", () => {
 		const tools = captureTools({
 			"githubRepoMapping:list": REPO_MAPPINGS_FIXTURE,
 		});
-		const res = await tools.get("list_repo_mappings")!.handler({});
+		const res = await tool(tools, "list_repo_mappings").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("rm_b1");
 	});
@@ -481,7 +488,7 @@ describe("LRM — list_repo_mappings scope-aware", () => {
 			{ "githubRepoMapping:list": REPO_MAPPINGS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_repo_mappings")!.handler({});
+		const res = await tool(tools, "list_repo_mappings").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).not.toContain("rm_b1");
 	});
@@ -491,7 +498,7 @@ describe("LRM — list_repo_mappings scope-aware", () => {
 			{ "githubRepoMapping:list": REPO_MAPPINGS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_repo_mappings")!.handler({});
+		const res = await tool(tools, "list_repo_mappings").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("rm_a1");
 	});
@@ -528,7 +535,7 @@ describe("LISS — list_issues scope-aware", () => {
 			{ "issues:listByProject": ISSUES_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_issues")!.handler({});
+		const res = await tool(tools, "list_issues").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("iss_a1");
 		expect(res.content[0].text).toContain("iss_b1");
@@ -549,13 +556,13 @@ describe("LISS — list_issues scope-aware", () => {
 			{ "issues:listByProject": ISSUES_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_issues")!.handler({});
+		const res = await tool(tools, "list_issues").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
 	it("LISS-T3 master/local trust → all rows visible", async () => {
 		const tools = captureTools({ "issues:listByProject": ISSUES_FIXTURE });
-		const res = await tools.get("list_issues")!.handler({});
+		const res = await tool(tools, "list_issues").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("iss_b1");
 	});
@@ -565,7 +572,7 @@ describe("LISS — list_issues scope-aware", () => {
 			{ "issues:listByProject": ISSUES_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_issues")!.handler({});
+		const res = await tool(tools, "list_issues").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 		expect(res.content[0].text).not.toContain("iss_b1");
 	});
@@ -575,7 +582,7 @@ describe("LISS — list_issues scope-aware", () => {
 			{ "issues:listByProject": ISSUES_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_issues")!.handler({});
+		const res = await tool(tools, "list_issues").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 });

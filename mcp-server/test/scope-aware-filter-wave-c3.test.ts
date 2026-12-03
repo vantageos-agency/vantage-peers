@@ -99,6 +99,13 @@ type CapturedTool = {
 	handler: (args: any) => any;
 };
 
+// Looks a registered tool up and fails loudly when it is absent.
+function tool(tools: Map<string, CapturedTool>, name: string): CapturedTool {
+	const found = tools.get(name);
+	if (found === undefined) throw new Error(`tool not registered: ${name}`);
+	return found;
+}
+
 function captureTools(
 	queryReturns: Record<string, unknown>,
 	oauthCtx: OAuthContext = masterCtx(),
@@ -176,9 +183,10 @@ describe("GISS — get_issue scope-aware", () => {
 			{ "issues:getByRepoNumber": alphaIssue },
 			masterCtx(),
 		);
-		const res = await tools
-			.get("get_issue")!
-			.handler({ repo: "x/y", issueNumber: 1 });
+		const res = await tool(tools, "get_issue").handler({
+			repo: "x/y",
+			issueNumber: 1,
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("alpha issue");
 	});
@@ -197,9 +205,10 @@ describe("GISS — get_issue scope-aware", () => {
 			{ "issues:getByRepoNumber": alphaIssue },
 			alphaCtx(),
 		);
-		const res = await tools
-			.get("get_issue")!
-			.handler({ repo: "x/y", issueNumber: 1 });
+		const res = await tool(tools, "get_issue").handler({
+			repo: "x/y",
+			issueNumber: 1,
+		});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
@@ -207,9 +216,10 @@ describe("GISS — get_issue scope-aware", () => {
 		const { tools } = captureTools({
 			"issues:getByRepoNumber": betaIssue,
 		});
-		const res = await tools
-			.get("get_issue")!
-			.handler({ repo: "x/y", issueNumber: 2 });
+		const res = await tool(tools, "get_issue").handler({
+			repo: "x/y",
+			issueNumber: 2,
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("beta issue");
 	});
@@ -219,9 +229,10 @@ describe("GISS — get_issue scope-aware", () => {
 			{ "issues:getByRepoNumber": betaIssue },
 			alphaCtx(),
 		);
-		const res = await tools
-			.get("get_issue")!
-			.handler({ repo: "x/y", issueNumber: 2 });
+		const res = await tool(tools, "get_issue").handler({
+			repo: "x/y",
+			issueNumber: 2,
+		});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
@@ -230,9 +241,10 @@ describe("GISS — get_issue scope-aware", () => {
 			{ "issues:getByRepoNumber": alphaIssue },
 			alphaCtx(),
 		);
-		const res = await tools
-			.get("get_issue")!
-			.handler({ repo: "x/y", issueNumber: 1 });
+		const res = await tool(tools, "get_issue").handler({
+			repo: "x/y",
+			issueNumber: 1,
+		});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 });
@@ -254,7 +266,7 @@ describe("IST — issue_stats scope-aware", () => {
 			{ "issues:getStats": STATS_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("issue_stats")!.handler({});
+		const res = await tool(tools, "issue_stats").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain('"open": 3');
 	});
@@ -270,7 +282,7 @@ describe("IST — issue_stats scope-aware", () => {
 			{ "issues:getStats": STATS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("issue_stats")!.handler({});
+		const res = await tool(tools, "issue_stats").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
@@ -278,7 +290,7 @@ describe("IST — issue_stats scope-aware", () => {
 		const { tools } = captureTools({
 			"issues:getStats": STATS_FIXTURE,
 		});
-		const res = await tools.get("issue_stats")!.handler({});
+		const res = await tool(tools, "issue_stats").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain('"open": 3');
 	});
@@ -288,7 +300,7 @@ describe("IST — issue_stats scope-aware", () => {
 			{ "issues:getStats": STATS_FIXTURE },
 			betaCtx(),
 		);
-		const res = await tools.get("issue_stats")!.handler({});
+		const res = await tool(tools, "issue_stats").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
@@ -297,7 +309,7 @@ describe("IST — issue_stats scope-aware", () => {
 			{ "issues:getStats": STATS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("issue_stats")!.handler({});
+		const res = await tool(tools, "issue_stats").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 });
@@ -335,9 +347,9 @@ describe("SFP — search_fix_patterns scope-aware", () => {
 			{},
 			{ "search:searchFixPatterns": FIX_PATTERN_FIXTURE },
 		);
-		const res = await tools
-			.get("search_fix_patterns")!
-			.handler({ query: "symptom" });
+		const res = await tool(tools, "search_fix_patterns").handler({
+			query: "symptom",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("fp_a1");
 		expect(res.content[0].text).toContain("fp_b1");
@@ -350,9 +362,9 @@ describe("SFP — search_fix_patterns scope-aware", () => {
 			{},
 			{ "search:searchFixPatterns": FIX_PATTERN_FIXTURE },
 		);
-		const res = await tools
-			.get("search_fix_patterns")!
-			.handler({ query: "symptom" });
+		const res = await tool(tools, "search_fix_patterns").handler({
+			query: "symptom",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
@@ -363,9 +375,9 @@ describe("SFP — search_fix_patterns scope-aware", () => {
 			{},
 			{ "search:searchFixPatterns": FIX_PATTERN_FIXTURE },
 		);
-		const res = await tools
-			.get("search_fix_patterns")!
-			.handler({ query: "symptom" });
+		const res = await tool(tools, "search_fix_patterns").handler({
+			query: "symptom",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("fp_b1");
 	});
@@ -377,9 +389,9 @@ describe("SFP — search_fix_patterns scope-aware", () => {
 			{},
 			{ "search:searchFixPatterns": FIX_PATTERN_FIXTURE },
 		);
-		const res = await tools
-			.get("search_fix_patterns")!
-			.handler({ query: "symptom" });
+		const res = await tool(tools, "search_fix_patterns").handler({
+			query: "symptom",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).not.toContain("fp_b1");
 	});
@@ -391,9 +403,9 @@ describe("SFP — search_fix_patterns scope-aware", () => {
 			{},
 			{ "search:searchFixPatterns": FIX_PATTERN_FIXTURE },
 		);
-		const res = await tools
-			.get("search_fix_patterns")!
-			.handler({ query: "symptom" });
+		const res = await tool(tools, "search_fix_patterns").handler({
+			query: "symptom",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("fp_a1");
 	});
@@ -409,7 +421,7 @@ describe("LFP — list_fix_patterns scope-aware", () => {
 			{ "fixPatterns:listAll": FIX_PATTERN_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_fix_patterns")!.handler({});
+		const res = await tool(tools, "list_fix_patterns").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("fp_a1");
 		expect(res.content[0].text).toContain("fp_b1");
@@ -420,7 +432,7 @@ describe("LFP — list_fix_patterns scope-aware", () => {
 			{ "fixPatterns:listAll": FIX_PATTERN_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_fix_patterns")!.handler({});
+		const res = await tool(tools, "list_fix_patterns").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
@@ -428,7 +440,7 @@ describe("LFP — list_fix_patterns scope-aware", () => {
 		const { tools } = captureTools({
 			"fixPatterns:listAll": FIX_PATTERN_FIXTURE,
 		});
-		const res = await tools.get("list_fix_patterns")!.handler({});
+		const res = await tool(tools, "list_fix_patterns").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("fp_b1");
 	});
@@ -438,7 +450,7 @@ describe("LFP — list_fix_patterns scope-aware", () => {
 			{ "fixPatterns:listAll": FIX_PATTERN_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_fix_patterns")!.handler({});
+		const res = await tool(tools, "list_fix_patterns").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).not.toContain("fp_b1");
 	});
@@ -448,7 +460,7 @@ describe("LFP — list_fix_patterns scope-aware", () => {
 			{ "fixPatterns:listAll": FIX_PATTERN_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_fix_patterns")!.handler({});
+		const res = await tool(tools, "list_fix_patterns").handler({});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("fp_a1");
 	});
@@ -477,9 +489,9 @@ describe("GMT — get_mission_template scope-aware", () => {
 			{ "missionTemplates:getByName": alphaTemplate },
 			masterCtx(),
 		);
-		const res = await tools
-			.get("get_mission_template")!
-			.handler({ name: "alpha-template" });
+		const res = await tool(tools, "get_mission_template").handler({
+			name: "alpha-template",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("alpha-template");
 	});
@@ -489,9 +501,9 @@ describe("GMT — get_mission_template scope-aware", () => {
 			{ "missionTemplates:getByName": alphaTemplate },
 			alphaCtx(),
 		);
-		const res = await tools
-			.get("get_mission_template")!
-			.handler({ name: "alpha-template" });
+		const res = await tool(tools, "get_mission_template").handler({
+			name: "alpha-template",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
@@ -499,9 +511,9 @@ describe("GMT — get_mission_template scope-aware", () => {
 		const { tools } = captureTools({
 			"missionTemplates:getByName": betaTemplate,
 		});
-		const res = await tools
-			.get("get_mission_template")!
-			.handler({ name: "beta-template" });
+		const res = await tool(tools, "get_mission_template").handler({
+			name: "beta-template",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("beta-template");
 	});
@@ -511,9 +523,9 @@ describe("GMT — get_mission_template scope-aware", () => {
 			{ "missionTemplates:getByName": betaTemplate },
 			alphaCtx(),
 		);
-		const res = await tools
-			.get("get_mission_template")!
-			.handler({ name: "beta-template" });
+		const res = await tool(tools, "get_mission_template").handler({
+			name: "beta-template",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 	});
 
@@ -522,9 +534,9 @@ describe("GMT — get_mission_template scope-aware", () => {
 			{ "missionTemplates:getByName": alphaTemplate },
 			alphaCtx(),
 		);
-		const res = await tools
-			.get("get_mission_template")!
-			.handler({ name: "alpha-template" });
+		const res = await tool(tools, "get_mission_template").handler({
+			name: "alpha-template",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("alpha-template");
 	});
@@ -560,9 +572,10 @@ describe("ITM — instantiate_template_into_mission scope-aware (write, pre-muta
 				},
 			},
 		);
-		const res = await tools
-			.get("instantiate_template_into_mission")!
-			.handler({ templateName: "alpha-template", missionId: "msn_a" });
+		const res = await tool(tools, "instantiate_template_into_mission").handler({
+			templateName: "alpha-template",
+			missionId: "msn_a",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("t1");
 		expect(
@@ -582,9 +595,10 @@ describe("ITM — instantiate_template_into_mission scope-aware (write, pre-muta
 				},
 			},
 		);
-		const res = await tools
-			.get("instantiate_template_into_mission")!
-			.handler({ templateName: "alpha-template", missionId: "msn_a" });
+		const res = await tool(tools, "instantiate_template_into_mission").handler({
+			templateName: "alpha-template",
+			missionId: "msn_a",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(
 			mutationCalls.some(
@@ -603,9 +617,10 @@ describe("ITM — instantiate_template_into_mission scope-aware (write, pre-muta
 				},
 			},
 		);
-		const res = await tools
-			.get("instantiate_template_into_mission")!
-			.handler({ templateName: "alpha-template", missionId: "msn_a" });
+		const res = await tool(tools, "instantiate_template_into_mission").handler({
+			templateName: "alpha-template",
+			missionId: "msn_a",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(
 			mutationCalls.some(
@@ -624,9 +639,10 @@ describe("ITM — instantiate_template_into_mission scope-aware (write, pre-muta
 				},
 			},
 		);
-		const res = await tools
-			.get("instantiate_template_into_mission")!
-			.handler({ templateName: "x", missionId: "msn_b" });
+		const res = await tool(tools, "instantiate_template_into_mission").handler({
+			templateName: "x",
+			missionId: "msn_b",
+		});
 		// Mutation MUST NOT have run (pre-mutation guard).
 		expect(
 			mutationCalls.some(
@@ -647,9 +663,10 @@ describe("ITM — instantiate_template_into_mission scope-aware (write, pre-muta
 				},
 			},
 		);
-		const res = await tools
-			.get("instantiate_template_into_mission")!
-			.handler({ templateName: "alpha-template", missionId: "msn_a" });
+		const res = await tool(tools, "instantiate_template_into_mission").handler({
+			templateName: "alpha-template",
+			missionId: "msn_a",
+		});
 		expect(isForbiddenResponse(res)).toBe(false);
 		expect(res.content[0].text).toContain("t1");
 		expect(
@@ -691,7 +708,7 @@ describe("LE — list_errors scope-aware", () => {
 			{ "errorMonitor:listErrors": ERRORS_FIXTURE },
 			masterCtx(),
 		);
-		const res = await tools.get("list_errors")!.handler({});
+		const res = await tool(tools, "list_errors").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("err_a1");
 		expect(res.content[0].text).toContain("err_b1");
@@ -710,7 +727,7 @@ describe("LE — list_errors scope-aware", () => {
 			{ "errorMonitor:listErrors": ERRORS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_errors")!.handler({});
+		const res = await tool(tools, "list_errors").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
@@ -718,7 +735,7 @@ describe("LE — list_errors scope-aware", () => {
 		const { tools } = captureTools({
 			"errorMonitor:listErrors": ERRORS_FIXTURE,
 		});
-		const res = await tools.get("list_errors")!.handler({});
+		const res = await tool(tools, "list_errors").handler({});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("err_b1");
 	});
@@ -731,7 +748,7 @@ describe("LE — list_errors scope-aware", () => {
 			{ "errorMonitor:listErrors": ERRORS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_errors")!.handler({});
+		const res = await tool(tools, "list_errors").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 		expect(res.content[0].text).not.toContain("err_b1");
 	});
@@ -741,7 +758,7 @@ describe("LE — list_errors scope-aware", () => {
 			{ "errorMonitor:listErrors": ERRORS_FIXTURE },
 			alphaCtx(),
 		);
-		const res = await tools.get("list_errors")!.handler({});
+		const res = await tool(tools, "list_errors").handler({});
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 });
@@ -769,7 +786,7 @@ describe("GE — get_error scope-aware", () => {
 			{ "errorMonitor:getError": alphaError },
 			masterCtx(),
 		);
-		const res = await tools.get("get_error")!.handler({ errorId: "err_a" });
+		const res = await tool(tools, "get_error").handler({ errorId: "err_a" });
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("alpha error");
 	});
@@ -782,7 +799,7 @@ describe("GE — get_error scope-aware", () => {
 			{ "errorMonitor:getError": alphaError },
 			alphaCtx(),
 		);
-		const res = await tools.get("get_error")!.handler({ errorId: "err_a" });
+		const res = await tool(tools, "get_error").handler({ errorId: "err_a" });
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
@@ -790,7 +807,7 @@ describe("GE — get_error scope-aware", () => {
 		const { tools } = captureTools({
 			"errorMonitor:getError": betaError,
 		});
-		const res = await tools.get("get_error")!.handler({ errorId: "err_b" });
+		const res = await tool(tools, "get_error").handler({ errorId: "err_b" });
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("beta error");
 	});
@@ -800,7 +817,7 @@ describe("GE — get_error scope-aware", () => {
 			{ "errorMonitor:getError": betaError },
 			alphaCtx(),
 		);
-		const res = await tools.get("get_error")!.handler({ errorId: "err_b" });
+		const res = await tool(tools, "get_error").handler({ errorId: "err_b" });
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 
@@ -809,7 +826,7 @@ describe("GE — get_error scope-aware", () => {
 			{ "errorMonitor:getError": alphaError },
 			alphaCtx(),
 		);
-		const res = await tools.get("get_error")!.handler({ errorId: "err_a" });
+		const res = await tool(tools, "get_error").handler({ errorId: "err_a" });
 		expect(isForbiddenResponse(res)).toBe(true);
 	});
 });
