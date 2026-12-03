@@ -317,7 +317,12 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 		});
 	}
 
-	async poll(
+	/**
+	 * The component's poll answer as stored: each event's `dataJson` is the JSON
+	 * text. A host door returns this shape (a Convex return carries no arbitrary
+	 * JSON), and the wire adapter parses it.
+	 */
+	async pollRaw(
 		ctx: Ctx,
 		caller: Caller,
 		input: {
@@ -326,6 +331,8 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 			cursor?: string | null;
 			maxEvents?: number;
 			maxAgeMs?: number;
+			/** Passed in by a query that must stay deterministic; defaults to the clock. */
+			nowMs?: number;
 		},
 	) {
 		const authorized = await this.options.authorize(ctx, {
@@ -334,7 +341,7 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 			eventName: input.eventName,
 			arguments: input.arguments,
 		});
-		const r = await ctx.runQuery(this.component.poll.poll, {
+		return await ctx.runQuery(this.component.poll.poll, {
 			principal: caller.principal,
 			tenant: caller.tenant,
 			authorized,
@@ -344,9 +351,24 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 			cursor: input.cursor,
 			maxEvents: input.maxEvents,
 			maxAgeMs: input.maxAgeMs,
-			nowMs: Date.now(),
+			nowMs: input.nowMs ?? Date.now(),
 			limits: this.options.limits,
 		});
+	}
+
+	async poll(
+		ctx: Ctx,
+		caller: Caller,
+		input: {
+			eventName: string;
+			arguments: JsonObject;
+			cursor?: string | null;
+			maxEvents?: number;
+			maxAgeMs?: number;
+			nowMs?: number;
+		},
+	) {
+		const r = await this.pollRaw(ctx, caller, input);
 		return {
 			...r,
 			events: r.events.map((e) => ({

@@ -138,6 +138,16 @@ export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {
 	"kbMutations:generateUploadUrl": { verifiedOrg: "always" },
 	"kbMutations:generateUploadUrlWithTicket": { verifiedOrg: "always" },
 	"kbMutations:claimUpload": { verifiedOrg: "always" },
+	// MCP Events (task k1764xw6f0gt278k1ew4r1nqcn8fjach): the wire adapter
+	// (src/events/adapter.ts) reaches these with the caller's verified claim; the
+	// principal and tenant are resolved in Convex from it, never from an argument.
+	"mcpEvents:listEvents": { verifiedOrg: "always" },
+	"mcpEvents:subscribe": { verifiedPerson: true, verifiedOrg: "unless-person" },
+	"mcpEvents:unsubscribe": {
+		verifiedPerson: true,
+		verifiedOrg: "unless-person",
+	},
+	"mcpEvents:poll": { verifiedPerson: true, verifiedOrg: "unless-person" },
 	// tool usage (task k17cbr6y6da096t5e1k869kgb18hd0ht): a person bearer reads as
 	// itself; the org is the acting org the client wrapper attaches
 	"toolUsage:record": { verifiedPerson: true, verifiedOrg: "always" },

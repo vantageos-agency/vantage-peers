@@ -529,6 +529,7 @@ describe("withVerifiedActor", () => {
 			"diary",
 			"erase",
 			"search",
+			"mcpEvents",
 		]) {
 			const src = readFileSync(
 				resolve(__dirname, `../../convex/${file}.ts`),

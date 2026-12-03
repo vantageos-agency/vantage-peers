@@ -40,7 +40,7 @@
  */
 
 /** Contract version this MCP build requires from the backend. */
-export const REQUIRED_CONTRACT_VERSION = 40;
+export const REQUIRED_CONTRACT_VERSION = 41;
 
 /** Every public Convex function this MCP build calls (`module:function`). */
 export const MCP_CALLED_FUNCTIONS: readonly string[] = [
@@ -105,6 +105,10 @@ export const MCP_CALLED_FUNCTIONS: readonly string[] = [
 	"mandates:settle",
 	"mandates:update",
 	"mandates:validateSpending",
+	"mcpEvents:listEvents",
+	"mcpEvents:poll",
+	"mcpEvents:subscribe",
+	"mcpEvents:unsubscribe",
 	"memberWriterRoles:assertPersonMayWrite",
 	"memories:getMemory",
 	"memories:listMemories",
