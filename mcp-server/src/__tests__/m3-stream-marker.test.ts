@@ -118,7 +118,7 @@ describe("wrapToolResult — valid kinds", () => {
 
 describe("wrapToolResult — invalid payload", () => {
 	it("throws TypeError when kind is unknown", () => {
-		expect(() => wrapToolResult({ kind: "unknown-primitive" } as any)).toThrow(
+		expect(() => wrapToolResult({ kind: "unknown-primitive" } as never)).toThrow(
 			TypeError,
 		);
 	});
@@ -127,7 +127,7 @@ describe("wrapToolResult — invalid payload", () => {
 		expect(() =>
 			wrapToolResult({
 				kind: "tasks-table",
-				items: [{ _id: "k1", status: "todo" } as any],
+				items: [{ _id: "k1", status: "todo" } as never],
 			}),
 		).toThrow(TypeError);
 	});

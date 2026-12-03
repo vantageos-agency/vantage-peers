@@ -138,7 +138,7 @@ beforeEach(async () => {
 				makeFunctionReference<"mutation">(n) as never,
 				a as never,
 			),
-	} as any);
+	} as never);
 	_setServiceAccountDepsForTest({
 		createSignInTicket: async () => "ticket",
 		exchangeTicketForSession: async () => "session",

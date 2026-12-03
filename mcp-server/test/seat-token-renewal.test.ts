@@ -164,7 +164,7 @@ beforeEach(async () => {
 
 	_setInternalClientForTest(
 		// biome-ignore lint/suspicious/noExplicitAny: test fake
-		makeFakeConvex() as any,
+		makeFakeConvex() as never,
 	);
 
 	state.profiles.set(SEAT_PROFILE_ID, {
@@ -320,7 +320,7 @@ describe("seat token renewal — /token refresh_token grant", () => {
 	// convex/__tests__/provisionOrganizationRefreshTokenRetrofit.test.ts.
 	// What THIS test proves is the other half of the property: a token that
 	// mutation hands the operator is not special — it renews through the
-	// exact same /token refresh_token grant as any other seat refresh token,
+	// exact same /token refresh_token grant as never other seat refresh token,
 	// closing the loop end-to-end for a retrofitted seat.
 	it("a retrofitted seat (no refresh token until the operator mints one) renews through /token exactly like any other seat", async () => {
 		// A seat with NO refresh token yet — the pre-deploy shape.
@@ -423,7 +423,7 @@ describe("refresh_token grant - the door refuses a person with no live membershi
 				}
 				throw new Error(`unmocked mutation: ${name}`);
 			},
-		} as any);
+		} as never);
 		const r = await postRefresh(
 			SEAT_REFRESH_RAW,
 			basicAuth(SEAT_CLIENT_ID, SEAT_SECRET),
