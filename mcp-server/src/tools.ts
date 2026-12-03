@@ -2871,14 +2871,14 @@ export function registerTools(
 				if (oauthCtx?.clerkJwt) {
 					return convex.query(
 						// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-						"orgRoster:getMyOrgRoster" as any,
+						"orgRoster:getMyOrgRoster",
 						{ ...doorClaim("orgRoster:getMyOrgRoster", undefined) },
 					) as Promise<string[]>;
 				}
 				if (oauthCtx?.accessTokenHash) {
 					return convex.query(
 						// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-						"orgRoster:getForAccessToken" as any,
+						"orgRoster:getForAccessToken",
 						{
 							tokenHash: oauthCtx.accessTokenHash,
 							...doorClaim("orgRoster:getForAccessToken", undefined),
@@ -3087,7 +3087,7 @@ export function registerTools(
 					: [];
 
 				const forwardedAuthor = selfAuthor === undefined ? author : undefined;
-				const memoryId = await convex.mutation("memories:storeMemory" as any, {
+				const memoryId = await convex.mutation("memories:storeMemory", {
 					namespace,
 					type,
 					content,
@@ -3152,7 +3152,7 @@ export function registerTools(
 				const denied = guardMasterOnly("soft_delete_memory");
 				if (denied) return denied;
 
-				await convex.mutation("memories:softDeleteMemory" as any, {
+				await convex.mutation("memories:softDeleteMemory", {
 					memoryId,
 					...doorClaim("memories:softDeleteMemory", undefined),
 				});
@@ -3219,7 +3219,7 @@ export function registerTools(
 				// forwarded by the client): the session door judges role and org.
 				if (authCtx.oauthCtx?.clerkJwt !== undefined) {
 					const result = await convex.mutation(
-						"memories:redactMemoryContent" as any,
+						"memories:redactMemoryContent",
 						{
 							memoryId,
 							redactions,
@@ -3245,7 +3245,7 @@ export function registerTools(
 					// door erases only the memories that agent's stored ID authored.
 					if (verifiedActor !== undefined) {
 						const result = await convex.mutation(
-							"memories:redactMemoryContentAsAgent" as any,
+							"memories:redactMemoryContentAsAgent",
 							{
 								memoryId,
 								redactions,
@@ -3262,7 +3262,7 @@ export function registerTools(
 					);
 				}
 				const result = await convex.mutation(
-					"memories:redactMemoryContentAsPerson" as any,
+					"memories:redactMemoryContentAsPerson",
 					{ memoryId, redactions, ...personClaim.claim },
 				);
 				return {
@@ -3317,7 +3317,7 @@ export function registerTools(
 				// The scope facts come from the verified context (a person's bearer hash);
 				// a seat's verifiedActor is added by the wrapped client. A Clerk-JWT bearer
 				// carries its own session. Convex refuses everything else, typed.
-				const result = await convex.mutation("erase:eraseRow" as any, {
+				const result = await convex.mutation("erase:eraseRow", {
 					table,
 					rowId,
 					...doorClaim("erase:eraseRow", undefined),
@@ -3361,7 +3361,7 @@ export function registerTools(
 		},
 		async ({ patternId }) => {
 			try {
-				const result = await convex.mutation("fixPatterns:erase" as any, {
+				const result = await convex.mutation("fixPatterns:erase", {
 					patternId,
 					...doorClaim("fixPatterns:erase", undefined),
 				});
@@ -3406,7 +3406,7 @@ export function registerTools(
 				// S3.1.A Wave A — scope-aware filter replaces guardMasterOnly.
 				// Non-master clients may now read their own data; cross-tenant rows
 				// collapse to a non-leaky "not found" shape (same as a missing row).
-				const memory = await convex.query("memories:getMemory" as any, {
+				const memory = await convex.query("memories:getMemory", {
 					memoryId,
 					...doorClaim("memories:getMemory", undefined),
 				});
@@ -3480,7 +3480,7 @@ export function registerTools(
 				const nsDenied = guardRead(namespace);
 				if (nsDenied) return nsDenied;
 
-				const results = await convex.action("search:recall" as any, {
+				const results = await convex.action("search:recall", {
 					query,
 					namespace,
 					type,
@@ -3553,7 +3553,7 @@ export function registerTools(
 				const nsDenied = guardRead(namespace);
 				if (nsDenied) return nsDenied;
 
-				const results = await convex.action("search:textSearch" as any, {
+				const results = await convex.action("search:textSearch", {
 					query,
 					namespace,
 					type,
@@ -3639,7 +3639,7 @@ export function registerTools(
 				const nsDenied = guardRead(namespace);
 				if (nsDenied) return nsDenied;
 
-				const results = await convex.action("search:hybridSearch" as any, {
+				const results = await convex.action("search:hybridSearch", {
 					query,
 					namespace,
 					type,
@@ -3740,7 +3740,7 @@ export function registerTools(
 				if (nsDenied) return nsDenied;
 
 				const forwardedAuthor = selfAuthor === undefined ? author : undefined;
-				const memoryId = await convex.mutation("episodes:storeEpisode" as any, {
+				const memoryId = await convex.mutation("episodes:storeEpisode", {
 					namespace,
 					...(forwardedAuthor !== undefined ? { createdBy: forwardedAuthor } : {}),
 					...doorClaim("episodes:storeEpisode", forwardedAuthor),
@@ -3805,7 +3805,7 @@ export function registerTools(
 				// never reaches this process.
 				const orgDenied = unresolvedOrgDenial("get_episode");
 				if (orgDenied !== null) return orgDenied;
-				const memory = await convex.query("memories:getMemory" as any, {
+				const memory = await convex.query("memories:getMemory", {
 					memoryId: episodeId,
 					...doorClaim("memories:getMemory", undefined),
 				});
@@ -3919,7 +3919,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				};
 
 				const memories = await convex.query(
-					"memories:listMemories" as any,
+					"memories:listMemories",
 					{
 						...queryArgs,
 						...doorClaim("memories:listMemories", undefined),
@@ -4019,7 +4019,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				const nsDenied = guardRead(namespace);
 				if (nsDenied) return nsDenied;
 
-				const results = await convex.action("search:textSearch" as any, {
+				const results = await convex.action("search:textSearch", {
 					query,
 					namespace,
 					type: "episode",
@@ -4092,7 +4092,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				const nsDenied = guardRead(namespace);
 				if (nsDenied) return nsDenied;
 
-				const results = await convex.action("search:recall" as any, {
+				const results = await convex.action("search:recall", {
 					query,
 					namespace,
 					type: "episode",
@@ -4154,7 +4154,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				// Master + legacy bearer pass through unchanged. Non-master clients
 				// see the profile only when createdBy ∈ fromAllowList OR namespace
 				// matches namespaceReadPrefixes; otherwise null (non-leaky 404).
-				const profile = await convex.query("profiles:getProfile" as any, {
+				const profile = await convex.query("profiles:getProfile", {
 					orchestratorId,
 					...doorClaim("profiles:getProfile", undefined),
 				});
@@ -4255,7 +4255,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 		async ({ orchestratorId, name, static: staticFields, dynamic }) => {
 			try {
 				const profileId = await convex.mutation(
-					"profiles:upsertProfile" as any,
+					"profiles:upsertProfile",
 					{
 						orchestratorId,
 						name,
@@ -4370,7 +4370,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				};
 
 				const memories = await convex.query(
-					"memories:listMemories" as any,
+					"memories:listMemories",
 					{
 						...queryArgs,
 						...doorClaim("memories:listMemories", undefined),
@@ -4664,7 +4664,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				// RECIPIENTS to it (doorScope seatOrgSlug). Resolved before any write.
 				const seatDoor = doorClaimOrDenial("messages:sendMessage", from);
 				if ("denied" in seatDoor) return mcpError(seatDoor.denied);
-				const messageId = await convex.mutation("messages:sendMessage" as any, {
+				const messageId = await convex.mutation("messages:sendMessage", {
 					from: normFrom,
 					...(fromAgentId !== undefined ? { fromAgentId } : {}),
 					fromInstanceId: senderInstance,
@@ -4819,7 +4819,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				// is still answered whole.
 				const read = async (maxBytes: number | undefined) => {
 					const result = await convex.query(
-						"messages:checkNewMessagesEnvelope" as any,
+						"messages:checkNewMessagesEnvelope",
 						{
 							recipient,
 							recipientInstanceId,
@@ -5019,7 +5019,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				// serve it: the door then needs a named recipient.
 				const result = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-					"tasks:listBlockedOnMe" as any,
+					"tasks:listBlockedOnMe",
 					{
 						...(tenantId !== undefined ? { tenantId } : {}),
 						...doorClaim("tasks:listBlockedOnMe"),
@@ -5102,7 +5102,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const receiptIdsArray: string[] = receiptIds;
 				const orgUnresolved = unresolvedOrgDenial("mark_as_read");
 				if (orgUnresolved) return orgUnresolved;
-				const count = await convex.mutation("messages:markAsRead" as any, {
+				const count = await convex.mutation("messages:markAsRead", {
 					receiptIds: receiptIdsArray,
 					callerOrchestrator,
 					...doorClaim("messages:markAsRead", callerOrchestrator),
@@ -5161,7 +5161,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			try {
 				const orgUnresolved = unresolvedOrgDenial("delete_message");
 				if (orgUnresolved) return orgUnresolved;
-				const result = await convex.mutation("messages:deleteMessage" as any, {
+				const result = await convex.mutation("messages:deleteMessage", {
 					messageId: messageId as any,
 					callerOrchestrator,
 					...doorClaim("messages:deleteMessage", callerOrchestrator),
@@ -5222,7 +5222,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 		},
 		async ({ orchestratorId, instanceId, summary, endOfDayIndex }) => {
 			try {
-				await convex.mutation("profiles:updateDynamic" as any, {
+				await convex.mutation("profiles:updateDynamic", {
 					orchestratorId,
 					instanceId,
 					currentTask: summary,
@@ -5330,7 +5330,7 @@ EXAMPLE: list_peers limit=20.`,
 				// org-scoped caller is served its own org's directory above.
 				// Pinned by test/agent-visibility.test.ts and
 				// test/list-peers-actor-forwarded.test.ts.
-				const profiles = await convex.query("profiles:listProfiles" as any, {
+				const profiles = await convex.query("profiles:listProfiles", {
 					limit: effectiveLimit ?? 20,
 					fields: "lite",
 					createdBefore,
@@ -5484,7 +5484,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// matches one of namespaceReadPrefixes (exact or '/' boundary) — a
 				// narrowing intersect on top of the tenant-scoped read, never the
 				// tenant boundary itself.
-				const messages = await convex.query("messages:listMessages" as any, {
+				const messages = await convex.query("messages:listMessages", {
 					sessionDay,
 					from,
 					limit: effectiveLimit ?? 20,
@@ -5639,7 +5639,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("search_messages_by_keyword");
 				if (orgDenied !== null) return orgDenied;
 				const results = await convex.query(
-					"messages:searchMessagesByKeyword" as any,
+					"messages:searchMessagesByKeyword",
 					{
 						query,
 						from,
@@ -5759,7 +5759,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				if (orgDenied !== null) return orgDenied;
 				// S3.1.C1 — scope-aware filter replaces guardMasterOnly.
 				const status = await convex.query(
-					"messages:listBroadcastStatus" as any,
+					"messages:listBroadcastStatus",
 					{
 						messageId,
 						// The caller's `limit` is applied HERE, after the scope filter
@@ -5954,7 +5954,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				if (assigneeDenied) return assigneeDenied;
 
 				// C2: normalize orchestrator-id fields at write time (B2 §6+§7).
-				const taskId = await convex.mutation("tasks:create" as any, {
+				const taskId = await convex.mutation("tasks:create", {
 					title,
 					description,
 					project,
@@ -6077,7 +6077,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// whose org cannot be resolved is refused here, before any read.
 				const orgDenied = unresolvedOrgDenial("list_tasks");
 				if (orgDenied !== null) return orgDenied;
-				const rawTasks = await convex.query("tasks:list" as any, {
+				const rawTasks = await convex.query("tasks:list", {
 					assignedTo,
 					assignedToInstance,
 					status,
@@ -6230,7 +6230,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 						);
 				}
 
-				const result = await convex.mutation("tasks:bulkComplete" as any, {
+				const result = await convex.mutation("tasks:bulkComplete", {
 					filter,
 					dryRun,
 					completionNoteTemplate,
@@ -6277,7 +6277,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		},
 		async ({ bulkRunId }) => {
 			try {
-				const row = await convex.query("tasks:getBulkCompleteRun" as any, {
+				const row = await convex.query("tasks:getBulkCompleteRun", {
 					bulkRunId,
 					...doorClaim("tasks:getBulkCompleteRun", undefined),
 				});
@@ -6412,7 +6412,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("search_tasks_by_keyword");
 				if (orgDenied !== null) return orgDenied;
 				const results = await convex.query(
-					"tasks:searchTasksByKeyword" as any,
+					"tasks:searchTasksByKeyword",
 					{
 						query,
 						assignedTo,
@@ -6489,7 +6489,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		async ({ project, from, to, listNoDuration }) => {
 			try {
 				const result: any = await convex.query(
-					"tasks:billingSummaryByProject" as any,
+					"tasks:billingSummaryByProject",
 					{
 						startDate: from ?? 0,
 						endDate: to ?? Date.now(),
@@ -6650,7 +6650,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					if (assigneeDenied) return assigneeDenied;
 				}
 
-				await convex.mutation("tasks:update" as any, {
+				await convex.mutation("tasks:update", {
 					taskId: taskId as any,
 					title,
 					description,
@@ -6725,7 +6725,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("complete_task");
 				if (orgDenied) return orgDenied;
-				await convex.mutation("tasks:complete" as any, {
+				await convex.mutation("tasks:complete", {
 					taskId: taskId as any,
 					completionNote,
 					callerOrchestrator,
@@ -6787,7 +6787,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("fail_task");
 				if (orgDenied) return orgDenied;
-				await convex.mutation("tasks:failTask" as any, {
+				await convex.mutation("tasks:failTask", {
 					taskId: taskId as any,
 					failureNote,
 					callerOrchestrator,
@@ -6842,7 +6842,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("start_task");
 				if (orgDenied) return orgDenied;
-				await convex.mutation("tasks:start" as any, {
+				await convex.mutation("tasks:start", {
 					taskId: taskId as any,
 					callerOrchestrator,
 					...doorClaim("tasks:start", callerOrchestrator),
@@ -6895,7 +6895,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("pause_task");
 				if (orgDenied) return orgDenied;
-				await convex.mutation("tasks:pause" as any, {
+				await convex.mutation("tasks:pause", {
 					taskId: taskId as any,
 					callerOrchestrator,
 					...doorClaim("tasks:pause", undefined),
@@ -6947,7 +6947,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("resume_task");
 				if (orgDenied) return orgDenied;
-				await convex.mutation("tasks:resume" as any, {
+				await convex.mutation("tasks:resume", {
 					taskId: taskId as any,
 					callerOrchestrator,
 					...doorClaim("tasks:resume", undefined),
@@ -7041,7 +7041,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("correct_task_segment");
 				if (orgDenied) return orgDenied;
-				await convex.mutation("tasks:correctSegment" as any, {
+				await convex.mutation("tasks:correctSegment", {
 					taskId: taskId as any,
 					segmentIndex,
 					start,
@@ -7101,7 +7101,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("checkout_task");
 				if (orgDenied) return orgDenied;
-				const result = await convex.mutation("tasks:checkout" as any, {
+				const result = await convex.mutation("tasks:checkout", {
 					taskId: taskId as any,
 					callerOrchestrator,
 					callerInstance,
@@ -7158,7 +7158,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("delete_task");
 				if (orgDenied) return orgDenied;
-				const result = await convex.mutation("tasks:deleteTask" as any, {
+				const result = await convex.mutation("tasks:deleteTask", {
 					taskId: taskId as any,
 					callerOrchestrator,
 					...doorClaim("tasks:deleteTask", undefined),
@@ -7247,20 +7247,20 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					...(callerOrchestrator ? { callerOrchestrator } : {}),
 					...doorClaim("tasks:blockTask", callerOrchestrator),
 				};
-				await convex.mutation("tasks:blockTask" as any, blockArgs);
+				await convex.mutation("tasks:blockTask", blockArgs);
 
 				let resultingDependsOn: string[] | undefined;
 				if (blockedBy && blockedBy.length > 0) {
 					// addDependsOn APPENDS (dedup, same-org, no self, no cycle) inside the
 					// mutation's transaction; dependsOn would wipe earlier dependencies.
-					await convex.mutation("tasks:update" as any, {
+					await convex.mutation("tasks:update", {
 						taskId: taskId as any,
 						addDependsOn: blockedBy.map((id: string) => id as any),
 						...(callerOrchestrator ? { callerOrchestrator } : {}),
 						...doorClaim("tasks:update", callerOrchestrator),
 					});
 					// The door returns null; report the list it left on the row.
-					const row = (await convex.query("tasks:getById" as any, {
+					const row = (await convex.query("tasks:getById", {
 						taskId,
 						...doorClaim("tasks:getById", undefined),
 					})) as { dependsOn?: string[] } | null;
@@ -7337,9 +7337,9 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					...(callerOrchestrator ? { callerOrchestrator } : {}),
 					...doorClaim("tasks:update", callerOrchestrator),
 				};
-				await convex.mutation("tasks:update" as any, updateArgs);
+				await convex.mutation("tasks:update", updateArgs);
 				// The door returns null; report the list it left on the row.
-				const row = (await convex.query("tasks:getById" as any, {
+				const row = (await convex.query("tasks:getById", {
 					taskId,
 					...doorClaim("tasks:getById", undefined),
 				})) as {
@@ -7411,7 +7411,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// the door judges the caller, the tool names no one.
 				const result = (await convex.mutation(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-					"tasks:reorderQueue" as any,
+					"tasks:reorderQueue",
 					{
 						assignedToAgentId,
 						taskIds: taskIds.map((id: string) => id as any),
@@ -7504,7 +7504,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				if (orgDenied) return orgDenied;
 				const result = (await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-					"tasks:nextForAssignee" as any,
+					"tasks:nextForAssignee",
 					{
 						...(assignedTo !== undefined ? { assignedTo } : {}),
 						...(assignedToAgentId !== undefined ? { assignedToAgentId } : {}),
@@ -7626,7 +7626,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 				// S3.1.C1 — scope-aware filter replaces guardMasterOnly.
 				const tenantGated =
 					oauthCtx?.actor !== undefined && !isMasterScope(oauthCtx);
-				const tasks = await convex.query("tasks:listByMission" as any, {
+				const tasks = await convex.query("tasks:listByMission", {
 					missionId: missionId as any,
 					status,
 					limit: effectiveLimit ?? 20,
@@ -7764,7 +7764,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 				const pilotDenied = await guardAssignee("pilot", pilot);
 				if (pilotDenied) return pilotDenied;
 
-				const missionId = await convex.mutation("missions:create" as any, {
+				const missionId = await convex.mutation("missions:create", {
 					name,
 					description,
 					project,
@@ -7876,7 +7876,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				const effectiveLimit =
 					limit === undefined ? undefined : clampLimit(limit);
 
-				const missions = await convex.query("missions:list" as any, {
+				const missions = await convex.query("missions:list", {
 					project,
 					pilot,
 					status,
@@ -7963,7 +7963,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// the filter now consults directly via grantFields, instead of the
 				// caller being structurally invisible to createdBy/namespace-only
 				// matching (k174y9ra7pp8zed3bcczk6xaed8cpynp).
-				const mission = await convex.query("missions:get" as any, {
+				const mission = await convex.query("missions:get", {
 					missionId: missionId as any,
 					...doorClaim("missions:get", undefined),
 				});
@@ -8061,7 +8061,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					const pilotDenied = await guardAssignee("pilot", pilot);
 					if (pilotDenied) return pilotDenied;
 				}
-				await convex.mutation("missions:update" as any, {
+				await convex.mutation("missions:update", {
 					missionId: missionId as any,
 					name,
 					description,
@@ -8122,7 +8122,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 			const masterDenied = guardMasterOnly("update_mission_status");
 			if (masterDenied) return masterDenied;
 			try {
-				await convex.mutation("missions:updateStatus" as any, {
+				await convex.mutation("missions:updateStatus", {
 					missionId: missionId as any,
 					status,
 					...doorClaim("missions:updateStatus", undefined),
@@ -8191,7 +8191,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// be resolved is refused here, before any write.
 				const orgDenied = unresolvedOrgDenial("write_diary");
 				if (orgDenied !== null) return orgDenied;
-				const diaryId = await convex.mutation("diary:write" as any, {
+				const diaryId = await convex.mutation("diary:write", {
 					date,
 					orchestrator,
 					content,
@@ -8262,7 +8262,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// names, which collide across organisations, so it cannot do this.
 				const orgDenied = unresolvedOrgDenial("get_diary");
 				if (orgDenied !== null) return orgDenied;
-				const entry = await convex.query("diary:get" as any, {
+				const entry = await convex.query("diary:get", {
 					date,
 					orchestrator,
 					...doorClaim("diary:get", undefined),
@@ -8418,7 +8418,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				// organisations. A bearer whose org cannot be resolved is refused.
 				const orgDenied = unresolvedOrgDenial("list_diaries");
 				if (orgDenied !== null) return orgDenied;
-				const entries = await convex.query("diary:list" as any, {
+				const entries = await convex.query("diary:list", {
 					orchestrator,
 					createdBy,
 					limit: effectiveLimit ?? 20,
@@ -8539,7 +8539,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				const orgDenied = unresolvedOrgDenial("create_briefing_note");
 				if (orgDenied) return orgDenied;
 
-				const noteId = await convex.mutation("briefingNotes:create" as any, {
+				const noteId = await convex.mutation("briefingNotes:create", {
 					title,
 					topic,
 					participants: toArray(participants) as string[],
@@ -8617,7 +8617,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					contentBytes = assertContentSize(content, "update_briefing_note");
 				}
 
-				await convex.mutation("briefingNotes:update" as any, {
+				await convex.mutation("briefingNotes:update", {
 					noteId: noteId as any,
 					callerOrchestrator,
 					title,
@@ -8702,7 +8702,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				// in the organisation the bearer was verified for, never in the note's.
 				const orgDenied = unresolvedOrgDenial("get_briefing_note");
 				if (orgDenied !== null) return orgDenied;
-				const note = await convex.query("briefingNotes:get" as any, {
+				const note = await convex.query("briefingNotes:get", {
 					noteId,
 					master,
 					callerIdentities,
@@ -8823,7 +8823,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				// be resolved is refused here, before any read.
 				const orgDenied = unresolvedOrgDenial("list_briefing_notes");
 				if (orgDenied !== null) return orgDenied;
-				const notes = await convex.query("briefingNotes:list" as any, {
+				const notes = await convex.query("briefingNotes:list", {
 					topic,
 					limit: effectiveLimit ?? 20,
 					fields: fields ?? "lite",
@@ -8977,7 +8977,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				const orgDenied = unresolvedOrgDenial("search_briefing_notes_by_keyword");
 				if (orgDenied !== null) return orgDenied;
 				const results = await convex.query(
-					"briefingNotes:searchBriefingNotesByKeyword" as any,
+					"briefingNotes:searchBriefingNotesByKeyword",
 					{
 						query,
 						topic,
@@ -9093,7 +9093,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 						? tags
 						: [tags]
 					: undefined;
-				const taskId = await convex.mutation("recurringTasks:create" as any, {
+				const taskId = await convex.mutation("recurringTasks:create", {
 					title,
 					description,
 					assignedTo,
@@ -9184,7 +9184,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					limit === undefined ? undefined : clampLimit(limit);
 
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
-				const tasks = await convex.query("recurringTasks:list" as any, {
+				const tasks = await convex.query("recurringTasks:list", {
 					assignedTo,
 					active,
 					limit: effectiveLimit ?? 20,
@@ -9258,7 +9258,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			const unresolved = guardResolvedCaller("pause_recurring_task");
 			if (unresolved) return unresolved;
 			try {
-				const result = await convex.mutation("recurringTasks:pause" as any, {
+				const result = await convex.mutation("recurringTasks:pause", {
 					taskId: taskId as any,
 					...doorClaim("recurringTasks:pause", undefined),
 				});
@@ -9310,7 +9310,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			const unresolved = guardResolvedCaller("resume_recurring_task");
 			if (unresolved) return unresolved;
 			try {
-				const result = await convex.mutation("recurringTasks:resume" as any, {
+				const result = await convex.mutation("recurringTasks:resume", {
 					taskId: taskId as any,
 					...doorClaim("recurringTasks:resume", undefined),
 				});
@@ -9365,7 +9365,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			const unresolved = guardResolvedCaller("delete_recurring_task");
 			if (unresolved) return unresolved;
 			try {
-				const result = await convex.mutation("recurringTasks:remove" as any, {
+				const result = await convex.mutation("recurringTasks:remove", {
 					taskId: taskId as any,
 					...doorClaim("recurringTasks:remove", undefined),
 				});
@@ -9447,7 +9447,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// must own or be assigned the template. scopeFilterGet collapses an
 				// out-of-scope row to null → we DENY with a non-leaky refusal rather
 				// than let the mutation touch another scope's template.
-				const existing = await convex.query("recurringTasks:getById" as any, {
+				const existing = await convex.query("recurringTasks:getById", {
 					recurringTaskId,
 					...doorClaim("recurringTasks:getById", undefined),
 				});
@@ -9471,7 +9471,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// (recurringTasks:update, verifiedActor); the name allowlist above only
 				// narrows what this tool dispatches.
 
-				const result = await convex.mutation("recurringTasks:update" as any, {
+				const result = await convex.mutation("recurringTasks:update", {
 					recurringTaskId: recurringTaskId as any,
 					...fields,
 					...doorClaim("recurringTasks:update", undefined),
@@ -9554,7 +9554,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const fulfillerDenied = await guardAssignee("fulfilledBy", fulfilledBy);
 				if (fulfillerDenied) return fulfillerDenied;
 
-				const mandateId = await convex.mutation("mandates:create" as any, {
+				const mandateId = await convex.mutation("mandates:create", {
 					requestedBy,
 					fulfilledBy,
 					...(fulfilledByAgentId !== undefined ? { fulfilledByAgentId } : {}),
@@ -9621,7 +9621,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// ID, so the tool refuses it first, typed.
 				const actorDenied = unverifiedActorDenial("mandates:accept");
 				if (actorDenied) return actorDenied;
-				await convex.mutation("mandates:accept" as any, {
+				await convex.mutation("mandates:accept", {
 					mandateId: mandateId as any,
 					callerOrchestrator,
 					...doorClaim("mandates:accept"),
@@ -9684,7 +9684,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// ID, so the tool refuses it first, typed.
 				const actorDenied = unverifiedActorDenial("mandates:update");
 				if (actorDenied) return actorDenied;
-				await convex.mutation("mandates:update" as any, {
+				await convex.mutation("mandates:update", {
 					mandateId: mandateId as any,
 					callerOrchestrator,
 					status,
@@ -9739,7 +9739,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// ID, so the tool refuses it first, typed.
 				const actorDenied = unverifiedActorDenial("mandates:settle");
 				if (actorDenied) return actorDenied;
-				await convex.mutation("mandates:settle" as any, {
+				await convex.mutation("mandates:settle", {
 					mandateId: mandateId as any,
 					callerOrchestrator,
 					finalCost,
@@ -9790,7 +9790,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			const orgDenied = unresolvedOrgDenial("validate_mandate_spending");
 			if (orgDenied !== null) return orgDenied;
 			try {
-				const result = await convex.query("mandates:validateSpending" as any, {
+				const result = await convex.query("mandates:validateSpending", {
 					mandateId: mandateId as any,
 					proposedAmount,
 					...doorClaim("mandates:validateSpending", undefined),
@@ -9845,7 +9845,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		},
 		async ({ roomId, turnSeq, text, done }) => {
 			try {
-				const result = (await convex.mutation("debate:postTurn" as any, {
+				const result = (await convex.mutation("debate:postTurn", {
 					roomId: roomId as any,
 					turnSeq,
 					text,
@@ -9910,7 +9910,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// ID (a Clerk session is judged as itself): refuse it here, typed.
 				const actorDenied = unverifiedActorDenial("debate:getRoom", true);
 				if (actorDenied) return actorDenied;
-				const result = await convex.query("debate:getRoom" as any, {
+				const result = await convex.query("debate:getRoom", {
 					roomId: roomId as any,
 					...doorClaim("debate:getRoom"),
 				});
@@ -10019,7 +10019,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					limit === undefined ? undefined : clampLimit(limit);
 
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
-				const mandates = await convex.query("mandates:list" as any, {
+				const mandates = await convex.query("mandates:list", {
 					requestedBy,
 					fulfilledBy,
 					status,
@@ -10147,7 +10147,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// the fleet; a bearer whose org cannot be resolved is refused here.
 				const orgDenied = unresolvedOrgDenial("create_bu");
 				if (orgDenied !== null) return orgDenied;
-				const buId = await convex.mutation("businessUnits:create" as any, {
+				const buId = await convex.mutation("businessUnits:create", {
 					...doorClaim("businessUnits:create", undefined),
 					name,
 					description,
@@ -10259,7 +10259,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					if (leadDenied) return leadDenied;
 				}
 
-				await convex.mutation("businessUnits:update" as any, {
+				await convex.mutation("businessUnits:update", {
 					...doorClaim("businessUnits:update", undefined),
 					buId: buId as any,
 					callerOrchestrator,
@@ -10326,7 +10326,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// `namespace`; unmapped this refused the lead orchestrator too.
 				const orgDenied = unresolvedOrgDenial("get_bu");
 				if (orgDenied !== null) return orgDenied;
-				const bu = (await convex.query("businessUnits:get" as any, {
+				const bu = (await convex.query("businessUnits:get", {
 					buId: buId as any,
 					...doorClaim("businessUnits:get", undefined),
 				})) as (Record<string, unknown> & { orchestratorId?: string }) | null;
@@ -10448,7 +10448,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				if (orgDenied !== null) return orgDenied;
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
 				// Convex query now returns { items, nextCursor } envelope (PR-A).
-				const envelope = await convex.query("businessUnits:list" as any, {
+				const envelope = await convex.query("businessUnits:list", {
 					orchestratorId,
 					status,
 					limit: effectiveLimit,
@@ -10533,7 +10533,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			try {
 				// The fleet master forwards no org (none is verified for it): it deletes
 				// the fleet's own units. A client unit is deleted only on a verified claim.
-				const result = await convex.mutation("businessUnits:remove" as any, {
+				const result = await convex.mutation("businessUnits:remove", {
 					buId: buId as any,
 					...doorClaim("businessUnits:remove", undefined),
 				});
@@ -10648,7 +10648,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// sibling list_repo_mappings reads it (task k176y0q5jcz3m8m673bf61kva98h49js).
 				const orgDenied = unresolvedOrgDenial("add_repo_mapping");
 				if (orgDenied) return orgDenied;
-				const id = await convex.mutation("githubRepoMapping:add" as any, {
+				const id = await convex.mutation("githubRepoMapping:add", {
 					repo,
 					...(orchestrator !== undefined ? { orchestrator } : {}),
 					...(outOfScope !== undefined ? { outOfScope } : {}),
@@ -10778,7 +10778,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				// resolved is refused here, before any read.
 				const orgDenied = unresolvedOrgDenial("list_repo_mappings");
 				if (orgDenied !== null) return orgDenied;
-				const envelope = await convex.query("githubRepoMapping:list" as any, {
+				const envelope = await convex.query("githubRepoMapping:list", {
 					limit: effectiveLimit,
 					fields: fields ?? "full",
 					cursor: convexCursor,
@@ -10867,7 +10867,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				const orgDenied = unresolvedOrgDenial("remove_repo_mapping");
 				if (orgDenied) return orgDenied;
 				const result = await convex.mutation(
-					"githubRepoMapping:remove" as any,
+					"githubRepoMapping:remove",
 					{
 						repo,
 						...doorClaim("githubRepoMapping:remove", undefined),
@@ -10923,7 +10923,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("get_repo_route");
 				if (orgDenied) return orgDenied;
-				const route = (await convex.query("githubRepoMapping:getRoute" as any, {
+				const route = (await convex.query("githubRepoMapping:getRoute", {
 					repo,
 					...doorClaim("githubRepoMapping:getRoute", undefined),
 				})) as Record<string, unknown> | null;
@@ -10992,7 +10992,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					const answers = await Promise.all(
 						batch.map(
 							(repo) =>
-								convex.query("githubRepoMapping:getRoute" as any, {
+								convex.query("githubRepoMapping:getRoute", {
 									repo,
 									...doorClaim("githubRepoMapping:getRoute", undefined),
 								}) as Promise<{ state?: string } | null>,
@@ -11020,7 +11020,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					const ELSEWHERE_BATCH = 500;
 					const elsewhere = new Set<string>();
 					for (let i = 0; i < absent.length; i += ELSEWHERE_BATCH) {
-						const answer = (await convex.query("githubRepoMapping:routedElsewhere" as any, {
+						const answer = (await convex.query("githubRepoMapping:routedElsewhere", {
 							repos: absent.slice(i, i + ELSEWHERE_BATCH),
 							...doorClaim("githubRepoMapping:routedElsewhere", undefined),
 						})) as { applicable?: boolean; elsewhere?: string[] } | null;
@@ -11046,7 +11046,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				const stale: string[] = [];
 				let cursor: string | undefined;
 				do {
-					const page = (await convex.query("githubRepoMapping:list" as any, {
+					const page = (await convex.query("githubRepoMapping:list", {
 						limit: 200,
 						fields: "lite",
 						cursor,
@@ -11159,13 +11159,13 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			try {
 				// Both reads are cursor-paginated server-side and return { items,
 				// nextCursor }: the cursors are passed on so a page never reads as the whole list.
-				const bindingsPage = await convex.query("githubOwnerBinding:listBindings" as any, {
+				const bindingsPage = await convex.query("githubOwnerBinding:listBindings", {
 					limit,
 					...doorClaim("githubOwnerBinding:listBindings", undefined),
 					...(bindingsCursor !== undefined ? { cursor: bindingsCursor } : {}),
 				});
 				const unprovenPage = isMasterScope(oauthCtx)
-					? await convex.query("githubOwnerBinding:listUnprovenMappings" as any, {
+					? await convex.query("githubOwnerBinding:listUnprovenMappings", {
 							limit,
 							...doorClaim("githubOwnerBinding:listUnprovenMappings", undefined),
 							...(unprovenBackendCursor !== undefined
@@ -11300,7 +11300,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
 				let results: any;
 				if (assignedTo) {
-					results = await convex.query("issues:listByOrchestrator" as any, {
+					results = await convex.query("issues:listByOrchestrator", {
 						assignedOrchestrator: assignedTo,
 						status: status as any,
 						limit: requestedLimit,
@@ -11309,7 +11309,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						...doorClaim("issues:listByOrchestrator", undefined),
 					});
 				} else if (project) {
-					results = await convex.query("issues:listByProject" as any, {
+					results = await convex.query("issues:listByProject", {
 						project,
 						status: status as any,
 						limit: requestedLimit,
@@ -11318,7 +11318,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						...doorClaim("issues:listByProject", undefined),
 					});
 				} else if (status) {
-					results = await convex.query("issues:listByStatus" as any, {
+					results = await convex.query("issues:listByStatus", {
 						status: status as any,
 						limit: requestedLimit,
 						fields: fields ?? "lite",
@@ -11326,7 +11326,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						...doorClaim("issues:listByStatus", undefined),
 					});
 				} else {
-					results = await convex.query("issues:listByProject" as any, {
+					results = await convex.query("issues:listByProject", {
 						project: "",
 						limit: requestedLimit,
 						fields: fields ?? "lite",
@@ -11405,7 +11405,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			try {
 				// master-only door, decided before the read (S-35).
 				const filteredIssue = mayReadMasterOnlyDoor(oauthCtx)
-					? await convex.query("issues:getByRepoNumber" as any, {
+					? await convex.query("issues:getByRepoNumber", {
 							repo,
 							issueNumber,
 							...doorClaim("issues:getByRepoNumber", undefined),
@@ -11466,7 +11466,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			const masterDenied = guardMasterOnly("update_issue_status");
 			if (masterDenied) return masterDenied;
 			try {
-				await convex.mutation("issues:updateStatus" as any, {
+				await convex.mutation("issues:updateStatus", {
 					repo,
 					issueNumber,
 					status,
@@ -11518,7 +11518,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		},
 		async ({ repo, issueNumber, commitSha, fixedBy }) => {
 			try {
-				await convex.mutation("issues:linkCommit" as any, {
+				await convex.mutation("issues:linkCommit", {
 					repo,
 					issueNumber,
 					commitSha,
@@ -11573,7 +11573,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		},
 		async ({ repo, issueNumber, verifiedBy }) => {
 			try {
-				await convex.mutation("issues:verify" as any, {
+				await convex.mutation("issues:verify", {
 					repo,
 					issueNumber,
 					verifiedBy,
@@ -11629,7 +11629,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			try {
 				// master-only door, decided before the read (S-35).
 				const filteredStats = mayReadMasterOnlyDoor(oauthCtx)
-					? await convex.query("issues:getStats" as any, {
+					? await convex.query("issues:getStats", {
 							project,
 							...doorClaim("issues:getStats", undefined),
 						})
@@ -11718,7 +11718,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			linkedIssueIds,
 		}) => {
 			try {
-				const patternId = await convex.mutation("fixPatterns:create" as any, {
+				const patternId = await convex.mutation("fixPatterns:create", {
 					symptom,
 					rootCause,
 					tags: toArray(tags) ?? [],
@@ -11780,7 +11780,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		async ({ patternId, description, worked, why, createdBy, commit }) => {
 			try {
 				const attemptId = await convex.mutation(
-					"fixPatterns:addAttempt" as any,
+					"fixPatterns:addAttempt",
 					{
 						patternId: patternId as never,
 						description,
@@ -11838,7 +11838,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			const masterDenied = guardMasterOnly("validate_fix");
 			if (masterDenied) return masterDenied;
 			try {
-				await convex.mutation("fixPatterns:validate" as any, {
+				await convex.mutation("fixPatterns:validate", {
 					patternId: patternId as never,
 					validatedFix,
 					...noClaim("fixPatterns:validate"),
@@ -11917,7 +11917,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		async ({ query, limit, fields }) => {
 			try {
 				// S3.1.C3 — scope-aware filter replaces guardMasterOnly.
-				const results = await convex.action("search:searchFixPatterns" as any, {
+				const results = await convex.action("search:searchFixPatterns", {
 					query,
 					limit: limit ?? 20,
 					fields: fields ?? "lite",
@@ -12027,7 +12027,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// S3.1.C3 — scope-aware filter replaces guardMasterOnly.
 				if (project) {
 					const results = await convex.query(
-						"fixPatterns:listByProject" as any,
+						"fixPatterns:listByProject",
 						{
 							sourceProject: project,
 							limit: requestedLimit,
@@ -12049,7 +12049,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					};
 				}
 
-				const allResults = await convex.query("fixPatterns:listAll" as any, {
+				const allResults = await convex.query("fixPatterns:listAll", {
 					limit: requestedLimit,
 					fields: "lite",
 					createdBefore,
@@ -12104,7 +12104,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			const masterDenied = guardMasterOnly("link_issue_to_pattern");
 			if (masterDenied) return masterDenied;
 			try {
-				await convex.mutation("fixPatterns:linkIssue" as any, {
+				await convex.mutation("fixPatterns:linkIssue", {
 					patternId: patternId as never,
 					issueId,
 					...noClaim("fixPatterns:linkIssue"),
@@ -12165,7 +12165,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 						? { callerRoster: presentedRoster }
 						: {};
 				const template = await convex.query(
-					"missionTemplates:getByName" as any,
+					"missionTemplates:getByName",
 					{ name, ...templateScope, ...rosterScope },
 				);
 				// The after-read filter stays as the second check on what the door returned.
@@ -12272,7 +12272,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		async ({ name, description, brief, steps, createdBy, isDefault }) => {
 			try {
 				const templateId = await convex.mutation(
-					"missionTemplates:upsert" as any,
+					"missionTemplates:upsert",
 					{
 						name,
 						description,
@@ -12367,7 +12367,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// BEFORE running the instantiate mutation. Cross-tenant calls are
 				// rejected with a non-leaky "not found" error rather than
 				// silently producing tasks under another tenant's mission.
-				const targetMission = await convex.query("missions:get" as any, {
+				const targetMission = await convex.query("missions:get", {
 					missionId: missionId as any,
 					...doorClaim("missions:get", undefined),
 				});
@@ -12382,7 +12382,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				}
 
 				const result = await convex.mutation(
-					"missionTemplates:instantiateTemplateIntoMission" as any,
+					"missionTemplates:instantiateTemplateIntoMission",
 					{
 						templateName,
 						missionId: missionId as any,
@@ -12452,7 +12452,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					return mcpError("Provide either templateId or name");
 				}
 
-				await convex.mutation("missionTemplates:softDelete" as any, {
+				await convex.mutation("missionTemplates:softDelete", {
 					templateId: templateId as any,
 					name,
 					...doorClaim("missionTemplates:softDelete", undefined),
@@ -12526,7 +12526,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			const masterDenied = guardMasterOnly("add_deployment");
 			if (masterDenied) return masterDenied;
 			try {
-				const id = await convex.mutation("errorMonitor:addDeployment" as any, {
+				const id = await convex.mutation("errorMonitor:addDeployment", {
 					name,
 					deploymentUrl,
 					deployKeyEnvVar,
@@ -12585,7 +12585,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			const masterDenied = guardMasterOnly("remove_deployment");
 			if (masterDenied) return masterDenied;
 			try {
-				await convex.mutation("errorMonitor:removeDeployment" as any, { name, ...noClaim("errorMonitor:removeDeployment") });
+				await convex.mutation("errorMonitor:removeDeployment", { name, ...noClaim("errorMonitor:removeDeployment") });
 				const structured = { removed: name };
 				return {
 					content: [
@@ -12687,7 +12687,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 
 				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
-				const errors = await convex.query("errorMonitor:listErrors" as any, {
+				const errors = await convex.query("errorMonitor:listErrors", {
 					deployment,
 					limit: effectiveLimit ?? 20,
 					fields: fields ?? "lite",
@@ -12776,7 +12776,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			try {
 				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
-				const error = await convex.query("errorMonitor:getError" as any, {
+				const error = await convex.query("errorMonitor:getError", {
 					errorId: errorId as any,
 					...doorClaim("errorMonitor:getError", undefined),
 				});
@@ -12854,7 +12854,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				if ("denied" in usageReader) return mcpError(usageReader.denied);
 				const rows = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-					"toolUsage:getToolUsage" as any,
+					"toolUsage:getToolUsage",
 					{
 						...(caller !== undefined ? { caller } : {}),
 						...usageReader.args,
@@ -12931,7 +12931,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				if ("denied" in ownerUsageReader) return mcpError(ownerUsageReader.denied);
 				const rows = await convex.query(
 					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-					"toolUsage:usageByOwner" as any,
+					"toolUsage:usageByOwner",
 					{ ownerUserId, ...ownerUsageReader.args },
 				);
 				if (!Array.isArray(rows)) {
@@ -13184,7 +13184,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		async ({ taskId }) => {
 			try {
-				const row = await convex.query("tasks:getById" as any, {
+				const row = await convex.query("tasks:getById", {
 					taskId,
 					...doorClaim("tasks:getById", undefined),
 				});
@@ -13261,7 +13261,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// non-master bearer only (verifiedActor.ts MASTER_UNNARROWED_DOORS): a
 				// fleet-master seat lists every pattern, so it reads every pattern
 				// (task k17a388w6d0cxmyw8gfk5tryp18hvw2k).
-				const row = await convex.query("fixPatterns:get" as any, {
+				const row = await convex.query("fixPatterns:get", {
 					patternId,
 					...rosterClaimArgs(oauthCtx),
 					// A fleet-master seat reads every pattern, so its claim carries no actor
@@ -13326,7 +13326,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// `requestedBy` AND `fulfilledBy`, not `createdBy`/`namespace`.
 				// cloud-identity 0.5.0's `grantFields` consults both directly —
 				// no createdBy-remap workaround needed.
-				const row = (await convex.query("mandates:get" as any, {
+				const row = (await convex.query("mandates:get", {
 					mandateId,
 					...doorClaim("mandates:get", undefined),
 				})) as
@@ -13392,7 +13392,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		async ({ repo }) => {
 			try {
-				const row = await convex.query("githubRepoMapping:getByRepo" as any, {
+				const row = await convex.query("githubRepoMapping:getByRepo", {
 					repo,
 					...doorClaim("githubRepoMapping:getByRepo", undefined),
 				});
@@ -13474,7 +13474,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// another org is refused at the door and never reaches this process.
 				const orgDenied = unresolvedOrgDenial("get_message");
 				if (orgDenied !== null) return orgDenied;
-				const row = await convex.query("messages:getById" as any, {
+				const row = await convex.query("messages:getById", {
 					messageId,
 					...doorClaim("messages:getById", undefined),
 				});
@@ -13560,7 +13560,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		async ({ recurringTaskId }) => {
 			try {
-				const row = await convex.query("recurringTasks:getById" as any, {
+				const row = await convex.query("recurringTasks:getById", {
 					recurringTaskId,
 					...doorClaim("recurringTasks:getById", undefined),
 				});
@@ -13640,7 +13640,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				);
 				if (actorDenied) return actorDenied;
 				const result = await convex.query(
-					"improvisationDigest:scanWindow" as any,
+					"improvisationDigest:scanWindow",
 					{ windowDays, orchestrators, ...doorClaim("improvisationDigest:scanWindow") },
 				);
 				const served = withRealOrchestratorNames(result);
