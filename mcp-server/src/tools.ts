@@ -6289,7 +6289,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// (verified actor, else the token row's) and it must EQUAL the run's;
 				// a run with no org (a fleet-master run) is not served to a
 				// non-master caller at all — client isolation never rests on a name.
-				if (!oauthCtx || !oauthCtx.isMaster) {
+				if (!oauthCtx?.isMaster) {
 					const callerOrg = oauthCtx?.actor?.orgSlug ?? oauthCtx?.clerkOrgSlug;
 					if (callerOrg === undefined || row.orgId !== callerOrg) {
 						return mcpError(`Bulk run not found: ${bulkRunId}`);

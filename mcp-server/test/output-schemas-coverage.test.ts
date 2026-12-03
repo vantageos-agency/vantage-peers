@@ -26,6 +26,8 @@ import * as tools from "../src/tools.js";
 // removed along with the `components` table, task k173r2p1yh94m5f7yvgr1b30gx8dn3ez.)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const toolExports: Record<string, unknown> = { ...tools };
+
 const TOOL_SCHEMA_MAP: Record<string, keyof typeof tools> = {
 	store_memory: "storeMemoryOutputSchema",
 	soft_delete_memory: "softDeleteMemoryOutputSchema",
@@ -525,7 +527,7 @@ describe("C1 — outputSchema coverage (B2 §3)", () => {
 	it.each(toolNames)("%s — outputSchema is exported", (toolName) => {
 		const schemaKey = TOOL_SCHEMA_MAP[toolName];
 		expect(schemaKey).toBeDefined();
-		const schema = tools[schemaKey];
+		const schema = toolExports[schemaKey];
 		expect(schema).toBeDefined();
 		// Zod schemas always have a .parse method
 		expect(typeof (schema as { parse?: unknown }).parse).toBe("function");
@@ -535,7 +537,7 @@ describe("C1 — outputSchema coverage (B2 §3)", () => {
 		toolNames,
 	)("%s — schema validates representative response", (toolName) => {
 		const schemaKey = TOOL_SCHEMA_MAP[toolName];
-		const schema = tools[schemaKey] as {
+		const schema = toolExports[schemaKey] as {
 			safeParse: (v: unknown) => { success: boolean; error?: unknown };
 		};
 		const rep = REPRESENTATIVE_RESPONSES[toolName];

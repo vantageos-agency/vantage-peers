@@ -413,20 +413,17 @@ describe("expired seat access token — bearerAuthMiddleware", () => {
 describe("refresh_token grant - the door refuses a person with no live membership", () => {
 	it("an RBAC_DENIED from oauth:rotateRefreshToken is invalid_grant (400), not a 500", async () => {
 		const fake = makeFakeConvex();
-		_setInternalClientForTest(
-			// biome-ignore lint/suspicious/noExplicitAny: test fake
-			{
-				query: fake.query,
-				mutation: async (name: string) => {
-					if (name === "oauth:rotateRefreshToken") {
-						throw Object.assign(new Error("[Request ID: x] Server Error"), {
-							data: 'RBAC_DENIED: the person behind this refresh token holds no live membership of the organisation - {"door":"oauth:rotateRefreshToken","reason":"membership-not-live"}',
-						});
-					}
-					throw new Error(`unmocked mutation: ${name}`);
-				},
-			} as any,
-		);
+		_setInternalClientForTest({
+			query: fake.query,
+			mutation: async (name: string) => {
+				if (name === "oauth:rotateRefreshToken") {
+					throw Object.assign(new Error("[Request ID: x] Server Error"), {
+						data: 'RBAC_DENIED: the person behind this refresh token holds no live membership of the organisation - {"door":"oauth:rotateRefreshToken","reason":"membership-not-live"}',
+					});
+				}
+				throw new Error(`unmocked mutation: ${name}`);
+			},
+		} as any);
 		const r = await postRefresh(
 			SEAT_REFRESH_RAW,
 			basicAuth(SEAT_CLIENT_ID, SEAT_SECRET),

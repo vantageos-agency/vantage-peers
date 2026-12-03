@@ -172,7 +172,6 @@ describe("reorder_queue: callers over MCP and fail-closed reply", () => {
 			return {};
 		};
 		const server = { tool: reg, registerTool: reg } as unknown as McpServer;
-		// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
 		registerTools(
 			server,
 			{ query: vi.fn(), mutation: vi.fn(), action: vi.fn() } as any,

@@ -68,7 +68,6 @@ beforeEach(async () => {
 		seatAgent: { agentId: OWN, orgId: "other-co", agentName: "victor" },
 	});
 	ROWS[await sha256Hex(TOKENS.oldConvex)] = row({});
-	// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
 	_setInternalClientForTest({
 		query: async (name: string, args: unknown) => {
 			if (name === "oauth:getAccessTokenByHash") {

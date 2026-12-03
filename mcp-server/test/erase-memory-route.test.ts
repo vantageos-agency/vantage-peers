@@ -130,18 +130,15 @@ beforeEach(async () => {
 		}
 		return await asService.mutation(ref, args as never);
 	};
-	_setInternalClientForTest(
-		// biome-ignore lint/suspicious/noExplicitAny: test bridge
-		{
-			query: (n: string, a: Record<string, unknown>) =>
-				asService.query(makeFunctionReference<"query">(n) as never, a as never),
-			mutation: (n: string, a: Record<string, unknown>) =>
-				asService.mutation(
-					makeFunctionReference<"mutation">(n) as never,
-					a as never,
-				),
-		} as any,
-	);
+	_setInternalClientForTest({
+		query: (n: string, a: Record<string, unknown>) =>
+			asService.query(makeFunctionReference<"query">(n) as never, a as never),
+		mutation: (n: string, a: Record<string, unknown>) =>
+			asService.mutation(
+				makeFunctionReference<"mutation">(n) as never,
+				a as never,
+			),
+	} as any);
 	_setServiceAccountDepsForTest({
 		createSignInTicket: async () => "ticket",
 		exchangeTicketForSession: async () => "session",
