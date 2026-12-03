@@ -3107,17 +3107,17 @@ export function registerTools(
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				if (error instanceof ProtocolError) throw error;
 				console.error("[store_memory] mutation failed", {
 					contentBytes,
 					namespace: requestedNamespace ?? null,
 					type,
 					createdBy: createdBy ?? null,
-					errorMessage: error?.message ?? String(error),
+					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError's message is redacted to "[Request ID] Server Error"; its
 					// code lives on .data. Log it so a typed refusal reads as one.
-					errorData: error?.data ?? null,
+					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
 				return mcpConvexError(error);
 			}
@@ -3166,7 +3166,7 @@ export function registerTools(
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3269,7 +3269,7 @@ export function registerTools(
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 					structuredContent: result,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3326,7 +3326,7 @@ export function registerTools(
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 					structuredContent: result,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3369,7 +3369,7 @@ export function registerTools(
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 					structuredContent: result,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3423,7 +3423,7 @@ export function registerTools(
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3500,7 +3500,7 @@ export function registerTools(
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3567,7 +3567,7 @@ export function registerTools(
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3655,7 +3655,7 @@ export function registerTools(
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3761,7 +3761,7 @@ export function registerTools(
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3825,7 +3825,7 @@ export function registerTools(
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -3894,7 +3894,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 						if (decoded && "backendCursor" in decoded) {
 							backendCursor = decoded.backendCursor;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -3962,7 +3962,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -4033,7 +4033,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -4112,7 +4112,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -4196,7 +4196,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					content: [{ type: "text", text: JSON.stringify(structured) }],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -4274,7 +4274,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -4345,7 +4345,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 						if (decoded && "backendCursor" in decoded) {
 							backendCursor = decoded.backendCursor;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -4427,7 +4427,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					content: [{ type: "text", text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -4702,17 +4702,17 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				if (error instanceof ProtocolError) throw error;
 				console.error("[send_message] mutation failed", {
 					contentBytes,
 					from,
 					channel,
 					recipientAgentIds,
-					errorMessage: error?.message ?? String(error),
+					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError's message is redacted to "[Request ID] Server Error"; its
 					// code lives on .data. Log it so a typed refusal reads as one.
-					errorData: error?.data ?? null,
+					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
 				return mcpConvexError(error);
 			}
@@ -4941,7 +4941,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					answer = await read(maxBytes);
 				}
 				return answer;
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5054,7 +5054,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5117,7 +5117,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5176,7 +5176,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5240,7 +5240,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5305,7 +5305,7 @@ EXAMPLE: list_peers limit=20.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -5398,7 +5398,7 @@ EXAMPLE: list_peers limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5464,7 +5464,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -5563,7 +5563,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					content: [{ type: "text", text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5677,7 +5677,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5840,7 +5840,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -5986,7 +5986,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6053,7 +6053,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 							createdBefore = decoded.createdBefore;
 							if (updatedSince !== undefined) updatedCursor = decoded.updatedAt;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -6171,7 +6171,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					content: [{ type: "text", text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6245,7 +6245,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: result,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6311,7 +6311,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6451,7 +6451,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6520,7 +6520,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6682,7 +6682,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6741,7 +6741,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6803,7 +6803,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6857,7 +6857,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6910,7 +6910,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -6962,7 +6962,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7060,7 +7060,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7117,7 +7117,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7173,7 +7173,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7283,7 +7283,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7356,7 +7356,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7441,7 +7441,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7538,7 +7538,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7616,7 +7616,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -7694,7 +7694,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7789,7 +7789,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7869,7 +7869,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -7923,7 +7923,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					content: [{ type: "text", text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -7983,7 +7983,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					// The text stays the row or null; null is said as found: false.
 					structuredContent: foundStructured(filteredMission, missionId),
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -8088,7 +8088,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -8137,7 +8137,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -8210,15 +8210,15 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				if (error instanceof ProtocolError) throw error;
 				console.error("[write_diary] mutation failed", {
 					contentBytes,
 					date,
 					orchestrator,
-					errorMessage: error?.message ?? String(error),
+					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError message is redacted to "[Request ID] Server Error"; its code is on .data.
-					errorData: error?.data ?? null,
+					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
 				return mcpConvexError(error);
 			}
@@ -8296,7 +8296,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 						`${orchestrator}/${date}`,
 					),
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -8406,7 +8406,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -8468,7 +8468,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -8565,16 +8565,16 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				if (error instanceof ProtocolError) throw error;
 				console.error("[create_briefing_note] mutation failed", {
 					contentBytes,
 					fromOrchestrator: createdBy,
 					topic,
 					title,
-					errorMessage: error?.message ?? String(error),
+					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError message is redacted to "[Request ID] Server Error"; its code is on .data.
-					errorData: error?.data ?? null,
+					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
 				return mcpConvexError(error);
 			}
@@ -8638,15 +8638,15 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				if (error instanceof ProtocolError) throw error;
 				console.error("[update_briefing_note] mutation failed", {
 					contentBytes,
 					callerOrchestrator,
 					noteId,
-					errorMessage: error?.message ?? String(error),
+					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError message is redacted to "[Request ID] Server Error"; its code is on .data.
-					errorData: error?.data ?? null,
+					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
 				return mcpConvexError(error);
 			}
@@ -8730,7 +8730,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -8795,7 +8795,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -8900,7 +8900,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					content: [{ type: "text", text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9026,7 +9026,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9114,7 +9114,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9176,7 +9176,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -9221,7 +9221,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9272,7 +9272,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9324,7 +9324,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9379,7 +9379,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9486,7 +9486,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9579,7 +9579,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9634,7 +9634,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9700,7 +9700,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9753,7 +9753,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9799,7 +9799,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 					structuredContent: result as Record<string, unknown>,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9871,7 +9871,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 					structuredContent: result,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -9938,7 +9938,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10011,7 +10011,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -10070,7 +10070,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10174,7 +10174,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10288,7 +10288,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10354,7 +10354,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: { bu: filteredBu },
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10434,7 +10434,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 								throw new Error("invalid cursor: not a list_bus cursor");
 							}
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -10494,7 +10494,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10547,7 +10547,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: result as Record<string, unknown>,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10687,7 +10687,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10820,7 +10820,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10883,7 +10883,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -10937,7 +10937,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11071,7 +11071,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11192,7 +11192,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11279,7 +11279,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -11368,7 +11368,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11429,7 +11429,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						issue: (filteredIssue ?? null) as Record<string, unknown> | null,
 					},
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11480,7 +11480,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11539,7 +11539,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11587,7 +11587,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11652,7 +11652,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: filteredStats as Record<string, unknown>,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11743,7 +11743,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11803,7 +11803,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11853,7 +11853,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -11940,7 +11940,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12003,7 +12003,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -12066,7 +12066,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12119,7 +12119,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12184,7 +12184,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					// The text stays the row or null; null is said as found: false.
 					structuredContent: foundStructured(filteredTemplate, name),
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12295,7 +12295,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12402,7 +12402,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: result,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12465,7 +12465,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12547,7 +12547,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12593,7 +12593,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12678,7 +12678,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 						if (decoded && "createdBefore" in decoded) {
 							createdBefore = decoded.createdBefore;
 						}
-					} catch (err: any) {
+					} catch (err) {
 						return invalidCursorResult(err);
 					}
 				}
@@ -12738,7 +12738,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12794,7 +12794,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 						error: (filteredError ?? null) as Record<string, unknown> | null,
 					},
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12876,7 +12876,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -12951,7 +12951,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					content: [{ type: "text", text: capped.text }],
 					structuredContent: capped.structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -13216,7 +13216,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -13289,7 +13289,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -13348,7 +13348,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					content: [{ type: "text", text: JSON.stringify(filtered, null, 2) }],
 					structuredContent: filtered as Record<string, unknown>,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -13432,7 +13432,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					content: [{ type: "text", text: JSON.stringify(filtered, null, 2) }],
 					structuredContent: filtered,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -13522,7 +13522,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -13577,7 +13577,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					],
 					structuredContent: structured,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
@@ -13648,7 +13648,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					content: [{ type: "text", text: JSON.stringify(served, null, 2) }],
 					structuredContent: served,
 				};
-			} catch (error: any) {
+			} catch (error) {
 				return mcpConvexError(error);
 			}
 		},
