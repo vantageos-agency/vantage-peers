@@ -1156,20 +1156,6 @@ def _is_expansion(word: str) -> bool:
     return word.startswith(("$", "`", '"$', '"`')) or "$(" in word or "`" in word
 
 
-def _split_payload(tokens):
-    """A payload token list cut at `;`, `&&`, `||`, `|`, `&` into stages."""
-    stage = []
-    for t in tokens:
-        if t in {";", "&&", "||", "|", "|&", "&"}:
-            if stage:
-                yield stage
-            stage = []
-        else:
-            stage.append(t)
-    if stage:
-        yield stage
-
-
 def _executed_programs(words):
     """Yield each token list that STARTS at a program `words` executes: the head
     behind any wrapper (`env`, `sudo`, `npx`, `nice`), the program an `xargs` or
@@ -1187,16 +1173,17 @@ def _executed_programs(words):
         return
     yield prog
     if head in SHELLS or head == "eval":
-        payloads = [*command_string_payloads(prog)]
+        # The payload is judged as the TEXT the inner shell parses, cut by the
+        # same quote-aware splitter as the outer line: an operator glued to a
+        # word (`echo hi; npx convex $V`) still ends the stage. `eval` joins its
+        # arguments with spaces and re-parses them, so its text is that join.
+        texts = [*_command_string_values(prog)]
         if head == "eval":
-            payloads.append(prog[1:])
-            try:
-                payloads.append(shlex.split(" ".join(prog[1:])))
-            except ValueError:
-                pass
-        for payload in payloads:
-            for stage in _split_payload(payload):
-                yield from _executed_programs(stage)
+            texts.append(" ".join(prog[1:]))
+        for text in texts:
+            for stages in _pipelines(text, multi_only=False):
+                for stage in stages:
+                    yield from _executed_programs(_stage_tokens(stage))
 
 
 def expanded_verb_cli(cmd: str, binary: str = "convex"):
