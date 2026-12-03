@@ -12,7 +12,7 @@ import { describe, expect, it } from "vitest";
  * full-suite command (`npx vitest run` at the repo root, and `vitest run` in
  * mcp-server/).
  *
- * Two properties:
+ * Three properties:
  * 1. ERRORS: `biome lint mcp-server --diagnostic-level=error` exits 0. Any lint
  *    error turns it red, with Biome's own output naming the file and rule.
  * 2. WARNINGS NEVER RISE: the warning count reported by `biome lint mcp-server`
@@ -95,5 +95,56 @@ describe("biome lint gate (mcp-server)", () => {
 			warnings,
 			`biome lint mcp-server reports ${warnings} warnings, below the ceiling ${ceiling}: lower "warnings" in mcp-server/biome-lint-baseline.json to ${warnings} in this change, so the counter cannot rise back.`,
 		).toBe(ceiling);
+	}, 60_000);
+
+	it("mcp-server/ has no unused biome-ignore suppression (suppressions/unused is 0)", () => {
+		expect(
+			existsSync(biomeBin),
+			`Biome binary not found at ${biomeBin}; the lint gate cannot run. Install root dependencies (bun install --frozen-lockfile at the repo root).`,
+		).toBe(true);
+		const args = [
+			"lint",
+			"mcp-server",
+			"--max-diagnostics=none",
+			"--reporter=json",
+		];
+		const result = spawnSync(biomeBin, args, {
+			cwd: repoRoot,
+			encoding: "utf8",
+			maxBuffer: 64 * 1024 * 1024,
+		});
+		if (result.error) {
+			throw new Error(
+				`Biome could not be spawned (${biomeBin}): ${result.error.message}`,
+			);
+		}
+		let report: {
+			summary?: unknown;
+			diagnostics?: unknown;
+		};
+		try {
+			report = JSON.parse(result.stdout);
+		} catch (e) {
+			throw new Error(
+				`biome ${args.join(" ")} printed output that is not JSON, so this gate cannot read: ${(e as Error).message}\n${result.stdout.slice(0, 500)}\n${result.stderr.slice(0, 500)}`,
+			);
+		}
+		expect(
+			report.summary !== undefined && Array.isArray(report.diagnostics),
+			`biome ${args.join(" ")} printed JSON without "summary" and a "diagnostics" array: it reported nothing, so this gate cannot read.`,
+		).toBe(true);
+		const orphans = (
+			report.diagnostics as {
+				category?: string;
+				location?: { path?: string; start?: { line?: number } };
+			}[]
+		)
+			.filter((d) => d.category === "suppressions/unused")
+			.map((d) => `${d.location?.path}:${d.location?.start?.line}`);
+
+		expect(
+			orphans,
+			`biome lint mcp-server reports ${orphans.length} unused suppression(s) (suppressions/unused). Delete each orphaned biome-ignore line, or point it at the rule it should suppress:\n${orphans.join("\n")}`,
+		).toEqual([]);
 	}, 60_000);
 });
