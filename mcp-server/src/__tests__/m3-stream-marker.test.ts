@@ -118,9 +118,9 @@ describe("wrapToolResult — valid kinds", () => {
 
 describe("wrapToolResult — invalid payload", () => {
 	it("throws TypeError when kind is unknown", () => {
-		expect(() => wrapToolResult({ kind: "unknown-primitive" } as never)).toThrow(
-			TypeError,
-		);
+		expect(() =>
+			wrapToolResult({ kind: "unknown-primitive" } as never),
+		).toThrow(TypeError);
 	});
 
 	it("throws TypeError when tasks-table items element is missing required title", () => {
