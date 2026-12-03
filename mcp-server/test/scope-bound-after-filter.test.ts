@@ -20,6 +20,13 @@ import { describe, expect, it } from "vitest";
 import type { OAuthContext } from "../src/auth.js";
 import { registerTools } from "../src/tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 function alphaCtx(): OAuthContext {
 	return {
 		clientId: "client-alpha",
@@ -67,7 +74,7 @@ async function call(
 	args: Record<string, unknown>,
 ): Promise<any> {
 	const tools = capture({ [queryPath]: rows }, alphaCtx());
-	const res = await tools.get(tool)!(args);
+	const res = await registered(tools, tool)(args);
 	expect(res.isError).not.toBe(true);
 	return JSON.parse(res.content[0].text);
 }
@@ -219,7 +226,10 @@ describe("list_broadcast_status — receipts removed by the scope filter after t
 	});
 	const run = async (env: unknown) => {
 		const tools = capture({ "messages:listBroadcastStatus": env }, alphaCtx());
-		const res = await tools.get("list_broadcast_status")!({ messageId: "m1" });
+		const res = await registered(
+			tools,
+			"list_broadcast_status",
+		)({ messageId: "m1" });
 		expect(res.isError).not.toBe(true);
 		return JSON.parse(res.content[0].text);
 	};
@@ -281,7 +291,10 @@ describe("list_broadcast_status — receipts removed by the scope filter after t
 			},
 			alphaCtx(),
 		);
-		const res = await tools.get("list_broadcast_status")!({
+		const res = await registered(
+			tools,
+			"list_broadcast_status",
+		)({
 			messageId: "m1",
 			limit: 1,
 		});
@@ -307,7 +320,10 @@ describe("list_broadcast_status — receipts removed by the scope filter after t
 			},
 			alphaCtx(),
 		);
-		const res = await tools.get("list_broadcast_status")!({
+		const res = await registered(
+			tools,
+			"list_broadcast_status",
+		)({
 			messageId: "m1",
 			limit: 1,
 		});
@@ -335,7 +351,7 @@ describe.each(SITES)("$tool — a token bound to no organisation", (s) => {
 			{ [s.path]: [s.foreign(1), s.foreign(2)] },
 			orgIdOnly(),
 		);
-		const res = await tools.get(s.tool)!(s.args);
+		const res = await registered(tools, s.tool)(s.args);
 		expect(res.isError).not.toBe(true);
 		const out = JSON.parse(res.content[0].text);
 		expect(out.scopeFiltered).toBeUndefined();
@@ -345,7 +361,7 @@ describe.each(SITES)("$tool — a token bound to no organisation", (s) => {
 	it("with no organisation at all (neither slug nor ID), is refused typed before the door", async () => {
 		// S-28 call path (doorCall.ts): no claim and no organisation on the transport.
 		const tools = capture({ [s.path]: [s.foreign(1), s.foreign(2)] }, noOrg());
-		const res = await tools.get(s.tool)!(s.args);
+		const res = await registered(tools, s.tool)(s.args);
 		expect(res.isError).toBe(true);
 		expect(res.content[0].text).toContain("verified-org-unresolved");
 	});

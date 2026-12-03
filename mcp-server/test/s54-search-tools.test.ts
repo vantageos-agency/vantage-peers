@@ -19,6 +19,13 @@ import {
 	harness,
 } from "./lib/s54Harness.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 const kw = [
 	{
 		memoryId: "m1",
@@ -31,7 +38,7 @@ const kw = [
 describe("text_search", () => {
 	it("serves the BM25 matches and forwards query, namespace, type and limit to search:textSearch", async () => {
 		const h = harness({ "search:textSearch": () => kw });
-		const res = await h.tools.get("text_search")!.handler({
+		const res = await registered(h.tools, "text_search").handler({
 			query: "deploy",
 			namespace: "project/ops",
 			type: "project",
@@ -52,7 +59,7 @@ describe("text_search", () => {
 
 	it("refuses a namespace the bearer may not read, before any door", async () => {
 		const h = harness({ "search:textSearch": () => kw }, CLIENT_CTX);
-		const res = await h.tools.get("text_search")!.handler({
+		const res = await registered(h.tools, "text_search").handler({
 			query: "deploy",
 			namespace: "orchestrator/sigma",
 		});
@@ -74,7 +81,7 @@ describe("hybrid_search", () => {
 
 	it("serves the fused matches and forwards the two weights to search:hybridSearch", async () => {
 		const h = harness({ "search:hybridSearch": () => hy });
-		const res = await h.tools.get("hybrid_search")!.handler({
+		const res = await registered(h.tools, "hybrid_search").handler({
 			query: "intent",
 			namespace: "project/ops",
 			vectorWeight: 0.7,
@@ -93,7 +100,7 @@ describe("hybrid_search", () => {
 
 	it("refuses a namespace the bearer may not read, before any door", async () => {
 		const h = harness({ "search:hybridSearch": () => hy }, CLIENT_CTX);
-		const res = await h.tools.get("hybrid_search")!.handler({
+		const res = await registered(h.tools, "hybrid_search").handler({
 			query: "intent",
 			namespace: "team/other-org",
 		});
@@ -105,10 +112,12 @@ describe("hybrid_search", () => {
 describe("search_episodes_by_keyword", () => {
 	it("restricts the BM25 search to type 'episode'", async () => {
 		const h = harness({ "search:textSearch": () => kw });
-		const res = await h.tools.get("search_episodes_by_keyword")!.handler({
-			query: "convex deploy schema",
-			namespace: "project/ops",
-		});
+		const res = await registered(h.tools, "search_episodes_by_keyword").handler(
+			{
+				query: "convex deploy schema",
+				namespace: "project/ops",
+			},
+		);
 		const out = expectServed(h.tools, "search_episodes_by_keyword", res);
 		expect(out.items).toEqual(kw);
 		expect(h.calls[0].fn).toBe("search:textSearch");
@@ -117,10 +126,12 @@ describe("search_episodes_by_keyword", () => {
 
 	it("refuses a namespace the bearer may not read, before any door", async () => {
 		const h = harness({ "search:textSearch": () => kw }, CLIENT_CTX);
-		const res = await h.tools.get("search_episodes_by_keyword")!.handler({
-			query: "x",
-			namespace: "orchestrator/sigma",
-		});
+		const res = await registered(h.tools, "search_episodes_by_keyword").handler(
+			{
+				query: "x",
+				namespace: "orchestrator/sigma",
+			},
+		);
 		expectRefused(res, /Forbidden|namespace/i);
 		expect(h.calls).toHaveLength(0);
 	});
@@ -139,7 +150,10 @@ describe("search_episodes_by_semantic", () => {
 
 	it("restricts the semantic search to type 'episode' through search:recall", async () => {
 		const h = harness({ "search:recall": () => sem });
-		const res = await h.tools.get("search_episodes_by_semantic")!.handler({
+		const res = await registered(
+			h.tools,
+			"search_episodes_by_semantic",
+		).handler({
 			query: "hook false positive blocked publish",
 			namespace: "project/ops",
 			limit: 3,
@@ -152,7 +166,10 @@ describe("search_episodes_by_semantic", () => {
 
 	it("refuses a namespace the bearer may not read, before any door", async () => {
 		const h = harness({ "search:recall": () => sem }, CLIENT_CTX);
-		const res = await h.tools.get("search_episodes_by_semantic")!.handler({
+		const res = await registered(
+			h.tools,
+			"search_episodes_by_semantic",
+		).handler({
 			query: "x",
 			namespace: "orchestrator/sigma",
 		});
@@ -186,9 +203,9 @@ describe("get_episode", () => {
 
 	it("serves the episode row as text and structuredContent", async () => {
 		const h = harness({ "memories:getMemory": () => row("episode") });
-		const res = await h.tools
-			.get("get_episode")!
-			.handler({ episodeId: EPISODE_ID });
+		const res = await registered(h.tools, "get_episode").handler({
+			episodeId: EPISODE_ID,
+		});
 		const out = expectServed(h.tools, "get_episode", res);
 		expect(out).toEqual(row("episode"));
 		expect(JSON.parse(res.content[0].text)).toEqual(row("episode"));
@@ -197,17 +214,17 @@ describe("get_episode", () => {
 
 	it("answers 'Episode not found' for a memory that is not an episode", async () => {
 		const h = harness({ "memories:getMemory": () => row("project") });
-		const res = await h.tools
-			.get("get_episode")!
-			.handler({ episodeId: EPISODE_ID });
+		const res = await registered(h.tools, "get_episode").handler({
+			episodeId: EPISODE_ID,
+		});
 		expectRefused(res, /Episode not found/);
 	});
 
 	it("answers 'Episode not found' when the door returns no row", async () => {
 		const h = harness({ "memories:getMemory": () => null });
-		const res = await h.tools
-			.get("get_episode")!
-			.handler({ episodeId: EPISODE_ID });
+		const res = await registered(h.tools, "get_episode").handler({
+			episodeId: EPISODE_ID,
+		});
 		expectRefused(res, /Episode not found/);
 	});
 });

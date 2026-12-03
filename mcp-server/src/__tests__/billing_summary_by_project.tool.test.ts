@@ -31,6 +31,13 @@ import {
 	registerTools,
 } from "../tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 type ToolHandler = (args: Record<string, unknown>) => Promise<{
 	content: Array<{ type: string; text: string }>;
 }>;
@@ -131,7 +138,8 @@ describe("billing_summary_by_project — registration + wiring", () => {
 			truncated: false,
 		});
 
-		const result = await handler!({ from: 1000, to: 2000 });
+		if (handler === undefined) throw new Error("handler not registered");
+		const result = await handler({ from: 1000, to: 2000 });
 
 		expect(convex.query).toHaveBeenCalledWith("tasks:billingSummaryByProject", {
 			startDate: 1000,
@@ -153,7 +161,7 @@ describe("billing_summary_by_project — registration + wiring", () => {
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, LOCAL_STDIO_TRUST_CTX);
-		const handler = handlers.get(BILLING_SUMMARY_BY_PROJECT_TOOL_NAME)!;
+		const handler = registered(handlers, BILLING_SUMMARY_BY_PROJECT_TOOL_NAME);
 
 		const before = Date.now();
 		await handler({});
@@ -173,7 +181,7 @@ describe("billing_summary_by_project — registration + wiring", () => {
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, LOCAL_STDIO_TRUST_CTX);
-		const handler = handlers.get(BILLING_SUMMARY_BY_PROJECT_TOOL_NAME)!;
+		const handler = registered(handlers, BILLING_SUMMARY_BY_PROJECT_TOOL_NAME);
 
 		(convex.query as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
 			byProject: [{ project: "vantage-immo", totalMinutes: 90, taskCount: 2 }],
@@ -207,7 +215,7 @@ describe("billing_summary_by_project — split counts and listNoDuration (task k
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, LOCAL_STDIO_TRUST_CTX);
-		const handler = handlers.get(BILLING_SUMMARY_BY_PROJECT_TOOL_NAME)!;
+		const handler = registered(handlers, BILLING_SUMMARY_BY_PROJECT_TOOL_NAME);
 
 		(convex.query as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
 			byProject: [],
@@ -243,7 +251,7 @@ describe("billing_summary_by_project — split counts and listNoDuration (task k
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, LOCAL_STDIO_TRUST_CTX);
-		const handler = handlers.get(BILLING_SUMMARY_BY_PROJECT_TOOL_NAME)!;
+		const handler = registered(handlers, BILLING_SUMMARY_BY_PROJECT_TOOL_NAME);
 		await handler({ from: 1, to: 9 });
 		expect(convex.query).toHaveBeenCalledWith("tasks:billingSummaryByProject", {
 			startDate: 1,

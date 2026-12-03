@@ -22,6 +22,13 @@ import { LOCAL_STDIO_TRUST_CTX } from "../auth.js";
 import { encodeCursor } from "../paging.js";
 import { registerTools } from "../tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Test infrastructure
 // ─────────────────────────────────────────────────────────────────────────────
@@ -163,7 +170,7 @@ describe("list_memories pagination + envelope", () => {
 			isDone: false,
 		});
 
-		const handler = handlers.get("list_memories")!;
+		const handler = registered(handlers, "list_memories");
 		const result = await handler({
 			namespace: "orchestrator/sigma",
 			limit: 5,
@@ -207,7 +214,7 @@ describe("list_memories pagination + envelope", () => {
 			isDone: true,
 		});
 
-		const handler = handlers.get("list_memories")!;
+		const handler = registered(handlers, "list_memories");
 
 		const accumulated: unknown[] = [];
 		let cursor: string | undefined;
@@ -242,7 +249,7 @@ describe("list_memories pagination + envelope", () => {
 			isDone: true,
 		});
 
-		const handler = handlers.get("list_memories")!;
+		const handler = registered(handlers, "list_memories");
 		const result = await handler({
 			namespace: "orchestrator/sigma",
 			limit: 20,
@@ -271,7 +278,7 @@ describe("list_memories pagination + envelope", () => {
 			isDone: true,
 		});
 
-		const handler = handlers.get("list_memories")!;
+		const handler = registered(handlers, "list_memories");
 		const encodedCursor = encodeCursor({ backendCursor: "backend-cursor-xyz" });
 
 		await handler({
@@ -342,7 +349,7 @@ describe("list_episodes pagination + envelope", () => {
 			isDone: false,
 		});
 
-		const handler = handlers.get("list_episodes")!;
+		const handler = registered(handlers, "list_episodes");
 		const result = await handler({
 			namespace: "orchestrator/sigma",
 			limit: 5,
@@ -383,7 +390,7 @@ describe("list_episodes pagination + envelope", () => {
 			isDone: true,
 		});
 
-		const handler = handlers.get("list_episodes")!;
+		const handler = registered(handlers, "list_episodes");
 
 		const accumulated: unknown[] = [];
 		let cursor: string | undefined;
@@ -418,7 +425,7 @@ describe("list_episodes pagination + envelope", () => {
 			isDone: true,
 		});
 
-		const handler = handlers.get("list_episodes")!;
+		const handler = registered(handlers, "list_episodes");
 		const result = await handler({
 			namespace: "orchestrator/sigma",
 			limit: 20,
@@ -447,7 +454,7 @@ describe("list_episodes pagination + envelope", () => {
 			isDone: true,
 		});
 
-		const handler = handlers.get("list_episodes")!;
+		const handler = registered(handlers, "list_episodes");
 		await handler({
 			namespace: "orchestrator/sigma",
 			limit: 10,
@@ -473,7 +480,7 @@ describe("list_episodes pagination + envelope", () => {
 			isDone: true,
 		});
 
-		const handler = handlers.get("list_episodes")!;
+		const handler = registered(handlers, "list_episodes");
 		const encodedCursor = encodeCursor({
 			backendCursor: "ep-backend-cursor-999",
 		});

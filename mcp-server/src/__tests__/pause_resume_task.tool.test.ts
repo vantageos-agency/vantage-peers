@@ -12,6 +12,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { OAuthContext } from "../auth.js";
 import { registerTools } from "../tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 type ToolHandler = (args: Record<string, unknown>) => Promise<{
 	content: Array<{ type: string; text: string }>;
 	isError?: boolean;
@@ -70,7 +77,7 @@ describe("pause_task — calls tasks:pause with taskId + callerOrchestrator", ()
 		const { convex, mutation } = buildMockConvex();
 		const { server, handlers } = buildFakeServer();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("pause_task")!;
+		const handler = registered(handlers, "pause_task");
 
 		const result = await handler({
 			taskId: FAKE_TASK_ID,
@@ -93,7 +100,7 @@ describe("pause_task — calls tasks:pause with taskId + callerOrchestrator", ()
 		});
 		const { server, handlers } = buildFakeServer();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("pause_task")!;
+		const handler = registered(handlers, "pause_task");
 
 		const result = await handler({
 			taskId: FAKE_TASK_ID,
@@ -110,7 +117,7 @@ describe("resume_task — calls tasks:resume with taskId + callerOrchestrator", 
 		const { convex, mutation } = buildMockConvex();
 		const { server, handlers } = buildFakeServer();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("resume_task")!;
+		const handler = registered(handlers, "resume_task");
 
 		const result = await handler({
 			taskId: FAKE_TASK_ID,
@@ -133,7 +140,7 @@ describe("resume_task — calls tasks:resume with taskId + callerOrchestrator", 
 		});
 		const { server, handlers } = buildFakeServer();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("resume_task")!;
+		const handler = registered(handlers, "resume_task");
 
 		const result = await handler({
 			taskId: FAKE_TASK_ID,

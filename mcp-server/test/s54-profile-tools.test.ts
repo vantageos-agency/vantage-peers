@@ -19,10 +19,17 @@ import {
 	harness,
 } from "./lib/s54Harness.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 describe("update_profile", () => {
 	it("upserts the profile and answers { profileId, orchestratorId, name }", async () => {
 		const h = harness({ "profiles:upsertProfile": () => "profile-1" });
-		const res = await h.tools.get("update_profile")!.handler({
+		const res = await registered(h.tools, "update_profile").handler({
 			orchestratorId: "alpha",
 			name: "Alpha",
 			static: {
@@ -54,9 +61,9 @@ describe("update_profile", () => {
 				throw new Error("door down");
 			},
 		});
-		const res = await h.tools
-			.get("update_profile")!
-			.handler({ orchestratorId: "alpha" });
+		const res = await registered(h.tools, "update_profile").handler({
+			orchestratorId: "alpha",
+		});
 		expectRefused(res, /door down/);
 	});
 
@@ -65,9 +72,9 @@ describe("update_profile", () => {
 			{ "profiles:upsertProfile": () => "profile-1" },
 			CLIENT_CTX,
 		);
-		const res = await h.tools
-			.get("update_profile")!
-			.handler({ orchestratorId: "alpha" });
+		const res = await registered(h.tools, "update_profile").handler({
+			orchestratorId: "alpha",
+		});
 		expectRefused(res, /alpha/);
 		expect(h.calls).toHaveLength(0);
 	});
@@ -76,7 +83,7 @@ describe("update_profile", () => {
 describe("set_summary", () => {
 	it("writes the summary as currentTask and answers { orchestratorId, instanceId, summary }", async () => {
 		const h = harness({ "profiles:updateDynamic": () => null });
-		const res = await h.tools.get("set_summary")!.handler({
+		const res = await registered(h.tools, "set_summary").handler({
 			orchestratorId: "alpha",
 			instanceId: "alpha-vps",
 			summary: "Covering S-54 tools",
@@ -100,7 +107,7 @@ describe("set_summary", () => {
 
 	it("refuses an orchestratorId the bearer's allow-list does not name, before any door", async () => {
 		const h = harness({ "profiles:updateDynamic": () => null }, CLIENT_CTX);
-		const res = await h.tools.get("set_summary")!.handler({
+		const res = await registered(h.tools, "set_summary").handler({
 			orchestratorId: "alpha",
 			summary: "x",
 		});
