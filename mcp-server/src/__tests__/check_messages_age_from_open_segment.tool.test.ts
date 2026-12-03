@@ -117,23 +117,22 @@ describe("check_messages renders the age a station acts on", () => {
 	it("a resumed task reaches the station with the OPEN segment's age, not the first start's", async () => {
 		const now = Date.now();
 		await t.run(async (ctx: never) => {
-			await (ctx as unknown as { db: { insert: Function } }).db.insert(
-				"tasks",
-				{
-					title: "paused, then resumed moments ago",
-					assignedTo: "sigma",
-					priority: "medium" as const,
-					status: "in_progress" as const,
-					startedAt: now - 3 * HOUR,
-					createdBy: "pi",
-					createdAt: now - 3 * HOUR,
-					updatedAt: now - 3 * HOUR,
-					workSegments: [
-						{ start: now - 3 * HOUR, end: now - 3 * HOUR + 4 * MINUTE },
-						{ start: now - 10 * 1000 },
-					],
-				},
-			);
+			await (
+				ctx as unknown as { db: { insert: (...args: unknown[]) => unknown } }
+			).db.insert("tasks", {
+				title: "paused, then resumed moments ago",
+				assignedTo: "sigma",
+				priority: "medium" as const,
+				status: "in_progress" as const,
+				startedAt: now - 3 * HOUR,
+				createdBy: "pi",
+				createdAt: now - 3 * HOUR,
+				updatedAt: now - 3 * HOUR,
+				workSegments: [
+					{ start: now - 3 * HOUR, end: now - 3 * HOUR + 4 * MINUTE },
+					{ start: now - 10 * 1000 },
+				],
+			});
 		});
 
 		const text = await callText(tools.get("check_messages")!, {
@@ -166,7 +165,9 @@ describe("check_messages renders actionableStuckCount at the threshold boundary"
 		const tools = captureTools(makeFakeConvexClient(t));
 
 		await t.run(async (ctx: never) => {
-			const db = (ctx as unknown as { db: { insert: Function } }).db;
+			const db = (
+				ctx as unknown as { db: { insert: (...args: unknown[]) => unknown } }
+			).db;
 			// The threshold is DATA, never the built-in default.
 			await db.insert("taskClosureConfig", {
 				key: "stuckActionableThresholdMs",
