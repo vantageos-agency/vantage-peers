@@ -143,9 +143,9 @@ describe("list_broadcast_status — returned payload actually contains receipts 
 		expect(Array.isArray(parsed)).toBe(false);
 		expect(parsed.receipts).toBeDefined();
 		expect(parsed.receipts.length).toBe(3);
-		expect(parsed.receipts.map((r: { recipient: string }) => r.recipient)).toEqual(
-			expect.arrayContaining(["tau", "phi", "sigma"]),
-		);
+		expect(
+			parsed.receipts.map((r: { recipient: string }) => r.recipient),
+		).toEqual(expect.arrayContaining(["tau", "phi", "sigma"]));
 	});
 
 	it("preserves envelope metadata (from, channel, createdAt) alongside receipts", async () => {
@@ -231,6 +231,8 @@ describe("list_broadcast_status — scope filtering applies to receipts, not the
 		expect(parsed.messageId).toBe("j57dy3049btafda9m2f5d2ggk987ph3f");
 		expect(parsed.from).toBe("pi");
 		// Only the receipt whose recipient is in fromAllowList passes.
-		expect(parsed.receipts.map((r: { recipient: string }) => r.recipient)).toEqual(["tau"]);
+		expect(
+			parsed.receipts.map((r: { recipient: string }) => r.recipient),
+		).toEqual(["tau"]);
 	});
 });
