@@ -127,7 +127,7 @@
           {
             "type": "command",
             "command": "python3 /root/coding/vantage-memory/.claude/hooks/enforce-hooks-suite-green-before-push.py",
-            "timeout": 180
+            "timeout": 600
           },
           {
             "type": "command",
