@@ -53,6 +53,8 @@ import {
 } from "../src/doorScope.js";
 import { VERIFIED_ACTOR_DOORS, verifiedActorOf } from "../src/verifiedActor.js";
 
+import { KB_DOOR_CALL, TOOLS_DOOR_CALL } from "./doorCallPatterns.js";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOLS_SRC = readFileSync(resolve(HERE, "../src/tools.ts"), "utf8");
 
@@ -109,16 +111,40 @@ describe("pin 1 — DOOR_SCOPE is the door's own validator", () => {
 	}
 });
 
+describe("door-call regexes — the comment branch is reached", () => {
+	const FIXTURE = [
+		"convex.query(",
+		"  // a line comment before the door",
+		"  /* a block",
+		"     comment */",
+		'  "tasks:listTasks",',
+		")",
+	].join("\n");
+	const MUTATION_FIXTURE = FIXTURE.replace("convex.query(", "convex.mutation(");
+
+	it("KB_DOOR_CALL captures module and function past a line and a block comment", () => {
+		const m = [...MUTATION_FIXTURE.matchAll(KB_DOOR_CALL)];
+		expect(m.length).toBe(1);
+		expect([m[0][1], m[0][2]]).toEqual(["tasks", "listTasks"]);
+	});
+	it("KB_DOOR_CALL does not match convex.query(", () => {
+		expect([...FIXTURE.matchAll(KB_DOOR_CALL)]).toEqual([]);
+	});
+	it("TOOLS_DOOR_CALL captures module and function past a line and a block comment", () => {
+		for (const src of [FIXTURE, MUTATION_FIXTURE]) {
+			const m = [...src.matchAll(TOOLS_DOOR_CALL)];
+			expect(m.length).toBe(1);
+			expect([m[0][1], m[0][2]]).toEqual(["tasks", "listTasks"]);
+		}
+	});
+});
+
 describe("pin 2b — the KB tools (tools/kbIngest.ts) call their doors through the resolver", () => {
 	const KB_SRC = readFileSync(
 		resolve(HERE, "../src/tools/kbIngest.ts"),
 		"utf8",
 	);
-	const calls = [
-		...KB_SRC.matchAll(
-			/convex\.(?:mutation|action)\(\s*(?:\/\/[^\n]*\s*|\/\*[\s\S]*?\*\/\s*)*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
-		),
-	];
+	const calls = [...KB_SRC.matchAll(KB_DOOR_CALL)];
 	it("finds the five KB door calls", () => {
 		expect(calls.length).toBe(5);
 	});
@@ -140,11 +166,7 @@ describe("pin 2b — the KB tools (tools/kbIngest.ts) call their doors through t
 });
 
 describe("pin 2 — every scope-taking door call goes through the resolver", () => {
-	const calls = [
-		...TOOLS_SRC.matchAll(
-			/convex\.(?:mutation|query|action)\(\s*(?:\/\/[^\n]*\s*|\/\*[\s\S]*?\*\/\s*)*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
-		),
-	];
+	const calls = [...TOOLS_SRC.matchAll(TOOLS_DOOR_CALL)];
 
 	it("no tool composes scope by hand", () => {
 		for (const retired of [
