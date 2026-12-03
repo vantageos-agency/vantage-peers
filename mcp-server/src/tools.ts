@@ -2870,14 +2870,12 @@ export function registerTools(
 			async () => {
 				if (oauthCtx?.clerkJwt) {
 					return convex.query(
-						// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 						"orgRoster:getMyOrgRoster",
 						{ ...doorClaim("orgRoster:getMyOrgRoster", undefined) },
 					) as Promise<string[]>;
 				}
 				if (oauthCtx?.accessTokenHash) {
 					return convex.query(
-						// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 						"orgRoster:getForAccessToken",
 						{
 							tokenHash: oauthCtx.accessTokenHash,
@@ -5018,7 +5016,6 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				// lives in the door (scope-guard-coverage.test.ts). A verifiedOrg would not
 				// serve it: the door then needs a named recipient.
 				const result = await convex.query(
-					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"tasks:listBlockedOnMe",
 					{
 						...(tenantId !== undefined ? { tenantId } : {}),
@@ -7410,7 +7407,6 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// verifiedActor is added by the wrapped client (VERIFIED_ACTOR_DOORS);
 				// the door judges the caller, the tool names no one.
 				const result = (await convex.mutation(
-					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"tasks:reorderQueue",
 					{
 						assignedToAgentId,
@@ -7503,7 +7499,6 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("next_task");
 				if (orgDenied) return orgDenied;
 				const result = (await convex.query(
-					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"tasks:nextForAssignee",
 					{
 						...(assignedTo !== undefined ? { assignedTo } : {}),
@@ -12853,7 +12848,6 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				);
 				if ("denied" in usageReader) return mcpError(usageReader.denied);
 				const rows = await convex.query(
-					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"toolUsage:getToolUsage",
 					{
 						...(caller !== undefined ? { caller } : {}),
@@ -12930,7 +12924,6 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				);
 				if ("denied" in ownerUsageReader) return mcpError(ownerUsageReader.denied);
 				const rows = await convex.query(
-					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 					"toolUsage:usageByOwner",
 					{ ownerUserId, ...ownerUsageReader.args },
 				);
