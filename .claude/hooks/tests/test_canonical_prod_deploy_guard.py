@@ -507,7 +507,23 @@ def test_expansion_outside_the_verb_position_still_passes(tmp_path, command):
     "bash -c 'npx convex $V'",
     "bash -c \"npx convex $V\"",
     "echo x | xargs npx convex $V",
+    # Eta REVISE #1869 round 2: an operator glued to a word inside the payload
+    # (`hi;`) must still cut the stage, so the CLI is judged as the program.
+    "bash -c 'echo hi; npx convex $V'",
+    "bash -c 'echo hi && npx convex $V'",
+    "bash -c 'a | npx convex $V'",
+    "eval \"echo hi; npx convex \\$V\"",
 ])
 def test_expanded_verb_inside_a_nested_payload_is_refused(tmp_path, command):
     proc = _run_hook(tmp_path, command)
     assert proc.returncode == 2, (command, proc.stderr)
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'echo hi; ls convex $X'",
+    "bash -c 'echo hi && grep -rn convex $DIR'",
+    "eval \"echo hi; wc -l convex \\$F\"",
+])
+def test_nested_payload_data_mention_still_passes(tmp_path, command):
+    proc = _run_hook(tmp_path, command)
+    assert proc.returncode == 0, (command, proc.stderr)
