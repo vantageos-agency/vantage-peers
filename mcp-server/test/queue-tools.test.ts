@@ -71,8 +71,7 @@ async function run(
 		mutation: make("mutation"),
 		action: make("action"),
 	};
-	// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
-	registerTools(server, client as any, ctx);
+	registerTools(server, client as never, ctx);
 	const handler = tools.get(tool);
 	if (!handler) throw new Error(`${tool} was not registered`);
 	const r = await handler(args);
@@ -90,8 +89,7 @@ beforeEach(() => {
 	process.env[ACTOR_CREDENTIAL_MODE_ENV] = "permissive";
 	_resetUnattributedClaimsForTest();
 	vi.spyOn(console, "error").mockImplementation(() => {});
-	// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
-	_setInternalClientForTest({ query: async () => null } as any);
+	_setInternalClientForTest({ query: async () => null } as never);
 });
 afterEach(() => {
 	if (savedMode === undefined) delete process.env[ACTOR_CREDENTIAL_MODE_ENV];
@@ -172,10 +170,9 @@ describe("reorder_queue: callers over MCP and fail-closed reply", () => {
 			return {};
 		};
 		const server = { tool: reg, registerTool: reg } as unknown as McpServer;
-		// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
 		registerTools(
 			server,
-			{ query: vi.fn(), mutation: vi.fn(), action: vi.fn() } as any,
+			{ query: vi.fn(), mutation: vi.fn(), action: vi.fn() } as never,
 			SEAT,
 		);
 		return descs.get("reorder_queue") ?? "";

@@ -18,6 +18,13 @@ import {
 	harness,
 } from "./lib/s54Harness.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 describe("create_fix_pattern", () => {
 	const args = {
 		symptom: "hydration mismatch",
@@ -31,7 +38,7 @@ describe("create_fix_pattern", () => {
 
 	it("creates the pattern and answers { patternId, created: true }", async () => {
 		const h = harness({ "fixPatterns:create": () => "pattern-1" });
-		const res = await h.tools.get("create_fix_pattern")!.handler(args);
+		const res = await registered(h.tools, "create_fix_pattern").handler(args);
 		const out = expectServed(h.tools, "create_fix_pattern", res);
 		expect(out).toEqual({ patternId: "pattern-1", created: true });
 		expect(JSON.parse(res.content[0].text)).toEqual(out);
@@ -51,13 +58,13 @@ describe("create_fix_pattern", () => {
 				throw new Error("door down");
 			},
 		});
-		const res = await h.tools.get("create_fix_pattern")!.handler(args);
+		const res = await registered(h.tools, "create_fix_pattern").handler(args);
 		expectRefused(res, /door down/);
 	});
 
 	it("refuses an author the bearer's allow-list does not name, before any door", async () => {
 		const h = harness({ "fixPatterns:create": () => "pattern-1" }, CLIENT_CTX);
-		const res = await h.tools.get("create_fix_pattern")!.handler(args);
+		const res = await registered(h.tools, "create_fix_pattern").handler(args);
 		expectRefused(res, /alpha/);
 		expect(h.calls).toHaveLength(0);
 	});
@@ -75,7 +82,7 @@ describe("add_fix_attempt", () => {
 
 	it("records the attempt and answers { attemptId, patternId, worked }", async () => {
 		const h = harness({ "fixPatterns:addAttempt": () => "attempt-1" });
-		const res = await h.tools.get("add_fix_attempt")!.handler(args);
+		const res = await registered(h.tools, "add_fix_attempt").handler(args);
 		const out = expectServed(h.tools, "add_fix_attempt", res);
 		expect(out).toEqual({
 			attemptId: "attempt-1",
@@ -94,9 +101,10 @@ describe("add_fix_attempt", () => {
 
 	it("keeps a failed attempt as worked: false", async () => {
 		const h = harness({ "fixPatterns:addAttempt": () => "attempt-2" });
-		const res = await h.tools
-			.get("add_fix_attempt")!
-			.handler({ ...args, worked: false });
+		const res = await registered(h.tools, "add_fix_attempt").handler({
+			...args,
+			worked: false,
+		});
 		const out = expectServed(h.tools, "add_fix_attempt", res);
 		expect(out.worked).toBe(false);
 	});
@@ -106,9 +114,10 @@ describe("add_fix_attempt", () => {
 			{ "fixPatterns:addAttempt": () => "attempt-1" },
 			CLIENT_CTX,
 		);
-		const res = await h.tools
-			.get("add_fix_attempt")!
-			.handler({ ...args, createdBy: "alpha" });
+		const res = await registered(h.tools, "add_fix_attempt").handler({
+			...args,
+			createdBy: "alpha",
+		});
 		expectRefused(res, /alpha/);
 		expect(h.calls).toHaveLength(0);
 	});
@@ -127,7 +136,9 @@ describe("update_mission_template", () => {
 
 	it("upserts the template and answers { templateId, name, stepCount }", async () => {
 		const h = harness({ "missionTemplates:upsert": () => "template-1" });
-		const res = await h.tools.get("update_mission_template")!.handler(args);
+		const res = await registered(h.tools, "update_mission_template").handler(
+			args,
+		);
 		const out = expectServed(h.tools, "update_mission_template", res);
 		expect(out).toEqual({
 			templateId: "template-1",
@@ -149,7 +160,9 @@ describe("update_mission_template", () => {
 				throw new Error("RBAC_DENIED master only");
 			},
 		});
-		const res = await h.tools.get("update_mission_template")!.handler(args);
+		const res = await registered(h.tools, "update_mission_template").handler(
+			args,
+		);
 		expectRefused(res, /RBAC_DENIED|master only/);
 	});
 
@@ -158,7 +171,9 @@ describe("update_mission_template", () => {
 			{ "missionTemplates:upsert": () => "template-1" },
 			CLIENT_CTX,
 		);
-		const res = await h.tools.get("update_mission_template")!.handler(args);
+		const res = await registered(h.tools, "update_mission_template").handler(
+			args,
+		);
 		expectRefused(res, /alpha/);
 		expect(h.calls).toHaveLength(0);
 	});

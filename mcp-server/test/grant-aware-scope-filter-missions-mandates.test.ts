@@ -53,6 +53,13 @@ import { describe, expect, it } from "vitest";
 import { LOCAL_STDIO_TRUST_CTX, type OAuthContext } from "../src/auth.js";
 import { registerTools } from "../src/tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Harness — mirrors test/scope-aware-filter-wave-c1.test.ts's captureTools:
 // a duck-typed McpServer that records `registerTool(name, config, handler)`
@@ -135,9 +142,9 @@ describe("MISSION — get_mission drives the real handler (pilot, agents grants)
 			name: "Alice-piloted mission",
 		};
 		const tools = captureTools({ "missions:get": mission }, aliceCtx());
-		const res = await tools
-			.get("get_mission")!
-			.handler({ missionId: "mis_pilot" });
+		const res = await registered(tools, "get_mission").handler({
+			missionId: "mis_pilot",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("Alice-piloted mission");
 	});
@@ -150,9 +157,9 @@ describe("MISSION — get_mission drives the real handler (pilot, agents grants)
 			name: "Bob-piloted, Alice as agent",
 		};
 		const tools = captureTools({ "missions:get": mission }, aliceCtx());
-		const res = await tools
-			.get("get_mission")!
-			.handler({ missionId: "mis_agent" });
+		const res = await registered(tools, "get_mission").handler({
+			missionId: "mis_agent",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("Bob-piloted, Alice as agent");
 	});
@@ -165,9 +172,9 @@ describe("MISSION — get_mission drives the real handler (pilot, agents grants)
 			name: "No alice anywhere",
 		};
 		const tools = captureTools({ "missions:get": mission }, aliceCtx());
-		const res = await tools
-			.get("get_mission")!
-			.handler({ missionId: "mis_other" });
+		const res = await registered(tools, "get_mission").handler({
+			missionId: "mis_other",
+		});
 		expect(res.content[0].text).not.toContain("No alice anywhere");
 	});
 });
@@ -187,9 +194,9 @@ describe("MANDATE — get_mandate/list_mandates drive the real handlers (request
 			service: "grant-carries-requestedBy-seo",
 		};
 		const tools = captureTools({ "mandates:get": mandate }, aliceCtx());
-		const res = await tools
-			.get("get_mandate")!
-			.handler({ mandateId: "man_req" });
+		const res = await registered(tools, "get_mandate").handler({
+			mandateId: "man_req",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("grant-carries-requestedBy-seo");
 	});
@@ -202,9 +209,9 @@ describe("MANDATE — get_mandate/list_mandates drive the real handlers (request
 			service: "grant-carries-fulfilledBy-dev",
 		};
 		const tools = captureTools({ "mandates:get": mandate }, aliceCtx());
-		const res = await tools
-			.get("get_mandate")!
-			.handler({ mandateId: "man_ful" });
+		const res = await registered(tools, "get_mandate").handler({
+			mandateId: "man_ful",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("grant-carries-fulfilledBy-dev");
 	});
@@ -217,9 +224,9 @@ describe("MANDATE — get_mandate/list_mandates drive the real handlers (request
 			service: "grant-carries-neither-ads",
 		};
 		const tools = captureTools({ "mandates:get": mandate }, aliceCtx());
-		const res = await tools
-			.get("get_mandate")!
-			.handler({ mandateId: "man_none" });
+		const res = await registered(tools, "get_mandate").handler({
+			mandateId: "man_none",
+		});
 		expect(res.isError).toBe(true);
 		expect(res.content[0].text).not.toContain("grant-carries-neither-ads");
 	});
@@ -246,7 +253,7 @@ describe("MANDATE — get_mandate/list_mandates drive the real handlers (request
 			},
 		];
 		const tools = captureTools({ "mandates:list": fixture }, aliceCtx());
-		const res = await tools.get("list_mandates")!.handler({});
+		const res = await registered(tools, "list_mandates").handler({});
 		expect(res.content[0].text).toContain("grant-list-requestedBy-seo");
 		expect(res.content[0].text).toContain("grant-list-fulfilledBy-dev");
 		expect(res.content[0].text).not.toContain("grant-list-neither-ads");
@@ -269,7 +276,9 @@ describe("TASK — get_task/list_tasks_by_mission/search_tasks_by_keyword drive 
 			title: "grant-carries-assignedTo-alice",
 		};
 		const tools = captureTools({ "tasks:getById": task }, aliceCtx());
-		const res = await tools.get("get_task")!.handler({ taskId: "task_a" });
+		const res = await registered(tools, "get_task").handler({
+			taskId: "task_a",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("grant-carries-assignedTo-alice");
 	});
@@ -282,7 +291,9 @@ describe("TASK — get_task/list_tasks_by_mission/search_tasks_by_keyword drive 
 			title: "grant-carries-assignedTo-carol",
 		};
 		const tools = captureTools({ "tasks:getById": task }, aliceCtx());
-		const res = await tools.get("get_task")!.handler({ taskId: "task_b" });
+		const res = await registered(tools, "get_task").handler({
+			taskId: "task_b",
+		});
 		expect(res.isError).toBe(true);
 		expect(res.content[0].text).not.toContain("grant-carries-assignedTo-carol");
 	});
@@ -308,9 +319,9 @@ describe("TASK — get_task/list_tasks_by_mission/search_tasks_by_keyword drive 
 			{ "tasks:listByMission": tasksFixture },
 			aliceCtx(),
 		);
-		const res = await tools
-			.get("list_tasks_by_mission")!
-			.handler({ missionId: "mis_x" });
+		const res = await registered(tools, "list_tasks_by_mission").handler({
+			missionId: "mis_x",
+		});
 		expect(res.content[0].text).toContain("grant-list-assignedTo-alice");
 		expect(res.content[0].text).not.toContain("grant-list-assignedTo-carol");
 	});
@@ -336,9 +347,9 @@ describe("TASK — get_task/list_tasks_by_mission/search_tasks_by_keyword drive 
 			{ "tasks:searchTasksByKeyword": tasksFixture },
 			aliceCtx(),
 		);
-		const res = await tools
-			.get("search_tasks_by_keyword")!
-			.handler({ query: "grant-search" });
+		const res = await registered(tools, "search_tasks_by_keyword").handler({
+			query: "grant-search",
+		});
 		expect(res.content[0].text).toContain("grant-search-assignedTo-alice");
 		expect(res.content[0].text).not.toContain("grant-search-assignedTo-carol");
 	});
@@ -369,9 +380,9 @@ describe("FAIL-CLOSED — master/master/local trust paths unchanged by grant wir
 			isMaster: true,
 		};
 		const tools = captureTools({ "missions:get": mission }, masterCtx);
-		const res = await tools
-			.get("get_mission")!
-			.handler({ missionId: "mis_other" });
+		const res = await registered(tools, "get_mission").handler({
+			missionId: "mis_other",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain("grant-master-sees-everything");
 	});
@@ -384,7 +395,9 @@ describe("FAIL-CLOSED — master/master/local trust paths unchanged by grant wir
 			title: "grant-legacy-bearer-sees-everything",
 		};
 		const tools = captureTools({ "tasks:getById": task });
-		const res = await tools.get("get_task")!.handler({ taskId: "task_legacy" });
+		const res = await registered(tools, "get_task").handler({
+			taskId: "task_legacy",
+		});
 		expect(res.isError).not.toBe(true);
 		expect(res.content[0].text).toContain(
 			"grant-legacy-bearer-sees-everything",

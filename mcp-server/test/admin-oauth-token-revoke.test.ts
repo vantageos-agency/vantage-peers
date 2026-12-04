@@ -45,18 +45,15 @@ const TOKEN_ID = "k57abc123def456ghi789jkl012mno345";
 beforeEach(() => {
 	state.calls.length = 0;
 	state.impl = async () => ({});
-	_setInternalClientForTest(
-		// biome-ignore lint/suspicious/noExplicitAny: test fake
-		{
-			query: async (name: string) => {
-				throw new Error(`unmocked query: ${name}`);
-			},
-			mutation: async (name: string, args: Record<string, unknown>) => {
-				state.calls.push({ name, args });
-				return state.impl(name, args);
-			},
-		} as any,
-	);
+	_setInternalClientForTest({
+		query: async (name: string) => {
+			throw new Error(`unmocked query: ${name}`);
+		},
+		mutation: async (name: string, args: Record<string, unknown>) => {
+			state.calls.push({ name, args });
+			return state.impl(name, args);
+		},
+	} as never);
 });
 
 function post(

@@ -68,7 +68,6 @@ beforeEach(async () => {
 		seatAgent: { agentId: OWN, orgId: "other-co", agentName: "victor" },
 	});
 	ROWS[await sha256Hex(TOKENS.oldConvex)] = row({});
-	// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
 	_setInternalClientForTest({
 		query: async (name: string, args: unknown) => {
 			if (name === "oauth:getAccessTokenByHash") {
@@ -79,7 +78,7 @@ beforeEach(async () => {
 		mutation: async (name: string) => {
 			throw new Error(`unmocked mutation: ${name}`);
 		},
-	} as any);
+	} as never);
 });
 
 async function ctxOf(token: string): Promise<OAuthContext> {

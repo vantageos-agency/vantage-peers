@@ -1659,4 +1659,4 @@ export type PublicApiType = {
 		>;
 	};
 };
-export type InternalApiType = {};
+export type InternalApiType = Record<string, never>;

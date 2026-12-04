@@ -20,6 +20,13 @@ import { LOCAL_STDIO_TRUST_CTX } from "../auth.js";
 import { registerTools } from "../tools.js";
 import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 const modules = Object.fromEntries(
 	Object.entries(
 		import.meta.glob<Record<string, unknown>>("../../../convex/**/*.ts"),
@@ -90,7 +97,7 @@ describe("block_task MCP tool — blockedCause round-trips, human vs authorisati
 	});
 
 	it("blockedCause='human' and blockedCause='authorisation' produce distinguishable tool output", async () => {
-		const humanTaskRes = await callText(tools.get("create_task")!, {
+		const humanTaskRes = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "waiting-on-human",
 			assignedTo: "sigma",
@@ -100,7 +107,7 @@ describe("block_task MCP tool — blockedCause round-trips, human vs authorisati
 		});
 		const humanTaskId = JSON.parse(humanTaskRes).taskId;
 
-		const authTaskRes = await callText(tools.get("create_task")!, {
+		const authTaskRes = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "waiting-on-authorisation",
 			assignedTo: "sigma",
@@ -110,13 +117,13 @@ describe("block_task MCP tool — blockedCause round-trips, human vs authorisati
 		});
 		const authTaskId = JSON.parse(authTaskRes).taskId;
 
-		const humanBlockRes = await callText(tools.get("block_task")!, {
+		const humanBlockRes = await callText(registered(tools, "block_task"), {
 			taskId: humanTaskId,
 			callerOrchestrator: "sigma",
 			blockedCause: "human",
 			reason: "# blocked-on-nobody: waiting on Laurent's decision",
 		});
-		const authBlockRes = await callText(tools.get("block_task")!, {
+		const authBlockRes = await callText(registered(tools, "block_task"), {
 			taskId: authTaskId,
 			callerOrchestrator: "sigma",
 			blockedCause: "authorisation",
@@ -129,10 +136,10 @@ describe("block_task MCP tool — blockedCause round-trips, human vs authorisati
 			JSON.parse(authBlockRes).blockedCause,
 		);
 
-		const humanRead = await callText(tools.get("get_task")!, {
+		const humanRead = await callText(registered(tools, "get_task"), {
 			taskId: humanTaskId,
 		});
-		const authRead = await callText(tools.get("get_task")!, {
+		const authRead = await callText(registered(tools, "get_task"), {
 			taskId: authTaskId,
 		});
 		expect(JSON.parse(humanRead).blockedCause).toBe("human");
@@ -140,7 +147,7 @@ describe("block_task MCP tool — blockedCause round-trips, human vs authorisati
 	});
 
 	it("omitting blockedCause at the MCP boundary still succeeds and defaults to 'other' server-side", async () => {
-		const createRes = await callText(tools.get("create_task")!, {
+		const createRes = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "old-caller-no-blockedCause",
 			assignedTo: "sigma",
@@ -150,7 +157,7 @@ describe("block_task MCP tool — blockedCause round-trips, human vs authorisati
 		});
 		const taskId = JSON.parse(createRes).taskId;
 
-		const blockRes = await callText(tools.get("block_task")!, {
+		const blockRes = await callText(registered(tools, "block_task"), {
 			taskId,
 			callerOrchestrator: "sigma",
 			reason:
@@ -158,7 +165,7 @@ describe("block_task MCP tool — blockedCause round-trips, human vs authorisati
 		});
 		expect(JSON.parse(blockRes).blockedCause).toBe("other");
 
-		const read = await callText(tools.get("get_task")!, { taskId });
+		const read = await callText(registered(tools, "get_task"), { taskId });
 		expect(JSON.parse(read).blockedCause).toBe("other");
 	});
 });

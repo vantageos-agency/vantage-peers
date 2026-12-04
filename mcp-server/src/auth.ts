@@ -1839,7 +1839,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 			// REFUSE. Never synthesize a populated default from a
 			// client-registration profile — this is exactly the defect class
 			// this task closes.
-			if (!mapping || !mapping.isActive) {
+			if (!mapping?.isActive) {
 				c.header("WWW-Authenticate", wwwAuthHeader);
 				return c.json(
 					{

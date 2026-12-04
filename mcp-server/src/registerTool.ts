@@ -117,7 +117,7 @@ export type ToolAuthContext = {
 	 * handler resolved or threw, never after a scope refusal; fire-and-forget:
 	 * a throw or a rejection is swallowed and never fails the tool.
 	 */
-	readonly recordUsage?: (toolName: string) => void | Promise<unknown>;
+	readonly recordUsage?: (toolName: string) => Promise<unknown> | undefined;
 	/**
 	 * The namespace a `read` tool with an OPTIONAL namespace is served from when
 	 * the caller names none: the session's own space, i.e. whoami's

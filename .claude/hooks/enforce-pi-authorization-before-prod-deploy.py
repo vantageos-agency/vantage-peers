@@ -243,6 +243,7 @@ try:
         prod_action_in_process_substitution,
         prod_action_piped_into_shell,
         stdin_fed_cli,
+        expanded_verb_cli,
         quoted_string_payloads,
         segment_has_unreadable_command_string,
     )
@@ -1153,6 +1154,7 @@ def is_prod_deploy(command: str) -> bool:
         heredoc_action
         or prod_action_piped_into_shell(raw_command)
         or stdin_fed_cli(raw_command)
+        or expanded_verb_cli(raw_command)
         or prod_action_in_process_substitution(raw_command)
     )
     if piped:

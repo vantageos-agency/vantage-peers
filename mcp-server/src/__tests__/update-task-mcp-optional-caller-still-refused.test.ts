@@ -26,6 +26,13 @@ import { LOCAL_STDIO_TRUST_CTX } from "../auth.js";
 import { registerTools } from "../tools.js";
 import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 const modules = Object.fromEntries(
 	Object.entries(
 		import.meta.glob<Record<string, unknown>>("../../../convex/**/*.ts"),
@@ -96,7 +103,7 @@ describe("update_task MCP tool — callerOrchestrator optional at the schema, st
 	});
 
 	it("omitting callerOrchestrator does not mutate the task — Convex refuses it", async () => {
-		const createRes = await callText(tools.get("create_task")!, {
+		const createRes = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "owner-task",
 			assignedTo: "alpha",
@@ -109,19 +116,19 @@ describe("update_task MCP tool — callerOrchestrator optional at the schema, st
 
 		// No callerOrchestrator — schema allows the omission (optional), the
 		// MCP layer forwards no guardFrom check, but Convex must still refuse.
-		const updateRes = await callText(tools.get("update_task")!, {
+		const updateRes = await callText(registered(tools, "update_task"), {
 			taskId,
 			title: "MUTATED-WITHOUT-CALLER",
 		});
 		expect(updateRes).toMatch(/RBAC_DENIED/);
 
-		const after = await callText(tools.get("get_task")!, { taskId });
+		const after = await callText(registered(tools, "get_task"), { taskId });
 		expect(after).not.toContain("MUTATED-WITHOUT-CALLER");
 		expect(after).toContain("owner-task");
 	});
 
 	it("second assertion — supplying the owning caller still succeeds", async () => {
-		const createRes = await callText(tools.get("create_task")!, {
+		const createRes = await callText(registered(tools, "create_task"), {
 			project: "test-project",
 			title: "owner-task-2",
 			assignedTo: "alpha",
@@ -131,14 +138,14 @@ describe("update_task MCP tool — callerOrchestrator optional at the schema, st
 		});
 		const taskId = JSON.parse(createRes).taskId;
 
-		const updateRes = await callText(tools.get("update_task")!, {
+		const updateRes = await callText(registered(tools, "update_task"), {
 			taskId,
 			callerOrchestrator: "alpha",
 			title: "UPDATED-BY-OWNER",
 		});
 		expect(updateRes).not.toMatch(/RBAC_DENIED/);
 
-		const after = await callText(tools.get("get_task")!, { taskId });
+		const after = await callText(registered(tools, "get_task"), { taskId });
 		expect(after).toContain("UPDATED-BY-OWNER");
 	});
 });

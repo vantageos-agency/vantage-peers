@@ -26,6 +26,13 @@ import { describe, expect, it, vi } from "vitest";
 import type { OAuthContext } from "../auth.js";
 import { registerTools } from "../tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 type ToolHandler = (args: Record<string, unknown>) => Promise<{
 	content: Array<{ type: string; text: string }>;
 	isError?: boolean;
@@ -93,7 +100,7 @@ describe("list_broadcast_status — does not throw ArgumentValidationError", () 
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("list_broadcast_status")!;
+		const handler = registered(handlers, "list_broadcast_status");
 
 		const result = await handler({
 			messageId: "j57dy3049btafda9m2f5d2ggk987ph3f",
@@ -108,7 +115,7 @@ describe("list_broadcast_status — does not throw ArgumentValidationError", () 
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("list_broadcast_status")!;
+		const handler = registered(handlers, "list_broadcast_status");
 
 		const result = await handler({
 			messageId: "j57dy3049btafda9m2f5d2ggk987ph3f",
@@ -124,7 +131,7 @@ describe("list_broadcast_status — returned payload actually contains receipts 
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("list_broadcast_status")!;
+		const handler = registered(handlers, "list_broadcast_status");
 
 		const result = await handler({
 			messageId: "j57dy3049btafda9m2f5d2ggk987ph3f",
@@ -136,16 +143,16 @@ describe("list_broadcast_status — returned payload actually contains receipts 
 		expect(Array.isArray(parsed)).toBe(false);
 		expect(parsed.receipts).toBeDefined();
 		expect(parsed.receipts.length).toBe(3);
-		expect(parsed.receipts.map((r: any) => r.recipient)).toEqual(
-			expect.arrayContaining(["tau", "phi", "sigma"]),
-		);
+		expect(
+			parsed.receipts.map((r: { recipient: string }) => r.recipient),
+		).toEqual(expect.arrayContaining(["tau", "phi", "sigma"]));
 	});
 
 	it("preserves envelope metadata (from, channel, createdAt) alongside receipts", async () => {
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("list_broadcast_status")!;
+		const handler = registered(handlers, "list_broadcast_status");
 
 		const result = await handler({
 			messageId: "j57dy3049btafda9m2f5d2ggk987ph3f",
@@ -167,7 +174,7 @@ describe("list_broadcast_status — truncation signal survives the wrapper", () 
 			truncated: true,
 		});
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("list_broadcast_status")!;
+		const handler = registered(handlers, "list_broadcast_status");
 
 		const result = await handler({
 			messageId: "j57dy3049btafda9m2f5d2ggk987ph3f",
@@ -183,7 +190,7 @@ describe("list_broadcast_status — truncation signal survives the wrapper", () 
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, masterCtx);
-		const handler = handlers.get("list_broadcast_status")!;
+		const handler = registered(handlers, "list_broadcast_status");
 
 		const result = await handler({
 			messageId: "j57dy3049btafda9m2f5d2ggk987ph3f",
@@ -213,7 +220,7 @@ describe("list_broadcast_status — scope filtering applies to receipts, not the
 		const { server, handlers } = buildFakeServer();
 		const convex = buildMockConvex();
 		registerTools(server, convex, scopedCtx);
-		const handler = handlers.get("list_broadcast_status")!;
+		const handler = registered(handlers, "list_broadcast_status");
 
 		const result = await handler({
 			messageId: "j57dy3049btafda9m2f5d2ggk987ph3f",
@@ -224,6 +231,8 @@ describe("list_broadcast_status — scope filtering applies to receipts, not the
 		expect(parsed.messageId).toBe("j57dy3049btafda9m2f5d2ggk987ph3f");
 		expect(parsed.from).toBe("pi");
 		// Only the receipt whose recipient is in fromAllowList passes.
-		expect(parsed.receipts.map((r: any) => r.recipient)).toEqual(["tau"]);
+		expect(
+			parsed.receipts.map((r: { recipient: string }) => r.recipient),
+		).toEqual(["tau"]);
 	});
 });

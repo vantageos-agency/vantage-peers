@@ -196,7 +196,8 @@ describe("server-http startup logs", () => {
 		expect(
 			calls.map((c) => c.node.arguments.map((a) => a.getText(sf)).join(", ")),
 		).toEqual([
-			"`[vantage-peers-mcp] HTTP transport listening on port ${server.port}`",
+			"`[vantage-peers-mcp] HTTP transport listening on port $" +
+				"{server.port}`",
 			"`[vantage-peers-mcp] Health: /health`",
 			"`[vantage-peers-mcp] MCP:    /mcp`",
 		]);

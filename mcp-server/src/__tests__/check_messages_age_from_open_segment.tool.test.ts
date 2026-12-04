@@ -23,6 +23,13 @@ import schema from "../../../convex/schema.js";
 import { LOCAL_STDIO_TRUST_CTX } from "../auth.js";
 import { registerTools } from "../tools.js";
 
+// Looks a registered tool or handler up and fails loudly when it is absent.
+function registered<T>(map: Map<string, T>, name: string): T {
+	const found = map.get(name);
+	if (found === undefined) throw new Error(`not registered: ${name}`);
+	return found;
+}
+
 const modules = Object.fromEntries(
 	Object.entries(
 		import.meta.glob<Record<string, unknown>>("../../../convex/**/*.ts"),
@@ -117,26 +124,25 @@ describe("check_messages renders the age a station acts on", () => {
 	it("a resumed task reaches the station with the OPEN segment's age, not the first start's", async () => {
 		const now = Date.now();
 		await t.run(async (ctx: never) => {
-			await (ctx as unknown as { db: { insert: Function } }).db.insert(
-				"tasks",
-				{
-					title: "paused, then resumed moments ago",
-					assignedTo: "sigma",
-					priority: "medium" as const,
-					status: "in_progress" as const,
-					startedAt: now - 3 * HOUR,
-					createdBy: "pi",
-					createdAt: now - 3 * HOUR,
-					updatedAt: now - 3 * HOUR,
-					workSegments: [
-						{ start: now - 3 * HOUR, end: now - 3 * HOUR + 4 * MINUTE },
-						{ start: now - 10 * 1000 },
-					],
-				},
-			);
+			await (
+				ctx as unknown as { db: { insert: (...args: unknown[]) => unknown } }
+			).db.insert("tasks", {
+				title: "paused, then resumed moments ago",
+				assignedTo: "sigma",
+				priority: "medium" as const,
+				status: "in_progress" as const,
+				startedAt: now - 3 * HOUR,
+				createdBy: "pi",
+				createdAt: now - 3 * HOUR,
+				updatedAt: now - 3 * HOUR,
+				workSegments: [
+					{ start: now - 3 * HOUR, end: now - 3 * HOUR + 4 * MINUTE },
+					{ start: now - 10 * 1000 },
+				],
+			});
 		});
 
-		const text = await callText(tools.get("check_messages")!, {
+		const text = await callText(registered(tools, "check_messages"), {
 			recipient: "sigma",
 		});
 
@@ -166,7 +172,9 @@ describe("check_messages renders actionableStuckCount at the threshold boundary"
 		const tools = captureTools(makeFakeConvexClient(t));
 
 		await t.run(async (ctx: never) => {
-			const db = (ctx as unknown as { db: { insert: Function } }).db;
+			const db = (
+				ctx as unknown as { db: { insert: (...args: unknown[]) => unknown } }
+			).db;
 			// The threshold is DATA, never the built-in default.
 			await db.insert("taskClosureConfig", {
 				key: "stuckActionableThresholdMs",
@@ -203,7 +211,7 @@ describe("check_messages renders actionableStuckCount at the threshold boundary"
 			});
 		});
 
-		const text = await callText(tools.get("check_messages")!, {
+		const text = await callText(registered(tools, "check_messages"), {
 			recipient: "sigma",
 		});
 

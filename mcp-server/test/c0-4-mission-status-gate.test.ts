@@ -44,7 +44,7 @@ function captureTools(oauthCtx?: OAuthContext): Map<string, CapturedTool> {
 		},
 		registerTool: (
 			name: string,
-			config: { description?: string },
+			_config: { description?: string },
 			handler: (args: Record<string, unknown>) => Promise<unknown>,
 		) => {
 			tools.set(name, { name, handler });
