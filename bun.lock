@@ -31,7 +31,7 @@
         "@types/js-yaml": "^4.0.9",
         "@types/node": "^25.5.0",
         "@types/tar-stream": "^3.1.4",
-        "@vantageos/mcp-doctor": "0.39.0",
+        "@vantageos/mcp-doctor": "0.40.0",
         "convex-test": "^0.0.44",
         "typescript": "^5.9.3",
         "vitest": "^4.1.1",
@@ -326,7 +326,7 @@
 
     "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.39.1", "", { "dependencies": { "@clerk/backend": "^3.23.2", "zod": "^4.6.7" } }, "sha512-y4rbT+gJw60TcjodcbrXYxc3fmUZ1YMJyWJtCGdDHm6qNO6Cl2SboN3T2MB6dtNcuqGOIhJ3aQlnX2f9JxaXWw=="],
 
-    "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.39.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-BpO/HVDCWyawMIB3lFaxRgv7roOqENM/BSS/EumreuD7YhtOjxAxpM874TK8C3osvkcxlyH1u/YjMwiAPgIkUQ=="],
+    "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.40.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-6k2NBXdxeLyOY4Y2TGN/7FREmE6iVaXVDnbabYFMQdjDh1uuZkQtUMo+MZnExOkHspaVot7mAkakZH2lKNrwpw=="],
 
     "@vercel/oidc": ["@vercel/oidc@3.2.0", "", {}, "sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug=="],
 
