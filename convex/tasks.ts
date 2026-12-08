@@ -3793,10 +3793,6 @@ export const complete = mutation({
 		// call is refused with no row changed (convex/lib/verifiedOrg.ts).
 		verifiedOrg: v.optional(verifiedOrgValidator),
 		verifiedPerson: v.optional(verifiedPersonValidator),
-		// A queue coordinator (or org admin) starting this task out of queue order
-		// states why: at least 10 characters, stored on the task. Not stored when the
-		// start is in order.
-		outOfOrderReason: v.optional(v.string()),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
@@ -4365,6 +4361,10 @@ export const start = mutation({
 		// call is refused with no row changed (convex/lib/verifiedOrg.ts).
 		verifiedOrg: v.optional(verifiedOrgValidator),
 		verifiedPerson: v.optional(verifiedPersonValidator),
+		// A queue coordinator (or org admin) starting this task out of queue order
+		// states why: at least 10 characters, stored on the task. Not stored when the
+		// start is in order.
+		outOfOrderReason: v.optional(v.string()),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
