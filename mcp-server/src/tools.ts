@@ -7357,6 +7357,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"start_task",
 		"Set a task to in_progress and record the startedAt timestamp for duration tracking. " +
 			"Returns { taskId, status: 'in_progress' }. " +
+			"When the assignee has an ordered queue, only the task next_task would hand out may start; any other is refused QUEUE_ORDER_VIOLATION naming the task to take instead. " +
 			"WHEN: call as the first action when picking up a task to signal activity and enable metrics. " +
 			"EXAMPLE: start_task taskId='k178d3ns...' callerOrchestrator='gamma'.",
 		{
@@ -7371,6 +7372,12 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
 						"Without a resolved agent, omitting it is refused. A signed-in person may omit it and acts in its own name.",
 				),
+			outOfOrderReason: z
+				.string()
+				.min(10)
+				.optional()
+				.describe("Only a queue coordinator or org admin: why this task starts ahead of the assignee's queue order (10+ characters). " +
+					"Stored on the task. Anyone else passing it is refused RBAC_DENIED; omit it for an in-order start."),
 		},
 		{
 			outputSchema: taskStatusServedOutputSchema,
@@ -7381,13 +7388,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			title: "Start task",
 			personDoor: true,
 		},
-		async ({ taskId, callerOrchestrator }) => {
+		async ({ taskId, callerOrchestrator, outOfOrderReason }) => {
 			try {
 				const orgDenied = unresolvedOrgDenial("start_task");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:start", {
 					taskId: taskId as Id<"tasks">,
 					callerOrchestrator,
+					...(outOfOrderReason !== undefined ? { outOfOrderReason } : {}),
 					...doorClaim("tasks:start", callerOrchestrator),
 				});
 

@@ -75,6 +75,31 @@ export function compareQueueOrder(a: QueueSortable, b: QueueSortable): number {
 type Ctx = QueryCtx | MutationCtx;
 
 /**
+ * The first task of `rows` in queue order whose dependsOn are ALL done: the ONE rule
+ * behind `tasks:nextForAssignee` and the order gate of `tasks:start`, so the task a
+ * queue hands out and the task a queue admits can never disagree. A dependency that no
+ * longer exists is not done: the task is skipped. `rows` is not reordered.
+ */
+export async function firstReadyInQueue<R extends QueueSortable & { dependsOn?: Id<"tasks">[] }>(
+	ctx: Ctx,
+	rows: readonly R[],
+): Promise<R | undefined> {
+	const ordered = [...rows].sort(compareQueueOrder);
+	for (const row of ordered) {
+		let ready = true;
+		for (const depId of row.dependsOn ?? []) {
+			const dep = await ctx.db.get(depId);
+			if (dep === null || dep.status !== "done") {
+				ready = false;
+				break;
+			}
+		}
+		if (ready) return row;
+	}
+	return undefined;
+}
+
+/**
  * The task an ID names, judged against the principal's organisation by the package
  * (`assertTargetBelongsTo`, stored organisation IDs): another organisation's task, or
  * one stamped with no organisation, is REFUSED naming the task, never ranked and never
