@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { Id } from "../convex/_generated/dataModel.js";
+import type { GenericId as Id } from "convex/values";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import {
 	passesScopeFilter,
