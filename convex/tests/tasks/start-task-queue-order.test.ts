@@ -81,6 +81,14 @@ async function fixture() {
 }
 
 const service = (t: T) => t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+// A signed-in person of an organisation, with the org role the session carries.
+const person = (t: T, role: string, slug = "org-b") =>
+	t.withIdentity({
+		subject: `p-${role}-${slug}`,
+		organizationId: slug,
+		org_id: testClerkOrgId(slug),
+		org_role: role,
+	} as Identity);
 
 async function asAgent(t: T, slug: string, name: string) {
 	const agentId = (await findAgentId(t, slug, name)) as Id<"agents">;
@@ -278,6 +286,88 @@ describe("D4 — the queue coordinator may start out of order with a reason", ()
 			...(await asAgent(t, "org-b", "cal")),
 		});
 		expect(((await rowOf(t, first)) as { outOfOrderReason?: string } | null)?.outOfOrderReason).toBeUndefined();
+	});
+});
+
+describe("D4 — the person door: only an org admin may start out of order", () => {
+	test("an org:admin person with a reason starts rank 2; the reason is stored", async () => {
+		const t = await fixture();
+		await seedTask(t, { title: "first", queueRank: 1 });
+		const second = await seedTask(t, { title: "second", queueRank: 2 });
+		await person(t, "org:admin").mutation(api.tasks.start, {
+			taskId: second,
+			outOfOrderReason: REASON,
+		});
+		const row = await rowOf(t, second);
+		expect(row?.status).toBe("in_progress");
+		expect((row as { outOfOrderReason?: string } | null)?.outOfOrderReason).toBe(REASON);
+	});
+
+	test("a non-admin member person with a reason is refused RBAC_DENIED and nothing is written", async () => {
+		const t = await fixture();
+		await seedTask(t, { title: "first", queueRank: 1 });
+		const second = await seedTask(t, { title: "second", queueRank: 2 });
+		const msg = await refusalOf(
+			person(t, "org:editor").mutation(api.tasks.start, {
+				taskId: second,
+				outOfOrderReason: REASON,
+			}),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		const row = await rowOf(t, second);
+		expect(row?.status).toBe("todo");
+		expect((row as { outOfOrderReason?: string } | null)?.outOfOrderReason).toBeUndefined();
+	});
+
+	test("a non-admin member person without a reason gets the violation", async () => {
+		const t = await fixture();
+		const first = await seedTask(t, { title: "first", queueRank: 1 });
+		const second = await seedTask(t, { title: "second", queueRank: 2 });
+		const msg = await refusalOf(person(t, "org:editor").mutation(api.tasks.start, { taskId: second }));
+		expect(msg).toContain("QUEUE_ORDER_VIOLATION");
+		expect(msg).toContain(first);
+	});
+});
+
+describe("D2 — a queue above the scan cap", () => {
+	async function bigQueue(t: T, firstRank: number | undefined) {
+		const ids: Id<"tasks">[] = [];
+		await t.run(async (ctx) => {
+			for (let i = 0; i < 2001; i++) {
+				ids.push(
+					await insertTaskRow(ctx, {
+						title: `bulk-${i}`,
+						assignedTo: "bob",
+						createdBy: "bea",
+						priority: "low",
+						status: "todo",
+						createdAt: Date.now(),
+						updatedAt: Date.now(),
+						orgId: "org-b",
+						clerkOrgId: testClerkOrgId("org-b"),
+						...(i === 0 && firstRank !== undefined ? { queueRank: firstRank } : {}),
+					}),
+				);
+			}
+		});
+		return ids;
+	}
+
+	test("more than 2000 unranked todo tasks: a start is accepted (unchanged behaviour)", async () => {
+		const t = await fixture();
+		const ids = await bigQueue(t, undefined);
+		await service(t).mutation(api.tasks.start, { taskId: ids[5], ...(await asAgent(t, "org-b", "bob")) });
+		expect((await rowOf(t, ids[5]))?.status).toBe("in_progress");
+	});
+
+	test("more than 2000 todo tasks with a ranked one in view: refused QUEUE_TOO_LARGE, never a silent pass", async () => {
+		const t = await fixture();
+		const ids = await bigQueue(t, 1);
+		const msg = await refusalOf(
+			service(t).mutation(api.tasks.start, { taskId: ids[5], ...(await asAgent(t, "org-b", "bob")) }),
+		);
+		expect(msg).toContain("QUEUE_TOO_LARGE");
+		expect((await rowOf(t, ids[5]))?.status).toBe("todo");
 	});
 });
 

@@ -4263,9 +4263,16 @@ const OUT_OF_ORDER_REASON_MIN = 10;
 // out (the same `firstReadyInQueue` rule) - but only for an assignee that has at
 // least one READY ranked task: an unranked queue, or one whose ranked tasks are all
 // blocked on unfinished dependencies, keeps today's behaviour. A task blocked on
-// dependencies is never the expected one and never forces a refusal (the dependency
-// check beside this call refuses it first). Applies to every agent of every org: no
-// name is read here.
+// dependencies is never the expected one, so it never makes ANOTHER task wait. The
+// requested task itself, when its dependencies are unfinished, is refused
+// DEPENDENCY_NOT_DONE by the check before this call; a dependency that no longer
+// exists is not caught there (it ignores a missing row), so such a task is not ready
+// here either and the refusal is QUEUE_ORDER_VIOLATION naming the task to take.
+// An assignee holding more than TASK_LIST_SCAN_CAP todo tasks: when none of the
+// scanned rows is ranked the gate is skipped (an unranked queue is unchanged, D2);
+// when a ranked row is seen the full queue cannot be judged and the start is refused
+// QUEUE_TOO_LARGE, as `nextForAssignee` refuses. Applies to every agent of every org:
+// no name is read here.
 //
 // WHO may start out of order, with an explicit reason: a queue coordinator of the
 // task's organisation, read live from `queue_coordinators` by the caller's VERIFIED
@@ -4292,6 +4299,7 @@ async function assertStartRespectsQueue(
 		)
 		.take(TASK_LIST_SCAN_CAP + 1);
 	if (rows.length > TASK_LIST_SCAN_CAP) {
+		if (!rows.some((row) => row.queueRank !== undefined)) return undefined;
 		throw queueRefusal(
 			"QUEUE_TOO_LARGE",
 			task._id,
