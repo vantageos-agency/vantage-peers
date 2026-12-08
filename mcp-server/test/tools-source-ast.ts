@@ -56,6 +56,7 @@ export interface DoorCall {
 }
 
 export interface ToolsSource {
+	fileName: string;
 	text: string;
 	sf: ts.SourceFile;
 	registrations: ToolRegistration[];
@@ -114,19 +115,24 @@ function concatenatedString(node: ts.Expression, where: string): string {
 	);
 }
 
-export function parseToolsSource(text: string): ToolsSource {
-	const sf = ts.createSourceFile(
-		"tools.ts",
-		text,
-		ts.ScriptTarget.Latest,
-		true,
-	);
+/**
+ * `fileName` names the file in every error (default tools.ts); the same reader
+ * serves tools/kbIngest.ts, which registers its tools through defineTool too.
+ */
+export function parseToolsSource(
+	text: string,
+	fileName = "tools.ts",
+): ToolsSource {
+	const sf = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
 	const lineOf = (node: ts.Node) =>
 		sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
 
 	// Module-level `const X = "literal"` declarations: a tool may be registered
 	// under a named constant (e.g. BULK_COMPLETE_TASKS_TOOL_NAME).
 	const constStrings = new Map<string, string>();
+	// `const X = { ... }` declarations: a scope object may be passed by name
+	// (tools/kbIngest.ts: kbFilteredScope).
+	const constObjects = new Map<string, ts.ObjectLiteralExpression | null>();
 	walk(sf, (n) => {
 		if (
 			ts.isVariableDeclaration(n) &&
@@ -135,6 +141,15 @@ export function parseToolsSource(text: string): ToolsSource {
 		) {
 			const lit = stringLiteralText(n.initializer);
 			if (lit !== null) constStrings.set(n.name.text, lit);
+			const init = unwrap(n.initializer);
+			if (ts.isObjectLiteralExpression(init)) {
+				// A name declared twice cannot be resolved: it is recorded as null and a
+				// registration naming it fails below.
+				constObjects.set(
+					n.name.text,
+					constObjects.has(n.name.text) ? null : init,
+				);
+			}
 		}
 	});
 
@@ -150,12 +165,16 @@ export function parseToolsSource(text: string): ToolsSource {
 			// tools.ts registers every tool through defineTool (registerTool.ts); a
 			// direct server.registerTool(...) call is a shape this reader does not know.
 			throw new Error(
-				`tools.ts:${lineOf(n)}: a direct .registerTool(...) call — only defineTool(...) registrations are read`,
+				`${fileName}:${lineOf(n)}: a direct .registerTool(...) call — only defineTool(...) registrations are read`,
 			);
 		}
 		if (callee === "defineTool" && ts.isIdentifier(n.expression)) {
-			const where = `tools.ts:${lineOf(n)} defineTool`;
-			const [, , scope, nameArg] = n.arguments;
+			const where = `${fileName}:${lineOf(n)} defineTool`;
+			const [, , scopeArg, nameArg] = n.arguments;
+			const scope =
+				scopeArg !== undefined && ts.isIdentifier(scopeArg)
+					? (constObjects.get(scopeArg.text) ?? undefined)
+					: scopeArg;
 			const handler = n.arguments[n.arguments.length - 1];
 			if (
 				n.arguments.length !== 8 ||
@@ -166,7 +185,7 @@ export function parseToolsSource(text: string): ToolsSource {
 				!(ts.isArrowFunction(handler) || ts.isFunctionExpression(handler))
 			)
 				throw new Error(
-					`${where}: not the (server, authCtx, scope object, name, description, inputSchema, annotations, handler function) shape`,
+					`${where}: not the (server, authCtx, scope object or a const naming one, name, description, inputSchema, annotations, handler function) shape`,
 				);
 			let name = stringLiteralText(nameArg);
 			if (name === null && ts.isIdentifier(nameArg))
@@ -216,7 +235,7 @@ export function parseToolsSource(text: string): ToolsSource {
 		}
 	});
 
-	return { text, sf, registrations, doorCalls, lineOf };
+	return { fileName, text, sf, registrations, doorCalls, lineOf };
 }
 
 /** The resolver calls (doorClaim / doorClaimOrDenial / claimFor(convex.caller, ...)) in `node`, by door. */
@@ -345,6 +364,30 @@ export function registrationNamed(
 ): ToolRegistration {
 	const reg = src.registrations.find((r) => r.name === name);
 	if (reg === undefined)
-		throw new Error(`no defineTool registration named "${name}" in tools.ts`);
+		throw new Error(
+			`no defineTool registration named "${name}" in ${src.fileName}`,
+		);
 	return reg;
+}
+
+/**
+ * The initializer of the first property assignment named `name` whose value
+ * is a zod chain (its text starts with `z.` or `z\n`), or null when none.
+ */
+export function zodPropertyNamed(
+	src: ToolsSource,
+	name: string,
+): ts.Expression | null {
+	let found: ts.Expression | null = null;
+	walk(src.sf, (n) => {
+		if (
+			found === null &&
+			ts.isPropertyAssignment(n) &&
+			ts.isIdentifier(n.name) &&
+			n.name.text === name &&
+			/^z\s*\./.test(n.initializer.getText(src.sf))
+		)
+			found = n.initializer;
+	});
+	return found;
 }

@@ -33,21 +33,19 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import {
+	parseToolsSource,
+	registrationNamed,
+} from "../../test/tools-source-ast.js";
 
 const SRC = readFileSync(resolve(__dirname, "../tools.ts"), "utf-8");
 
+// The list_diaries handler, read as a syntax tree (test/tools-source-ast.ts):
+// the function node passed to its defineTool registration, never a character
+// window after its name line. A missing registration throws, naming it.
 function extractListDiariesGuardBlock(): string {
-	// Anchor on the tool's NAME line — registration-shape-agnostic, matching both
-	// the legacy `server.tool("list_diaries", …)` form and the mandatory-scope
-	// `defineTool(server, authCtx, <scope>, "list_diaries", …)` wrapper (S2).
-	const startRe = /^\t+"list_diaries",$/m;
-	const m = startRe.exec(SRC);
-	if (!m)
-		throw new Error("Could not locate list_diaries registration in tools.ts");
-	const tryIdx = SRC.indexOf("try {", m.index);
-	if (tryIdx === -1)
-		throw new Error("Could not find try{ in list_diaries handler");
-	return SRC.slice(tryIdx, tryIdx + 3000);
+	const reg = registrationNamed(parseToolsSource(SRC), "list_diaries");
+	return SRC.slice(reg.range[0], reg.range[1]);
 }
 
 describe("list_diaries scope guard — v2.4.8 iter 2 regression", () => {
