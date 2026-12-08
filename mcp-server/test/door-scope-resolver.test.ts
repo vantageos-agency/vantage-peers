@@ -136,26 +136,30 @@ describe("pin 2b — the KB tools (tools/kbIngest.ts) call their doors through t
 		resolve(HERE, "../src/tools/kbIngest.ts"),
 		"utf8",
 	);
-	const calls = [
-		...KB_SRC.matchAll(
-			/convex\.(?:mutation|action)\(\s*(?:\/\/[^\n]*\s*|\/\*[\s\S]*?\*\/\s*)*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
-		),
-	];
-	it("finds the five KB door calls", () => {
+	// The KB tool file read as a syntax tree (tools-source-ast.ts), like tools.ts.
+	const KB_AST = parseToolsSource(KB_SRC, "tools/kbIngest.ts");
+	// Its convex.mutation / convex.action calls (the KB tools call no query door).
+	const calls = KB_AST.doorCalls.filter((c) => {
+		const callee = c.call.expression as { name?: { text?: string } };
+		return ["mutation", "action"].includes(callee.name?.text ?? "");
+	});
+	it("finds the five KB door calls, each naming its door", () => {
 		expect(calls.length).toBe(5);
+		// A door that is not a string literal cannot be checked below: it fails here.
+		expect(
+			calls.filter((c) => c.door === null).map((c) => `@${c.line}`),
+		).toEqual([]);
 	});
 	it("each names its door in a claimFor call (doorCall.ts) within the same call", () => {
 		const missing: string[] = [];
-		for (const m of calls) {
-			const door = `${m[1]}:${m[2]}`;
-			const window = KB_SRC.slice(m.index, m.index + 600);
+		for (const c of calls) {
+			const door = c.door as string;
+			// The resolver is searched inside the door call's own node (its arguments).
 			if (
 				DOOR_SCOPE[door] === undefined ||
-				!new RegExp(
-					`claimFor\\(\\s*convex\\.caller,\\s*"${door}"\\s*,?\\s*\\)`,
-				).test(window)
+				!resolverDoorsIn(c.call).includes(door)
 			)
-				missing.push(door);
+				missing.push(`${door}@${c.line}`);
 		}
 		expect(missing).toEqual([]);
 	});

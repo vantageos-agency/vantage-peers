@@ -31,6 +31,7 @@ import {
 	REQUIRED_CONTRACT_VERSION,
 } from "../src/backendContract";
 import { registerTools } from "../src/tools.js";
+import { parseToolsSource, zodPropertyNamed } from "./tools-source-ast.js";
 
 type Result = {
 	isError?: boolean;
@@ -227,16 +228,20 @@ describe("REFUSE — before any Convex call", () => {
 });
 
 describe("DESCRIBE — the ID is the list_peers agentId", () => {
-	const src = readFileSync(new URL("../src/tools.ts", import.meta.url), "utf8");
+	// tools.ts read as a syntax tree (tools-source-ast.ts): the argument's own zod
+	// schema is read, never a character window after its name.
+	const src = parseToolsSource(
+		readFileSync(new URL("../src/tools.ts", import.meta.url), "utf8"),
+	);
 	for (const arg of [
 		"fromAgentId",
 		"assignedToAgentId",
 		"fulfilledByAgentId",
 	]) {
 		it(`${arg} is declared and says list_peers agentId`, () => {
-			const at = src.indexOf(`${arg}: z`);
-			expect(at).toBeGreaterThan(-1);
-			expect(src.slice(at, at + 700)).toContain("list_peers");
+			const schema = zodPropertyNamed(src, arg);
+			expect(schema, `${arg}: z... not declared in tools.ts`).not.toBeNull();
+			expect(schema?.getText(src.sf)).toContain("list_peers");
 		});
 	}
 });
