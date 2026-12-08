@@ -282,6 +282,37 @@ export function mayReadMasterOnlyDoor(ctx: OAuthContext | undefined): boolean {
 	return ctx !== undefined && isMasterScope(ctx);
 }
 
+/** The row a list-kind UI marker renders, read from that marker's own schema. */
+type MarkerItems<K extends VpToolResult["kind"]> =
+	Extract<VpToolResult, { kind: K }> extends { items: Array<infer Row> }
+		? Row
+		: never;
+
+/** The row a single-item UI marker renders, read from that marker's own schema. */
+type MarkerItem<K extends VpToolResult["kind"]> =
+	Extract<VpToolResult, { kind: K }> extends { item: infer Row } ? Row : never;
+
+/** A profiles row (convex/schema.ts `profiles`), as list_peers reads it. */
+type PeerProfileRow = Record<string, unknown> & {
+	_id: string;
+	_creationTime: number;
+	orchestratorId: string;
+	instanceId?: string;
+	name: string;
+	static: { role: string; workspace: string };
+	dynamic: { currentTask?: string; lastSeen: number; sessionCount: number };
+};
+
+/** A diary row (convex/schema.ts `diary`), as get_diary reads it. */
+type DiaryEntryRow = MarkerItem<"diary-entry"> & { createdBy?: string };
+
+/** One page of a paginated Convex read, as the backend answers it. */
+type ConvexPage<Row> = {
+	value?: Row[];
+	continueCursor?: string | null;
+	isDone?: boolean;
+};
+
 /**
  * Append a stream marker to a text response when UI markers are enabled.
  * `buildPayload` is called only when the flag is ON to avoid any overhead.
@@ -4021,15 +4052,18 @@ export function registerTools(
 				// never reaches this process.
 				const orgDenied = unresolvedOrgDenial("get_episode");
 				if (orgDenied !== null) return orgDenied;
-				const memory = await convex.query("memories:getMemory", {
-					memoryId: episodeId,
-					...doorClaim("memories:getMemory", undefined),
-				});
+				const memory: Record<string, unknown> | null = await convex.query(
+					"memories:getMemory",
+					{
+						memoryId: episodeId,
+						...doorClaim("memories:getMemory", undefined),
+					},
+				);
 				const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);
 				if (filtered === null) {
 					return mcpError(`Episode not found: ${episodeId}`);
 				}
-				if ((filtered as any)?.type !== "episode") {
+				if (filtered.type !== "episode") {
 					return mcpError(`Episode not found: ${episodeId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
@@ -4143,21 +4177,22 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					cursor: backendCursor ?? null,
 				};
 
-				const memories = await convex.query("memories:listMemories", {
-					...queryArgs,
-					...doorClaim("memories:listMemories", undefined),
-				});
+				const memories: ConvexPage<MarkerItems<"memory-quote">> | null =
+					await convex.query("memories:listMemories", {
+						...queryArgs,
+						...doorClaim("memories:listMemories", undefined),
+					});
 
 				// S3.3 B8 — extract from Convex paginationOpts shape {value, continueCursor, isDone}
 				// Pre-fix bug: handler read memories?.page (undefined) → rawList = [] always.
-				if (!Array.isArray((memories as any)?.value)) {
+				const rawList = memories?.value;
+				if (!Array.isArray(rawList)) {
 					return mcpBackendShapeMismatch(
 						"list_episodes",
 						"memories:listMemories",
 						"a page { value: array, continueCursor, isDone }",
 					);
 				}
-				const rawList = (memories as any).value;
 
 				// Kept after #1821: the door narrows by org only; this still narrows a namespace admitted as the org's team or the caller's own (not a read prefix) to rows whose createdBy is on the bearer's roster.
 				const filteredList = scopeFilterList(
@@ -4166,8 +4201,8 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				);
 
 				// Encode continueCursor → opaque nextCursor token for the MCP caller.
-				const backendNextCursor = (memories as any)?.continueCursor ?? null;
-				const isDone = (memories as any)?.isDone ?? true;
+				const backendNextCursor = memories?.continueCursor ?? null;
+				const isDone = memories?.isDone ?? true;
 				const nextCursor =
 					!isDone && backendNextCursor !== null
 						? encodeCursor({ backendCursor: backendNextCursor })
@@ -4421,7 +4456,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				// Kept after #1821: the door checks the org's roster (and none for a bearer with no org); this still requires the orchestrator on the bearer's own, possibly narrower, roster.
 				const scoped = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					profileWithCreatedBy as any,
+					profileWithCreatedBy,
 				);
 				const filteredProfile =
 					scoped == null
@@ -4649,21 +4684,22 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					cursor: backendCursor ?? null,
 				};
 
-				const memories = await convex.query("memories:listMemories", {
-					...queryArgs,
-					...doorClaim("memories:listMemories", undefined),
-				});
+				const memories: ConvexPage<MarkerItems<"memory-quote">> | null =
+					await convex.query("memories:listMemories", {
+						...queryArgs,
+						...doorClaim("memories:listMemories", undefined),
+					});
 
 				// S3.3 B8 — extract from Convex paginationOpts shape {value, continueCursor, isDone}
 				// Pre-fix bug: handler read memories?.page (undefined) → rawList = [] always.
-				if (!Array.isArray((memories as any)?.value)) {
+				const rawList = memories?.value;
+				if (!Array.isArray(rawList)) {
 					return mcpBackendShapeMismatch(
 						"list_memories",
 						"memories:listMemories",
 						"a page { value: array, continueCursor, isDone }",
 					);
 				}
-				const rawList = (memories as any).value;
 
 				// S3.1.A Wave A — row-level scope filter on the post-query list.
 				// Master + legacy bearer pass through unchanged. Non-master clients
@@ -4676,8 +4712,8 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				);
 
 				// Encode continueCursor → opaque nextCursor token for the MCP caller.
-				const backendNextCursor = (memories as any)?.continueCursor ?? null;
-				const isDone = (memories as any)?.isDone ?? true;
+				const backendNextCursor = memories?.continueCursor ?? null;
+				const isDone = memories?.isDone ?? true;
 				const nextCursor =
 					!isDone && backendNextCursor !== null
 						? encodeCursor({ backendCursor: backendNextCursor })
@@ -4691,7 +4727,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const capped = capPage(filteredEnvelope, "list_memories");
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "memory-quote",
-					items: filteredList.map((m: any) => ({
+					items: filteredList.map((m) => ({
 						_id: m._id,
 						namespace: m.namespace,
 						type: m.type,
@@ -5674,16 +5710,16 @@ EXAMPLE: list_peers limit=20.`,
 					"list_peers",
 					"profiles:listProfiles",
 					"an array of profiles",
-				);
+				) as PeerProfileRow[];
 				const filteredProfiles = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					profileRows.map((p: Record<string, unknown>) => ({
+					profileRows.map((p) => ({
 						...p,
-						createdBy: p.orchestratorId as string | undefined,
+						createdBy: p.orchestratorId,
 					})),
 				);
 
-				const peers = filteredProfiles.map((p: any) => ({
+				const peers = filteredProfiles.map((p) => ({
 					_id: p._id,
 					_creationTime: p._creationTime,
 					id: p.orchestratorId,
@@ -5882,13 +5918,15 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				);
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "messages-feed",
-					items: filteredMessages.map((m: any) => ({
-						_id: m._id,
-						from: m.from,
-						channel: m.channel,
-						content: m.content,
-						createdAt: m.createdAt,
-					})),
+					items: (filteredMessages as MarkerItems<"messages-feed">[]).map(
+						(m) => ({
+							_id: m._id,
+							from: m.from,
+							channel: m.channel,
+							content: m.content,
+							createdAt: m.createdAt,
+						}),
+					),
 				}));
 
 				return {
@@ -6564,7 +6602,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "tasks-table",
 					items: Array.isArray(tasks)
-						? tasks.map((t: any) => ({
+						? (tasks as MarkerItems<"tasks-table">[]).map((t) => ({
 								_id: t._id,
 								title: t.title,
 								status: t.status,
@@ -6919,7 +6957,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		},
 		async ({ project, from, to, listNoDuration }) => {
 			try {
-				const result: any = await convex.query(
+				const result: Record<string, unknown> = await convex.query(
 					"tasks:billingSummaryByProject",
 					{
 						startDate: from ?? 0,
@@ -8567,7 +8605,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "mission-timeline",
 					items: Array.isArray(missions)
-						? missions.map((m: any) => ({
+						? missions.map((m: MarkerItems<"mission-timeline">) => ({
 								_id: m._id,
 								name: m.name,
 								project: m.project,
@@ -8625,13 +8663,16 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// the filter now consults directly via grantFields, instead of the
 				// caller being structurally invisible to createdBy/namespace-only
 				// matching (k174y9ra7pp8zed3bcczk6xaed8cpynp).
-				const mission = await convex.query("missions:get", {
-					missionId,
-					...doorClaim("missions:get", undefined),
-				});
+				const mission: Record<string, unknown> | null = await convex.query(
+					"missions:get",
+					{
+						missionId,
+						...doorClaim("missions:get", undefined),
+					},
+				);
 				const filteredMission = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					mission as any,
+					mission,
 					["pilot", "agents"],
 				);
 
@@ -9002,14 +9043,14 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// names, which collide across organisations, so it cannot do this.
 				const orgDenied = unresolvedOrgDenial("get_diary");
 				if (orgDenied !== null) return orgDenied;
-				const entry = await convex.query("diary:get", {
+				const entry: DiaryEntryRow | null = await convex.query("diary:get", {
 					date,
 					orchestrator,
 					...doorClaim("diary:get", undefined),
 				});
 				const filteredEntry = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					entry as any,
+					entry,
 				);
 
 				const baseText = JSON.stringify(filteredEntry, null, 2);
@@ -9018,12 +9059,12 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					return {
 						kind: "diary-entry",
 						item: {
-							_id: (filteredEntry as any)._id,
-							date: (filteredEntry as any).date,
-							orchestrator: (filteredEntry as any).orchestrator,
-							content: (filteredEntry as any).content,
-							highlights: (filteredEntry as any).highlights,
-							blockers: (filteredEntry as any).blockers,
+							_id: filteredEntry._id,
+							date: filteredEntry.date,
+							orchestrator: filteredEntry.orchestrator,
+							content: filteredEntry.content,
+							highlights: filteredEntry.highlights,
+							blockers: filteredEntry.blockers,
 						},
 					};
 				});
@@ -9483,7 +9524,10 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, note);
 				const visible =
 					filtered !== null ||
-					passesBriefingNoteParticipantScope(oauthCtx, note as any);
+					passesBriefingNoteParticipantScope(
+						oauthCtx,
+						note as Parameters<typeof passesBriefingNoteParticipantScope>[1],
+					);
 				if (!visible) {
 					return mcpError(`Briefing note not found: ${noteId}`);
 				}
@@ -9632,12 +9676,12 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				);
 
 				const scopeFiltered = new Set(
-					scopeFilterList(oauthCtx ?? DENIED_SCOPE_CTX, rawNotes as any[]),
+					scopeFilterList(oauthCtx ?? DENIED_SCOPE_CTX, rawNotes),
 				);
 				const filteredNotes = rawNotes.filter(
 					(n) =>
 						scopeFiltered.has(n) ||
-						passesBriefingNoteParticipantScope(oauthCtx, n as any),
+						passesBriefingNoteParticipantScope(oauthCtx, n),
 				);
 
 				// S3.3 B8 — emit nextCursor when the SCOPED READ's page is full (more
@@ -9666,7 +9710,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					const items = filteredNotes;
 					if (items.length === 0) return null;
 					// Emit the first note as a briefing-note item for the primitive renderer.
-					const first = items[0] as any;
+					const first = items[0] as MarkerItem<"briefing-note">;
 					return {
 						kind: "briefing-note",
 						item: {
@@ -9818,7 +9862,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					"search_briefing_notes_by_keyword",
 					"briefingNotes:searchBriefingNotesByKeyword",
 					"an array of notes",
-				) as any[];
+				);
 
 				const scopeFiltered = new Set(
 					scopeFilterList(oauthCtx ?? DENIED_SCOPE_CTX, rawResults),
@@ -12291,11 +12335,11 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				}
 
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
-				let results: any;
+				let results: unknown;
 				if (assignedTo) {
 					results = await convex.query("issues:listByOrchestrator", {
 						assignedOrchestrator: assignedTo,
-						status: status as any,
+						status,
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
@@ -12304,7 +12348,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				} else if (project) {
 					results = await convex.query("issues:listByProject", {
 						project,
-						status: status as any,
+						status,
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
@@ -12312,7 +12356,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					});
 				} else if (status) {
 					results = await convex.query("issues:listByStatus", {
-						status: status as any,
+						status,
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
@@ -13233,15 +13277,18 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					presentedRoster !== undefined
 						? { callerRoster: presentedRoster }
 						: {};
-				const template = await convex.query("missionTemplates:getByName", {
-					name,
-					...templateScope,
-					...rosterScope,
-				});
+				const template: Record<string, unknown> | null = await convex.query(
+					"missionTemplates:getByName",
+					{
+						name,
+						...templateScope,
+						...rosterScope,
+					},
+				);
 				// The after-read filter stays as the second check on what the door returned.
 				const filteredTemplate = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					template as any,
+					template,
 				);
 
 				return {
@@ -13446,13 +13493,14 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// BEFORE running the instantiate mutation. Cross-tenant calls are
 				// rejected with a non-leaky "not found" error rather than
 				// silently producing tasks under another tenant's mission.
-				const targetMission = await convex.query("missions:get", {
-					missionId,
-					...doorClaim("missions:get", undefined),
-				});
+				const targetMission: Record<string, unknown> | null =
+					await convex.query("missions:get", {
+						missionId,
+						...doorClaim("missions:get", undefined),
+					});
 				const filteredMission = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					targetMission as any,
+					targetMission,
 				);
 				if (filteredMission == null) {
 					return mcpError(
@@ -14504,7 +14552,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 							};
 				const scoped = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					rowWithCreatedBy as any,
+					rowWithCreatedBy,
 				);
 				const filtered =
 					scoped == null
@@ -14591,7 +14639,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 							};
 				const scoped = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					rowWithCreatedBy as any,
+					rowWithCreatedBy,
 				);
 				const filtered =
 					scoped == null
