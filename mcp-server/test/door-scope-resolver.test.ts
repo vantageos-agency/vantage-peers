@@ -52,9 +52,31 @@ import {
 	resolveDoorScope,
 } from "../src/doorScope.js";
 import { VERIFIED_ACTOR_DOORS, verifiedActorOf } from "../src/verifiedActor.js";
+import {
+	claimsItsDoorPerDoor,
+	doorClaimDoors,
+	enclosingUnit,
+	parseToolsSource,
+	resolverDoorsIn,
+} from "./tools-source-ast.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TOOLS_SRC = readFileSync(resolve(HERE, "../src/tools.ts"), "utf8");
+// tools.ts read as a syntax tree (tools-source-ast.ts): pins 2 and 3 measure
+// code, never its layout.
+const TOOLS_AST = parseToolsSource(TOOLS_SRC);
+
+// Named functions of tools.ts that call a door OUTSIDE every defineTool
+// handler, each with its reason. A door call outside a handler and outside
+// these helpers fails pin 2, naming the call.
+const DOOR_HELPERS = new Set([
+	// list_peers' directory doors, claimed through claimFor(convex.caller, ...)
+	// in a module-level helper outside the registerTools closure.
+	"listPeersFromOrgRoster",
+	// The delegation guard's roster doors, called from the guardDelegation
+	// closure in registerTools that every assigning tool shares.
+	"guardDelegation",
+]);
 
 const MODULES: Record<string, Record<string, unknown>> = {
 	briefingNotes,
@@ -140,11 +162,24 @@ describe("pin 2b — the KB tools (tools/kbIngest.ts) call their doors through t
 });
 
 describe("pin 2 — every scope-taking door call goes through the resolver", () => {
-	const calls = [
-		...TOOLS_SRC.matchAll(
-			/convex\.(?:mutation|query|action)\(\s*(?:\/\/[^\n]*\s*|\/\*[\s\S]*?\*\/\s*)*"([A-Za-z0-9_]+):([A-Za-z0-9_]+)"/g,
-		),
-	];
+	// Every convex.mutation|query|action call of tools.ts whose door is a string
+	// literal. A call whose door is NOT a literal is accepted only when its own
+	// arguments claim that same identifier per door through
+	// claimForAnyDoor(caller, <identifier>) (the send_message state checks,
+	// OTHER_FILE_SITES below); any other non-literal door call fails here.
+	const calls = TOOLS_AST.doorCalls.filter((c) => c.door !== null);
+
+	it("every door call names its door, or claims it per door through claimForAnyDoor", () => {
+		const unreadable: string[] = [];
+		for (const c of TOOLS_AST.doorCalls) {
+			if (c.door !== null) continue;
+			if (!claimsItsDoorPerDoor(c.call))
+				unreadable.push(
+					`${c.call.arguments[0]?.getText(TOOLS_AST.sf) ?? "<no door>"}@${c.line}`,
+				);
+		}
+		expect(unreadable).toEqual([]);
+	});
 
 	it("no tool composes scope by hand", () => {
 		for (const retired of [
@@ -163,22 +198,21 @@ describe("pin 2 — every scope-taking door call goes through the resolver", () 
 
 	it("a call to a door in DOOR_SCOPE names that door in a resolver call within its handler", () => {
 		const missing: string[] = [];
-		for (const m of calls) {
-			const door = `${m[1]}:${m[2]}`;
+		for (const c of calls) {
+			const door = c.door as string;
 			if (DOOR_SCOPE[door] === undefined) continue;
-			const line = TOOLS_SRC.slice(0, m.index).split("\n").length;
-			const window = TOOLS_SRC.slice(
-				Math.max(0, m.index - 1200),
-				m.index + 1500,
+			// The unit is the defineTool handler enclosing the call, or a declared
+			// helper (DOOR_HELPERS); a call in neither throws, naming it.
+			const unit = enclosingUnit(
+				TOOLS_AST,
+				c.call,
+				DOOR_HELPERS,
+				`door call ${door}@${c.line}`,
 			);
 			// The resolver call: doorClaim / doorClaimOrDenial in the registerTools closure,
 			// or claimFor(convex.caller, ...) in a helper outside it (listPeersFromOrgRoster).
-			if (
-				!new RegExp(
-					`(?:doorClaim(?:OrDenial)?\\(|claimFor\\(\\s*convex\\.caller,)\\s*"${door}"`,
-				).test(window)
-			) {
-				missing.push(`${door}@${line}`);
+			if (!resolverDoorsIn(unit.node).includes(door)) {
+				missing.push(`${door}@${c.line} (${unit.kind} ${unit.name})`);
 			}
 		}
 		expect(missing).toEqual([]);
@@ -186,14 +220,15 @@ describe("pin 2 — every scope-taking door call goes through the resolver", () 
 
 	it("a door called by a tool whose validator accepts a scope argument is in DOOR_SCOPE", () => {
 		const undeclared = new Set<string>();
-		for (const m of calls) {
-			const door = `${m[1]}:${m[2]}`;
+		for (const c of calls) {
+			const door = c.door as string;
+			const mod = door.split(":")[0];
 			// A verified-actor door is claimed by doorClaim (the agent ID), not by a
 			// DOOR_SCOPE entry: its validator may still list a scope argument.
 			if (
 				DOOR_SCOPE[door] !== undefined ||
 				VERIFIED_ACTOR_DOORS.has(door) ||
-				MODULES[m[1]] === undefined
+				MODULES[mod] === undefined
 			)
 				continue;
 			if (acceptedScopeArgs(door).length > 0) undeclared.add(door);
@@ -594,12 +629,10 @@ describe("pin 3 — identical args for every caller kind not in the defect", () 
 	});
 
 	it("SITES covers every resolver call in tools.ts", () => {
-		const inSource = [
-			...TOOLS_SRC.matchAll(
-				/doorClaim(?:OrDenial)?\(\s*"([A-Za-z]+:[A-Za-z]+)"/g,
-			),
-		]
-			.map((m) => m[1])
+		// Every doorClaim / doorClaimOrDenial call of tools.ts, read as a call (never
+		// a line), whose first argument is a "module:function" string literal.
+		const inSource = doorClaimDoors(TOOLS_AST)
+			.filter((door) => /^[A-Za-z]+:[A-Za-z]+$/.test(door))
 			// doorClaim also carries the actor claim of a door outside DOOR_SCOPE; the
 			// resolver of this pin is DOOR_SCOPE's.
 			.filter((door) => DOOR_SCOPE[door] !== undefined);
