@@ -30,20 +30,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import {
+	parseToolsSource,
+	type ScopeKind,
+	type ToolRegistration,
+} from "../../test/tools-source-ast.js";
 import { DOOR_SCOPE } from "../doorScope.js";
 
 const SRC = readFileSync(resolve(__dirname, "../tools.ts"), "utf-8");
 const REPO_ROOT = resolve(__dirname, "../../..");
-
-const VALID_SCOPE_KINDS = [
-	"public",
-	"master",
-	"read",
-	"write",
-	"from",
-	"filtered",
-] as const;
-type ScopeKind = (typeof VALID_SCOPE_KINDS)[number];
 
 const ENVELOPE_GUARANTEED_KINDS: ReadonlySet<ScopeKind> = new Set([
 	"master",
@@ -52,141 +47,21 @@ const ENVELOPE_GUARANTEED_KINDS: ReadonlySet<ScopeKind> = new Set([
 	"from",
 ]);
 
-// Anchor: each tool's own registration-name line, e.g. `\t\t"list_peers",`.
-// This is registration-shape-agnostic (legacy `server.tool(...)` or the
-// mandatory-scope `defineTool(...)` wrapper form) by construction.
-const TOOL_NAME_LINE_RE = /^\t+"([a-zA-Z_][a-zA-Z0-9_]*)",$/gm;
+// tools.ts read as a syntax tree (test/tools-source-ast.ts), never by line
+// shape or character window, so formatting the file cannot move a verdict.
+// A door is one defineTool(...) registration: its name (a string literal, or
+// a constant declared as one, e.g. BULK_COMPLETE_TASKS_TOOL_NAME), its scope
+// object's `kind` (one of the six ToolScope members, else null -> UNREADABLE)
+// and `reason`, and its handler, the function node passed last. A
+// registration of another shape throws at parse time, naming its line.
+const TOOLS = parseToolsSource(SRC);
 
-// A handful of registrations pass the tool name as a named constant instead
-// of an inline literal (e.g. `BULK_COMPLETE_TASKS_TOOL_NAME`), declared
-// elsewhere as `export const X_TOOL_NAME = "literal";`. Same derivation as
-// scripts/count_unguarded_doors.py's `_build_const_string_table` — resolve
-// the identifier back to its own literal declaration rather than refusing
-// to judge every constant-named door.
-const CONST_NAME_LINE_RE = /^\t+([A-Z][A-Z0-9_]*_TOOL_NAME),$/gm;
-const CONST_STRING_DECL_RE = /const\s+([A-Za-z_$][\w$]*)\s*=\s*"([^"]*)"/g;
+type DerivedDoor = ToolRegistration;
 
-function buildConstStringTable(src: string): Map<string, string> {
-	const table = new Map<string, string>();
-	for (const m of src.matchAll(CONST_STRING_DECL_RE)) {
-		table.set(m[1], m[2]);
-	}
-	return table;
-}
-
-const CONST_TABLE = buildConstStringTable(SRC);
-
-// Only the five real ToolScope union members -- deliberately excludes the
-// unrelated `kind: "..."` string literals used elsewhere in tools.ts for UI
-// marker payloads (e.g. `kind: "tasks-table"`, `kind: "briefing-note"`),
-// which are NOT scope declarations and must never be mistaken for one.
-const SCOPE_KIND_RE = /kind:\s*"(public|master|read|write|from|filtered)"/g;
-
-interface DerivedDoor {
-	name: string;
-	nameIndex: number;
-	kind: ScopeKind | null;
-	// Byte offset of this door's own `kind: "..."` scope match — the start of
-	// the region (up to nameIndex) in which its `reason:` field lives.
-	scopeIndex: number;
-}
-
-/**
- * Derive every registered tool's own declared scope kind AND its name.
- *
- * Driven from the `kind:` matches, not from the name-line matches: a
- * `^\t+"...",$`-shaped line also matches plenty of unrelated string-literal
- * lines that happen to sit alone on their own line at that indentation (zod
- * enum members like `"blocked",`/`"done",`, error-code lists, etc) — those
- * are NOT tool registrations and would be false positives if scanned
- * directly. `kind: "..."` (restricted to the five real ToolScope members)
- * is unambiguous: it appears ONLY inside an actual scope object literal, so
- * walking FORWARD from each kind match to the next `"name",`-shaped line
- * lands on that door's own name, never a neighbour's (nothing else matching
- * the name-line shape sits between a scope object's closing `}` and its own
- * `name` argument in this codebase's registration style).
- */
-function deriveDoors(src: string): DerivedDoor[] {
-	const kindMatches: { kind: ScopeKind; index: number }[] = [];
-	for (const m of src.matchAll(SCOPE_KIND_RE)) {
-		kindMatches.push({ kind: m[1] as ScopeKind, index: m.index ?? -1 });
-	}
-
-	return kindMatches.map(({ kind, index }) => {
-		TOOL_NAME_LINE_RE.lastIndex = index;
-		const literalMatch = TOOL_NAME_LINE_RE.exec(src);
-		CONST_NAME_LINE_RE.lastIndex = index;
-		const constMatch = CONST_NAME_LINE_RE.exec(src);
-
-		// Whichever anchor (inline string literal, or named constant) occurs
-		// FIRST after this kind match is this door's own name -- never a
-		// neighbour's.
-		const literalIndex = literalMatch
-			? (literalMatch.index ?? Infinity)
-			: Infinity;
-		const constIndex = constMatch ? (constMatch.index ?? Infinity) : Infinity;
-
-		if (literalMatch && literalIndex <= constIndex) {
-			return {
-				name: literalMatch[1],
-				nameIndex: literalIndex,
-				kind,
-				scopeIndex: index,
-			};
-		}
-
-		if (constMatch) {
-			const resolved = CONST_TABLE.get(constMatch[1]);
-			if (resolved !== undefined) {
-				return {
-					name: resolved,
-					nameIndex: constIndex,
-					kind,
-					scopeIndex: index,
-				};
-			}
-			return {
-				name: `<unresolved:${constMatch[1]}>`,
-				nameIndex: -1,
-				kind: null,
-				scopeIndex: index,
-			};
-		}
-
-		return {
-			name: "<unresolved>",
-			nameIndex: -1,
-			kind: null,
-			scopeIndex: index,
-		};
-	});
-}
-
+/** [start, end) of the handler function of the first registration named `toolName`. */
 function extractHandlerRange(toolName: string): [number, number] | null {
-	const startRe = new RegExp(`^\\t+"${toolName}",$`, "m");
-	let m = startRe.exec(SRC);
-	if (!m) {
-		// Fall back to the named-constant registration form (e.g.
-		// `BULK_COMPLETE_TASKS_TOOL_NAME`) whose own declaration resolves to
-		// this tool's name.
-		for (const [ident, literal] of CONST_TABLE) {
-			if (literal === toolName) {
-				const constRe = new RegExp(`^\\t+${ident},$`, "m");
-				m = constRe.exec(SRC);
-				break;
-			}
-		}
-	}
-	if (!m) return null;
-	const asyncIdx = SRC.indexOf("async (", m.index);
-	const tryIdx = SRC.indexOf("try {", m.index);
-	if (tryIdx === -1) return null;
-	const bodyStart = asyncIdx !== -1 && asyncIdx < tryIdx ? asyncIdx : tryIdx;
-	TOOL_NAME_LINE_RE.lastIndex = m.index + 1;
-	const next = TOOL_NAME_LINE_RE.exec(SRC);
-	const hardCap = tryIdx + 3500;
-	const upperBound = next && next.index < hardCap ? next.index : hardCap;
-	return [bodyStart, upperBound];
+	const reg = TOOLS.registrations.find((r) => r.name === toolName);
+	return reg === undefined ? null : reg.range;
 }
 
 function extractHandlerBody(toolName: string): string | null {
@@ -194,16 +69,10 @@ function extractHandlerBody(toolName: string): string | null {
 	return range === null ? null : SRC.slice(range[0], range[1]);
 }
 
-// A door's `reason:` value, reconstructed from the scope-object region that
-// sits between its own `kind:` match and its own name line. The value may be
-// a single string literal or a `+`-concatenated run across lines.
+// A door's `reason:` value: a string literal or a `+`-concatenated run of
+// string literals in its own scope object (anything else throws at parse time).
 function extractReason(door: DerivedDoor): string {
-	if (door.scopeIndex < 0 || door.nameIndex < 0) return "";
-	const region = SRC.slice(door.scopeIndex, door.nameIndex);
-	const m = /reason\s*:\s*((?:\s*"(?:[^"\\]|\\.)*"\s*\+?)+)/.exec(region);
-	if (!m) return "";
-	const parts = m[1].match(/"((?:[^"\\]|\\.)*)"/g) ?? [];
-	return parts.map((p) => p.slice(1, -1)).join("");
+	return door.reason;
 }
 
 // Mechanisms a reason NAMES: each call-shaped identifier (`ident(`, no
@@ -458,7 +327,7 @@ function classify(door: DerivedDoor): Bucket {
 		: "unguarded";
 }
 
-const DOORS = deriveDoors(SRC);
+const DOORS = TOOLS.registrations;
 
 // Sibling of scripts/unguarded-doors.baseline — same kind-based population
 // (whole-file door count, not naming-convention-filtered), same tracked
