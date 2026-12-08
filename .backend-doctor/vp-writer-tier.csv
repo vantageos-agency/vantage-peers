@@ -50,8 +50,8 @@ delete_recurring_task,memberWriterRoles,DELETE,org-member,orgResolver,recurringT
 pause_recurring_task,memberWriterRoles,UPDATE,org-member,orgResolver,recurringTasks:pause=orgResolver
 resume_recurring_task,memberWriterRoles,UPDATE,org-member,orgResolver,recurringTasks:resume=orgResolver
 update_mission_status,memberWriterRoles+missions,TRANSITION,org-member,orgResolver,missions:updateStatus=orgResolver
+start_task,memberWriterRoles+queue_coordinators+taskClosureConfig+tasks,TRANSITION,org-member,orgResolver,tasks:start=orgResolver
 resume_task,memberWriterRoles+taskClosureConfig+tasks,TRANSITION,org-member,orgResolver,tasks:resume=orgResolver
-start_task,memberWriterRoles+taskClosureConfig+tasks,TRANSITION,org-member,orgResolver,tasks:start=orgResolver
 delete_task,memberWriterRoles+tasks,DELETE,org-member,orgResolver,tasks:deleteTask=orgResolver
 pause_task,memberWriterRoles+tasks,TRANSITION,org-member,orgResolver,tasks:pause=orgResolver
 soft_delete_document,memories,UPDATE,org-member,orgResolver,kb:softDeleteDocument=orgResolver
