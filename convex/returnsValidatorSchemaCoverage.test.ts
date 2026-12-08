@@ -408,6 +408,7 @@ const INTENTIONAL_PROJECTIONS: Record<string, { fields: string[]; reason: string
 			"lastAssignedToId",
 			"cancelledById",
 			"reviewArtifactAttachedById",
+			"outOfOrderReason",
 			"completionNote",
 			"assignedToInstance",
 			"claimedByInstance",
