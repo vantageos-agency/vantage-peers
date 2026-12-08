@@ -442,6 +442,9 @@ export default defineSchema({
 		// complete, fail, cancel, delete, bulkComplete). Absent = unranked: such a
 		// task keeps today's order (priority, then age). Additive: no row changes.
 		queueRank: v.optional(v.number()),
+		// Why a queue coordinator started this task out of its assignee's queue order
+		// (tasks:start `outOfOrderReason`, 10+ chars). Absent for an in-order start.
+		outOfOrderReason: v.optional(v.string()),
 		priority: v.union(
 			v.literal("urgent"),
 			v.literal("high"),

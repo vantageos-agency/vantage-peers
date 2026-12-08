@@ -86,6 +86,7 @@ import {
 } from "./lib/verifiedOrg";
 import type { VerifiedOrg } from "./lib/verifiedOrg";
 import {
+	ADMIN_ROLE,
 	assertMemberIsAdmin,
 	assertTaskVisibleToCaller,
 	resolveHumanActor,
@@ -101,6 +102,7 @@ import { isFleetSystemCaller } from "./lib/systemCaller";
 import {
 	assigneeIdFromAgentIdForRead,
 	compareQueueOrder,
+	firstReadyInQueue,
 	loadTaskOfPrincipalOrg,
 	OPEN_QUEUE_STATUSES,
 	QUEUE_MAX_TASKS,
@@ -622,6 +624,8 @@ const taskFullValidator = v.object({
 	assignedToId: v.optional(v.string()),
 	// Position in the assignee's work queue (see convex/schema.ts queueRank).
 	queueRank: v.optional(v.number()),
+	// Why a queue coordinator started this task out of queue order (tasks:start).
+	outOfOrderReason: v.optional(v.string()),
 	lastActedBy: v.optional(v.string()), // human actor "user:<subject>" (memberActorOf)
 	isReviewTask: v.optional(v.boolean()), // create-time review-ness, immutable (Eta REVISE #1254)
 	// R-18 import idempotency key; only OKF-imported rows carry it.
@@ -1223,6 +1227,7 @@ export const get = query({
 			createdById: v.optional(v.string()),
 			assignedToId: v.optional(v.string()),
 			queueRank: v.optional(v.number()), // position in the assignee's queue (schema.ts)
+			outOfOrderReason: v.optional(v.string()), // coordinator's reason for an out-of-order start (schema.ts)
 			lastActedBy: v.optional(v.string()), // human actor "user:<subject>" (memberActorOf)
 			isReviewTask: v.optional(v.boolean()), // create-time review-ness, immutable (Eta REVISE #1254)
 			// R-18 import idempotency key; only OKF-imported rows carry it.
@@ -1358,6 +1363,7 @@ export const getById = query({
 			createdById: v.optional(v.string()),
 			assignedToId: v.optional(v.string()),
 			queueRank: v.optional(v.number()), // position in the assignee's queue (schema.ts)
+			outOfOrderReason: v.optional(v.string()), // coordinator's reason for an out-of-order start (schema.ts)
 			lastActedBy: v.optional(v.string()), // human actor "user:<subject>" (memberActorOf)
 			isReviewTask: v.optional(v.boolean()), // create-time review-ness, immutable (Eta REVISE #1254)
 			// R-18 import idempotency key; only OKF-imported rows carry it.
@@ -3144,17 +3150,8 @@ export const nextForAssignee = query({
 			);
 		}
 		const visible = rows.filter((row) => isRowVisibleToScope(scope, row));
-		visible.sort(compareQueueOrder);
-		for (const row of visible) {
-			let ready = true;
-			for (const depId of row.dependsOn ?? []) {
-				const dep = await ctx.db.get(depId);
-				if (dep === null || dep.status !== "done") {
-					ready = false;
-					break;
-				}
-			}
-			if (!ready) continue;
+		const row = await firstReadyInQueue(ctx, visible);
+		if (row !== undefined) {
 			return {
 				found: true,
 				task: {
@@ -3796,6 +3793,10 @@ export const complete = mutation({
 		// call is refused with no row changed (convex/lib/verifiedOrg.ts).
 		verifiedOrg: v.optional(verifiedOrgValidator),
 		verifiedPerson: v.optional(verifiedPersonValidator),
+		// A queue coordinator (or org admin) starting this task out of queue order
+		// states why: at least 10 characters, stored on the task. Not stored when the
+		// start is in order.
+		outOfOrderReason: v.optional(v.string()),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
@@ -4257,6 +4258,94 @@ async function assertNoConcurrentInProgress(
 	}
 }
 
+/** Shortest reason a queue coordinator may give for starting a task out of order. */
+const OUT_OF_ORDER_REASON_MIN = 10;
+
+// assertStartRespectsQueue - the order gate of tasks:start (task k178zmwzqvcd7famznxc37shns8kq8wm).
+//
+// A task may be started only when it is the one `tasks:nextForAssignee` would hand
+// out (the same `firstReadyInQueue` rule) - but only for an assignee that has at
+// least one READY ranked task: an unranked queue, or one whose ranked tasks are all
+// blocked on unfinished dependencies, keeps today's behaviour. A task blocked on
+// dependencies is never the expected one and never forces a refusal (the dependency
+// check beside this call refuses it first). Applies to every agent of every org: no
+// name is read here.
+//
+// WHO may start out of order, with an explicit reason: a queue coordinator of the
+// task's organisation, read live from `queue_coordinators` by the caller's VERIFIED
+// agent ID (callerActorId) and the task's permanent organisation ID, or the signed-in
+// org:admin person of that organisation (resolveHumanActor already proved tenant and
+// membership). Never the fleet service account's master flag: on the MCP path every
+// agent resolves as master, so it names nobody.
+//
+// Returns the reason to store on the task, or undefined for an in-order start.
+async function assertStartRespectsQueue(
+	ctx: MutationCtx,
+	task: Doc<"tasks">,
+	callerScope: CallerScope,
+	memberActor: string | undefined,
+	outOfOrderReason: string | undefined,
+): Promise<string | undefined> {
+	const door = "tasks:start";
+	if (task.status !== "todo" || task.assignedToId === undefined) return undefined;
+	const assigneeId = task.assignedToId;
+	const rows = await ctx.db
+		.query("tasks")
+		.withIndex("by_assigneeId_status", (q) =>
+			q.eq("assignedToId", assigneeId).eq("status", "todo"),
+		)
+		.take(TASK_LIST_SCAN_CAP + 1);
+	if (rows.length > TASK_LIST_SCAN_CAP) {
+		throw queueRefusal(
+			"QUEUE_TOO_LARGE",
+			task._id,
+			`this assignee holds more than ${TASK_LIST_SCAN_CAP} todo tasks; narrow the queue before starting one`,
+		);
+	}
+	// The queue is the assignee's tasks of THIS task's organisation.
+	const queue = rows.filter((row) => row.clerkOrgId === task.clerkOrgId);
+	const expected = await firstReadyInQueue(ctx, queue);
+	if (expected === undefined || expected.queueRank === undefined) return undefined;
+	if (expected._id === task._id) return undefined;
+
+	const instead = `take ${expected._id} ("${expected.title}") instead`;
+	if (outOfOrderReason === undefined) {
+		throw queueRefusal(
+			"QUEUE_ORDER_VIOLATION",
+			task._id,
+			`task ${task._id} is not first in the assignee's queue - ${instead}; a queue coordinator may pass outOfOrderReason (10+ characters) to start out of order [takeInstead=${expected._id}]`,
+		);
+	}
+	const reason = outOfOrderReason.trim();
+	if (reason.length < OUT_OF_ORDER_REASON_MIN) {
+		throw queueRefusal(
+			"QUEUE_ORDER_REASON_TOO_SHORT",
+			task._id,
+			`outOfOrderReason must be at least ${OUT_OF_ORDER_REASON_MIN} characters`,
+		);
+	}
+	let coordinator = false;
+	if (memberActor !== undefined) {
+		coordinator = callerScope.orgRole === ADMIN_ROLE;
+	} else if (callerScope.callerActorId !== undefined && task.clerkOrgId !== undefined) {
+		const callerAgentId = callerScope.callerActorId as Id<"agents">;
+		const taskOrgId = task.clerkOrgId;
+		const entries = await ctx.db
+			.query("queue_coordinators")
+			.withIndex("by_agent", (q) => q.eq("agentId", callerAgentId))
+			.take(8);
+		coordinator = entries.some((row) => sameOrg({ id: row.clerkOrgId }, { id: taskOrgId }));
+	}
+	if (!coordinator) {
+		throw rbacDenied(
+			door,
+			"queue-order-not-coordinator",
+			`task ${task._id} is not first in the assignee's queue (${instead}); only a queue coordinator or an org admin may start out of order`,
+		);
+	}
+	return reason;
+}
+
 // Resumes when the task already carries a segment, keeping the original
 // startedAt; otherwise sets startedAt and opens the first segment.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4313,6 +4402,16 @@ export const start = mutation({
 			}
 		}
 
+		// The assignee's explicit queue: only the task `next_task` would hand out may
+		// start, unless a queue coordinator states a reason.
+		const outOfOrderReason = await assertStartRespectsQueue(
+			ctx,
+			task,
+			callerScope,
+			memberActor,
+			args.outOfOrderReason,
+		);
+
 		// Block if caller has a different unclosed in_progress task IN THE SAME
 		// One in_progress task per orchestrator per project; an undefined
 		// project is one shared stream.
@@ -4340,6 +4439,7 @@ export const start = mutation({
 			pausedAt: undefined,
 		};
 		if (memberActor !== undefined) patch.lastActedBy = memberActor;
+		if (outOfOrderReason !== undefined) patch.outOfOrderReason = outOfOrderReason;
 		if (hasSegments) {
 			// Resume — original startedAt is never overwritten, just a new
 			// segment opened on top of the existing history.
