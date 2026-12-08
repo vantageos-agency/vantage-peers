@@ -148,14 +148,6 @@ export const CALLS: Call[] = [
 		}),
 	},
 	{
-		tool: "reorder_queue",
-		as: "person",
-		args: async (s, read) => ({
-			assignedToAgentId: await ownAgentId(read),
-			taskIds: [s.tasks.checkout],
-		}),
-	},
-	{
 		tool: "list_broadcast_status",
 		as: "person",
 		args: (s) => ({ messageId: s.messageId }),
@@ -457,6 +449,16 @@ export const CALLS: Call[] = [
 	{ tool: "start_task", as: "person", args: (s) => ({ taskId: s.taskId }) },
 	{ tool: "pause_task", as: "person", args: (s) => ({ taskId: s.taskId }) },
 	{ tool: "resume_task", as: "person", args: (s) => ({ taskId: s.taskId }) },
+	// After the start/pause/resume above: a ranked queue admits only its first task
+	// to start (tasks:start), and this call ranks `checkout` first.
+	{
+		tool: "reorder_queue",
+		as: "person",
+		args: async (s, read) => ({
+			assignedToAgentId: await ownAgentId(read),
+			taskIds: [s.tasks.checkout],
+		}),
+	},
 	{
 		tool: "update_mission",
 		as: "person",
