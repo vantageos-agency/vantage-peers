@@ -8626,7 +8626,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// caller being structurally invisible to createdBy/namespace-only
 				// matching (k174y9ra7pp8zed3bcczk6xaed8cpynp).
 				const mission = await convex.query("missions:get", {
-					missionId: missionId as Id<"missions">,
+					missionId,
 					...doorClaim("missions:get", undefined),
 				});
 				const filteredMission = scopeFilterGet(
@@ -10109,7 +10109,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:pause", {
-					taskId: taskId as Id<"recurringTasks">,
+					taskId,
 					...doorClaim("recurringTasks:pause", undefined),
 				});
 
@@ -10166,7 +10166,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:resume", {
-					taskId: taskId as Id<"recurringTasks">,
+					taskId,
 					...doorClaim("recurringTasks:resume", undefined),
 				});
 
@@ -10226,7 +10226,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:remove", {
-					taskId: taskId as Id<"recurringTasks">,
+					taskId,
 					...doorClaim("recurringTasks:remove", undefined),
 				});
 
@@ -10361,7 +10361,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// narrows what this tool dispatches.
 
 				const result = await convex.mutation("recurringTasks:update", {
-					recurringTaskId: recurringTaskId as Id<"recurringTasks">,
+					recurringTaskId,
 					...fields,
 					...doorClaim("recurringTasks:update", undefined),
 				});
@@ -11239,7 +11239,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const orgDenied = unresolvedOrgDenial("get_bu");
 				if (orgDenied !== null) return orgDenied;
 				const bu = (await convex.query("businessUnits:get", {
-					buId: buId as Id<"businessUnits">,
+					buId,
 					...doorClaim("businessUnits:get", undefined),
 				})) as (Record<string, unknown> & { orchestratorId?: string }) | null;
 				const filteredBu = bu
@@ -13447,7 +13447,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// rejected with a non-leaky "not found" error rather than
 				// silently producing tasks under another tenant's mission.
 				const targetMission = await convex.query("missions:get", {
-					missionId: missionId as Id<"missions">,
+					missionId,
 					...doorClaim("missions:get", undefined),
 				});
 				const filteredMission = scopeFilterGet(
@@ -13866,7 +13866,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
 				const error = await convex.query("errorMonitor:getError", {
-					errorId: errorId as Id<"errorLogs">,
+					errorId,
 					...doorClaim("errorMonitor:getError", undefined),
 				});
 				const filteredError = error;
