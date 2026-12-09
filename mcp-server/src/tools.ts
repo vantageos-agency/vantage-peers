@@ -7376,8 +7376,10 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.string()
 				.min(10)
 				.optional()
-				.describe("Only a queue coordinator or org admin: why this task starts ahead of the assignee's queue order. " +
-					"Stored on the task. Anyone else passing it is refused RBAC_DENIED; omit it for an in-order start."),
+				.describe(
+					"Only a queue coordinator or org admin: why this task starts ahead of the assignee's queue order. " +
+						"Stored on the task. Anyone else passing it is refused RBAC_DENIED; omit it for an in-order start.",
+				),
 		},
 		{
 			outputSchema: taskStatusServedOutputSchema,
