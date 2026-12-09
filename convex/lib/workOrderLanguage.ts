@@ -23,6 +23,14 @@ import { ConvexError } from "convex/values";
 // underscore (ids, dates, PR numbers), @mentions and the override marker itself.
 // An English order that names a French source document therefore passes.
 //
+// The fleet's own proper names (Thémis, Asclépios) are neither language: the caller
+// reads them from the roster at request time (convex/lib/workOrderRoster.ts) and hands
+// the set in, so this module stays pure and no name is typed here.
+//
+// Measured on 14 real French fleet titles (fixtures/workOrderFrenchCorpus.tsv): 13
+// refused, 1 missed ("[META] Extraire mail GMB Iris + dispatcher Thémis mail+AR": one
+// French word once the roster names are set aside, and "dispatcher" is English too).
+//
 // Residue, stated: a language written in plain Latin letters with no French
 // function word and no diacritic (bare Spanish, Italian, German) is not caught; a
 // sentence with an equal count of English and foreign tokens passes.
@@ -162,6 +170,39 @@ const FRENCH_WORDS: ReadonlySet<string> = new Set([
 	"ensuite",
 	"cela",
 	"celui",
+	// Plain French operational vocabulary read off the real French fleet titles of the
+	// recall corpus (convex/__tests__/fixtures/workOrderFrenchCorpus.tsv), none of it an
+	// English word.
+	"litige",
+	"litiges",
+	"calendrier",
+	"extraire",
+	"colonne",
+	"blocage",
+	"nommer",
+	"doublon",
+	"alerter",
+	"deux",
+	"trois",
+	"quatre",
+	"cinq",
+	"sinon",
+	"jamais",
+	"toujours",
+	"encore",
+	"rien",
+	"pourquoi",
+	"quand",
+	"parce",
+	"mieux",
+	"moins",
+	"beaucoup",
+	"plusieurs",
+	"chaque",
+	"aucun",
+	"aucune",
+	"sera",
+	"seront",
 ]);
 
 const ENGLISH_WORDS: ReadonlySet<string> = new Set([
@@ -283,11 +324,33 @@ export function stripNonProse(text: string): string {
 
 type Evidence = { foreign: number; english: number };
 
-function sentenceEvidence(sentence: string): Evidence {
+const NO_NAMES: ReadonlySet<string> = new Set();
+
+/**
+ * The lowercase words of the fleet's own proper names (station and agent labels), the
+ * form `isNotEnglish` takes. Pure: the caller reads the names from the roster.
+ */
+export function nameWordsOf(names: readonly string[]): ReadonlySet<string> {
+	const words = new Set<string>();
+	for (const name of names) {
+		for (const word of name.normalize("NFC").match(WORD_RE) ?? []) {
+			words.add(word.toLowerCase());
+		}
+	}
+	return words;
+}
+
+function sentenceEvidence(
+	sentence: string,
+	ownNames: ReadonlySet<string>,
+): Evidence {
 	let foreign = (sentence.match(ELISION_RE) ?? []).length;
 	let english = 0;
 	for (const raw of sentence.match(WORD_RE) ?? []) {
-		const word = raw.toLowerCase();
+		const word = raw.normalize("NFC").toLowerCase();
+		if (ownNames.has(word)) {
+			continue; // a proper name the fleet owns: neither language
+		}
 		if (ENGLISH_WORDS.has(word)) {
 			english += 1;
 		} else if (FRENCH_WORDS.has(word)) {
@@ -301,11 +364,22 @@ function sentenceEvidence(sentence: string): Evidence {
 	return { foreign, english };
 }
 
-/** True when some sentence of `text` is judged not to be English. */
-export function isNotEnglish(text: string): boolean {
-	const sentences = stripNonProse(text).split(/[.!?;:\n\r]+/u);
+// A sentence ends at a period, "!" or "?" followed by whitespace and an uppercase
+// letter, or at a line break. A period inside a token or an abbreviation ("art. 1792",
+// "CLAUDE.md") ends nothing.
+const SENTENCE_END_RE = /(?<=[.!?])\s+(?=\p{Lu})|[\n\r]+/u;
+
+/**
+ * True when some sentence of `text` is judged not to be English. `ownNames` are the
+ * fleet's own proper names (see `nameWordsOf`), never evidence for either language.
+ */
+export function isNotEnglish(
+	text: string,
+	ownNames: ReadonlySet<string> = NO_NAMES,
+): boolean {
+	const sentences = stripNonProse(text).split(SENTENCE_END_RE);
 	return sentences.some((sentence) => {
-		const { foreign, english } = sentenceEvidence(sentence);
+		const { foreign, english } = sentenceEvidence(sentence, ownNames);
 		return foreign >= MIN_FOREIGN_EVIDENCE && foreign > english;
 	});
 }
@@ -313,11 +387,12 @@ export function isNotEnglish(text: string): boolean {
 /** The names of the fields whose prose is not English (an override excuses all). */
 export function nonEnglishFields(
 	fields: Readonly<Record<string, string | undefined>>,
+	ownNames: ReadonlySet<string> = NO_NAMES,
 ): string[] {
 	const values = Object.values(fields);
 	if (values.some((value) => hasNonEnglishOverride(value))) return [];
 	return Object.entries(fields)
-		.filter(([, value]) => value !== undefined && isNotEnglish(value))
+		.filter(([, value]) => value !== undefined && isNotEnglish(value, ownNames))
 		.map(([name]) => name);
 }
 
@@ -329,8 +404,9 @@ export function nonEnglishFields(
 export function requireEnglishWorkOrder(
 	fields: Readonly<Record<string, string | undefined>>,
 	door: string,
+	ownNames: ReadonlySet<string> = NO_NAMES,
 ): void {
-	const offending = nonEnglishFields(fields);
+	const offending = nonEnglishFields(fields, ownNames);
 	if (offending.length === 0) return;
 	throw new ConvexError(
 		`WORK_ORDER_NOT_ENGLISH: ${door} refused — the ${offending.join(", ")} of a fleet work order must be written in English. Rewrite it in English (put any foreign-language source in "double quotes"), or, if the order must carry client material verbatim, add "// allow-non-english: <reason of 10+ characters>" to the text — ${JSON.stringify({ door, fields: offending })}`,
