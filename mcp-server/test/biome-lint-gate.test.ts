@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -20,6 +20,12 @@ import { describe, expect, it } from "vitest";
  *    The ceiling is a measurement, taken with the same command; when the count
  *    falls, the ceiling is lowered in the same change (the message says by how
  *    much), so the counter can only go down.
+ *
+ * 3. SUPPRESSIONS: no unused biome-ignore comment (suppressions/unused is 0).
+ * 4. THE LINT EXCLUSION COVERS GENERATOR OUTPUT ONLY: the paths biome.json
+ *    takes out of the linter are exactly the generated files (the
+ *    generate:api output and convex codegen output), each proven generated on
+ *    disk, so the exclusion cannot widen silently to hand-written code.
  *
  * Fail-closed: a Biome binary that cannot be found or spawned, a run that
  * prints no "Checked N file(s)" summary (it did not lint anything), or a
@@ -147,4 +153,133 @@ describe("biome lint gate (mcp-server)", () => {
 			`biome lint mcp-server reports ${orphans.length} unused suppression(s) (suppressions/unused). Delete each orphaned biome-ignore line, or point it at the rule it should suppress:\n${orphans.join("\n")}`,
 		).toEqual([]);
 	}, 60_000);
+
+	it("the lint exclusion covers generator output only [origin: task k17d0d65ac0z7scean0mxxrhdh8k2gy5]", () => {
+		// The generate:api output file is derived from mcp-server/package.json,
+		// never typed twice. The script runs from the repo root (`cd ..`), so
+		// its --output-file is a repo-root-relative path, the form Biome uses.
+		const pkgPath = join(repoRoot, "mcp-server", "package.json");
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
+			scripts?: Record<string, string>;
+		};
+		const generateApi = pkg.scripts?.["generate:api"];
+		const outMatch = generateApi
+			? /--output-file\s+(\S+)/.exec(generateApi)
+			: null;
+		expect(
+			outMatch,
+			`${pkgPath} scripts["generate:api"] names no --output-file; the generated API file cannot be derived. Read: ${generateApi}`,
+		).not.toBeNull();
+		const generatedApiFile = (outMatch as RegExpExecArray)[1];
+		// Convex codegen output directory, mcp-server's convex/ functions root.
+		const convexGeneratedDir = "mcp-server/convex/_generated";
+		const convexGeneratedGlob = `${convexGeneratedDir}/**`;
+		const allowed = [generatedApiFile, convexGeneratedGlob].sort();
+
+		const biomeJsonPath = join(repoRoot, "biome.json");
+		const rawConfig = readFileSync(biomeJsonPath, "utf8");
+		let config: {
+			files?: { includes?: unknown };
+			linter?: { includes?: unknown };
+			overrides?: unknown;
+		};
+		try {
+			config = JSON.parse(rawConfig);
+		} catch (e) {
+			throw new Error(
+				`${biomeJsonPath} does not parse as JSON, so the lint exclusion cannot be read: ${(e as Error).message}`,
+			);
+		}
+
+		// Every other route by which biome.json can take a path out of the
+		// linter is refused here, so an exclusion cannot move to a form this
+		// test does not read: a negated files.includes / linter.includes entry,
+		// or an override that touches the linter in any way other than
+		// { enabled: false }.
+		const negated = [
+			...(Array.isArray(config.files?.includes)
+				? (config.files.includes as unknown[]).map((p) => ["files.includes", p])
+				: []),
+			...(Array.isArray(config.linter?.includes)
+				? (config.linter.includes as unknown[]).map((p) => [
+						"linter.includes",
+						p,
+					])
+				: []),
+		]
+			.filter(([, p]) => typeof p !== "string" || p.startsWith("!"))
+			.map(([where, p]) => `${where}: ${JSON.stringify(p)}`);
+		expect(
+			negated,
+			`biome.json excludes paths outside overrides; the only sanctioned lint exclusion is an override with linter.enabled false:\n${negated.join("\n")}`,
+		).toEqual([]);
+
+		if (config.overrides !== undefined && !Array.isArray(config.overrides)) {
+			throw new Error(
+				`biome.json "overrides" is not an array, so the lint exclusion cannot be read: ${JSON.stringify(config.overrides)}`,
+			);
+		}
+		const overrides = (config.overrides ?? []) as {
+			includes?: unknown;
+			linter?: unknown;
+		}[];
+		const excluded: string[] = [];
+		overrides.forEach((o, i) => {
+			if (o.linter === undefined) return;
+			const linter = o.linter as Record<string, unknown>;
+			const keys = Object.keys(linter ?? {});
+			if (!(keys.length === 1 && linter.enabled === false)) {
+				throw new Error(
+					`biome.json overrides[${i}] changes the linter in a form this gate does not read (only { "enabled": false } is sanctioned): ${JSON.stringify(o.linter)}`,
+				);
+			}
+			if (
+				!Array.isArray(o.includes) ||
+				o.includes.length === 0 ||
+				!o.includes.every((p) => typeof p === "string")
+			) {
+				throw new Error(
+					`biome.json overrides[${i}] disables the linter with no readable "includes" string array: ${JSON.stringify(o.includes)}`,
+				);
+			}
+			excluded.push(...(o.includes as string[]));
+		});
+
+		const unknown = excluded.filter((p) => !allowed.includes(p));
+		expect(
+			unknown,
+			`biome.json disables the linter on path(s) that are not generator output. Only ${allowed.join(", ")} may be excluded:\n${unknown.join("\n")}`,
+		).toEqual([]);
+		expect(
+			[...excluded].sort(),
+			`biome.json must disable the linter on exactly the generator output ${allowed.join(", ")}; read: ${JSON.stringify(excluded)}`,
+		).toEqual(allowed);
+
+		// Each excluded path matches real files, and each file is generated.
+		expect(
+			existsSync(join(repoRoot, generatedApiFile)),
+			`excluded path ${generatedApiFile} matches no file on disk`,
+		).toBe(true);
+		const absGeneratedDir = join(repoRoot, convexGeneratedDir);
+		const generatedFiles = existsSync(absGeneratedDir)
+			? readdirSync(absGeneratedDir, { recursive: true, encoding: "utf8" })
+					.map((rel) => join(absGeneratedDir, rel))
+					.filter((f) => statSync(f).isFile())
+			: [];
+		expect(
+			generatedFiles.length,
+			`excluded path ${convexGeneratedGlob} matches no file on disk`,
+		).toBeGreaterThan(0);
+		const handWritten = generatedFiles.filter(
+			(f) =>
+				!readFileSync(f, "utf8")
+					.split("\n")
+					.slice(0, 10)
+					.some((l) => l.includes("AUTOMATICALLY GENERATED")),
+		);
+		expect(
+			handWritten,
+			`file(s) under ${convexGeneratedDir} lack the "AUTOMATICALLY GENERATED" header in their first 10 lines, so the lint exclusion would cover hand-written code:\n${handWritten.join("\n")}`,
+		).toEqual([]);
+	});
 });
