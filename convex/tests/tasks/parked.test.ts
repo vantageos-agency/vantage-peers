@@ -505,6 +505,29 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 		expect(row?.unparkedAt).toBeUndefined();
 	});
 
+	test("unpark is refused for a parked task stamped with no tenant at all", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: "Parked unstamped item", status: "parked" });
+		// The row as a legacy write left it: neither orgId nor clerkOrgId.
+		await t.run(async (ctx) => {
+			await ctx.db.patch(id, { orgId: undefined, clerkOrgId: undefined });
+		});
+		const agent = await t.run(async (ctx) =>
+			(await ctx.db.query("agents").collect()).find((a) => a.name === "sigma"),
+		);
+		if (agent === undefined) throw new Error("no agent sigma seeded");
+		const msg = await refusalOf(
+			t.mutation(api.tasks.unpark, {
+				taskId: id,
+				verifiedActor: { agentId: agent._id, orgSlug: agent.orgSlug },
+			}),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		const row = await rowOf(t, id);
+		expect(row?.status).toBe("parked");
+		expect(row?.unparkedAt).toBeUndefined();
+	});
+
 	test("R-54: a claimless service-account call to unpark is refused, never served as master", async () => {
 		const t = await fixture();
 		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
