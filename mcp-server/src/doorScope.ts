@@ -87,7 +87,6 @@ export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {
 	"tasks:update": { verifiedPerson: true, verifiedOrg: "always" },
 	"tasks:complete": { verifiedPerson: true, verifiedOrg: "always" },
 	"tasks:start": { verifiedPerson: true, verifiedOrg: "always" },
-	"tasks:unpark": { verifiedPerson: true, verifiedOrg: "always" },
 	"tasks:failTask": { verifiedOrg: "always" },
 	"tasks:pause": { verifiedOrg: "always" },
 	"tasks:resume": { verifiedOrg: "always" },

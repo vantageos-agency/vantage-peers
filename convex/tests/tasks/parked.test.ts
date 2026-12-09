@@ -19,7 +19,9 @@
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../../tests/fixtures/convexTestWithServiceAccount";
 import { seedBillableProjects } from "../../../tests/lib/seedBillableProjects";
-import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents";
+import { testClerkOrgId } from "../../../tests/fixtures/testClerkOrgId";
+import { findAgentId } from "../../../tests/lib/agentIdOf";
+import { insertTaskRow, seedFleetAgents, seedOrgAgents } from "../../../tests/lib/seedFleetAgents";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
 import { DEFAULT_BACKLOG_MARKERS } from "../../lib/backlogMarkers";
@@ -96,16 +98,22 @@ async function fixture(opts: { seed?: boolean } = {}): Promise<T> {
 
 async function createTask(
 	t: T,
-	o: { title: string; description?: string; status?: "todo" | "parked" | "in_progress" },
+	o: {
+		title: string;
+		description?: string;
+		status?: "todo" | "parked" | "in_progress";
+		assignedTo?: string;
+		createdBy?: string;
+	},
 ): Promise<Id<"tasks">> {
 	return await t.mutation(api.tasks.create, {
 		project: "test-project",
 		title: o.title,
 		...(o.description !== undefined ? { description: o.description } : {}),
-		assignedTo: "sigma",
+		assignedTo: o.assignedTo ?? "sigma",
 		priority: "medium",
 		status: o.status ?? "todo",
-		createdBy: "sigma",
+		createdBy: o.createdBy ?? "sigma",
 	});
 }
 
@@ -143,6 +151,15 @@ async function operatorClaim(t: T) {
 		}
 	});
 	return { verifiedOrg: { orgSlug: op.clerkOrgSlug, orgId: op.clerkOrgId as string } };
+}
+// An agent acting through the service account: the transport verified its ID. The
+// organisation is the one stamped on the agent's own row, never an argument; the call
+// carries no acting name (tasks:unpark takes none). Stamps the fleet-created rows first.
+async function asAgent(t: T, label: string) {
+	const { verifiedOrg } = await operatorClaim(t);
+	const agentId = await findAgentId(t, verifiedOrg.orgSlug, label);
+	if (agentId === null) throw new Error(`no agent ${label} seeded`);
+	return { verifiedActor: { agentId, orgSlug: verifiedOrg.orgSlug } };
 }
 const nextOf = async (t: T) =>
 	t.query(api.tasks.nextForAssignee, { assignedTo: "sigma", ...(await operatorClaim(t)) });
@@ -388,74 +405,108 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 		expect((await rowOf(t, id))?.status).toBe("parked");
 	});
 
-	test("unpark returns it to todo and records unparkedAt and unparkedBy; the marker check does not apply", async () => {
+	test("unpark by the assignee returns it to todo and records unparkedAt, unparkedBy and unparkedById; the marker check does not apply", async () => {
 		const t = await fixture();
 		const id = await createTask(t, {
 			title: OMEGA_TITLE,
 			description: OMEGA_DESCRIPTION,
 			status: "parked",
+			assignedTo: "sigma",
+			createdBy: "eta",
 		});
-		await t.mutation(api.tasks.unpark, {
-			taskId: id,
-			callerOrchestrator: "sigma",
-			...(await operatorClaim(t)),
-		});
+		const actor = await asAgent(t, "sigma");
+		await t.mutation(api.tasks.unpark, { taskId: id, ...actor });
 		const row = await rowOf(t, id);
 		expect(row?.status).toBe("todo");
 		expect(typeof row?.unparkedAt).toBe("number");
 		expect(row?.unparkedBy).toBe("sigma");
+		expect(row?.unparkedById).toBe(actor.verifiedActor.agentId);
 		const next = await nextOf(t);
 		expect(next.task?._id).toBe(id);
+	});
+
+	test("unpark by the creator succeeds and records the resolved agent", async () => {
+		const t = await fixture();
+		const id = await createTask(t, {
+			title: "Parked plain item",
+			status: "parked",
+			assignedTo: "sigma",
+			createdBy: "eta",
+		});
+		const actor = await asAgent(t, "eta");
+		await t.mutation(api.tasks.unpark, { taskId: id, ...actor });
+		const row = await rowOf(t, id);
+		expect(row?.status).toBe("todo");
+		expect(row?.unparkedBy).toBe("eta");
+		expect(row?.unparkedById).toBe(actor.verifiedActor.agentId);
 	});
 
 	test("unpark of a task that is not parked is refused", async () => {
 		const t = await fixture();
 		const id = await createTask(t, { title: "Plain ready item" });
 		const msg = await refusalOf(
-			t.mutation(api.tasks.unpark, {
-				taskId: id,
-				callerOrchestrator: "sigma",
-				...(await operatorClaim(t)),
-			}),
+			t.mutation(api.tasks.unpark, { taskId: id, ...(await asAgent(t, "sigma")) }),
 		);
 		expect(msg).toContain("TASK_NOT_PARKED");
 	});
 
-	test("unpark is refused to a caller who may not update the task", async () => {
+	test("unpark is refused to an unrelated agent of the same organisation", async () => {
 		const t = await fixture();
 		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
 		const msg = await refusalOf(
-			t.mutation(api.tasks.unpark, {
-				taskId: id,
-				callerOrchestrator: "eta",
-				...(await operatorClaim(t)),
-			}),
+			t.mutation(api.tasks.unpark, { taskId: id, ...(await asAgent(t, "eta")) }),
 		);
 		expect(msg).toContain("RBAC_DENIED");
-		expect((await rowOf(t, id))?.status).toBe("parked");
+		expect(msg).toContain("unpark-not-creator-or-assignee");
+		const row = await rowOf(t, id);
+		expect(row?.status).toBe("parked");
+		expect(row?.unparkedAt).toBeUndefined();
 	});
 
-	test("unpark without a caller is refused, never exempted", async () => {
+	test("unpark is refused for another organisation's task, even by that task's own label", async () => {
 		const t = await fixture();
-		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
-		const msg = await refusalOf(
-			t.mutation(api.tasks.unpark, { taskId: id, ...(await operatorClaim(t)) }),
+		await t.run(async (ctx) => {
+			await ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: "org-b",
+				clerkOrgId: testClerkOrgId("org-b"),
+				allowedOrchestrators: ["sigma"],
+				scopes: ["view-own-tasks"],
+				displayName: "org-b",
+				isActive: true,
+				createdAt: Date.now(),
+			});
+		});
+		await seedOrgAgents(t, [["org-b", "sigma"]]);
+		const foreign = await t.run((ctx) =>
+			insertTaskRow(ctx, {
+				title: "Parked in org-b",
+				assignedTo: "sigma",
+				createdBy: "sigma",
+				priority: "medium",
+				status: "parked",
+				orgId: "org-b",
+				clerkOrgId: testClerkOrgId("org-b"),
+				createdAt: Date.now(),
+				updatedAt: Date.now(),
+			}),
 		);
-		expect(msg).toMatch(/RBAC_DENIED|AUTH_REQUIRED/);
+		// The operator organisation's "sigma" is another agent than org-b's "sigma".
+		const msg = await refusalOf(
+			t.mutation(api.tasks.unpark, { taskId: foreign, ...(await asAgent(t, "sigma")) }),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		const row = await rowOf(t, foreign);
+		expect(row?.status).toBe("parked");
+		expect(row?.unparkedAt).toBeUndefined();
 	});
 
 	test("R-54: a claimless service-account call to unpark is refused, never served as master", async () => {
 		const t = await fixture();
 		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
-		// The creator named as the caller, but no verifiedOrg / verifiedActor claim.
-		const msg = await refusalOf(
-			t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "sigma" }),
-		);
+		const msg = await refusalOf(t.mutation(api.tasks.unpark, { taskId: id }));
 		expect(msg).toContain("RBAC_DENIED");
 		expect(msg).toContain("claimless-service-account");
 		expect(msg).toContain("tasks:unpark");
-		const none = await refusalOf(t.mutation(api.tasks.unpark, { taskId: id }));
-		expect(none).toContain("claimless-service-account");
 		expect((await rowOf(t, id))?.status).toBe("parked");
 		expect((await rowOf(t, id))?.unparkedAt).toBeUndefined();
 	});
