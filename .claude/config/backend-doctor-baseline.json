@@ -86,11 +86,11 @@
 			"modules": {}
 		},
 		"R-55": {
-			"count": 22,
-			"measured_tree_sha": "cd80257d1867839101ac168dab61d1c5495ef54f",
+			"count": 21,
+			"measured_tree_sha": "a44bc6551517f1485953f9185f850dfb90b7c63f",
 			"cli_commit": "5d36d755ab96df61967c6438e4958c89ba4fd8bf",
-			"command": "npx -y @vantageos/backend-doctor@0.10.2 <vantage-peers clean full checkout @cd80257d on Boat (task k17575ttb1yyrtxtbmp9bz35md8k9dyw), deps installed> --json-evidence <dir>/",
-			"output_line": "R-55: 22 site(s) VIOLATE (every caller-dependent predicate (tenant, roster, channel, status, time cursor) sits in the index range or the query builder before .take/.paginate, or the narrowing sits in a fill loop, or a refusal on a full window stands between the bound and the narrowing). [conform=53 non-conforming=22 could-not-judge=0]; MECHANICAL RULE COUNTS: CR-2 235, CR-3 13, CR-4 1, R-4 33, R-5 62, R-53 311, R-54 105, R-55 22, R-60 11, R-61 13",
+			"command": "npx -y @vantageos/backend-doctor@0.10.2 <vantage-peers clean full checkout @a44bc655 on Boat (task k17fyg55yee3mrxegwq13an69x8cg8em), deps installed> --json-evidence <dir>/",
+			"output_line": "R-55: 21 site(s) VIOLATE (every caller-dependent predicate (tenant, roster, channel, status, time cursor) sits in the index range or the query builder before .take/.paginate, or the narrowing sits in a fill loop, or a refusal on a full window stands between the bound and the narrowing). [conform=55 non-conforming=21 could-not-judge=0]; MECHANICAL RULE COUNTS: CR-2 235, CR-3 13, CR-4 1, R-4 33, R-5 62, R-53 311, R-54 105, R-55 21, R-60 11, R-61 13",
 			"modules": {}
 		},
 		"R-56": {
