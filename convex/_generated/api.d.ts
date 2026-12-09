@@ -128,6 +128,7 @@ import type * as lib_teamNamespace from "../lib/teamNamespace.js";
 import type * as lib_tenantSlug from "../lib/tenantSlug.js";
 import type * as lib_tokenRights from "../lib/tokenRights.js";
 import type * as lib_verifiedOrg from "../lib/verifiedOrg.js";
+import type * as lib_workOrderLanguage from "../lib/workOrderLanguage.js";
 import type * as licenses from "../licenses.js";
 import type * as mandates from "../mandates.js";
 import type * as memberWriterRoles from "../memberWriterRoles.js";
@@ -335,6 +336,7 @@ declare const fullApi: ApiFromModules<{
   "lib/tenantSlug": typeof lib_tenantSlug;
   "lib/tokenRights": typeof lib_tokenRights;
   "lib/verifiedOrg": typeof lib_verifiedOrg;
+  "lib/workOrderLanguage": typeof lib_workOrderLanguage;
   licenses: typeof licenses;
   mandates: typeof mandates;
   memberWriterRoles: typeof memberWriterRoles;
