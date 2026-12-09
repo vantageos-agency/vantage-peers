@@ -96,11 +96,17 @@ type MissionShape =
 	| "updatedSince";
 
 const MISSION_SHAPES: MissionShape[] = [
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/missions.ts list none branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"none",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/missions.ts list project branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"project",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/missions.ts list pilot branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"pilot",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/missions.ts list single-status branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"single-status",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/missions.ts list multi-status branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"multi-status",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/missions.ts list updatedSince branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"updatedSince",
 ];
 
@@ -233,9 +239,13 @@ describe("missions.list — a cursor walk sees every matching row once (task k17
 
 type NoteShape = "none" | "topic" | "updatedSince" | "topic+updatedSince";
 const NOTE_SHAPES: NoteShape[] = [
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/briefingNotes.ts list none branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"none",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/briefingNotes.ts list topic branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"topic",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/briefingNotes.ts list updatedSince branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"updatedSince",
+	// origin: task k17fyg55yee3mrxegwq13an69x8cg8em (convex/briefingNotes.ts list topic+updatedSince branch; fix pattern of task k171rbm2txe42jxzddyqakbg7n8ch7zr)
 	"topic+updatedSince",
 ];
 
