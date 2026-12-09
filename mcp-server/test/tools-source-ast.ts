@@ -91,6 +91,109 @@ export function stringLiteralText(
 /** The method names whose call is a door call. */
 const DOOR_METHODS: readonly string[] = ["mutation", "query", "action"];
 
+function isBareConvex(node: ts.Expression | undefined): boolean {
+	if (node === undefined) return false;
+	const n = unwrap(node);
+	return ts.isIdentifier(n) && n.text === "convex";
+}
+
+/** The door-method names an object binding or object assignment pattern takes. */
+function doorMethodsTaken(
+	pattern: ts.ObjectBindingPattern | ts.ObjectLiteralExpression,
+): string[] {
+	const names: string[] = [];
+	if (ts.isObjectBindingPattern(pattern)) {
+		for (const el of pattern.elements) {
+			const key = el.propertyName ?? el.name;
+			const text = ts.isIdentifier(key)
+				? key.text
+				: stringLiteralText(key as ts.Expression);
+			if (text !== null && DOOR_METHODS.includes(text)) names.push(text);
+		}
+	} else {
+		for (const p of pattern.properties) {
+			const key = p.name;
+			if (key === undefined) continue;
+			const text = ts.isIdentifier(key)
+				? key.text
+				: stringLiteralText(key as ts.Expression);
+			if (text !== null && DOOR_METHODS.includes(text)) names.push(text);
+		}
+	}
+	return names;
+}
+
+/**
+ * A door method taken off `convex` without being called there — destructured
+ * (`const { mutation } = convex`, `{ query: q }`, `({ action } = convex)`, a
+ * parameter defaulting to convex), referenced (`const m = convex.mutation`,
+ * `convex.mutation.bind(...)`, `.call(...)`), or reached by element access —
+ * makes the call later made through it unattributable. It throws, naming
+ * file:line. A bare call `mutation(...)` / `query(...)` / `action(...)` is the
+ * shape such a binding is used in, so it throws too.
+ */
+function refuseDoorMethodTakenOffConvex(
+	n: ts.Node,
+	sf: ts.SourceFile,
+	fileName: string,
+	lineOf: (node: ts.Node) => number,
+): void {
+	const at = `${fileName}:${lineOf(n)}`;
+	const isCallee = (e: ts.Node) =>
+		ts.isCallExpression(e.parent) && e.parent.expression === e;
+	if (
+		ts.isPropertyAccessExpression(n) &&
+		DOOR_METHODS.includes(n.name.text) &&
+		isBareConvex(n.expression) &&
+		!isCallee(n)
+	)
+		throw new Error(
+			`${at}: door method ${n.getText(sf)} referenced without being called — only convex.${n.name.text}(...) is read`,
+		);
+	if (ts.isElementAccessExpression(n)) {
+		const m = stringLiteralText(n.argumentExpression);
+		if (m !== null && DOOR_METHODS.includes(m))
+			throw new Error(
+				`${at}: door method ${n.getText(sf)} by element access — only convex.${m}(...) is read`,
+			);
+	}
+	if (
+		ts.isObjectBindingPattern(n) &&
+		(ts.isVariableDeclaration(n.parent) ||
+			ts.isParameter(n.parent) ||
+			ts.isBindingElement(n.parent)) &&
+		isBareConvex(n.parent.initializer)
+	) {
+		const taken = doorMethodsTaken(n);
+		if (taken.length > 0)
+			throw new Error(
+				`${at}: door method(s) ${taken.join(", ")} destructured off convex — only convex.<method>(...) is read`,
+			);
+	}
+	if (
+		ts.isBinaryExpression(n) &&
+		n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+		isBareConvex(n.right)
+	) {
+		const left = unwrap(n.left);
+		const taken = ts.isObjectLiteralExpression(left)
+			? doorMethodsTaken(left)
+			: [];
+		if (taken.length > 0)
+			throw new Error(
+				`${at}: door method(s) ${taken.join(", ")} destructured off convex — only convex.<method>(...) is read`,
+			);
+	}
+	if (
+		ts.isCallExpression(n) &&
+		ts.isIdentifier(n.expression) &&
+		DOOR_METHODS.includes(n.expression.text)
+	)
+		throw new Error(
+			`${at}: bare call ${n.expression.text}(...) — a door method detached from convex; only convex.${n.expression.text}(...) is read`,
+		);
+}
+
 function calleeName(call: ts.CallExpression): string | null {
 	const e = call.expression;
 	if (ts.isIdentifier(e)) return e.text;
@@ -161,6 +264,7 @@ export function parseToolsSource(
 	const registrations: ToolRegistration[] = [];
 	const doorCalls: DoorCall[] = [];
 	walk(sf, (n) => {
+		refuseDoorMethodTakenOffConvex(n, sf, fileName, lineOf);
 		if (!ts.isCallExpression(n)) return;
 		const callee = calleeName(n);
 		if (

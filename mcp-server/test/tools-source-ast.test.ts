@@ -73,6 +73,10 @@ describe("door-call collector — a mutation/query/action call on a receiver oth
 		["bound", 'convex.mutation.bind(convex)("tasks:deleteTask", {})'],
 		["called through .call", 'convex.query.call(convex, "tasks:get", {})'],
 		["element-access reference", '(() => convex["action"])()'],
+		[
+			"passed as a parameter default and called bare",
+			'(({ mutation } = convex) => mutation("tasks:deleteTask", {}))()',
+		],
 	];
 	for (const [label, code] of bindings) {
 		it(`door method ${label} off convex: ${code} ${AUTHOR}`, () => {
