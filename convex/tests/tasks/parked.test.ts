@@ -539,6 +539,95 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 	});
 });
 
+// The person branch of tasks:unpark: verifiedActor absent -> the verified session ->
+// the package's org-admin check, and the target task read under the person's own org.
+// Built like the reorderQueue person poles (convex/__tests__/tasks.queueRank.test.ts).
+describe("D5 — unpark as a signed-in person", () => {
+	async function personWorld() {
+		const t = convexTest(schema, modules);
+		for (const slug of ["org-a", "org-b"]) {
+			await t.run(async (ctx) => {
+				await ctx.db.insert("client_org_mapping", {
+					clerkOrgSlug: slug,
+					clerkOrgId: testClerkOrgId(slug),
+					allowedOrchestrators: ["maker"],
+					scopes: ["view-own-tasks"],
+					displayName: slug,
+					isActive: true,
+					createdAt: Date.now(),
+				});
+			});
+		}
+		await t.run(async (ctx) => {
+			await ctx.db.insert("memberWriterRoles", {
+				roles: ["org:admin", "org:editor"],
+				updatedAt: Date.now(),
+			});
+		});
+		await seedStampedAgents(t, [
+			["org-a", "maker"],
+			["org-b", "maker"],
+		]);
+		const parkedIn = async (slug: string) =>
+			await t.run((ctx) =>
+				insertTaskRow(ctx, {
+					title: `Parked in ${slug}`,
+					assignedTo: "maker",
+					createdBy: "maker",
+					priority: "medium",
+					status: "parked",
+					orgId: slug,
+					clerkOrgId: testClerkOrgId(slug),
+					createdAt: Date.now(),
+					updatedAt: Date.now(),
+				}),
+			);
+		return { t, taskA: await parkedIn("org-a"), taskB: await parkedIn("org-b") };
+	}
+	const personOf = (t: ReturnType<typeof convexTest>, role: string, slug: string) =>
+		t.withIdentity({
+			subject: `p-${role}-${slug}`,
+			organizationId: slug,
+			org_id: testClerkOrgId(slug),
+			org_role: role,
+		} as never);
+
+	test("REFUSED: a person of the task's org who is not an org admin", async () => {
+		const { t, taskA } = await personWorld();
+		const msg = await refusalOf(
+			personOf(t, "org:editor", "org-a").mutation(api.tasks.unpark, { taskId: taskA }),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		const row = await t.run((ctx) => ctx.db.get(taskA));
+		expect(row?.status).toBe("parked");
+		expect(row?.unparkedAt).toBeUndefined();
+	});
+
+	test("REFUSED (cross-tenant): an org admin of org A unparking org B's parked task, the refusal naming the task from the tenant read", async () => {
+		const { t, taskB } = await personWorld();
+		const msg = await refusalOf(
+			personOf(t, "org:admin", "org-a").mutation(api.tasks.unpark, { taskId: taskB }),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		// loadTaskOfPrincipalOrg's own refusal (the package's target check), not the later guard.
+		expect(msg).toContain(`task ${taskB} belongs to another organisation or to none`);
+		const row = await t.run((ctx) => ctx.db.get(taskB));
+		expect(row?.status).toBe("parked");
+		expect(row?.unparkedAt).toBeUndefined();
+	});
+
+	test("ALLOWED: an org admin of the task's own org unparks it and is recorded", async () => {
+		const { t, taskA, taskB } = await personWorld();
+		await personOf(t, "org:admin", "org-a").mutation(api.tasks.unpark, { taskId: taskA });
+		const row = await t.run((ctx) => ctx.db.get(taskA));
+		expect(row?.status).toBe("todo");
+		expect(typeof row?.unparkedAt).toBe("number");
+		expect(row?.unparkedById).toBeDefined();
+		// The other organisation's parked task is untouched.
+		expect((await t.run((ctx) => ctx.db.get(taskB)))?.status).toBe("parked");
+	});
+});
+
 describe("D4 — migration parkBacklogTodos", () => {
 	test("dry-run lists the marked todos and changes nothing; the real run parks them; plain todos are untouched", async () => {
 		const t = await fixture({ seed: true });
