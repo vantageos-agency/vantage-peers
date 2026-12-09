@@ -11,15 +11,17 @@
  *     description, inputSchema, annotations, handler)` call; its scope kind,
  *     its reason and its name are read from those arguments, and its handler
  *     is the function node passed last;
- *   - a door call is a `convex.mutation|query|action(<door>, ...)` call;
+ *   - a door call is a `convex.mutation|query|action(<door>, ...)` call, the
+ *     receiver being the bare identifier `convex`;
  *   - a resolver call is `doorClaim(<door>, ...)`, `doorClaimOrDenial(<door>, ...)`
  *     or `claimFor(convex.caller, <door>, ...)`;
  *   - "within its handler" means inside the handler node's own range.
  *
  * Fail-closed: a registration whose shape is not the one above, a
- * registration through another entry (a direct `.registerTool(` call), or a
- * door call that cannot be placed in a unit throws, naming what it could not
- * read. Nothing is skipped in silence.
+ * registration through another entry (a direct `.registerTool(` call), a
+ * mutation/query/action call on any receiver but bare `convex` (or by element
+ * access), or a door call that cannot be placed in a unit throws, naming what
+ * it could not read. Nothing is skipped in silence.
  */
 
 import ts from "typescript";
@@ -85,6 +87,9 @@ export function stringLiteralText(
 		? n.text
 		: null;
 }
+
+/** The method names whose call is a door call. */
+const DOOR_METHODS: readonly string[] = ["mutation", "query", "action"];
 
 function calleeName(call: ts.CallExpression): string | null {
 	const e = call.expression;
@@ -220,19 +225,32 @@ export function parseToolsSource(
 			});
 			return;
 		}
+		// A door call is a call to a method named mutation/query/action. Its
+		// receiver must be the bare identifier `convex`, read as written (nothing
+		// peeled): `(convex).`, `convex!.`, `(convex as T).`, an alias, `this.convex.`
+		// or another client is a door call this reader cannot attribute, and an
+		// element access `convex["mutation"](` is a form it does not read. Both
+		// throw, naming file:line; neither is skipped.
 		const e = n.expression;
-		if (
-			ts.isPropertyAccessExpression(e) &&
-			ts.isIdentifier(e.expression) &&
-			e.expression.text === "convex" &&
-			["mutation", "query", "action"].includes(e.name.text)
-		) {
-			doorCalls.push({
-				door: stringLiteralText(n.arguments[0]),
-				call: n,
-				line: lineOf(n),
-			});
-		}
+		const method = ts.isPropertyAccessExpression(e)
+			? e.name.text
+			: ts.isElementAccessExpression(e)
+				? stringLiteralText(e.argumentExpression)
+				: null;
+		if (method === null || !DOOR_METHODS.includes(method)) return;
+		if (!ts.isPropertyAccessExpression(e))
+			throw new Error(
+				`${fileName}:${lineOf(n)}: door call ${e.getText(sf)}(...) by element access — only convex.${method}(...) is read`,
+			);
+		if (!ts.isIdentifier(e.expression) || e.expression.text !== "convex")
+			throw new Error(
+				`${fileName}:${lineOf(n)}: door call .${method}(...) on receiver ${e.expression.getText(sf)} — only the bare identifier convex is read`,
+			);
+		doorCalls.push({
+			door: stringLiteralText(n.arguments[0]),
+			call: n,
+			line: lineOf(n),
+		});
 	});
 
 	return { fileName, text, sf, registrations, doorCalls, lineOf };
