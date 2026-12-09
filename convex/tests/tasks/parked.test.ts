@@ -543,8 +543,10 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 // the package's org-admin check, and the target task read under the person's own org.
 // Built like the reorderQueue person poles (convex/__tests__/tasks.queueRank.test.ts).
 describe("D5 — unpark as a signed-in person", () => {
+	const createT = () => convexTest(schema, modules);
+	type PersonT = ReturnType<typeof createT>;
 	async function personWorld() {
-		const t = convexTest(schema, modules);
+		const t = createT();
 		for (const slug of ["org-a", "org-b"]) {
 			await t.run(async (ctx) => {
 				await ctx.db.insert("client_org_mapping", {
@@ -584,7 +586,7 @@ describe("D5 — unpark as a signed-in person", () => {
 			);
 		return { t, taskA: await parkedIn("org-a"), taskB: await parkedIn("org-b") };
 	}
-	const personOf = (t: ReturnType<typeof convexTest>, role: string, slug: string) =>
+	const personOf = (t: PersonT, role: string, slug: string) =>
 		t.withIdentity({
 			subject: `p-${role}-${slug}`,
 			organizationId: slug,
