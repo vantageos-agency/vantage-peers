@@ -477,6 +477,54 @@ describe("D3: update_task reassignment obeys the stored repo", () => {
 		await update(t, "org-a", id, { assignedTo: "rev2" });
 		expect((await row(t, id)).assignedTo).toBe("rev2");
 	});
+	test("ADMIT: a [REVIEW] task handed back to the route owner (REVISE) needs no override", async () => {
+		const t = makeT();
+		await seed(t);
+		const id = await create(t, "org-a", {
+			title: "[REVIEW] PR #1 org-a/mine — x",
+			assignedTo: "rev",
+			repo: "org-a/mine",
+		});
+		await update(t, "org-a", id, { assignedTo: ORCH });
+		expect((await row(t, id)).assignedTo).toBe(ORCH);
+	});
+	test("DENY: a [REVIEW] task moved to an agent that is neither reviewer, fallback nor owner", async () => {
+		const t = makeT();
+		await seed(t);
+		const id = await create(t, "org-a", {
+			title: "[REVIEW] PR #1 org-a/mine — x",
+			assignedTo: "rev",
+			repo: "org-a/mine",
+		});
+		const msg = await refusal(update(t, "org-a", id, { assignedTo: OWNER }));
+		expect(msg).toContain("reviewer-not-routed");
+		expect((await row(t, id)).assignedTo).toBe("rev");
+	});
+	test("ADMIT: a [REVIEW] task handed back to the owner returns to the reviewer", async () => {
+		const t = makeT();
+		await seed(t);
+		const id = await create(t, "org-a", {
+			title: "[REVIEW] PR #1 org-a/mine — x",
+			assignedTo: "rev",
+			repo: "org-a/mine",
+		});
+		await update(t, "org-a", id, { assignedTo: ORCH });
+		await update(t, "org-a", id, { assignedTo: "rev" });
+		expect((await row(t, id)).assignedTo).toBe("rev");
+	});
+	test("DENY: creating a [REVIEW] task assigned to the owner stays refused (never reviewed by its author)", async () => {
+		const t = makeT();
+		await seed(t);
+		const msg = await refusal(
+			create(t, "org-a", {
+				title: "[REVIEW] PR #1 org-a/mine — x",
+				assignedTo: ORCH,
+				repo: "org-a/mine",
+			}),
+		);
+		expect(msg).toContain("reviewer-not-routed");
+		expect(await taskCount(t)).toBe(0);
+	});
 	test("override: reassignment with routeOverrideReason is accepted and recorded", async () => {
 		const t = makeT();
 		await seed(t);
