@@ -22,6 +22,7 @@ import { seedBillableProjects } from "../../../tests/lib/seedBillableProjects";
 import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
+import { DEFAULT_BACKLOG_MARKERS } from "../../lib/backlogMarkers";
 import schema from "../../schema";
 
 const modules = Object.fromEntries(
@@ -40,6 +41,33 @@ const PI_TITLE =
 	"improvement: ElPi-Corp hook suite leaks tmp* fixtures into /tmp (4597 files, 101M) — clean in-suite, then reap the backlog";
 const SIGMA_TITLE =
 	"Error monitor: count every silent drop (inactive-skip, default/alias skips, log-only, working refusal, transient, comment-not-file, webhook routing)";
+
+// Real VantagePeers task titles (Eta REVISE on PR #1896). Tails trimmed where the original
+// was long; the bracketed tag and the first words are verbatim.
+const MUST_PASS: ReadonlyArray<{ id: string; title: string }> = [
+	{
+		id: "k175gpzc9pxe6xbx9pe02hpkv185hs6g",
+		title: "[backlog hygiene] Audit + cleanup Sigma-era T8-T18 stale dependsOn chains",
+	},
+	{
+		id: "k1798vgerg787xfz9tkq3x3a8s8bpn2t",
+		title: '[REVIEW-BACKLOG] Solder tes 2 tâches en statut "review"',
+	},
+	{ id: "k170wq9rx4resgxzmpy8wkfxb58bqbaa", title: "[REVIEW-BACKLOG] Solder tes 5 tâches" },
+	{ id: "k17dt85q7km7vzkf38kfe7gsn98bqjx5", title: "[REVIEW-BACKLOG] Solder ta tâche VR-COUNT" },
+	{ id: "k17djhjdr5bcdxb25y6ws05frx8c0515", title: "[META] Gamma backlog report" },
+	{
+		id: "k1751kkh9v7ek4mxzm5gg3gq2h8g2h6y",
+		title:
+			"improvement: ElPi-Corp hook suite leaks tmp* fixtures into /tmp (4597 files, 101M) — clean in-suite, then reap the backlog",
+	},
+];
+const MUST_BLOCK: ReadonlyArray<{ id: string; title: string }> = [
+	{ id: "k17dv3rpx121649zjbezg0p2518brnhy", title: "[BACKLOG — stats] Gamma weekly stats — NON PRIORITAIRE" },
+	{ id: "k175jb1f0myfvmh3e6sva4ntx58apnq6", title: "[BACKLOG] vantage-starter — scaffold the starter" },
+	{ id: "k17cgftkmckrh05wkxw8sxqgh98c1w9w", title: OMEGA_TITLE },
+	{ id: "k17akf9pc0ncfytpvxgsc2fe1987qhqf", title: CHI_TITLE },
+];
 
 type T = ReturnType<typeof convexTest>;
 
@@ -214,6 +242,46 @@ describe("D2 — a backlog marker cannot be stored as todo", () => {
 		expect((await rowOf(t, id))?.status).toBe("todo");
 	});
 
+	describe.each(MUST_PASS)("real pole pass $id", ({ title }) => {
+		test("create_task: todo accepted", async () => {
+			const t = await fixture();
+			const row = await createTask(t, { title });
+			expect((await rowOf(t, row))?.status).toBe("todo");
+		});
+		test("update_task: retitled todo accepted", async () => {
+			const t = await fixture();
+			const row = await createTask(t, { title: "Some plain work" });
+			await t.mutation(api.tasks.update, { taskId: row, callerOrchestrator: "sigma", title });
+			expect((await rowOf(t, row))?.title).toBe(title);
+			expect((await rowOf(t, row))?.status).toBe("todo");
+		});
+	});
+
+	describe.each(MUST_BLOCK)("real pole block $id", ({ title }) => {
+		test("create_task: todo refused, parked accepted", async () => {
+			const t = await fixture();
+			expect(await refusalOf(createTask(t, { title }))).toContain(REFUSED);
+			const row = await createTask(t, { title, status: "parked" });
+			expect((await rowOf(t, row))?.status).toBe("parked");
+		});
+		test("update_task: retitled todo refused, parked accepted", async () => {
+			const t = await fixture();
+			const row = await createTask(t, { title: "Some plain work" });
+			expect(
+				await refusalOf(
+					t.mutation(api.tasks.update, { taskId: row, callerOrchestrator: "sigma", title }),
+				),
+			).toContain(REFUSED);
+			await t.mutation(api.tasks.update, {
+				taskId: row,
+				callerOrchestrator: "sigma",
+				title,
+				status: "parked",
+			});
+			expect((await rowOf(t, row))?.status).toBe("parked");
+		});
+	});
+
 	test("pole pass (sigma): a plain title is accepted as todo", async () => {
 		const t = await fixture();
 		const id = await createTask(t, { title: SIGMA_TITLE });
@@ -371,6 +439,14 @@ describe("D4 — migration parkBacklogTodos", () => {
 		expect(dry.dryRun).toBe(true);
 		expect(dry.before.map((r: { id: string }) => r.id).sort()).toEqual([marked, chi].sort());
 		expect(dry.after).toEqual([]);
+		// each moved task names the field, the pattern and the text that matched
+		const dryOmega = dry.before.find((r: { id: string }) => r.id === marked);
+		expect(dryOmega?.field).toBe("title");
+		expect(dryOmega?.marker).toBe("[BACKLOG product-first]");
+		expect(dryOmega?.pattern).toBe(DEFAULT_BACKLOG_MARKERS[0]);
+		expect(dry.before.find((r: { id: string }) => r.id === chi)?.marker).toBe(
+			"[Chi backlog post-V1.0]",
+		);
 		expect((await rowOf(t, marked))?.status).toBe("todo");
 
 		const real = await t.mutation(internal.migrations.parkBacklogTodos.run, { dryRun: false });
