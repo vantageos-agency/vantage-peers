@@ -201,6 +201,40 @@ describe("MUST_BLOCK: the fleet's own work order is not English", () => {
 	});
 });
 
+describe("MUST_BLOCK: a real French title is not split by its own punctuation", () => {
+	test("« [DOCTRINE-FIX] Corriger LEGIARTI art. 1792 dans CLAUDE.md Thémis §B » is refused (origin: task k170davrzpbq9bxbwzspaa6kth88wqce, Eta REVISE comment 7552858612)", async () => {
+		await expect(
+			service().mutation(
+				api.tasks.create,
+				task("[DOCTRINE-FIX] Corriger LEGIARTI art. 1792 dans CLAUDE.md Thémis §B") as never,
+			),
+		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH/);
+	});
+});
+
+describe("MUST_PASS: the roster's own names are never foreign evidence", () => {
+	test("« Thémis hands off to Asclépios » with both seeded as roster agents is accepted (origin: Eta comment 7552858612 and the operator roster)", async () => {
+		await t.run(async (ctx) => {
+			await seedRosterAgent(ctx, "test-operator-org", "Thémis");
+			await seedRosterAgent(ctx, "test-operator-org", "Asclépios");
+		});
+		const id = await service().mutation(
+			api.tasks.create,
+			task("Thémis hands off to Asclépios") as never,
+		);
+		expect(id).toBeTruthy();
+	});
+
+	test("the exemption is derived from the roster, not typed: an accented name that is NOT on it still counts (origin: Eta comment 7552858612)", async () => {
+		await t.run(async (ctx) => {
+			await seedRosterAgent(ctx, "test-operator-org", "Thémis");
+		});
+		await expect(
+			service().mutation(api.tasks.create, task("Thémis hands off to Asclépios") as never),
+		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH/);
+	});
+});
+
 describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", () => {
 	test("a fully English task (origin: task k176hj04wwnpv5shn5x61dw93s8cepdh)", async () => {
 		const id = await service().mutation(
