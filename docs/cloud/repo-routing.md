@@ -49,16 +49,17 @@ It returns `{ state, repo, owner?, reviewer?, fallbackReviewer?, reason? }`. Use
 
 ## What `create_task` refuses
 
-Pass the repository on the task with the `repo` argument (`owner/name`). Omit it and the task is not judged (except a review task, below). Once routing is adopted, `create_task` refuses with `RBAC_DENIED`. The message ends with a JSON object whose `reason` tells you which rule fired:
+Pass the repository on the task with the `repo` argument (`owner/name`). `repo` is stored on the task and `get_task` returns it. Omit it and the task is not judged, except a review task and any CODE WORK task (a description with a PR reference, a branch, or a TESTS block with `RED:`/`GREEN:` lines), which are refused with reason `repo-required-for-code-work` once routing is adopted. `update_task` reassignment is judged the same way against the stored repo. To assign against the route on purpose, pass `routeOverrideReason` (10+ characters); it is recorded on the task and never excuses an undeclared repo. Once routing is adopted, `create_task` refuses with `RBAC_DENIED`. The message ends with a JSON object whose `reason` tells you which rule fired:
 
 | `reason` | When | Message (the repository name is yours) |
 |---|---|---|
-| `repo-not-declared` | the repository is not in your table | `repo "acme-hr/payroll" has no routing entry in this organisation; declare it first with the add_repo_mapping tool (repo, orchestrator, reviewer)` |
+| `repo-not-declared` | the repository is not in your table | `repo "acme-hr/payroll" has no routing entry in this organisation; declare the repo first (add_repo_mapping) with its owner and reviewer` |
 | `repo-out-of-scope` | the row records that nobody owns it | `repo "acme-hr/old-fork" is out of scope (<reason>); route it with the add_repo_mapping tool and an owner before a task can name it` |
 | `repo-routed-to-other-owner` | a work task is assigned to someone other than the owner | `repo "acme-hr/payroll" is routed to owner "alpha"; a task naming it is assigned to that owner` |
 | `reviewer-not-routed` | a review task is assigned to someone other than the reviewer or fallback | `repo "acme-hr/payroll" is routed to reviewer "beta"; a review task is assigned to the routed reviewer` |
 | `repo-has-no-reviewer` | a review task on a row with no reviewer | `repo "acme-hr/payroll" is declared with no reviewer; add one with the add_repo_mapping tool before a review task can be assigned` |
 | `route-has-no-agent-ids` | the row names no agent IDs | `repo "acme-hr/payroll" is declared without agent IDs; re-save it with the add_repo_mapping tool` |
+| `repo-required-for-code-work` | code work names no repository | ``this task is code work (a PR reference, a branch, or a TESTS block with RED:/GREEN: lines) and names no repository; pass `repo` (owner/name)`` |
 | `review-repo-unresolved` | a review task names no repository and its title does not | ``the repository of this review task cannot be derived; pass `repo` (owner/name) or title it `[REVIEW] PR #<n> <owner/name>` `` |
 
 A review task is a task whose title starts with `[REVIEW]`. Fix a refusal by correcting the assignee, or by declaring or updating the row with `add_repo_mapping`, then retry.

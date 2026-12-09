@@ -1,6 +1,8 @@
 import { sameOrg } from "@vantageos/cloud-identity";
+import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { ROUTE_OVERRIDE_MIN } from "./codeWorkTask";
 import { rbacDenied } from "./inboxReader";
 import {
 	type OrgKey,
@@ -61,7 +63,24 @@ type RoutedInput = {
 	isReview: boolean;
 	/** The org whose adoption and table decide (the verified org of the write, or the repo's own). */
 	org: OrgKey | null;
+	/** A recorded override reason: excuses ONLY the assignee comparison, never the repo's declaration. */
+	overridden?: boolean;
 };
+
+/**
+ * The route override a caller passes, validated: undefined when absent, the trimmed reason
+ * when it carries ROUTE_OVERRIDE_MIN+ characters, INVALID_ROUTE_OVERRIDE otherwise.
+ */
+export function validRouteOverride(reason: string | undefined, door: string): string | undefined {
+	if (reason === undefined) return undefined;
+	const trimmed = reason.trim();
+	if (trimmed.length < ROUTE_OVERRIDE_MIN) {
+		throw new ConvexError(
+			`INVALID_ROUTE_OVERRIDE: routeOverrideReason must be at least ${ROUTE_OVERRIDE_MIN} characters — ${JSON.stringify({ door })}`,
+		);
+	}
+	return trimmed;
+}
 
 // The one judgement: adoption, the org's own row, then the assignee compared BY AGENT ID
 // with the id(s) the route names. Both public doors below reach it; neither compares.
@@ -75,7 +94,7 @@ async function requireRouted(ctx: QueryCtx, input: RoutedInput): Promise<void> {
 		throw rbacDenied(
 			input.door,
 			"repo-not-declared",
-			`repo "${input.repo}" has no routing entry in this organisation; declare it first with the add_repo_mapping tool (repo, orchestrator, reviewer)`,
+			`repo "${input.repo}" has no routing entry in this organisation; declare the repo first (add_repo_mapping) with its owner and reviewer`,
 		);
 	}
 	const route = routeOfRow(row);
@@ -105,6 +124,7 @@ async function requireRouted(ctx: QueryCtx, input: RoutedInput): Promise<void> {
 			`repo "${input.repo}" is declared without agent IDs; re-save it with the add_repo_mapping tool`,
 		);
 	}
+	if (input.overridden === true) return;
 	const stored = await ctx.db.get(input.taskId);
 	if (stored === null || stored.assignedToId === undefined || !routedIds.includes(stored.assignedToId as never)) {
 		throw rbacDenied(
@@ -119,7 +139,7 @@ async function requireRouted(ctx: QueryCtx, input: RoutedInput): Promise<void> {
 
 /**
  * Refuses a task whose assignment contradicts the route its adopted org declared.
- *   repo absent from the org's table  -> repo-not-declared ("declare it first")
+ *   repo absent from the org's table  -> repo-not-declared ("declare the repo first (add_repo_mapping)")
  *   a non-review task, assignee not the repo's owner -> repo-routed-to-other-owner
  *   a review task, assignee not the routed reviewer (or its fallback) -> reviewer-not-routed
  *   a review task on a row naming no reviewer -> repo-has-no-reviewer

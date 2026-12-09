@@ -53,7 +53,7 @@ Passez le dépôt sur la tâche avec l'argument `repo` (`owner/name`). Sans lui,
 
 | `reason` | Quand | Message (le nom du dépôt est le vôtre) |
 |---|---|---|
-| `repo-not-declared` | le dépôt n'est pas dans votre table | `repo "acme-hr/payroll" has no routing entry in this organisation; declare it first with the add_repo_mapping tool (repo, orchestrator, reviewer)` |
+| `repo-not-declared` | le dépôt n'est pas dans votre table | `repo "acme-hr/payroll" has no routing entry in this organisation; declare the repo first (add_repo_mapping) with its owner and reviewer` |
 | `repo-out-of-scope` | la ligne indique que personne n'en est responsable | `repo "acme-hr/old-fork" is out of scope (<reason>); route it with the add_repo_mapping tool and an owner before a task can name it` |
 | `repo-routed-to-other-owner` | une tâche de travail est assignée à quelqu'un d'autre que le responsable | `repo "acme-hr/payroll" is routed to owner "alpha"; a task naming it is assigned to that owner` |
 | `reviewer-not-routed` | une tâche de relecture est assignée à quelqu'un d'autre que le relecteur ou son repli | `repo "acme-hr/payroll" is routed to reviewer "beta"; a review task is assigned to the routed reviewer` |
