@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
 import { constantTimeEqual } from "./lib/constantTime";
 import { deliveryConfigValidator, resolveDeliveryConfig } from "./lib/deliveryConfig";
 
@@ -24,7 +24,7 @@ function newChallenge(): string {
  * fresh single-use challenge is issued; only its SHA-256 is stored, and a new
  * call replaces any open one.
  */
-export const begin = internalMutation({
+export const begin = mutation({
 	args: {
 		principal: v.string(),
 		tenant: v.string(),
@@ -83,7 +83,7 @@ export const begin = internalMutation({
  * open challenge is consumed whatever the outcome. The compare is constant time
  * and runs on digests, so the plaintext challenge is never read back.
  */
-export const complete = internalMutation({
+export const complete = mutation({
 	args: {
 		principal: v.string(),
 		url: v.string(),
@@ -115,7 +115,7 @@ export const complete = internalMutation({
 });
 
 /** Is this (principal, url) verified and unexpired? Read-only; never starts a handshake. */
-export const isVerified = internalQuery({
+export const isVerified = query({
 	args: {
 		principal: v.string(),
 		url: v.string(),

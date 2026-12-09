@@ -1,6 +1,5 @@
 import { v } from "convex/values";
 import {
-	internalQuery,
 	mutation,
 	query,
 	type MutationCtx,
@@ -357,10 +356,13 @@ export const deliveryStatus = query({
 
 /**
  * Secrets the sender signs with: the current one, plus the previous one while
- * its grace window is open (R40). INTERNAL: the only reader of a secret, and
- * not callable by a host.
+ * its grace window is open (R40). The only reader of a secret. Public inside
+ * the component because the host's Node sender (a component cannot run Node)
+ * calls it as `components.mcpEvents.subscriptions.signingSecrets`; a component
+ * function is reachable from its parent app only, never from a client, and the
+ * host must never wrap it in a public function.
  */
-export const signingSecrets = internalQuery({
+export const signingSecrets = query({
 	args: { subscriptionId: v.string(), nowMs: v.number() },
 	returns: v.object({ secrets: v.array(v.string()) }),
 	handler: async (ctx, args) => {

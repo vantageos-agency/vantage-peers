@@ -142,6 +142,8 @@ export default defineSchema({
 	hostConfig: defineTable({
 		key: v.literal("host"),
 		authorizeHandle: v.optional(v.string()),
+		// Function handle of the host's Node sender action; the scheduler wakes it.
+		senderHandle: v.optional(v.string()),
 		deliveryEnabled: v.boolean(),
 		updatedAt: v.number(),
 	}).index("by_key", ["key"]),
