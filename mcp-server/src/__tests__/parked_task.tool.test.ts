@@ -79,6 +79,26 @@ async function callText(tool: CapturedTool, args: unknown): Promise<string> {
 	return String(res?.content?.[0]?.text ?? JSON.stringify(res));
 }
 
+// A tool's JSON answer, read field by field; a refusal text fails with itself.
+async function callJson(
+	tool: CapturedTool,
+	args: unknown,
+): Promise<Record<string, unknown> & { items?: unknown[] }> {
+	const text = await callText(tool, args);
+	try {
+		return JSON.parse(text);
+	} catch {
+		throw new Error(`${tool.name} did not return JSON: ${text}`);
+	}
+}
+
+const titlesOf = (rows: unknown): string[] => {
+	const list = Array.isArray(rows)
+		? rows
+		: ((rows as { items?: unknown[] }).items ?? []);
+	return (list as { title: string }[]).map((r) => r.title);
+};
+
 describe("parked status at the MCP boundary", () => {
 	let t: ReturnType<typeof convexTest>;
 	let tools: Map<string, CapturedTool>;
@@ -103,78 +123,57 @@ describe("parked status at the MCP boundary", () => {
 		createdBy: "sigma",
 		priority: "medium",
 	};
+	const tool = (name: string) => registered(tools, name);
 
 	it("create_task accepts status 'parked' and emits it", async () => {
-		const res = JSON.parse(
-			await callText(registered(tools, "create_task"), {
-				...base,
-				title: "Parked by the tool test",
-				status: "parked",
-			}),
-		);
+		const res = await callJson(tool("create_task"), {
+			...base,
+			title: "Parked by the tool test",
+			status: "parked",
+		});
 		expect(res.status).toBe("parked");
 	});
 
-	it("list_tasks accepts status ['parked']; ['open'] and next_task never return it", async () => {
-		const todo = JSON.parse(
-			await callText(registered(tools, "create_task"), {
-				...base,
-				title: "Ready by the tool test",
-				status: "todo",
-			}),
-		);
-		const parkedRows = JSON.parse(
-			await callText(registered(tools, "list_tasks"), {
-				assignedTo: "sigma",
-				status: ["parked"],
-			}),
-		);
-		const parkedList = Array.isArray(parkedRows)
-			? parkedRows
-			: parkedRows.items;
-		expect(parkedList.map((r: { title: string }) => r.title)).toEqual([
-			"Parked by the tool test",
-		]);
-		const openRows = JSON.parse(
-			await callText(registered(tools, "list_tasks"), {
-				assignedTo: "sigma",
-				status: ["open"],
-			}),
-		);
-		const openList = Array.isArray(openRows) ? openRows : openRows.items;
-		expect(openList.map((r: { title: string }) => r.title)).toEqual([
-			"Ready by the tool test",
-		]);
-		const next = JSON.parse(
-			await callText(registered(tools, "next_task"), { assignedTo: "sigma" }),
-		);
+	it("list_tasks accepts ['parked']; ['open'] and next_task never return it", async () => {
+		const todo = await callJson(tool("create_task"), {
+			...base,
+			title: "Ready by the tool test",
+			status: "todo",
+		});
+		const parked = await callJson(tool("list_tasks"), {
+			assignedTo: "sigma",
+			status: ["parked"],
+		});
+		expect(titlesOf(parked)).toEqual(["Parked by the tool test"]);
+		const open = await callJson(tool("list_tasks"), {
+			assignedTo: "sigma",
+			status: ["open"],
+		});
+		expect(titlesOf(open)).toEqual(["Ready by the tool test"]);
+		const next = await callJson(tool("next_task"), { assignedTo: "sigma" });
 		expect(next.found).toBe(true);
-		expect(next.task._id).toBe(todo.taskId);
+		expect((next.task as { _id: string })._id).toBe(todo.taskId);
 	});
 
 	it("a backlog line created as todo is refused with the parked code; update_task parks it", async () => {
-		const refused = await callText(registered(tools, "create_task"), {
+		const refused = await callText(tool("create_task"), {
 			...base,
 			title: "[BACKLOG] adopt the kit",
 			status: "todo",
 		});
 		expect(refused).toContain("TASK_BACKLOG_MARKER_REQUIRES_PARKED");
-		const created = JSON.parse(
-			await callText(registered(tools, "create_task"), {
-				...base,
-				title: "Plain work to park",
-				status: "todo",
-			}),
-		);
-		const upd = JSON.parse(
-			await callText(registered(tools, "update_task"), {
-				taskId: created.taskId,
-				callerOrchestrator: "sigma",
-				status: "parked",
-			}),
-		);
+		const created = await callJson(tool("create_task"), {
+			...base,
+			title: "Plain work to park",
+			status: "todo",
+		});
+		const upd = await callJson(tool("update_task"), {
+			taskId: created.taskId,
+			callerOrchestrator: "sigma",
+			status: "parked",
+		});
 		expect(upd.updated).toBe(true);
-		const back = await callText(registered(tools, "update_task"), {
+		const back = await callText(tool("update_task"), {
 			taskId: created.taskId,
 			callerOrchestrator: "sigma",
 			status: "todo",
@@ -183,23 +182,17 @@ describe("parked status at the MCP boundary", () => {
 	});
 
 	it("unpark_task calls tasks:unpark and returns the task to todo", async () => {
-		const created = JSON.parse(
-			await callText(registered(tools, "create_task"), {
-				...base,
-				title: "Parked then unparked",
-				status: "parked",
-			}),
-		);
-		const res = JSON.parse(
-			await callText(registered(tools, "unpark_task"), {
-				taskId: created.taskId,
-				callerOrchestrator: "sigma",
-			}),
-		);
+		const created = await callJson(tool("create_task"), {
+			...base,
+			title: "Parked then unparked",
+			status: "parked",
+		});
+		const res = await callJson(tool("unpark_task"), {
+			taskId: created.taskId,
+			callerOrchestrator: "sigma",
+		});
 		expect(res).toEqual({ taskId: created.taskId, status: "todo" });
-		const row = JSON.parse(
-			await callText(registered(tools, "get_task"), { taskId: created.taskId }),
-		);
+		const row = await callJson(tool("get_task"), { taskId: created.taskId });
 		expect(row.status).toBe("todo");
 		expect(typeof row.unparkedAt).toBe("number");
 		expect(row.unparkedBy).toBe("sigma");
