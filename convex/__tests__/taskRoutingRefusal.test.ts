@@ -516,7 +516,7 @@ describe("githubRepoMapping:add stores the agent IDs", () => {
 describe("the open-pr review title names the repo; a review task whose repo cannot be derived is refused in an adopted org", () => {
 	// The sanctioned open-pr flow titles a review task `[REVIEW] PR #<n> <owner/name> — <scope>`
 	// and passes no `repo`; these titles are used VERBATIM.
-	const OPEN_PR = (slug: string) => `[REVIEW] PR #4 ${slug}/mine — scope`;
+	const OPEN_PR = (slug: string, pr = 4) => `[REVIEW] PR #${pr} ${slug}/mine — scope`;
 
 	test("DENY: open-pr title + a reviewer who is not the routed one -> reviewer-not-routed", async () => {
 		const t = makeT();
@@ -530,7 +530,8 @@ describe("the open-pr review title names the repo; a review task whose repo cann
 		const t = makeT();
 		await seed(t);
 		expect(await create(t, "org-a", { title: OPEN_PR("org-a"), assignedTo: "rev" })).toBeTruthy();
-		expect(await create(t, "org-a", { title: OPEN_PR("org-a"), assignedTo: "rev2" })).toBeTruthy();
+		// A distinct PR: one open review task per PR is a separate rule (REVIEW_TASK_EXISTS).
+		expect(await create(t, "org-a", { title: OPEN_PR("org-a", 5), assignedTo: "rev2" })).toBeTruthy();
 	});
 
 	test("the tag is case-insensitive and anything may follow the repo", async () => {
