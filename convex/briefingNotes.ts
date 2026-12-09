@@ -863,8 +863,13 @@ export const list = query({
 			}
 			updatedSinceBranchOverflowed =
 				branchAResult.overflowed || branchBResult.overflowed;
+			// Newest-CREATED first, the key the `createdBefore` cursor pages by: a page
+			// ordered by edit time while the cursor is the last row's `_creationTime`
+			// served some rows twice and skipped others (task
+			// k17fyg55yee3mrxegwq13an69x8cg8em, walk test in
+			// convex/__tests__/cursorWalkMissionsBriefings.test.ts).
 			rows = [...branchAResult.rows, ...branchBResult.rows].sort(
-				(a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt),
+				(a, b) => b._creationTime - a._creationTime,
 			);
 		} else if (!scope.isMaster) {
 			// Issue #1294 fix -- a non-master (org-scoped) caller ALWAYS has
@@ -915,15 +920,13 @@ export const list = query({
 			// `updatedSince` for a member: the org's own index range was read above,
 			// so the bound is applied to THAT set — `(updatedAt ?? createdAt) >=
 			// since`, the same set the master's two-branch union covers, newest
-			// edit first. A foreign org's notes are never read to answer it.
+			// created first (the order the `createdBefore` cursor pages by). A
+			// foreign org's notes are never read to answer it.
 			if (args.updatedSince !== undefined) {
 				const since = args.updatedSince;
 				rows = rows
 					.filter((r) => (r.updatedAt ?? r.createdAt) >= since)
-					.sort(
-						(a, b) =>
-							(b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt),
-					);
+					.sort((a, b) => b._creationTime - a._creationTime);
 			}
 		} else if (args.topic !== undefined) {
 			// Master path -- unchanged scan shape, now wrapped in
