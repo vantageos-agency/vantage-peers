@@ -4,7 +4,11 @@ import { describe, expect, test } from "vitest";
 import { isCodeWorkTask, ROUTE_OVERRIDE_MIN } from "../lib/codeWorkTask";
 
 const work = (description?: string, title = "t", tags?: string[]) =>
-	isCodeWorkTask({ title, ...(description !== undefined ? { description } : {}), ...(tags ? { tags } : {}) });
+	isCodeWorkTask({
+		title,
+		...(description !== undefined ? { description } : {}),
+		...(tags ? { tags } : {}),
+	});
 
 describe("isCodeWorkTask: code work", () => {
 	test("a PR reference in the description", () => {
