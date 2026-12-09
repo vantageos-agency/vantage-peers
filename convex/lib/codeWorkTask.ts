@@ -27,5 +27,10 @@ export function isCodeWorkTask(task: {
 	if (isReviewTitleOrTags(task.title, task.tags)) return true;
 	const d = task.description;
 	if (d === undefined) return false;
-	return PR_REFERENCE.test(d) || PULL_URL.test(d) || BRANCH.test(d) || RED_GREEN_LINE.test(d);
+	return (
+		PR_REFERENCE.test(d) ||
+		PULL_URL.test(d) ||
+		BRANCH.test(d) ||
+		RED_GREEN_LINE.test(d)
+	);
 }
