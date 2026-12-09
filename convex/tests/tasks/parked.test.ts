@@ -92,6 +92,13 @@ async function operatorClaim(t: T) {
 	// A queue read needs the view-own-tasks scope on the organisation's mapping.
 	await t.run(async (ctx) => {
 		await ctx.db.patch(op._id, { scopes: [...new Set([...op.scopes, "view-own-tasks"])] });
+		// A queue read inside an organisation sees that organisation's stamped rows:
+		// stamp the fleet-created rows with the operator organisation.
+		for (const row of await ctx.db.query("tasks").collect()) {
+			if (row.orgId === undefined) {
+				await ctx.db.patch(row._id, { orgId: op.clerkOrgSlug, clerkOrgId: op.clerkOrgId });
+			}
+		}
 	});
 	return { verifiedOrg: { orgSlug: op.clerkOrgSlug, orgId: op.clerkOrgId as string } };
 }
