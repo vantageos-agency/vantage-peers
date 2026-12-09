@@ -2619,6 +2619,68 @@
 			"source": "src/registerTool.ts:464"
 		},
 		{
+			"id": "unpark_task.unpark",
+			"tool": "unpark_task",
+			"op": "callTool",
+			"caller": "seat",
+			"runner": "live",
+			"prompt": "A product deliverable now needs this parked backlog line: return it to todo.",
+			"args": {
+				"taskId": "k1712121212121212121212121212121"
+			},
+			"expect": {
+				"isError": false,
+				"jsonKeys": ["taskId", "status"],
+				"textIncludes": ["\"status\": \"todo\""]
+			},
+			"expectations": ["tasks:unpark is called; the parked task returns to todo and records unparkedAt and unparkedBy"],
+			"source": "src/tools.ts:7394"
+		},
+		{
+			"id": "unpark_task.typed-name-without-agent-credential",
+			"tool": "unpark_task",
+			"op": "callTool",
+			"caller": "master",
+			"runner": "offline",
+			"prompt": "Do this as 'pi' (the client types the acting name in `callerOrchestrator`).",
+			"args": {
+				"taskId": "k1712121212121212121212121212121",
+				"callerOrchestrator": "pi"
+			},
+			"expect": {
+				"isError": true,
+				"textIncludes": ["AGENT_CREDENTIAL_REQUIRED"]
+			},
+			"expectations": [
+				"`callerOrchestrator` is a claim, not an identity: with no per-agent credential on the request, strict mode (the default when VANTAGE_ACTOR_CREDENTIAL_MODE is unset) refuses it",
+				"refused in defineTool (bindActingNames) before the handler and before any backend call",
+				"isError=true, text starts 'AGENT_CREDENTIAL_REQUIRED:' and names the x-vantage-agent-credential header"
+			],
+			"source": "src/registerTool.ts:367"
+		},
+		{
+			"id": "unpark_task.missing-task-id",
+			"tool": "unpark_task",
+			"op": "callTool",
+			"caller": "master",
+			"runner": "offline",
+			"prompt": "Unpark the task.",
+			"args": {},
+			"expect": {
+				"isError": true,
+				"textIncludes": [
+					"Input validation error: Invalid arguments for tool unpark_task",
+					"taskId"
+				]
+			},
+			"expectations": [
+				"`taskId` is required",
+				"the SDK refuses before the handler runs (validateToolInput), so no backend call is made",
+				"result is isError=true with text 'Input validation error: Invalid arguments for tool unpark_task: ...'"
+			],
+			"source": "src/registerTool.ts:464"
+		},
+		{
 			"id": "start_task.start",
 			"tool": "start_task",
 			"op": "callTool",

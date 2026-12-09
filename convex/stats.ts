@@ -552,6 +552,7 @@ export const fleetStats = query({
 				done: v.number(),
 				cancelled: v.number(),
 				failed: v.number(),
+				parked: v.number(),
 			}),
 		}),
 		missionTemplates: v.object({ total: v.number() }),
