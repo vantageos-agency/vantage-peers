@@ -47,7 +47,10 @@ const REVIEW_TITLE_REPOS = [
 ];
 
 /** The repo a review task is about: the one passed, else the one its title names (either form). */
-export function repoOfReviewTask(title: string, repo: string | undefined): string | undefined {
+export function repoOfReviewTask(
+	title: string,
+	repo: string | undefined,
+): string | undefined {
 	if (repo !== undefined) return repo;
 	for (const re of REVIEW_TITLE_REPOS) {
 		const found = re.exec(title)?.[1];
@@ -65,13 +68,18 @@ type RoutedInput = {
 	org: OrgKey | null;
 	/** A recorded override reason: excuses ONLY the assignee comparison, never the repo's declaration. */
 	overridden?: boolean;
+	/** The assignment changes an EXISTING task (the update door), never a creation. */
+	reassignment?: boolean;
 };
 
 /**
  * The route override a caller passes, validated: undefined when absent, the trimmed reason
  * when it carries ROUTE_OVERRIDE_MIN+ characters, INVALID_ROUTE_OVERRIDE otherwise.
  */
-export function validRouteOverride(reason: string | undefined, door: string): string | undefined {
+export function validRouteOverride(
+	reason: string | undefined,
+	door: string,
+): string | undefined {
 	if (reason === undefined) return undefined;
 	const trimmed = reason.trim();
 	if (trimmed.length < ROUTE_OVERRIDE_MIN) {
@@ -90,7 +98,10 @@ async function requireRouted(ctx: QueryCtx, input: RoutedInput): Promise<void> {
 		.query("githubRepoMapping")
 		.withIndex("by_repo", (q) => q.eq("repo", input.repo))
 		.unique();
-	if (row === null || !inSameOrganisation(input.org, await orgKeyOfRepo(ctx, input.repo, row))) {
+	if (
+		row === null ||
+		!inSameOrganisation(input.org, await orgKeyOfRepo(ctx, input.repo, row))
+	) {
 		throw rbacDenied(
 			input.door,
 			"repo-not-declared",
@@ -113,9 +124,17 @@ async function requireRouted(ctx: QueryCtx, input: RoutedInput): Promise<void> {
 			`repo "${input.repo}" is declared with no reviewer; add one with the add_repo_mapping tool before a review task can be assigned`,
 		);
 	}
+	// A review task is assigned to the routed reviewer or its fallback. On a REASSIGNMENT of an
+	// existing review task the repo's route owner is admitted too: the REVISE handoff returns the
+	// task to its author. Never at creation: a delivery is never reviewed by its author
+	// (lib/reviewRouting.ts).
 	const routedIds =
 		input.isReview && route.state === "routed"
-			? [row.reviewerAgentId, row.fallbackReviewerAgentId]
+			? [
+					row.reviewerAgentId,
+					row.fallbackReviewerAgentId,
+					...(input.reassignment === true ? [row.orchestratorAgentId] : []),
+				]
 			: [row.orchestratorAgentId];
 	if (routedIds.every((id) => id === undefined)) {
 		throw rbacDenied(
@@ -126,7 +145,11 @@ async function requireRouted(ctx: QueryCtx, input: RoutedInput): Promise<void> {
 	}
 	if (input.overridden === true) return;
 	const stored = await ctx.db.get(input.taskId);
-	if (stored === null || stored.assignedToId === undefined || !routedIds.includes(stored.assignedToId as never)) {
+	if (
+		stored === null ||
+		stored.assignedToId === undefined ||
+		!routedIds.includes(stored.assignedToId as never)
+	) {
 		throw rbacDenied(
 			input.door,
 			input.isReview ? "reviewer-not-routed" : "repo-routed-to-other-owner",
@@ -142,6 +165,8 @@ async function requireRouted(ctx: QueryCtx, input: RoutedInput): Promise<void> {
  *   repo absent from the org's table  -> repo-not-declared ("declare the repo first (add_repo_mapping)")
  *   a non-review task, assignee not the repo's owner -> repo-routed-to-other-owner
  *   a review task, assignee not the routed reviewer (or its fallback) -> reviewer-not-routed
+ *     (on a reassignment of an existing review task the route OWNER is admitted as well, for the
+ *     REVISE handoff back to the author; at creation the owner stays refused)
  *   a review task on a row naming no reviewer -> repo-has-no-reviewer
  * A no-op for an org that has not adopted routing, and when no repo is named.
  *
@@ -161,6 +186,8 @@ export async function requireTaskRoutedAsDeclared(
 		codeWork?: boolean;
 		/** A validated route override (validRouteOverride): excuses the assignee comparison only. */
 		overridden?: boolean;
+		/** True from the update door only: an existing review task may be handed back to the route owner. */
+		reassignment?: boolean;
 	},
 ): Promise<void> {
 	if (input.repo === undefined) {
@@ -189,6 +216,7 @@ export async function requireTaskRoutedAsDeclared(
 		isReview: input.isReview,
 		org: await orgKeyOfTenant(ctx, input.tenant, input.clerkOrgId),
 		overridden: input.overridden === true,
+		reassignment: input.reassignment === true,
 	});
 }
 

@@ -2946,6 +2946,7 @@ export const update = mutation({
 				tenant: task.orgId,
 				clerkOrgId: task.clerkOrgId,
 				overridden: routeOverride !== undefined,
+				reassignment: true,
 			});
 		}
 
