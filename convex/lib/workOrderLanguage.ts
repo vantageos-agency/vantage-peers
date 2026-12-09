@@ -28,7 +28,7 @@ import { ConvexError } from "convex/values";
 // the set in, so this module stays pure and no name is typed here.
 //
 // Measured on 14 real French fleet titles (fixtures/workOrderFrenchCorpus.tsv): 13
-// refused, 1 missed ("[META] Extraire mail GMB Iris + dispatcher Thémis mail+AR": one
+// refused, 1 missed ("[META] Extraire mail GMB ... + dispatcher ... mail+AR": one
 // French word once the roster names are set aside, and "dispatcher" is English too).
 //
 // Residue, stated: a language written in plain Latin letters with no French
