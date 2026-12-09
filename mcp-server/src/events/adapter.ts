@@ -8,7 +8,7 @@ import {
 } from "../doorCall.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// MCP Events wire adapter (SEP-3415, task k1764xw6f0gt278k1ew4r1nqcn8fjach slice
+// MCP Events wire adapter (SEP-3415, slice
 // 3). A THIN layer over the SDK's `setRequestHandler(method, schemas, handler)`:
 // it registers events/list, events/subscribe, events/unsubscribe and events/poll
 // on the server the factory builds for ONE request, and nothing else. Descriptors,

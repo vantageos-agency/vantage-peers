@@ -116,7 +116,7 @@ export const VERIFIED_ACTOR_DOORS: ReadonlySet<string> = new Set([
 	"search:recall",
 	"search:textSearch",
 	"search:hybridSearch",
-	// The MCP Events doors (task k1764xw6f0gt278k1ew4r1nqcn8fjach): a seat subscribes
+	// The MCP Events doors: a seat subscribes
 	// as the agent it verified, by agents-row ID; without it Convex refuses
 	// (principal-required) rather than serve the organisation as one principal.
 	"mcpEvents:subscribe",
