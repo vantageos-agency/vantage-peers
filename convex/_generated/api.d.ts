@@ -69,6 +69,7 @@ import type * as lib_aiClient from "../lib/aiClient.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_authOrgMapping from "../lib/authOrgMapping.js";
 import type * as lib_backendManifest from "../lib/backendManifest.js";
+import type * as lib_backlogMarkers from "../lib/backlogMarkers.js";
 import type * as lib_blockedOnMe from "../lib/blockedOnMe.js";
 import type * as lib_codeWorkTask from "../lib/codeWorkTask.js";
 import type * as lib_commitSha from "../lib/commitSha.js";
@@ -168,6 +169,7 @@ import type * as migrations_fleetWriteStamp from "../migrations/fleetWriteStamp.
 import type * as migrations_linkServiceAccountAgent from "../migrations/linkServiceAccountAgent.js";
 import type * as migrations_moveRepoMappingToOrg from "../migrations/moveRepoMappingToOrg.js";
 import type * as migrations_offloadNoteBody from "../migrations/offloadNoteBody.js";
+import type * as migrations_parkBacklogTodos from "../migrations/parkBacklogTodos.js";
 import type * as migrations_reindexMemoriesByPeriod from "../migrations/reindexMemoriesByPeriod.js";
 import type * as migrations_restamp_clerk_ids from "../migrations/restamp_clerk_ids.js";
 import type * as migrations_seat_binding_inventory from "../migrations/seat_binding_inventory.js";
@@ -205,6 +207,7 @@ import type * as reviewBacklogSweep from "../reviewBacklogSweep.js";
 import type * as reviewRouting from "../reviewRouting.js";
 import type * as search from "../search.js";
 import type * as stats from "../stats.js";
+import type * as taskBacklogMarkers from "../taskBacklogMarkers.js";
 import type * as taskDeliverable from "../taskDeliverable.js";
 import type * as taskDeliverableDb from "../taskDeliverableDb.js";
 import type * as tasks from "../tasks.js";
@@ -279,6 +282,7 @@ declare const fullApi: ApiFromModules<{
   "lib/auth": typeof lib_auth;
   "lib/authOrgMapping": typeof lib_authOrgMapping;
   "lib/backendManifest": typeof lib_backendManifest;
+  "lib/backlogMarkers": typeof lib_backlogMarkers;
   "lib/blockedOnMe": typeof lib_blockedOnMe;
   "lib/codeWorkTask": typeof lib_codeWorkTask;
   "lib/commitSha": typeof lib_commitSha;
@@ -378,6 +382,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/linkServiceAccountAgent": typeof migrations_linkServiceAccountAgent;
   "migrations/moveRepoMappingToOrg": typeof migrations_moveRepoMappingToOrg;
   "migrations/offloadNoteBody": typeof migrations_offloadNoteBody;
+  "migrations/parkBacklogTodos": typeof migrations_parkBacklogTodos;
   "migrations/reindexMemoriesByPeriod": typeof migrations_reindexMemoriesByPeriod;
   "migrations/restamp_clerk_ids": typeof migrations_restamp_clerk_ids;
   "migrations/seat_binding_inventory": typeof migrations_seat_binding_inventory;
@@ -415,6 +420,7 @@ declare const fullApi: ApiFromModules<{
   reviewRouting: typeof reviewRouting;
   search: typeof search;
   stats: typeof stats;
+  taskBacklogMarkers: typeof taskBacklogMarkers;
   taskDeliverable: typeof taskDeliverable;
   taskDeliverableDb: typeof taskDeliverableDb;
   tasks: typeof tasks;

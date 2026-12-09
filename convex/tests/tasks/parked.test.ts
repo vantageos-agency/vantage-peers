@@ -18,6 +18,8 @@
 
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../../tests/fixtures/testClerkOrgId";
+import { seedBillableProjects } from "../../../tests/lib/seedBillableProjects";
 import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
@@ -47,6 +49,7 @@ async function fixture(opts: { seed?: boolean } = {}): Promise<T> {
 		subject: "test-service-account-user-id",
 	}) as unknown as T;
 	await seedFleetAgents(t, ["eta", "sigma"]);
+	await seedBillableProjects(t);
 	if (opts.seed !== false) {
 		await t.mutation(internal.taskBacklogMarkers.seedDefaults, {});
 	}
@@ -78,6 +81,12 @@ async function refusalOf(p: Promise<unknown>): Promise<string> {
 	throw new Error("expected a refusal, got a success");
 }
 
+// The fleet service account reads a queue inside a transport-verified organisation.
+const claim = {
+	verifiedOrg: { orgSlug: "fleet-operator", orgId: testClerkOrgId("fleet-operator") },
+};
+const nextOf = (t: T) => t.query(api.tasks.nextForAssignee, { assignedTo: "sigma", ...claim });
+
 const rowOf = (t: T, id: Id<"tasks">) => t.run((ctx) => ctx.db.get(id));
 
 describe("D1 — parked is a status no work queue reads as work", () => {
@@ -85,7 +94,7 @@ describe("D1 — parked is a status no work queue reads as work", () => {
 		const t = await fixture();
 		const parked = await createTask(t, { title: "Parked item", status: "parked" });
 		const todo = await createTask(t, { title: "Ready item" });
-		const next = await t.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		const next = await nextOf(t);
 		expect(next.found).toBe(true);
 		expect(next.task?._id).toBe(todo);
 		expect(next.task?._id).not.toBe(parked);
@@ -94,7 +103,7 @@ describe("D1 — parked is a status no work queue reads as work", () => {
 	test("next_task with only a parked task returns found:false", async () => {
 		const t = await fixture();
 		await createTask(t, { title: "Parked item", status: "parked" });
-		const next = await t.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		const next = await nextOf(t);
 		expect(next.found).toBe(false);
 	});
 
@@ -147,7 +156,7 @@ describe("D2 — a backlog marker cannot be stored as todo", () => {
 		);
 		expect(msg).toContain(REFUSED);
 		expect(msg).toContain("[BACKLOG product-first]");
-		expect(msg).toContain('"parked"');
+		expect(msg).toMatch(/use status \\*"parked/);
 	});
 
 	test("pole block (omega): marker + parked accepted on create", async () => {
@@ -291,7 +300,7 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 		expect(row?.status).toBe("todo");
 		expect(typeof row?.unparkedAt).toBe("number");
 		expect(row?.unparkedBy).toBe("sigma");
-		const next = await t.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		const next = await nextOf(t);
 		expect(next.task?._id).toBe(id);
 	});
 
