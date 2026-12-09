@@ -57,6 +57,31 @@ describe("door-call collector — a mutation/query/action call on a receiver oth
 		});
 	}
 
+	// A door method taken off `convex` without being called there: the call
+	// made later through the binding cannot be attributed, so the binding throws.
+	const bindings: Array<[string, string]> = [
+		["destructured", "(() => { const { mutation } = convex; return 0; })()"],
+		[
+			"destructured and renamed",
+			"(() => { const { query: q } = convex; return 0; })()",
+		],
+		[
+			"destructuring assignment",
+			"(() => { let action; ({ action } = convex); return 0; })()",
+		],
+		["referenced", "(() => { const m = convex.mutation; return 0; })()"],
+		["bound", 'convex.mutation.bind(convex)("tasks:deleteTask", {})'],
+		["called through .call", 'convex.query.call(convex, "tasks:get", {})'],
+		["element-access reference", '(() => convex["action"])()'],
+	];
+	for (const [label, code] of bindings) {
+		it(`door method ${label} off convex: ${code} ${AUTHOR}`, () => {
+			expect(() => parseToolsSource(probe(code), "probe.ts")).toThrow(
+				/probe\.ts:3\b/,
+			);
+		});
+	}
+
 	it(`control — bare convex.mutation(...) is collected, not refused ${AUTHOR}`, () => {
 		const src = parseToolsSource(
 			probe('convex.mutation("tasks:deleteTask", {})'),
