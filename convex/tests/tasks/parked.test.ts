@@ -1,0 +1,355 @@
+/// <reference types="vite/client" />
+//
+// A task that must not be worked now is "parked", never "todo" (task k1791ds4cf4v457znxvkdzbxs58krvm2).
+// VantagePeers Cloud (multi-tenant) and Self-host share this backend.
+//
+//   D1  "parked" is a task status: next_task never returns one, the "open"/"active"
+//       shorthands and status ["todo"] exclude it, the unblock sweep never moves it.
+//   D2  create/update REFUSE status "todo" when the title or description carries a
+//       backlog marker (TASK_BACKLOG_MARKER_REQUIRES_PARKED); the marker list is DATA
+//       (taskClosureConfig key "backlogMarkers"), read at write time.
+//   D4  migrations/parkBacklogTodos: dryRun lists, a real run parks, a plain todo is untouched.
+//   D5  update_task status todo on a parked task is refused; tasks:unpark returns it to
+//       todo and records unparkedAt / unparkedBy.
+//
+// The four titles below are REAL tasks read from VantagePeers on 2026-12-09 (omega
+// k17cgftkmckrh05wkxw8sxqgh98c1w9w, chi k17akf9pc0ncfytpvxgsc2fe1987qhqf, pi
+// k1751kkh9v7ek4mxzm5gg3gq2h8g2h6y, sigma k1791sn8wqtpw4g3n7gthva6w98krdea).
+
+import { describe, expect, test } from "vitest";
+import { convexTest } from "../../../tests/fixtures/convexTestWithServiceAccount";
+import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents";
+import { api, internal } from "../../_generated/api";
+import type { Id } from "../../_generated/dataModel";
+import schema from "../../schema";
+
+const modules = Object.fromEntries(
+	Object.entries(import.meta.glob("../../**/*.ts")).filter(
+		([path]) => !path.includes("ragSync") && !path.includes("backfill"),
+	),
+);
+
+const OMEGA_TITLE =
+	"[BACKLOG product-first] vantage-registry mcp-server → adopt @vantageos/mcp-protocol-kit (D3/D4/D5/D7 absent)";
+const OMEGA_DESCRIPTION =
+	"[BUILD] Upgrade the vantage-registry MCP server to the MCP 2026-07-28 protocol surface by adopting @vantageos/mcp-protocol-kit. TRACED BACKLOG, product-first: do NOT execute now — this line exists so the finding is not lost; it runs when a product deliverable actually requires the upgrade (per product-first-dispatch rule 5).";
+const CHI_TITLE =
+	"[Chi backlog post-V1.0] Dedicated UI sprint — no-giant-component overlays (count to be re-derived at sprint start)";
+const PI_TITLE =
+	"improvement: ElPi-Corp hook suite leaks tmp* fixtures into /tmp (4597 files, 101M) — clean in-suite, then reap the backlog";
+const SIGMA_TITLE =
+	"Error monitor: count every silent drop (inactive-skip, default/alias skips, log-only, working refusal, transient, comment-not-file, webhook routing)";
+
+type T = ReturnType<typeof convexTest>;
+
+async function fixture(opts: { seed?: boolean } = {}): Promise<T> {
+	const t = convexTest(schema, modules).withIdentity({
+		subject: "test-service-account-user-id",
+	}) as unknown as T;
+	await seedFleetAgents(t, ["eta", "sigma"]);
+	if (opts.seed !== false) {
+		await t.mutation(internal.taskBacklogMarkers.seedDefaults, {});
+	}
+	return t;
+}
+
+async function createTask(
+	t: T,
+	o: { title: string; description?: string; status?: "todo" | "parked" | "in_progress" },
+): Promise<Id<"tasks">> {
+	return await t.mutation(api.tasks.create, {
+		project: "test-project",
+		title: o.title,
+		...(o.description !== undefined ? { description: o.description } : {}),
+		assignedTo: "sigma",
+		priority: "medium",
+		status: o.status ?? "todo",
+		createdBy: "sigma",
+	});
+}
+
+async function refusalOf(p: Promise<unknown>): Promise<string> {
+	try {
+		await p;
+	} catch (e) {
+		const data = (e as { data?: unknown }).data;
+		return typeof data === "string" ? data : String(e);
+	}
+	throw new Error("expected a refusal, got a success");
+}
+
+const rowOf = (t: T, id: Id<"tasks">) => t.run((ctx) => ctx.db.get(id));
+
+describe("D1 — parked is a status no work queue reads as work", () => {
+	test("next_task with one parked and one todo returns the todo", async () => {
+		const t = await fixture();
+		const parked = await createTask(t, { title: "Parked item", status: "parked" });
+		const todo = await createTask(t, { title: "Ready item" });
+		const next = await t.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		expect(next.found).toBe(true);
+		expect(next.task?._id).toBe(todo);
+		expect(next.task?._id).not.toBe(parked);
+	});
+
+	test("next_task with only a parked task returns found:false", async () => {
+		const t = await fixture();
+		await createTask(t, { title: "Parked item", status: "parked" });
+		const next = await t.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		expect(next.found).toBe(false);
+	});
+
+	test('"open", "active" and ["todo"] exclude a parked task; "parked" and "all" include it', async () => {
+		const t = await fixture();
+		const parked = await createTask(t, { title: "Parked item", status: "parked" });
+		const todo = await createTask(t, { title: "Ready item" });
+		const ids = async (status: string | string[]) =>
+			(await t.query(api.tasks.list, { assignedTo: "sigma", status, fields: "lite" })).map(
+				(r: { _id: string }) => r._id,
+			);
+		expect(await ids("open")).toEqual([todo]);
+		expect(await ids("active")).toEqual([todo]);
+		expect(await ids(["todo"])).toEqual([todo]);
+		expect(await ids("parked")).toEqual([parked]);
+		expect(new Set(await ids("all"))).toEqual(new Set([parked, todo]));
+	});
+
+	test("the unblock sweep never moves a parked task", async () => {
+		const t = await fixture();
+		const blocker = await createTask(t, { title: "Blocker work" });
+		const waiter = await createTask(t, { title: "Waiter work" });
+		await t.run(async (ctx) => {
+			await ctx.db.patch(waiter, { status: "parked", blockedOnTaskId: blocker });
+		});
+		await t.mutation(api.tasks.complete, {
+			taskId: blocker,
+			callerOrchestrator: "sigma",
+			completionNote: "Finished the blocker work, PR #9001 merged",
+		});
+		expect((await rowOf(t, waiter))?.status).toBe("parked");
+	});
+
+	test("a parked task is not in progress for the WIP cap", async () => {
+		const t = await fixture();
+		await createTask(t, { title: "Parked item", status: "parked" });
+		const todo = await createTask(t, { title: "Ready item" });
+		await t.mutation(api.tasks.start, { taskId: todo, callerOrchestrator: "sigma" });
+		expect((await rowOf(t, todo))?.status).toBe("in_progress");
+	});
+});
+
+describe("D2 — a backlog marker cannot be stored as todo", () => {
+	const REFUSED = "TASK_BACKLOG_MARKER_REQUIRES_PARKED";
+
+	test("pole block (omega): marker + todo refused on create, naming the marker and parked", async () => {
+		const t = await fixture();
+		const msg = await refusalOf(
+			createTask(t, { title: OMEGA_TITLE, description: OMEGA_DESCRIPTION }),
+		);
+		expect(msg).toContain(REFUSED);
+		expect(msg).toContain("[BACKLOG product-first]");
+		expect(msg).toContain('"parked"');
+	});
+
+	test("pole block (omega): marker + parked accepted on create", async () => {
+		const t = await fixture();
+		const id = await createTask(t, {
+			title: OMEGA_TITLE,
+			description: OMEGA_DESCRIPTION,
+			status: "parked",
+		});
+		expect((await rowOf(t, id))?.status).toBe("parked");
+	});
+
+	test("pole block (chi): a bracketed lower-case backlog tag + todo is refused, parked accepted", async () => {
+		const t = await fixture();
+		expect(await refusalOf(createTask(t, { title: CHI_TITLE }))).toContain(REFUSED);
+		const id = await createTask(t, { title: CHI_TITLE, status: "parked" });
+		expect((await rowOf(t, id))?.status).toBe("parked");
+	});
+
+	test("a marker only in the description (do NOT execute now) refuses a todo", async () => {
+		const t = await fixture();
+		const msg = await refusalOf(
+			createTask(t, {
+				title: "Adopt the protocol kit",
+				description: "TRACED line, do NOT execute now.",
+			}),
+		);
+		expect(msg).toContain(REFUSED);
+	});
+
+	test("pole pass (pi): the WORD backlog in passing is accepted as todo", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: PI_TITLE });
+		expect((await rowOf(t, id))?.status).toBe("todo");
+	});
+
+	test("pole pass (sigma): a plain title is accepted as todo", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: SIGMA_TITLE });
+		expect((await rowOf(t, id))?.status).toBe("todo");
+	});
+
+	test("update_task: marker title + status todo refused; marker + parked accepted; plain titles stay todo", async () => {
+		const t = await fixture();
+		const a = await createTask(t, { title: "Some plain work" });
+		const refusedTitle = await refusalOf(
+			t.mutation(api.tasks.update, {
+				taskId: a,
+				callerOrchestrator: "sigma",
+				title: OMEGA_TITLE,
+				status: "todo",
+			}),
+		);
+		expect(refusedTitle).toContain(REFUSED);
+		expect((await rowOf(t, a))?.title).toBe("Some plain work");
+
+		// a new title alone (task stays todo) is judged too
+		expect(
+			await refusalOf(
+				t.mutation(api.tasks.update, { taskId: a, callerOrchestrator: "sigma", title: CHI_TITLE }),
+			),
+		).toContain(REFUSED);
+
+		await t.mutation(api.tasks.update, {
+			taskId: a,
+			callerOrchestrator: "sigma",
+			title: OMEGA_TITLE,
+			description: OMEGA_DESCRIPTION,
+			status: "parked",
+		});
+		expect((await rowOf(t, a))?.status).toBe("parked");
+
+		const b = await createTask(t, { title: "Another plain work" });
+		await t.mutation(api.tasks.update, { taskId: b, callerOrchestrator: "sigma", title: PI_TITLE });
+		await t.mutation(api.tasks.update, { taskId: b, callerOrchestrator: "sigma", title: SIGMA_TITLE });
+		expect((await rowOf(t, b))?.status).toBe("todo");
+	});
+
+	test("parking is allowed from any open status to the callers who may update the task", async () => {
+		const t = await fixture();
+		const a = await createTask(t, { title: "Plain work" });
+		await t.mutation(api.tasks.update, { taskId: a, callerOrchestrator: "sigma", status: "parked" });
+		expect((await rowOf(t, a))?.status).toBe("parked");
+	});
+
+	test("the markers are read from the table: changing the stored list changes the verdict", async () => {
+		const t = await fixture();
+		// default list: a "[WIP-LATER]" tag is not a marker
+		const first = await createTask(t, { title: "[WIP-LATER] polish the docs" });
+		expect((await rowOf(t, first))?.status).toBe("todo");
+
+		await t.mutation(internal.taskBacklogMarkers.setMarkers, {
+			patterns: ["\\[\\s*wip-later\\s*\\]"],
+		});
+		expect(await refusalOf(createTask(t, { title: "[WIP-LATER] polish the docs again" }))).toContain(
+			"TASK_BACKLOG_MARKER_REQUIRES_PARKED",
+		);
+		// the old default no longer applies: the table is the only source
+		const old = await createTask(t, { title: OMEGA_TITLE });
+		expect((await rowOf(t, old))?.status).toBe("todo");
+	});
+
+	test("setMarkers refuses a pattern that is not a valid regular expression", async () => {
+		const t = await fixture();
+		const msg = await refusalOf(
+			t.mutation(internal.taskBacklogMarkers.setMarkers, { patterns: ["[unclosed"] }),
+		);
+		expect(msg).toContain("INVALID_BACKLOG_MARKER");
+	});
+
+	test("seedDefaults is idempotent and does not overwrite an edited list", async () => {
+		const t = await fixture();
+		await t.mutation(internal.taskBacklogMarkers.setMarkers, { patterns: ["\\bfoo-marker\\b"] });
+		const again = await t.mutation(internal.taskBacklogMarkers.seedDefaults, {});
+		expect(again.seeded).toBe(false);
+		expect(again.patterns).toEqual(["\\bfoo-marker\\b"]);
+	});
+});
+
+describe("D5 — a parked task returns to todo only through an explicit unpark", () => {
+	test("update_task status todo on a parked task is refused, pointing to unpark_task", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
+		const msg = await refusalOf(
+			t.mutation(api.tasks.update, { taskId: id, callerOrchestrator: "sigma", status: "todo" }),
+		);
+		expect(msg).toContain("TASK_PARKED_USE_UNPARK");
+		expect(msg).toContain("unpark");
+		expect((await rowOf(t, id))?.status).toBe("parked");
+	});
+
+	test("unpark returns it to todo and records unparkedAt and unparkedBy; the marker check does not apply", async () => {
+		const t = await fixture();
+		const id = await createTask(t, {
+			title: OMEGA_TITLE,
+			description: OMEGA_DESCRIPTION,
+			status: "parked",
+		});
+		await t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "sigma" });
+		const row = await rowOf(t, id);
+		expect(row?.status).toBe("todo");
+		expect(typeof row?.unparkedAt).toBe("number");
+		expect(row?.unparkedBy).toBe("sigma");
+		const next = await t.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		expect(next.task?._id).toBe(id);
+	});
+
+	test("unpark of a task that is not parked is refused", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: "Plain ready item" });
+		const msg = await refusalOf(
+			t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "sigma" }),
+		);
+		expect(msg).toContain("TASK_NOT_PARKED");
+	});
+
+	test("unpark is refused to a caller who may not update the task", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
+		const msg = await refusalOf(
+			t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "eta" }),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		expect((await rowOf(t, id))?.status).toBe("parked");
+	});
+
+	test("unpark without a caller is refused, never exempted", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
+		const msg = await refusalOf(t.mutation(api.tasks.unpark, { taskId: id }));
+		expect(msg).toMatch(/RBAC_DENIED|AUTH_REQUIRED/);
+	});
+});
+
+describe("D4 — migration parkBacklogTodos", () => {
+	test("dry-run lists the marked todos and changes nothing; the real run parks them; plain todos are untouched", async () => {
+		const t = await fixture({ seed: true });
+		// Marked rows as they exist in production: stored as todo before the guard.
+		const marked = await createTask(t, { title: "scratch", status: "todo" });
+		await t.run(async (ctx) => {
+			await ctx.db.patch(marked, { title: OMEGA_TITLE, description: OMEGA_DESCRIPTION });
+		});
+		const chi = await createTask(t, { title: "scratch two" });
+		await t.run(async (ctx) => {
+			await ctx.db.patch(chi, { title: CHI_TITLE });
+		});
+		const plainPi = await createTask(t, { title: PI_TITLE });
+		const plainSigma = await createTask(t, { title: SIGMA_TITLE });
+
+		const dry = await t.mutation(internal.migrations.parkBacklogTodos.run, {});
+		expect(dry.dryRun).toBe(true);
+		expect(dry.before.map((r: { id: string }) => r.id).sort()).toEqual([marked, chi].sort());
+		expect(dry.after).toEqual([]);
+		expect((await rowOf(t, marked))?.status).toBe("todo");
+
+		const real = await t.mutation(internal.migrations.parkBacklogTodos.run, { dryRun: false });
+		expect(real.dryRun).toBe(false);
+		expect(real.after.map((r: { id: string }) => r.id).sort()).toEqual([marked, chi].sort());
+		expect(real.after.find((r: { id: string }) => r.id === marked)?.title).toBe(OMEGA_TITLE);
+		expect((await rowOf(t, marked))?.status).toBe("parked");
+		expect((await rowOf(t, chi))?.status).toBe("parked");
+		expect((await rowOf(t, plainPi))?.status).toBe("todo");
+		expect((await rowOf(t, plainSigma))?.status).toBe("todo");
+	});
+});
