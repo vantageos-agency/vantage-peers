@@ -224,6 +224,18 @@ export const getTaskServedOutputSchema = z.looseObject({
 		.describe(
 			"The task's place in its assignee's explicit queue (1 = next); absent when the task is not ranked. Set by reorder_queue.",
 		),
+	repo: z
+		.string()
+		.optional()
+		.describe(
+			"The repository ('owner/name') the task is about, as stored at create_task; absent on a task created before it was stored or with no repository.",
+		),
+	routeOverrideReason: z
+		.string()
+		.optional()
+		.describe(
+			"Why the task was assigned against its repository's route, when it was; absent otherwise.",
+		),
 	completionNote: z
 		.string()
 		.optional()

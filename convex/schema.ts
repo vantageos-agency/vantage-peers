@@ -445,6 +445,12 @@ export default defineSchema({
 		// Why a queue coordinator started this task out of its assignee's queue order
 		// (tasks:start `outOfOrderReason`, 10+ chars). Absent for an in-order start.
 		outOfOrderReason: v.optional(v.string()),
+		// The repository ("owner/name") this task is about, stored at create (tasks:create).
+		// Absent on a row from before it was stored. An adopted org's reassignment is
+		// judged against this repo's route, read live (lib/taskRouting.ts).
+		repo: v.optional(v.string()),
+		// Why the task was assigned against the repo's route (10+ chars), when it was.
+		routeOverrideReason: v.optional(v.string()),
 		priority: v.union(
 			v.literal("urgent"),
 			v.literal("high"),

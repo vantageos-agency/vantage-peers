@@ -6339,9 +6339,18 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.optional()
 				.describe(
 					"The repository this task is about, as 'owner/name', e.g. 'acme-hr/payroll'. " +
-						"Omit it when the task concerns no repository. If your organisation declared a route for its repositories (add_repo_mapping), " +
-						"the task must go to that repository's owner (a review task, to its reviewer) and a repository you have not declared is refused: declare it first with add_repo_mapping. " +
-						"It is checked, not stored.",
+						"It is now STORED on the task (get_task returns it). Required for code work: a task whose description carries a PR reference (PR #N or a github pull URL), a branch, or a TESTS block with RED:/GREEN: lines, and any [REVIEW] task, is refused without it. " +
+						"Omit it only for a task that concerns no repository. If your organisation declared a route for its repositories (add_repo_mapping), " +
+						"the task must go to that repository's owner (a review task, to its reviewer) and a repository you have not declared is refused: declare the repo first (add_repo_mapping).",
+				),
+			routeOverrideReason: z
+				.string()
+				.trim()
+				.min(10)
+				.optional()
+				.describe(
+					"Only to assign the task against its repository's route (to a station other than the route's owner or reviewer). " +
+						"At least 10 characters saying why; it is recorded on the task. It never excuses a repository you have not declared. Omit it for a task that follows the route.",
 				),
 		},
 		{
@@ -6370,6 +6379,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			createdBy,
 			deliverable,
 			repo,
+			routeOverrideReason,
 		}) => {
 			try {
 				const assigneeDenied = await guardDelegation(assignedTo);
@@ -6396,6 +6406,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 							: normalizeOrchestratorId(createdBy),
 					...(deliverable !== undefined ? { deliverable } : {}),
 					...(repo !== undefined ? { repo } : {}),
+					...(routeOverrideReason !== undefined ? { routeOverrideReason } : {}),
 					...doorClaim("tasks:create", createdBy),
 				});
 
@@ -7114,6 +7125,15 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				"The artifact the task delivers (today an npm export); setting it re-checks the npm registry. " +
 					"Omit to keep the current one.",
 			),
+			routeOverrideReason: z
+				.string()
+				.trim()
+				.min(10)
+				.optional()
+				.describe(
+					"Only when reassigning (assignedTo) a task that has a stored repository to a station other than that repository's route allows (its owner, or for a review task its reviewer or fallback). " +
+						"At least 10 characters saying why; it is recorded on the task. Without it such a reassignment is refused. Omit it otherwise.",
+				),
 		},
 		{
 			outputSchema: taskUpdatedServedOutputSchema,
@@ -7144,6 +7164,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			callerOrchestrator,
 			cancelReason,
 			deliverable,
+			routeOverrideReason,
 		}) => {
 			try {
 				const orgDenied = unresolvedOrgDenial("update_task");
@@ -7180,6 +7201,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					callerOrchestrator,
 					cancelReason,
 					...(deliverable !== undefined ? { deliverable } : {}),
+					...(routeOverrideReason !== undefined ? { routeOverrideReason } : {}),
 					...doorClaim("tasks:update", callerOrchestrator),
 				});
 
@@ -14296,7 +14318,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		"get_task",
 		"Fetch one task by its taskId. " +
-			"Returns { _id, _creationTime, title, description?, assignedTo, assignedToId?, priority, status, project?, tags?, dependsOn?, missionId?, completionNote?, completionOutcome?, workSegments?[{ start }], estimatedMinutes?, actualMinutes?, startedAt?, completedAt?, dueDate?, blockedOnTaskId?, blockedCause?, deliverableState? { state, checkedAt }, deliverableDivergence?, queueRank?, createdBy?, createdAt?, updatedAt?, orgId? }, the stored task; queueRank is its place in its assignee's queue (1 = next) and is present when the task is ranked; deliverableDivergence is present when a published deliverable is still open. A task you may not read, or that does not exist, is an error result ('Task not found'). " +
+			"Returns { _id, _creationTime, title, description?, assignedTo, assignedToId?, priority, status, project?, tags?, dependsOn?, missionId?, completionNote?, completionOutcome?, workSegments?[{ start }], estimatedMinutes?, actualMinutes?, startedAt?, completedAt?, dueDate?, blockedOnTaskId?, blockedCause?, deliverableState? { state, checkedAt }, deliverableDivergence?, queueRank?, repo?, routeOverrideReason?, createdBy?, createdAt?, updatedAt?, orgId? }, the stored task; repo is the repository ('owner/name') the task is about, as stored at create_task; queueRank is its place in its assignee's queue (1 = next) and is present when the task is ranked; deliverableDivergence is present when a published deliverable is still open. A task you may not read, or that does not exist, is an error result ('Task not found'). " +
 			"WHEN: use when you hold a taskId and need the full record: the brief in description, its work segments and its completion note. " +
 			"EXAMPLE: get_task taskId='k17fakefakefakefakefakefakefakef'.",
 		{
