@@ -59,6 +59,18 @@ export function repoOfReviewTask(
 	return undefined;
 }
 
+const REVIEW_TITLE_PR_NUMBER = new RegExp(
+	String.raw`^\[review\]\s+(?:PR\s+#(\d+)(?!\d)|${REPO}\s+PR\s+#(\d+)(?!\d))`,
+	"i",
+);
+
+/** The PR number a review task's title names (either form), or undefined when it names none. */
+export function prNumberOfReviewTask(title: string): number | undefined {
+	const m = REVIEW_TITLE_PR_NUMBER.exec(title);
+	const digits = m?.[1] ?? m?.[3];
+	return digits === undefined ? undefined : parseInt(digits, 10);
+}
+
 type RoutedInput = {
 	door: string;
 	repo: string;

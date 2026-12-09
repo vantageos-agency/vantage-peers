@@ -56,6 +56,7 @@ import { agentLinkAdmits } from "./lib/agentLinks";
 import { mappingIsProven, ownerOfRepo } from "./githubOwnerBinding";
 import { isCodeWorkTask, isReviewTitleOrTags } from "./lib/codeWorkTask";
 import {
+	prNumberOfReviewTask,
 	repoOfReviewTask,
 	requireReviewOverrideRouted,
 	requireTaskRoutedAsDeclared,
@@ -773,6 +774,9 @@ interface CreateTaskArgs {
 	createdBy: string;
 	lastActedBy?: string;
 	deliverable?: { pkg: string; export: string };
+	// The by_review_pr key, stamped by `create` for a review task whose PR its title names.
+	reviewPrRepoFullName?: string;
+	reviewPrNumber?: number;
 }
 
 // Shared insert body for `create` (public, identity-gated) and
@@ -1109,6 +1113,26 @@ export const create = mutation({
 			});
 			return taskId;
 		};
+		// ONE open review task per PR, decided by the by_review_pr key in this same
+		// mutation (serializable: the check and the insert cannot interleave with another
+		// create or the webhook). Only rows of the tenant the new row will live in are
+		// judged, so a refusal never names another organisation's task.
+		const reviewPrNumber = isReview ? prNumberOfReviewTask(taskArgs.title) : undefined;
+		const reviewKey =
+			routedRepo !== undefined && reviewPrNumber !== undefined
+				? { reviewPrRepoFullName: routedRepo, reviewPrNumber }
+				: {};
+		if (routedRepo !== undefined && reviewPrNumber !== undefined) {
+			const tenant = linkedAssignee?.orgSlug ?? rowOrgId;
+			const open = (await findOpenReviewTasks(ctx, routedRepo, reviewPrNumber)).filter(
+				(row) => row.orgId === tenant,
+			);
+			if (open.length > 0) {
+				throw new ConvexError(
+					`REVIEW_TASK_EXISTS: ${routedRepo} PR #${reviewPrNumber} already has an open review task ${open[0]._id}; reuse it (update or comment on it) instead of creating another — ${JSON.stringify({ code: "REVIEW_TASK_EXISTS", taskId: open[0]._id, repo: routedRepo, prNumber: reviewPrNumber, door: "tasks:create" })}`,
+				);
+			}
+		}
 		// A fleet-master row (no organisation slug) carries the operator organisation's
 		// permanent ID, so the erase rule can place it.
 		const fleetClerkOrgId =
@@ -1126,7 +1150,7 @@ export const create = mutation({
 			return await judgeRoute(
 				await insertTask(
 					ctx,
-					{ ...taskArgs, ...routeFields, assignedTo, createdBy: actor, lastActedBy: actor },
+					{ ...taskArgs, ...routeFields, ...reviewKey, assignedTo, createdBy: actor, lastActedBy: actor },
 					linkedAssignee?.orgSlug ?? rowOrgId,
 					undefined,
 					{ createdById: actor, assignedToId },
@@ -1148,6 +1172,7 @@ export const create = mutation({
 				{
 					...taskArgs,
 					...routeFields,
+					...reviewKey,
 					assignedTo,
 					createdBy: scope.callerLabel ?? taskArgs.createdBy,
 				},
@@ -7062,7 +7087,7 @@ export const REVIEW_OPEN_STATUSES = ["todo", "in_progress", "review", "blocked"]
  * own `taskId` (a direct `ctx.db.get`, not a scan) rather than relying on
  * this function to find them.
  */
-async function findOpenReviewTasks(
+export async function findOpenReviewTasks(
 	ctx: MutationCtx,
 	repoFullName: string,
 	prNumber: number,
@@ -7121,6 +7146,10 @@ export const createOrUpdateReviewTask = internalMutation({
 		);
 
 		if (existing.length > 0) {
+			// A task a station wrote (create_task) is the authority for this PR: its
+			// human brief is never overwritten by the webhook boilerplate.
+			const stationWritten = existing.find((row) => row.origin !== "automation");
+			if (stationWritten !== undefined) return stationWritten._id;
 			// Update the most-recently-created open review task in place.
 			const target = existing.reduce((a, b) =>
 				a.createdAt > b.createdAt ? a : b,
