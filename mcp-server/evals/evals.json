@@ -2640,6 +2640,26 @@
 			"source": "src/tools.ts:7398"
 		},
 		{
+			"id": "unpark_task.assignee-refused",
+			"tool": "unpark_task",
+			"op": "callTool",
+			"caller": "seat",
+			"runner": "live",
+			"prompt": "Unpark a backlog line that someone else set aside and that is assigned to you.",
+			"args": {
+				"taskId": "k1712121212121212121212121212121"
+			},
+			"expect": {
+				"isError": true,
+				"textIncludes": ["RBAC_DENIED", "unpark-not-creator"]
+			},
+			"expectations": [
+				"tasks:unpark judges the verified agent ID against the task's creator; the assignee is not the creator",
+				"the backend refusal is surfaced verbatim and the task stays parked"
+			],
+			"source": "src/tools.ts:7398"
+		},
+		{
 			"id": "unpark_task.missing-task-id",
 			"tool": "unpark_task",
 			"op": "callTool",
