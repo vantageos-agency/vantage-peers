@@ -196,7 +196,7 @@ describe("one open review task per PR (by_review_pr is the single authority)", {
 				["org-b", ORCH],
 			]);
 			const master = t.withIdentity({ subject: "test-service-account-user-id" }) as unknown as T;
-			return { t: t as unknown as T, master, a: orgCaller(t, "org-a", secrets), b: orgCaller(t, "org-b", secrets) };
+			return { t: t as unknown as T, master, a: orgCaller(t as unknown as T, "org-a", secrets), b: orgCaller(t as unknown as T, "org-b", secrets) };
 		}
 
 		test("T8: org-a's open review task for repo X PR #N does not refuse org-b's create, and no refusal names it", async () => {
