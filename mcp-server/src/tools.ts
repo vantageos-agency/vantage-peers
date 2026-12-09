@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { GenericId as Id } from "convex/values";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import {
 	passesScopeFilter,
@@ -3081,7 +3082,7 @@ export function registerTools(
 				if (nsDenied) return nsDenied;
 
 				const relations = relatesTo
-					? [{ targetId: relatesTo.targetId as any, type: relatesTo.type }]
+					? [{ targetId: relatesTo.targetId as Id<"memories">, type: relatesTo.type }]
 					: [];
 
 				const forwardedAuthor = selfAuthor === undefined ? author : undefined;
@@ -5159,7 +5160,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const orgUnresolved = unresolvedOrgDenial("delete_message");
 				if (orgUnresolved) return orgUnresolved;
 				const result = await convex.mutation("messages:deleteMessage", {
-					messageId: messageId as any,
+					messageId: messageId as Id<"messages">,
 					callerOrchestrator,
 					...doorClaim("messages:deleteMessage", callerOrchestrator),
 				});
@@ -5961,8 +5962,8 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					assignedToInstance,
 					priority,
 					status,
-					dependsOn: toArray(dependsOn) as any,
-					missionId: missionId as any,
+					dependsOn: toArray(dependsOn) as Id<"tasks">[] | undefined,
+					missionId: missionId as Id<"missions">,
 					estimatedMinutes,
 					dueDate,
 					createdBy:
@@ -6648,7 +6649,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				}
 
 				await convex.mutation("tasks:update", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					title,
 					description,
 					project,
@@ -6657,8 +6658,8 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					...(assignedToAgentId !== undefined ? { assignedToAgentId } : {}),
 					priority,
 					status,
-					dependsOn: toArray(dependsOn) as any,
-					missionId: missionId as any,
+					dependsOn: toArray(dependsOn) as Id<"tasks">[] | undefined,
+					missionId: missionId as Id<"missions">,
 					estimatedMinutes,
 					actualMinutes,
 					startedAt,
@@ -6723,7 +6724,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("complete_task");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:complete", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					completionNote,
 					callerOrchestrator,
 					...doorClaim("tasks:complete", callerOrchestrator),
@@ -6785,7 +6786,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("fail_task");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:failTask", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					failureNote,
 					callerOrchestrator,
 					...doorClaim("tasks:failTask", undefined),
@@ -6840,7 +6841,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("start_task");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:start", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					callerOrchestrator,
 					...doorClaim("tasks:start", callerOrchestrator),
 				});
@@ -6893,7 +6894,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("pause_task");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:pause", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					callerOrchestrator,
 					...doorClaim("tasks:pause", undefined),
 				});
@@ -6945,7 +6946,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("resume_task");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:resume", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					callerOrchestrator,
 					...doorClaim("tasks:resume", undefined),
 				});
@@ -7039,7 +7040,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("correct_task_segment");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:correctSegment", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					segmentIndex,
 					start,
 					end,
@@ -7099,7 +7100,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("checkout_task");
 				if (orgDenied) return orgDenied;
 				const result = await convex.mutation("tasks:checkout", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					callerOrchestrator,
 					callerInstance,
 					...doorClaim("tasks:checkout", undefined),
@@ -7156,7 +7157,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("delete_task");
 				if (orgDenied) return orgDenied;
 				const result = await convex.mutation("tasks:deleteTask", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					callerOrchestrator,
 					...doorClaim("tasks:deleteTask", undefined),
 				});
@@ -7235,10 +7236,10 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("block_task");
 				if (orgDenied) return orgDenied;
 				const blockArgs = {
-					taskId: taskId as any,
+					taskId: taskId as Id<"tasks">,
 					...(reason ? { reason } : {}),
 					...(blockedOnTaskId
-						? { blockedOnTaskId: blockedOnTaskId as any }
+						? { blockedOnTaskId: blockedOnTaskId as Id<"tasks"> }
 						: {}),
 					...(blockedCause ? { blockedCause } : {}),
 					...(callerOrchestrator ? { callerOrchestrator } : {}),
@@ -7251,8 +7252,8 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					// addDependsOn APPENDS (dedup, same-org, no self, no cycle) inside the
 					// mutation's transaction; dependsOn would wipe earlier dependencies.
 					await convex.mutation("tasks:update", {
-						taskId: taskId as any,
-						addDependsOn: blockedBy.map((id: string) => id as any),
+						taskId: taskId as Id<"tasks">,
+						addDependsOn: blockedBy.map((id: string) => id as Id<"tasks">),
 						...(callerOrchestrator ? { callerOrchestrator } : {}),
 						...doorClaim("tasks:update", callerOrchestrator),
 					});
@@ -7329,8 +7330,8 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// addDependsOn APPENDS inside the mutation's transaction (dependsOn would
 				// replace the list); the door validates every id.
 				const updateArgs = {
-					taskId: taskId as any,
-					addDependsOn: dependsOn.map((id: string) => id as any),
+					taskId: taskId as Id<"tasks">,
+					addDependsOn: dependsOn.map((id: string) => id as Id<"tasks">),
 					...(callerOrchestrator ? { callerOrchestrator } : {}),
 					...doorClaim("tasks:update", callerOrchestrator),
 				};
@@ -7410,7 +7411,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					"tasks:reorderQueue",
 					{
 						assignedToAgentId,
-						taskIds: taskIds.map((id: string) => id as any),
+						taskIds: taskIds.map((id: string) => id as Id<"tasks">),
 						...doorClaim("tasks:reorderQueue"),
 					},
 				)) as unknown;
@@ -7622,7 +7623,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 				const tenantGated =
 					oauthCtx?.actor !== undefined && !isMasterScope(oauthCtx);
 				const tasks = await convex.query("tasks:listByMission", {
-					missionId: missionId as any,
+					missionId: missionId as Id<"missions">,
 					status,
 					limit: effectiveLimit ?? 20,
 					fields: tenantGated ? "full" : (fields ?? "lite"),
@@ -7959,7 +7960,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// caller being structurally invisible to createdBy/namespace-only
 				// matching (k174y9ra7pp8zed3bcczk6xaed8cpynp).
 				const mission = await convex.query("missions:get", {
-					missionId: missionId as any,
+					missionId: missionId as Id<"missions">,
 					...doorClaim("missions:get", undefined),
 				});
 				const filteredMission = scopeFilterGet(
@@ -8057,7 +8058,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					if (pilotDenied) return pilotDenied;
 				}
 				await convex.mutation("missions:update", {
-					missionId: missionId as any,
+					missionId: missionId as Id<"missions">,
 					name,
 					description,
 					project,
@@ -8118,7 +8119,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 			if (masterDenied) return masterDenied;
 			try {
 				await convex.mutation("missions:updateStatus", {
-					missionId: missionId as any,
+					missionId: missionId as Id<"missions">,
 					status,
 					...doorClaim("missions:updateStatus", undefined),
 				});
@@ -8613,14 +8614,14 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				}
 
 				await convex.mutation("briefingNotes:update", {
-					noteId: noteId as any,
+					noteId: noteId as Id<"briefingNotes">,
 					callerOrchestrator,
 					title,
 					topic,
 					participants,
 					content,
 					decisions,
-					linkedMemoryIds: linkedMemoryIds as any,
+					linkedMemoryIds: linkedMemoryIds as Id<"memories">[] | undefined,
 					...doorClaim("briefingNotes:update", callerOrchestrator),
 				});
 
@@ -9254,7 +9255,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:pause", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"recurringTasks">,
 					...doorClaim("recurringTasks:pause", undefined),
 				});
 
@@ -9306,7 +9307,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:resume", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"recurringTasks">,
 					...doorClaim("recurringTasks:resume", undefined),
 				});
 
@@ -9361,7 +9362,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:remove", {
-					taskId: taskId as any,
+					taskId: taskId as Id<"recurringTasks">,
 					...doorClaim("recurringTasks:remove", undefined),
 				});
 
@@ -9467,7 +9468,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// narrows what this tool dispatches.
 
 				const result = await convex.mutation("recurringTasks:update", {
-					recurringTaskId: recurringTaskId as any,
+					recurringTaskId: recurringTaskId as Id<"recurringTasks">,
 					...fields,
 					...doorClaim("recurringTasks:update", undefined),
 				});
@@ -9617,7 +9618,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const actorDenied = unverifiedActorDenial("mandates:accept");
 				if (actorDenied) return actorDenied;
 				await convex.mutation("mandates:accept", {
-					mandateId: mandateId as any,
+					mandateId: mandateId as Id<"mandates">,
 					callerOrchestrator,
 					...doorClaim("mandates:accept"),
 				});
@@ -9680,11 +9681,11 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const actorDenied = unverifiedActorDenial("mandates:update");
 				if (actorDenied) return actorDenied;
 				await convex.mutation("mandates:update", {
-					mandateId: mandateId as any,
+					mandateId: mandateId as Id<"mandates">,
 					callerOrchestrator,
 					status,
 					tokensCost,
-					linkedTaskIds: linkedTaskIds as any,
+					linkedTaskIds: linkedTaskIds as Id<"tasks">[] | undefined,
 					...doorClaim("mandates:update"),
 				});
 
@@ -9735,7 +9736,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const actorDenied = unverifiedActorDenial("mandates:settle");
 				if (actorDenied) return actorDenied;
 				await convex.mutation("mandates:settle", {
-					mandateId: mandateId as any,
+					mandateId: mandateId as Id<"mandates">,
 					callerOrchestrator,
 					finalCost,
 					...doorClaim("mandates:settle"),
@@ -9786,7 +9787,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (orgDenied !== null) return orgDenied;
 			try {
 				const result = await convex.query("mandates:validateSpending", {
-					mandateId: mandateId as any,
+					mandateId: mandateId as Id<"mandates">,
 					proposedAmount,
 					...doorClaim("mandates:validateSpending", undefined),
 				});
@@ -9841,7 +9842,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		async ({ roomId, turnSeq, text, done }) => {
 			try {
 				const result = (await convex.mutation("debate:postTurn", {
-					roomId: roomId as any,
+					roomId: roomId as Id<"debateRooms">,
 					turnSeq,
 					text,
 					...(done !== undefined ? { done } : {}),
@@ -9906,7 +9907,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const actorDenied = unverifiedActorDenial("debate:getRoom", true);
 				if (actorDenied) return actorDenied;
 				const result = await convex.query("debate:getRoom", {
-					roomId: roomId as any,
+					roomId: roomId as Id<"debateRooms">,
 					...doorClaim("debate:getRoom"),
 				});
 				if (result === null) {
@@ -10256,7 +10257,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 
 				await convex.mutation("businessUnits:update", {
 					...doorClaim("businessUnits:update", undefined),
-					buId: buId as any,
+					buId: buId as Id<"businessUnits">,
 					callerOrchestrator,
 					name,
 					description,
@@ -10322,7 +10323,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				const orgDenied = unresolvedOrgDenial("get_bu");
 				if (orgDenied !== null) return orgDenied;
 				const bu = (await convex.query("businessUnits:get", {
-					buId: buId as any,
+					buId: buId as Id<"businessUnits">,
 					...doorClaim("businessUnits:get", undefined),
 				})) as (Record<string, unknown> & { orchestratorId?: string }) | null;
 				const filteredBu = bu
@@ -10529,7 +10530,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// The fleet master forwards no org (none is verified for it): it deletes
 				// the fleet's own units. A client unit is deleted only on a verified claim.
 				const result = await convex.mutation("businessUnits:remove", {
-					buId: buId as any,
+					buId: buId as Id<"businessUnits">,
 					...doorClaim("businessUnits:remove", undefined),
 				});
 
@@ -12363,7 +12364,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// rejected with a non-leaky "not found" error rather than
 				// silently producing tasks under another tenant's mission.
 				const targetMission = await convex.query("missions:get", {
-					missionId: missionId as any,
+					missionId: missionId as Id<"missions">,
 					...doorClaim("missions:get", undefined),
 				});
 				const filteredMission = scopeFilterGet(
@@ -12380,7 +12381,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					"missionTemplates:instantiateTemplateIntoMission",
 					{
 						templateName,
-						missionId: missionId as any,
+						missionId: missionId as Id<"missions">,
 						context,
 						titlePrefix,
 						callerOrchestrator,
@@ -12448,7 +12449,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				}
 
 				await convex.mutation("missionTemplates:softDelete", {
-					templateId: templateId as any,
+					templateId: templateId as Id<"missionTemplates"> | undefined,
 					name,
 					...doorClaim("missionTemplates:softDelete", undefined),
 				});
@@ -12772,7 +12773,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
 				const error = await convex.query("errorMonitor:getError", {
-					errorId: errorId as any,
+					errorId: errorId as Id<"errorLogs">,
 					...doorClaim("errorMonitor:getError", undefined),
 				});
 				const filteredError = error;

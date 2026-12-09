@@ -96,7 +96,7 @@ function betaCtx(): OAuthContext {
 
 type CapturedTool = {
 	name: string;
-	handler: (args: any) => any;
+	handler: (args: Record<string, unknown>) => unknown;
 };
 
 // Looks a registered tool up and fails loudly when it is absent.
@@ -113,48 +113,50 @@ function captureTools(
 	actionReturns: Record<string, unknown> = {},
 ): {
 	tools: Map<string, CapturedTool>;
-	mutationCalls: { path: string; args: any }[];
+	mutationCalls: { path: string; args: unknown }[];
 } {
 	const tools = new Map<string, CapturedTool>();
-	const mutationCalls: { path: string; args: any }[] = [];
+	const mutationCalls: { path: string; args: unknown }[] = [];
 	const mockServer = {
 		tool: (
 			name: string,
 			_description: string,
 			_schema: Record<string, unknown>,
 			_annotations: Record<string, unknown>,
-			handler: (args: any) => any,
+			handler: (args: Record<string, unknown>) => unknown,
 		) => {
 			tools.set(name, { name, handler });
 		},
 		registerTool: (
 			name: string,
 			_config: Record<string, unknown>,
-			handler: (args: any) => any,
+			handler: (args: Record<string, unknown>) => unknown,
 		) => {
 			tools.set(name, { name, handler });
 		},
-	} as any;
+	} as never;
 	const mockConvex = {
-		query: async (queryPath: string, _args: any) => {
+		query: async (queryPath: string, _args: unknown) => {
 			if (queryPath in queryReturns) return queryReturns[queryPath];
 			return null;
 		},
-		mutation: async (path: string, args: any) => {
+		mutation: async (path: string, args: unknown) => {
 			mutationCalls.push({ path, args });
 			if (path in mutationReturns) return mutationReturns[path];
 			return null;
 		},
-		action: async (path: string, _args: any) => {
+		action: async (path: string, _args: unknown) => {
 			if (path in actionReturns) return actionReturns[path];
 			return null;
 		},
-	} as any;
+	} as never;
 	registerTools(mockServer, mockConvex, oauthCtx);
 	return { tools, mutationCalls };
 }
 
-function isForbiddenResponse(res: any): boolean {
+type ToolResponse = { isError?: boolean; content?: { text?: string }[] };
+
+function isForbiddenResponse(res: ToolResponse | null | undefined): boolean {
 	if (!res || res.isError !== true) return false;
 	const text = res.content?.[0]?.text ?? "";
 	return typeof text === "string" && text.includes("Forbidden");

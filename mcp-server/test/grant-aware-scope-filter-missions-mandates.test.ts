@@ -69,7 +69,7 @@ function registered<T>(map: Map<string, T>, name: string): T {
 
 type CapturedTool = {
 	name: string;
-	handler: (args: any) => any;
+	handler: (args: Record<string, unknown>) => unknown;
 };
 
 function captureTools(
@@ -83,26 +83,26 @@ function captureTools(
 			_description: string,
 			_schema: Record<string, unknown>,
 			_annotations: Record<string, unknown>,
-			handler: (args: any) => any,
+			handler: (args: Record<string, unknown>) => unknown,
 		) => {
 			tools.set(name, { name, handler });
 		},
 		registerTool: (
 			name: string,
 			_config: Record<string, unknown>,
-			handler: (args: any) => any,
+			handler: (args: Record<string, unknown>) => unknown,
 		) => {
 			tools.set(name, { name, handler });
 		},
-	} as any;
+	} as never;
 	const mockConvex = {
-		query: async (queryPath: string, _args: any) => {
+		query: async (queryPath: string, _args: unknown) => {
 			if (queryPath in queryReturns) return queryReturns[queryPath];
 			return null;
 		},
 		mutation: async () => null,
 		action: async () => null,
-	} as any;
+	} as never;
 	registerTools(mockServer, mockConvex, oauthCtx);
 	return tools;
 }

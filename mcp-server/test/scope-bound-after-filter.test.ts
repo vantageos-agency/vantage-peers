@@ -42,7 +42,8 @@ function alphaCtx(): OAuthContext {
 	};
 }
 
-type Handler = (args: any) => Promise<any>;
+type ToolResponse = { isError?: boolean; content: { text: string }[] };
+type Handler = (args: unknown) => Promise<ToolResponse>;
 
 function capture(
 	queryReturns: Record<string, unknown>,
@@ -50,19 +51,19 @@ function capture(
 ): Map<string, Handler> {
 	const tools = new Map<string, Handler>();
 	const server = {
-		tool: (name: string, ...rest: any[]) => {
-			tools.set(name, rest[rest.length - 1]);
+		tool: (name: string, ...rest: unknown[]) => {
+			tools.set(name, rest[rest.length - 1] as Handler);
 		},
-		registerTool: (name: string, ...rest: any[]) => {
-			tools.set(name, rest[rest.length - 1]);
+		registerTool: (name: string, ...rest: unknown[]) => {
+			tools.set(name, rest[rest.length - 1] as Handler);
 		},
-	} as any;
+	} as never;
 	const convex = {
 		query: async (path: string) =>
 			path in queryReturns ? queryReturns[path] : null,
 		mutation: async () => null,
 		action: async () => null,
-	} as any;
+	} as never;
 	registerTools(server, convex, ctx);
 	return tools;
 }
@@ -72,17 +73,21 @@ async function call(
 	rows: unknown,
 	tool: string,
 	args: Record<string, unknown>,
-): Promise<any> {
+): Promise<unknown> {
 	const tools = capture({ [queryPath]: rows }, alphaCtx());
 	const res = await registered(tools, tool)(args);
 	expect(res.isError).not.toBe(true);
 	return JSON.parse(res.content[0].text);
 }
 
-const items = (parsed: any): any[] =>
+type Parsed = { items?: unknown[]; issues?: unknown[]; receipts?: unknown[] };
+const items = (parsed: unknown): unknown[] =>
 	Array.isArray(parsed)
 		? parsed
-		: (parsed.items ?? parsed.issues ?? parsed.receipts ?? []);
+		: ((parsed as Parsed).items ??
+			(parsed as Parsed).issues ??
+			(parsed as Parsed).receipts ??
+			[]);
 
 interface Site {
 	tool: string;
