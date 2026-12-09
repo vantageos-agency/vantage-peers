@@ -1124,9 +1124,7 @@ export const create = mutation({
 				: {};
 		if (routedRepo !== undefined && reviewPrNumber !== undefined) {
 			const tenant = linkedAssignee?.orgSlug ?? rowOrgId;
-			const open = (await findOpenReviewTasks(ctx, routedRepo, reviewPrNumber)).filter(
-				(row) => row.orgId === tenant,
-			);
+			const open = await findOpenReviewTasksInOrg(ctx, tenant, routedRepo, reviewPrNumber);
 			if (open.length > 0) {
 				throw new ConvexError(
 					`REVIEW_TASK_EXISTS: ${routedRepo} PR #${reviewPrNumber} already has an open review task ${open[0]._id}; reuse it (update or comment on it) instead of creating another — ${JSON.stringify({ code: "REVIEW_TASK_EXISTS", taskId: open[0]._id, repo: routedRepo, prNumber: reviewPrNumber, door: "tasks:create" })}`,
@@ -7098,6 +7096,36 @@ export async function findOpenReviewTasks(
 			.query("tasks")
 			.withIndex("by_review_pr", (q) =>
 				q
+					.eq("reviewPrRepoFullName", repoFullName)
+					.eq("reviewPrNumber", prNumber)
+					.eq("status", status),
+			)
+			.collect();
+		matches.push(...batch);
+	}
+	return matches;
+}
+
+/**
+ * findOpenReviewTasksInOrg — the tenant-scoped twin of findOpenReviewTasks, for the
+ * tasks:create duplicate check. The tenant is the FIRST index-range field
+ * (`by_org_review_pr`), so rows of another organisation are never read, not read and
+ * dropped. `tenant === undefined` is a fleet-master row: `.eq("orgId", undefined)`
+ * matches only rows that carry no orgId.
+ */
+export async function findOpenReviewTasksInOrg(
+	ctx: MutationCtx,
+	tenant: string | undefined,
+	repoFullName: string,
+	prNumber: number,
+): Promise<Doc<"tasks">[]> {
+	const matches: Doc<"tasks">[] = [];
+	for (const status of REVIEW_OPEN_STATUSES) {
+		const batch = await ctx.db
+			.query("tasks")
+			.withIndex("by_org_review_pr", (q) =>
+				q
+					.eq("orgId", tenant)
 					.eq("reviewPrRepoFullName", repoFullName)
 					.eq("reviewPrNumber", prNumber)
 					.eq("status", status),
