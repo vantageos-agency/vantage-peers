@@ -90,7 +90,10 @@ describe("parked status at the MCP boundary", () => {
 		await seedFleetAgents(t, ["sigma"]);
 		await seedBillableProjects(t);
 		// The marker list is data: seed the defaults the way the operator does.
-		await t.mutation(anyApi.taskBacklogMarkers.seedDefaults as never, {} as never);
+		await t.mutation(
+			anyApi.taskBacklogMarkers.seedDefaults as never,
+			{} as never,
+		);
 		tools = captureTools(makeFakeConvexClient(t));
 	});
 
@@ -126,7 +129,9 @@ describe("parked status at the MCP boundary", () => {
 				status: ["parked"],
 			}),
 		);
-		const parkedList = Array.isArray(parkedRows) ? parkedRows : parkedRows.items;
+		const parkedList = Array.isArray(parkedRows)
+			? parkedRows
+			: parkedRows.items;
 		expect(parkedList.map((r: { title: string }) => r.title)).toEqual([
 			"Parked by the tool test",
 		]);
