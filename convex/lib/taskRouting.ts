@@ -157,14 +157,25 @@ export async function requireTaskRoutedAsDeclared(
 		isReview: boolean;
 		tenant: string | undefined;
 		clerkOrgId: string | undefined;
+		/** The task is code work (convex/lib/codeWorkTask.ts): it must name its repo. */
+		codeWork?: boolean;
+		/** A validated route override (validRouteOverride): excuses the assignee comparison only. */
+		overridden?: boolean;
 	},
 ): Promise<void> {
 	if (input.repo === undefined) {
-		// An adopted org's review task must say which repository it reviews: without it
-		// the route cannot be judged, and silence would be a way around it.
-		if (!input.isReview) return;
+		// An adopted org's review or code-work task must say which repository it is about:
+		// without it the route cannot be judged, and silence would be a way around it.
+		if (!input.isReview && input.codeWork !== true) return;
 		const org = await orgKeyOfTenant(ctx, input.tenant, input.clerkOrgId);
 		if (!(await isRoutingAdopted(ctx, org))) return;
+		if (!input.isReview) {
+			throw rbacDenied(
+				input.door,
+				"repo-required-for-code-work",
+				"this task is code work (a PR reference, a branch, or a TESTS block with RED:/GREEN: lines) and names no repository; pass `repo` (owner/name)",
+			);
+		}
 		throw rbacDenied(
 			input.door,
 			"review-repo-unresolved",
@@ -177,6 +188,7 @@ export async function requireTaskRoutedAsDeclared(
 		taskId: input.taskId,
 		isReview: input.isReview,
 		org: await orgKeyOfTenant(ctx, input.tenant, input.clerkOrgId),
+		overridden: input.overridden === true,
 	});
 }
 
