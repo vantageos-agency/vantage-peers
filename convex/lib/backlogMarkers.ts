@@ -16,11 +16,18 @@ import type { QueryCtx } from "../_generated/server";
 
 export const BACKLOG_MARKERS_KEY = "backlogMarkers";
 
-// A bracketed tag that contains the word "backlog" ("[BACKLOG]", "[BACKLOG product-first]",
-// "[Chi backlog post-V1.0]") is a marker; the bare word in a sentence ("reap the backlog")
-// is not. The other defaults are the explicit "not now" phrasings.
+// "backlog" in a bracketed tag is a marker only when it MEANS "not now":
+//   1. it is the tag's FIRST word and the tag ends or a separator/deferral qualifier follows
+//      ("[BACKLOG]", "[BACKLOG — stats]", "[BACKLOG product-first]");
+//   2. a deferral qualifier follows it inside the tag ("[Chi backlog post-V1.0]").
+// It is NOT a marker when it is the object of the work ("[backlog hygiene]", "[META] Gamma
+// backlog report") or part of a compound tag ("[REVIEW-BACKLOG]": a hyphen-joined word is
+// not a first word, the lookbehind refuses it). The bare word in a sentence ("reap the
+// backlog") is not a marker either. The other defaults are the explicit "not now" phrasings.
+// Qualifier words: product-first, post-..., later, deferred, parked, someday.
 export const DEFAULT_BACKLOG_MARKERS: readonly string[] = [
-	"\\[[^\\]]*\\bbacklog\\b[^\\]]*\\]",
+	"\\[\\s*backlog(?=\\s*\\]|\\s*[—–:;,|]|\\s+-\\s|\\s+(?:product-first|post[-\\s]\\S+|later|deferred|parked|someday)(?![\\w-]))[^\\]]*\\]",
+	"\\[[^\\]]*(?<![\\w-])backlog\\s+(?:product-first|post[-\\s]\\S+|later|deferred|parked|someday)(?![\\w-])[^\\]]*\\]",
 	"\\bdo\\s+not\\s+(?:execute|work\\s+on|start)\\s+(?:this\\s+)?now\\b",
 	"\\[\\s*parked\\b[^\\]]*\\]",
 	"\\btraced\\s+backlog\\b",

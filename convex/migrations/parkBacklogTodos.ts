@@ -17,7 +17,14 @@ import { findBacklogMarker, loadBacklogMarkers } from "../lib/backlogMarkers";
 
 export const PARK_BACKLOG_PAGE = 200;
 
-const entryValidator = v.object({ id: v.id("tasks"), title: v.string() });
+// which marker matched, so the dry-run is reviewable before the real sweep
+const entryValidator = v.object({
+	id: v.id("tasks"),
+	title: v.string(),
+	field: v.union(v.literal("title"), v.literal("description")),
+	pattern: v.string(),
+	marker: v.string(),
+});
 
 export const run = internalMutation({
 	args: {
@@ -43,10 +50,22 @@ export const run = internalMutation({
 			.query("tasks")
 			.withIndex("by_status", (q) => q.eq("status", "todo"))
 			.paginate({ numItems, cursor: args.cursor ?? null });
-		const before: Array<{ id: (typeof page.page)[number]["_id"]; title: string }> = [];
+		const before: Array<{
+			id: (typeof page.page)[number]["_id"];
+			title: string;
+			field: "title" | "description";
+			pattern: string;
+			marker: string;
+		}> = [];
 		for (const row of page.page) {
 			const hit = findBacklogMarker(markers, { title: row.title, description: row.description });
-			if (hit !== null) before.push({ id: row._id, title: row.title });
+			if (hit !== null) before.push({
+					id: row._id,
+					title: row.title,
+					field: hit.field,
+					pattern: hit.pattern,
+					marker: hit.matched,
+				});
 		}
 		const after: typeof before = [];
 		if (!dryRun) {
