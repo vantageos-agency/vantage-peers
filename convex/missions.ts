@@ -39,6 +39,7 @@ import {
 import { requireId } from "./lib/ids";
 import { resolveHumanActor } from "./lib/humanActor";
 import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
+import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
 	resolveVerifiedPerson,
 	verifiedPersonValidator,
@@ -317,6 +318,7 @@ export const create = mutation({
 			requireEnglishWorkOrder(
 				{ name: args.name, description: args.description, brief: args.brief },
 				"missions:create",
+				await fleetRosterNameWords(ctx.db),
 			);
 		}
 		if (!scope.isMaster && scope.orgSlug === null) {

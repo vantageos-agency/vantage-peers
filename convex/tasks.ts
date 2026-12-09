@@ -132,6 +132,7 @@ import {
 } from "./lib/taskActors";
 import { clerkOrgIdForSlug } from "./lib/orgClerkId";
 import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
+import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
 	refuseClaimlessServiceAccount,
 	requireClaimedCaller,
@@ -1032,6 +1033,7 @@ export const create = mutation({
 			requireEnglishWorkOrder(
 				{ title: taskArgs.title, description: taskArgs.description },
 				"tasks:create",
+				await fleetRosterNameWords(ctx.db),
 			);
 		}
 		// M7: the assignee BY ID, in the org the row will live in. A label with no

@@ -206,7 +206,9 @@ describe("MUST_BLOCK: a real French title is not split by its own punctuation", 
 		await expect(
 			service().mutation(
 				api.tasks.create,
-				task("[DOCTRINE-FIX] Corriger LEGIARTI art. 1792 dans CLAUDE.md Thémis §B") as never,
+				task(
+					"[DOCTRINE-FIX] Corriger LEGIARTI art. 1792 dans CLAUDE.md Thémis §B",
+				) as never,
 			),
 		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH/);
 	});
@@ -230,7 +232,10 @@ describe("MUST_PASS: the roster's own names are never foreign evidence", () => {
 			await seedRosterAgent(ctx, "test-operator-org", "Thémis");
 		});
 		await expect(
-			service().mutation(api.tasks.create, task("Thémis hands off to Asclépios") as never),
+			service().mutation(
+				api.tasks.create,
+				task("Thémis hands off to Asclépios") as never,
+			),
 		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH/);
 	});
 });

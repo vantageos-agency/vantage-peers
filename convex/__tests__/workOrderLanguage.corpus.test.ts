@@ -18,7 +18,9 @@ const ROSTER = new Set(["thémis", "iris"]);
 const DECLARED_MISSES = new Set(["k170zndqg3ynnz6tgtz3msvwax8dj3sp"]);
 
 const rows = readFileSync(
-	fileURLToPath(new URL("./fixtures/workOrderFrenchCorpus.tsv", import.meta.url)),
+	fileURLToPath(
+		new URL("./fixtures/workOrderFrenchCorpus.tsv", import.meta.url),
+	),
 	"utf8",
 )
 	.split("\n")
@@ -28,13 +30,22 @@ const rows = readFileSync(
 describe("recall on a real French corpus", () => {
 	test("the refused set is the corpus minus the declared misses (origin: 14 real fleet task titles, task ids in the fixture rows, Eta comment 7552858612)", () => {
 		expect(rows).toHaveLength(14);
-		const refused = rows.filter(([, title]) => isNotEnglish(title, ROSTER)).map(([id]) => id);
-		const expected = rows.map(([id]) => id).filter((id) => !DECLARED_MISSES.has(id));
+		const refused = rows
+			.filter(([, title]) => isNotEnglish(title, ROSTER))
+			.map(([id]) => id);
+		const expected = rows
+			.map(([id]) => id)
+			.filter((id) => !DECLARED_MISSES.has(id));
 		expect(refused).toEqual(expected);
 	});
 
 	test("a corpus title naming a roster station is refused for its French words, not for the name (origin: task k17209kp5g6j5evjq5sw5p9ech88wrfj, Eta comment 7552858612)", () => {
-		expect(isNotEnglish("Thémis — Strategy litige 3 axes + calendrier validation Laurent", ROSTER)).toBe(true);
+		expect(
+			isNotEnglish(
+				"Thémis — Strategy litige 3 axes + calendrier validation Laurent",
+				ROSTER,
+			),
+		).toBe(true);
 		expect(isNotEnglish("Thémis hands off to Iris", ROSTER)).toBe(false);
 	});
 });
