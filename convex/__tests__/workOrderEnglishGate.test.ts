@@ -95,9 +95,15 @@ const task = (title: string, description?: string) => ({
 	status: "todo" as const,
 	createdBy: "sigma",
 });
-const mission = (fields: { name?: string; description?: string; brief?: string }) => ({
+const mission = (fields: {
+	name?: string;
+	description?: string;
+	brief?: string;
+}) => ({
 	name: fields.name ?? "Fleet mission",
-	...(fields.description !== undefined ? { description: fields.description } : {}),
+	...(fields.description !== undefined
+		? { description: fields.description }
+		: {}),
 	...(fields.brief !== undefined ? { brief: fields.brief } : {}),
 	project: "p",
 	priority: "medium" as const,
@@ -106,7 +112,8 @@ const mission = (fields: { name?: string; description?: string; brief?: string }
 	createdBy: "sigma",
 	agents: [],
 });
-const taskCount = () => t.run(async (ctx) => (await ctx.db.query("tasks").collect()).length);
+const taskCount = () =>
+	t.run(async (ctx) => (await ctx.db.query("tasks").collect()).length);
 const missionCount = () =>
 	t.run(async (ctx) => (await ctx.db.query("missions").collect()).length);
 
@@ -120,7 +127,9 @@ describe("MUST_BLOCK: the fleet's own work order is not English", () => {
 					"Fix the login redirect so that the session cookie is kept after the callback.",
 				) as never,
 			),
-		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH[\s\S]*title[\s\S]*allow-non-english/);
+		).rejects.toThrow(
+			/WORK_ORDER_NOT_ENGLISH[\s\S]*title[\s\S]*allow-non-english/,
+		);
 		expect(await taskCount()).toBe(0);
 	});
 
@@ -161,7 +170,8 @@ describe("MUST_BLOCK: the fleet's own work order is not English", () => {
 			service().mutation(
 				api.missions.create,
 				mission({
-					description: "Mettre en place la sauvegarde des fichiers pour tous les utilisateurs de la société.",
+					description:
+						"Mettre en place la sauvegarde des fichiers pour tous les utilisateurs de la société.",
 				}) as never,
 			),
 		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH[\s\S]*description/);
@@ -171,7 +181,9 @@ describe("MUST_BLOCK: the fleet's own work order is not English", () => {
 		await expect(
 			service().mutation(
 				api.missions.create,
-				mission({ name: "Migration des données vers la nouvelle plateforme" }) as never,
+				mission({
+					name: "Migration des données vers la nouvelle plateforme",
+				}) as never,
 			),
 		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH[\s\S]*name/);
 	});
@@ -205,8 +217,10 @@ describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", (
 		const id = await service().mutation(
 			api.missions.create,
 			mission({
-				description: "Migrate the customer data to the new platform before the end of the month.",
-				brief: "The goal of this mission is to move every record, and to verify the counts afterwards.",
+				description:
+					"Migrate the customer data to the new platform before the end of the month.",
+				brief:
+					"The goal of this mission is to move every record, and to verify the counts afterwards.",
 			}) as never,
 		);
 		expect(id).toBeTruthy();
@@ -237,18 +251,26 @@ describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", (
 	test("a short ID-heavy English title (origin: task k176hj04wwnpv5shn5x61dw93s8cepdh, id and path shapes of repo PR #1869)", async () => {
 		const id = await service().mutation(
 			api.tasks.create,
-			task("Review PR #1869 convex/lib/auth.ts k173gje7f9rmxds9j2rzj85vc58kagx9") as never,
+			task(
+				"Review PR #1869 convex/lib/auth.ts k173gje7f9rmxds9j2rzj85vc58kagx9",
+			) as never,
 		);
 		expect(id).toBeTruthy();
 	});
 
 	test("a one-word title is never judged (origin: repo fixture title 'Task' in convex/__tests__)", async () => {
-		const id = await service().mutation(api.tasks.create, task("Task") as never);
+		const id = await service().mutation(
+			api.tasks.create,
+			task("Task") as never,
+		);
 		expect(id).toBeTruthy();
 	});
 
 	test("tasks:update to French text is not gated (origin: task k176hj04wwnpv5shn5x61dw93s8cepdh, scope: create only)", async () => {
-		const id = await service().mutation(api.tasks.create, task("Fix the login redirect") as never);
+		const id = await service().mutation(
+			api.tasks.create,
+			task("Fix the login redirect") as never,
+		);
 		await service().mutation(api.tasks.update, {
 			taskId: id,
 			callerOrchestrator: "sigma",
@@ -256,7 +278,9 @@ describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", (
 			description: "Il faut corriger la redirection après la connexion.",
 		} as never);
 		const row = await t.run((ctx) => ctx.db.get(id));
-		expect(row?.title).toBe("Corriger le bug de connexion sur la page d'accueil");
+		expect(row?.title).toBe(
+			"Corriger le bug de connexion sur la page d'accueil",
+		);
 	});
 
 	test("a client-org member creating a French task is ACCEPTED (tenant boundary, task k176hj04wwnpv5shn5x61dw93s8cepdh)", async () => {
@@ -271,14 +295,17 @@ describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", (
 			agentCredentialSecret: clientSecret,
 		} as never);
 		const row = await t.run((ctx) => ctx.db.get(id));
-		expect(row?.title).toBe("Corriger le bug de connexion sur la page d'accueil");
+		expect(row?.title).toBe(
+			"Corriger le bug de connexion sur la page d'accueil",
+		);
 	});
 
 	test("a client-org member creating a French mission is ACCEPTED (tenant boundary, task k176hj04wwnpv5shn5x61dw93s8cepdh)", async () => {
 		const id = await clientMember().mutation(api.missions.create, {
 			...mission({
 				name: "Migration des données vers la nouvelle plateforme",
-				brief: "Cette mission vise à migrer les données des clients vers la nouvelle plateforme.",
+				brief:
+					"Cette mission vise à migrer les données des clients vers la nouvelle plateforme.",
 			}),
 			pilot: SEAT,
 			createdBy: SEAT,
