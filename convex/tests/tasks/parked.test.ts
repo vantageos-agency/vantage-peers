@@ -89,6 +89,10 @@ async function operatorClaim(t: T) {
 		),
 	);
 	if (op === undefined) throw new Error("no operator organisation seeded");
+	// A queue read needs the view-own-tasks scope on the organisation's mapping.
+	await t.run(async (ctx) => {
+		await ctx.db.patch(op._id, { scopes: [...new Set([...op.scopes, "view-own-tasks"])] });
+	});
 	return { verifiedOrg: { orgSlug: op.clerkOrgSlug, orgId: op.clerkOrgId as string } };
 }
 const nextOf = async (t: T) =>
