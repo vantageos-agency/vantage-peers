@@ -234,7 +234,7 @@ describe("MUST_PASS: the roster's own names are never foreign evidence", () => {
 		await expect(
 			service().mutation(
 				api.tasks.create,
-				task("Thémis hands off to Asclépios") as never,
+				task("Thémis, Asclépios and Ménandre hand off") as never,
 			),
 		).rejects.toThrow(/WORK_ORDER_NOT_ENGLISH/);
 	});
