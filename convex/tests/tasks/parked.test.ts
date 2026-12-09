@@ -43,7 +43,8 @@ const SIGMA_TITLE =
 	"Error monitor: count every silent drop (inactive-skip, default/alias skips, log-only, working refusal, transient, comment-not-file, webhook routing)";
 
 // Real VantagePeers task titles (Eta REVISE on PR #1896). Tails trimmed where the original
-// was long; the bracketed tag and the first words are verbatim.
+// was long; the bracketed tag is verbatim. The French tails sit in double quotes because the
+// English-only work-order guard (WORK_ORDER_NOT_ENGLISH) postdates those tasks.
 const MUST_PASS: ReadonlyArray<{ id: string; title: string }> = [
 	{
 		id: "k175gpzc9pxe6xbx9pe02hpkv185hs6g",
@@ -51,10 +52,10 @@ const MUST_PASS: ReadonlyArray<{ id: string; title: string }> = [
 	},
 	{
 		id: "k1798vgerg787xfz9tkq3x3a8s8bpn2t",
-		title: '[REVIEW-BACKLOG] Solder tes 2 tâches en statut "review"',
+		title: '[REVIEW-BACKLOG] Reconcile "Solder tes 2 tâches en statut review"',
 	},
-	{ id: "k170wq9rx4resgxzmpy8wkfxb58bqbaa", title: "[REVIEW-BACKLOG] Solder tes 5 tâches" },
-	{ id: "k17dt85q7km7vzkf38kfe7gsn98bqjx5", title: "[REVIEW-BACKLOG] Solder ta tâche VR-COUNT" },
+	{ id: "k170wq9rx4resgxzmpy8wkfxb58bqbaa", title: '[REVIEW-BACKLOG] Reconcile "Solder tes 5 tâches"' },
+	{ id: "k17dt85q7km7vzkf38kfe7gsn98bqjx5", title: '[REVIEW-BACKLOG] Reconcile "Solder ta tâche VR-COUNT"' },
 	{ id: "k17djhjdr5bcdxb25y6ws05frx8c0515", title: "[META] Gamma backlog report" },
 	{
 		id: "k1751kkh9v7ek4mxzm5gg3gq2h8g2h6y",
