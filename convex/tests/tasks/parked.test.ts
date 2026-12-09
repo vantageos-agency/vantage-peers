@@ -21,7 +21,7 @@ import { convexTest } from "../../../tests/fixtures/convexTestWithServiceAccount
 import { seedBillableProjects } from "../../../tests/lib/seedBillableProjects";
 import { testClerkOrgId } from "../../../tests/fixtures/testClerkOrgId";
 import { findAgentId } from "../../../tests/lib/agentIdOf";
-import { insertTaskRow, seedFleetAgents, seedOrgAgents } from "../../../tests/lib/seedFleetAgents";
+import { insertTaskRow, seedFleetAgents, seedStampedAgents } from "../../../tests/lib/seedFleetAgents";
 import { api, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
 import { DEFAULT_BACKLOG_MARKERS } from "../../lib/backlogMarkers";
@@ -405,7 +405,7 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 		expect((await rowOf(t, id))?.status).toBe("parked");
 	});
 
-	test("unpark by the assignee returns it to todo and records unparkedAt, unparkedBy and unparkedById; the marker check does not apply", async () => {
+	test("unpark by the creator returns it to todo and records unparkedAt, unparkedBy and unparkedById; the marker check does not apply", async () => {
 		const t = await fixture();
 		const id = await createTask(t, {
 			title: OMEGA_TITLE,
@@ -414,18 +414,21 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 			assignedTo: "sigma",
 			createdBy: "eta",
 		});
-		const actor = await asAgent(t, "sigma");
+		const actor = await asAgent(t, "eta");
 		await t.mutation(api.tasks.unpark, { taskId: id, ...actor });
 		const row = await rowOf(t, id);
 		expect(row?.status).toBe("todo");
 		expect(typeof row?.unparkedAt).toBe("number");
-		expect(row?.unparkedBy).toBe("sigma");
+		expect(row?.unparkedBy).toBe("eta");
 		expect(row?.unparkedById).toBe(actor.verifiedActor.agentId);
-		const next = await nextOf(t);
+		const next = await t.query(api.tasks.nextForAssignee, {
+			assignedTo: "sigma",
+			...(await operatorClaim(t)),
+		});
 		expect(next.task?._id).toBe(id);
 	});
 
-	test("unpark by the creator succeeds and records the resolved agent", async () => {
+	test("unpark is refused to the assignee: a parked task is not released by the one who would work it", async () => {
 		const t = await fixture();
 		const id = await createTask(t, {
 			title: "Parked plain item",
@@ -433,12 +436,14 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 			assignedTo: "sigma",
 			createdBy: "eta",
 		});
-		const actor = await asAgent(t, "eta");
-		await t.mutation(api.tasks.unpark, { taskId: id, ...actor });
+		const msg = await refusalOf(
+			t.mutation(api.tasks.unpark, { taskId: id, ...(await asAgent(t, "sigma")) }),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		expect(msg).toContain("unpark-not-creator");
 		const row = await rowOf(t, id);
-		expect(row?.status).toBe("todo");
-		expect(row?.unparkedBy).toBe("eta");
-		expect(row?.unparkedById).toBe(actor.verifiedActor.agentId);
+		expect(row?.status).toBe("parked");
+		expect(row?.unparkedAt).toBeUndefined();
 	});
 
 	test("unpark of a task that is not parked is refused", async () => {
@@ -457,7 +462,7 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 			t.mutation(api.tasks.unpark, { taskId: id, ...(await asAgent(t, "eta")) }),
 		);
 		expect(msg).toContain("RBAC_DENIED");
-		expect(msg).toContain("unpark-not-creator-or-assignee");
+		expect(msg).toContain("unpark-not-creator");
 		const row = await rowOf(t, id);
 		expect(row?.status).toBe("parked");
 		expect(row?.unparkedAt).toBeUndefined();
@@ -476,7 +481,7 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 				createdAt: Date.now(),
 			});
 		});
-		await seedOrgAgents(t, [["org-b", "sigma"]]);
+		await seedStampedAgents(t, [["org-b", "sigma"]]);
 		const foreign = await t.run((ctx) =>
 			insertTaskRow(ctx, {
 				title: "Parked in org-b",
@@ -504,9 +509,8 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 		const t = await fixture();
 		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
 		const msg = await refusalOf(t.mutation(api.tasks.unpark, { taskId: id }));
+		// The session branch resolves no organisation for the service account: refused there.
 		expect(msg).toContain("RBAC_DENIED");
-		expect(msg).toContain("claimless-service-account");
-		expect(msg).toContain("tasks:unpark");
 		expect((await rowOf(t, id))?.status).toBe("parked");
 		expect((await rowOf(t, id))?.unparkedAt).toBeUndefined();
 	});

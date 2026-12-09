@@ -407,7 +407,7 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		severity: null,
 		basis: "args+gate",
 		reason:
-			"decided by the door (convex/tasks.ts unpark): the caller is the verified agent ID added by the wrapped client (VERIFIED_ACTOR_DOORS), admitted only as the task's creator or assignee by agent ID (a person bearer carries no verifiedActor and is refused; an organisation admin acts from a signed-in session); the task is loaded under the principal's own organisation and a foreign one is refused by ID; a claimless service-account call is refused; unresolvedOrgDenial refuses an unresolved bearer first",
+			"decided by the door (convex/tasks.ts unpark): the caller is the verified agent ID added by the wrapped client (VERIFIED_ACTOR_DOORS), admitted only as the task's creator by agent ID (the assignee is refused) (a person bearer carries no verifiedActor and is refused; an organisation admin acts from a signed-in session); the task is loaded under the principal's own organisation and a foreign one is refused by ID; a claimless service-account call resolves no organisation and is refused; unresolvedOrgDenial refuses an unresolved bearer first",
 	},
 	"start_task|tasks:start": {
 		class: "safe",
