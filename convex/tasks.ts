@@ -3109,8 +3109,13 @@ export const unpark = mutation({
 		// organisation in the session branch above and is refused there, as at reorderQueue.
 		// The task's stored tenant must be the principal's own before anything is written
 		// (same guard as the reorderQueue patch: a row stamped with no tenant is nobody's).
-		if (!sameOrg({ id: task.clerkOrgId }, { id: principal.orgId })) {
-			throw rbacDenied(door, "unpark-task-other-organisation", `task ${args.taskId} belongs to another organisation`);
+		const stored = await ctx.db.get(args.taskId);
+		if (stored === null || !sameOrg({ id: stored.clerkOrgId }, { id: principal.orgId })) {
+			throw rbacDenied(
+				door,
+				"unpark-task-other-organisation",
+				`task ${args.taskId} belongs to another organisation`,
+			);
 		}
 		// WHAT: the task's CREATOR, compared BY AGENT ID, releases it: a parked task is
 		// released by whoever set it aside, never by the assignee working its own
@@ -3135,7 +3140,7 @@ export const unpark = mutation({
 		const actorRow =
 			args.verifiedActor === undefined ? null : await ctx.db.get(args.verifiedActor.agentId);
 		const now = Date.now();
-		await ctx.db.patch(args.taskId, {
+		await ctx.db.patch(stored._id, {
 			status: "todo",
 			unparkedAt: now,
 			unparkedBy: actorRow?.name ?? principal.principalId,

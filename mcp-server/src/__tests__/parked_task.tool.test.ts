@@ -118,7 +118,10 @@ describe("parked status at the MCP boundary", () => {
 		});
 		const agents = await seedFleetAgents(t, ["sigma"]);
 		const sigma = await t.run(async (ctx) => await ctx.db.get(agents.sigma));
-		sigmaClaim = { agentId: agents.sigma as string, orgSlug: sigma?.orgSlug ?? "" };
+		sigmaClaim = {
+			agentId: agents.sigma as string,
+			orgSlug: sigma?.orgSlug ?? "",
+		};
 		await seedBillableProjects(t);
 		// The marker list is data: seed the defaults the way the operator does.
 		await t.mutation(
@@ -198,10 +201,13 @@ describe("parked status at the MCP boundary", () => {
 		// A seat's task is stamped with its organisation; the door judges the target by it.
 		await t.run(async (ctx) => {
 			const agent = await ctx.db.get(sigmaClaim.agentId as never);
-			await ctx.db.patch(created.taskId as never, {
-				orgId: sigmaClaim.orgSlug,
-				clerkOrgId: (agent as { clerkOrgId?: string } | null)?.clerkOrgId,
-			} as never);
+			await ctx.db.patch(
+				created.taskId as never,
+				{
+					orgId: sigmaClaim.orgSlug,
+					clerkOrgId: (agent as { clerkOrgId?: string } | null)?.clerkOrgId,
+				} as never,
+			);
 		});
 		const res = await callJson(tool("unpark_task"), {
 			taskId: created.taskId,
