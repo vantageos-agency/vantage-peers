@@ -402,6 +402,13 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		reason:
 			"doorScopeArgs verifiedOrg always (+ verifiedPerson where listed) + unresolvedOrgDenial",
 	},
+	"unpark_task|tasks:unpark": {
+		class: "safe",
+		severity: null,
+		basis: "args+gate",
+		reason:
+			"doorScopeArgs verifiedOrg always (+ verifiedPerson where listed) + unresolvedOrgDenial",
+	},
 	"start_task|tasks:start": {
 		class: "safe",
 		severity: null,

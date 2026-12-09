@@ -7414,7 +7414,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			outputSchema: taskStatusServedOutputSchema,
 			readOnlyHint: false,
-			idempotentHint: false,
+			idempotentHint: true,
 			openWorldHint: false,
 			destructiveHint: false,
 			title: "Unpark task",
