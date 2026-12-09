@@ -147,7 +147,7 @@ describe("parked status at the MCP boundary", () => {
 		expect(titlesOf(parked)).toEqual(["Parked by the tool test"]);
 		const open = await callJson(tool("list_tasks"), {
 			assignedTo: "sigma",
-			status: ["open"],
+			status: "open",
 		});
 		expect(titlesOf(open)).toEqual(["Ready by the tool test"]);
 		const next = await callJson(tool("next_task"), { assignedTo: "sigma" });
