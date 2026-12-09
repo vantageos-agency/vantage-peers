@@ -2634,7 +2634,7 @@
 				"textIncludes": ["\"status\": \"todo\""]
 			},
 			"expectations": [
-				"tasks:unpark is called with verifiedActor added by the wrapped client, never a typed name; only the task's creator or assignee (by agent ID) is admitted",
+				"tasks:unpark is called with verifiedActor added by the wrapped client, never a typed name; only the task's creator (by agent ID) is admitted; the assignee is refused",
 				"the parked task returns to todo and records unparkedAt and unparkedBy"
 			],
 			"source": "src/tools.ts:7398"

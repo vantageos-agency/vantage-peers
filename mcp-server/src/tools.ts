@@ -7393,13 +7393,13 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:unpark on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the task's creator or assignee agent, judged by agent ID, in the task's own organisation; a person bearer carries no verifiedActor over MCP, so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged",
+				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:unpark on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the caller that succeeds is the task's creator agent, judged by agent ID, in the task's own organisation (the assignee is refused: a parked task is released by whoever set it aside); a person bearer carries no verifiedActor over MCP, so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"unpark_task",
 		"Return a parked task to todo: the explicit decision that a backlog line should now be worked. " +
 			"A parked task is one set aside because it must not be worked now; it is never handed out by next_task and not counted as work until unparked. " +
 			"Returns { taskId, status: 'todo' }. The server records when and by whom it was unparked (unparkedAt, unparkedBy). " +
-			"Allowed to the task's creator or assignee, judged by the agent your connection resolves (no acting name is taken); another agent, a claimless call and another organisation's task are refused (RBAC_DENIED); a task that is not parked is refused TASK_NOT_PARKED. " +
+			"Allowed to the task's creator only, judged by the agent your connection resolves (no acting name is taken): whoever set a task aside releases it, so its assignee is refused; another agent, a claimless call and another organisation's task are refused (RBAC_DENIED); a task that is not parked is refused TASK_NOT_PARKED. " +
 			"WHEN: a product deliverable now needs the work a backlog line traced. " +
 			"EXAMPLE: unpark_task taskId='k178d3ns...'.",
 		{

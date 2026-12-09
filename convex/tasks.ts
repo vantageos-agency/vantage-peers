@@ -3052,8 +3052,8 @@ export const update = mutation({
 // shape of `reorderQueue`: the caller is the principal the package resolves from the
 // verified session (a person, who must administer the organisation) or from the
 // transport's `verifiedActor` claim (an agent, judged by ID); no name is argued and
-// no organisation is taken from an argument. Admitted: the task's creator or its
-// assignee BY AGENT ID, the fleet principal, or an organisation admin person. The
+// no organisation is taken from an argument. Admitted: the task's creator
+// BY AGENT ID, the fleet principal, or an organisation admin person. The
 // backlog-marker check does not apply: unparking is the explicit decision that the
 // task should be worked now. Records unparkedAt, unparkedBy (the resolved agent's
 // label) and unparkedById (its ID).
@@ -3070,13 +3070,6 @@ export const unpark = mutation({
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:unpark", …) (imperative); the dashboard has no unpark control. The AUTH_REQUIRED/RBAC_DENIED throw is a refusal the MCP layer catches, never a render crash.
 		const door = "tasks:unpark";
-		// R-54: the fleet service account acts inside a transport-verified claim. With
-		// none it is refused (RBAC_DENIED `claimless-service-account`), never served as
-		// master over every tenant's parked tasks; a session or member caller is untouched.
-		const transportScope = await withOrgScope(ctx, {
-			allowNoIdentityMaster: false,
-		});
-		refuseClaimlessServiceAccount(transportScope, { verifiedActor: args.verifiedActor }, door);
 		// WHO: an agent is resolved by the package from the transport and the service
 		// account's claim; a person from the verified session, who must administer
 		// the organisation. Neither takes an organisation from an argument.
@@ -3112,19 +3105,27 @@ export const unpark = mutation({
 		// TASK_NOT_FOUND.
 		const task = await loadTaskOfPrincipalOrg(ctx, principal, args.taskId, door);
 
-		// WHAT: the creator or the assignee, compared BY AGENT ID. An administrator
-		// person was admitted above; the fleet principal is the package's verdict.
-		if (args.verifiedActor !== undefined && principal.kind !== "fleet") {
-			const isParty =
-				task.createdById === principal.principalId ||
-				task.assignedToId === principal.principalId;
-			if (!isParty) {
-				throw rbacDenied(
-					door,
-					"unpark-not-creator-or-assignee",
-					`caller is neither the creator nor the assignee of task ${args.taskId}`,
-				);
-			}
+		// A claimless call (the fleet service account with no verifiedActor) resolves no
+		// organisation in the session branch above and is refused there, as at reorderQueue.
+		// The task's stored tenant must be the principal's own before anything is written
+		// (same guard as the reorderQueue patch: a row stamped with no tenant is nobody's).
+		if (!sameOrg({ id: task.clerkOrgId }, { id: principal.orgId })) {
+			throw rbacDenied(door, "unpark-task-other-organisation", `task ${args.taskId} belongs to another organisation`);
+		}
+		// WHAT: the task's CREATOR, compared BY AGENT ID, releases it: a parked task is
+		// released by whoever set it aside, never by the assignee working its own
+		// backlog. An administrator person was admitted above; the fleet principal is
+		// the package's verdict.
+		if (
+			args.verifiedActor !== undefined &&
+			principal.kind !== "fleet" &&
+			task.createdById !== principal.principalId
+		) {
+			throw rbacDenied(
+				door,
+				"unpark-not-creator",
+				`caller is not the creator of task ${args.taskId}; only the creator, an organisation admin or the fleet releases a parked task`,
+			);
 		}
 		if (task.status !== "parked") {
 			throw new ConvexError(
