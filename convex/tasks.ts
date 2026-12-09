@@ -131,6 +131,7 @@ import {
 	requireAssigneeId,
 } from "./lib/taskActors";
 import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
 import {
 	refuseClaimlessServiceAccount,
 	requireClaimedCaller,
@@ -1022,6 +1023,17 @@ export const create = mutation({
 			}
 		}
 		const rowOrgId = forOrg?.orgSlug ?? orgIdForWrite(scope, "tasks:create");
+		// The fleet's own work orders are written in English (task
+		// k176hj04wwnpv5shn5x61dw93s8cepdh). Judged on the FINAL scope, after a stamped
+		// create has become an ordinary member of its org: a client organisation writes
+		// in its own language and is never refused here. Judged after the caller is
+		// verified, so a refused caller learns nothing of the rule.
+		if (scope.isMaster) {
+			requireEnglishWorkOrder(
+				{ title: taskArgs.title, description: taskArgs.description },
+				"tasks:create",
+			);
+		}
 		// M7: the assignee BY ID, in the org the row will live in. A label with no
 		// active agent there (unknown, or registered only in another org) is
 		// refused before anything is written.
