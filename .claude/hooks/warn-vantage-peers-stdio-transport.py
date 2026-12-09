@@ -4,7 +4,9 @@ SessionStart hook: warn-vantage-peers-stdio-transport v1.0.0
 
 Rule: catalogue rule `dogfood-customer-mcp-transport` -- the `vantage-peers`
 MCP server must be `type: http` to the Railway prod URL, exactly as a customer
-connects. Any stdio entry is a leftover.
+connects. Any stdio entry is a leftover. This hook judges the transport TYPE
+only: a `type: http` entry pointed at a non-prod URL (e.g. localhost) is not
+judged here.
 
 CLASS OF FAILURE
 ----------------
