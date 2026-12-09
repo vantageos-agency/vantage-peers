@@ -197,13 +197,13 @@ describe("ADOPTED org: tasks:create against a routed repo", () => {
 		expect(await taskCount(t)).toBe(0);
 	});
 
-	test("DENY: a repo absent from the org's table is refused, 'declare it first'", async () => {
+	test("DENY: a repo absent from the org's table is refused, 'declare the repo first'", async () => {
 		const t = makeT();
 		await seed(t);
 		const msg = await refusal(create(t, "org-a", { assignedTo: ORCH, repo: "org-a/never-declared" }));
 		expect(msg).toContain("RBAC_DENIED");
 		expect(msg).toContain("repo-not-declared");
-		expect(msg).toContain("declare it first");
+		expect(msg).toContain("declare the repo first (add_repo_mapping)");
 		expect(msg).toContain("add_repo_mapping");
 		expect(await taskCount(t)).toBe(0);
 	});
