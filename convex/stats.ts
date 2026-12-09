@@ -650,6 +650,7 @@ export const fleetStats = query({
 			done: 0,
 			cancelled: 0,
 			failed: 0,
+			parked: 0,
 		};
 		for (const status of TASK_STATUSES) {
 			tasksByStatus[status] = await countByStatusStreamed(ctx, "tasks", status);
