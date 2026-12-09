@@ -91,7 +91,10 @@ async function operatorClaim(t: T) {
 	if (op === undefined) throw new Error("no operator organisation seeded");
 	// A queue read needs the view-own-tasks scope on the organisation's mapping.
 	await t.run(async (ctx) => {
-		await ctx.db.patch(op._id, { scopes: [...new Set([...op.scopes, "view-own-tasks"])] });
+		await ctx.db.patch(op._id, {
+			scopes: [...new Set([...op.scopes, "view-own-tasks"])],
+			allowedOrchestrators: ["sigma", "eta"],
+		});
 		// A queue read inside an organisation sees that organisation's stamped rows:
 		// stamp the fleet-created rows with the operator organisation.
 		for (const row of await ctx.db.query("tasks").collect()) {
