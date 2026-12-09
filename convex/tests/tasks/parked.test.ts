@@ -18,7 +18,6 @@
 
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../../tests/fixtures/convexTestWithServiceAccount";
-import { testClerkOrgId } from "../../../tests/fixtures/testClerkOrgId";
 import { seedBillableProjects } from "../../../tests/lib/seedBillableProjects";
 import { seedFleetAgents } from "../../../tests/lib/seedFleetAgents";
 import { api, internal } from "../../_generated/api";
@@ -81,11 +80,19 @@ async function refusalOf(p: Promise<unknown>): Promise<string> {
 	throw new Error("expected a refusal, got a success");
 }
 
-// The fleet service account reads a queue inside a transport-verified organisation.
-const claim = {
-	verifiedOrg: { orgSlug: "fleet-operator", orgId: testClerkOrgId("fleet-operator") },
-};
-const nextOf = (t: T) => t.query(api.tasks.nextForAssignee, { assignedTo: "sigma", ...claim });
+// The fleet service account reads a queue inside a transport-verified organisation:
+// the operator organisation the fleet agents were seeded into.
+async function operatorClaim(t: T) {
+	const op = await t.run(async (ctx) =>
+		(await ctx.db.query("client_org_mapping").collect()).find(
+			(m) => m.isActive && m.orgKind === "operator",
+		),
+	);
+	if (op === undefined) throw new Error("no operator organisation seeded");
+	return { verifiedOrg: { orgSlug: op.clerkOrgSlug, orgId: op.clerkOrgId as string } };
+}
+const nextOf = async (t: T) =>
+	t.query(api.tasks.nextForAssignee, { assignedTo: "sigma", ...(await operatorClaim(t)) });
 
 const rowOf = (t: T, id: Id<"tasks">) => t.run((ctx) => ctx.db.get(id));
 

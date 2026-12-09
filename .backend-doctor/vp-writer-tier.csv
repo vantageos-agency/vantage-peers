@@ -54,6 +54,7 @@ start_task,memberWriterRoles+queue_coordinators+taskClosureConfig+tasks,TRANSITI
 resume_task,memberWriterRoles+taskClosureConfig+tasks,TRANSITION,org-member,orgResolver,tasks:resume=orgResolver
 delete_task,memberWriterRoles+tasks,DELETE,org-member,orgResolver,tasks:deleteTask=orgResolver
 pause_task,memberWriterRoles+tasks,TRANSITION,org-member,orgResolver,tasks:pause=orgResolver
+unpark_task,memberWriterRoles+tasks,TRANSITION,org-member,orgResolver,tasks:unpark=orgResolver
 soft_delete_document,memories,UPDATE,org-member,orgResolver,kb:softDeleteDocument=orgResolver
 store_episode,memories+oauth_access_tokens+oauth_denied_document_clients,CREATE,org-member,orgResolver,episodes:storeEpisode=orgResolver
 store_memory,memories+oauth_access_tokens+oauth_denied_document_clients,UPSERT,org-member,orgResolver,memories:storeMemory=orgResolver

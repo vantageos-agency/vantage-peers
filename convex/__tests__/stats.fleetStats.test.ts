@@ -183,6 +183,7 @@ describe("stats.fleetStats — real fleet totals (no SCAN_CAP floors)", () => {
 			done: 1,
 			cancelled: 0,
 			failed: 0,
+			parked: 0,
 		});
 
 		expect(result.missionTemplates.total).toBe(1);
