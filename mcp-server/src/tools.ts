@@ -1841,6 +1841,18 @@ export const whoamiOutputSchema = z.looseObject({
 		.describe(
 			"Why agent_id is null (e.g. person-designates-no-agent: the signed-in person has no designated agent); null when an agent ID is returned.",
 		),
+	session_day: z
+		.number()
+		.optional()
+		.describe(
+			"The VantagePeers day number, derived from the server clock (Day 1 = 2026-03-06 UTC). Read it instead of typing a day.",
+		),
+	session_date: z
+		.string()
+		.optional()
+		.describe(
+			"The UTC date (YYYY-MM-DD) that session_day belongs to, from the same clock read.",
+		),
 	caller_id: z
 		.string()
 		.nullable()
@@ -14137,7 +14149,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		"whoami",
 		"Report who this connection acts as and what it may read and write, read from its own credential only. " +
-			"Returns { agent_id, agent_name, agent_status, org_slug, role, suggested_orchestrator_id, acting_name, default_write_namespace, writableNamespaces, namespaceReadPrefixes, namespaceWritePrefixes, fromAllowList, scope_profile_name, actor, caller_id, agent_unresolved_reason }: agent_id is the permanent ID tools take as an agent ID, suggested_orchestrator_id the name to pass where a tool asks which orchestrator acts, default_write_namespace where a write lands when no namespace is given. " +
+			"Returns { agent_id, agent_name, agent_status, org_slug, role, suggested_orchestrator_id, acting_name, default_write_namespace, writableNamespaces, namespaceReadPrefixes, namespaceWritePrefixes, fromAllowList, scope_profile_name, actor, caller_id, agent_unresolved_reason, session_day, session_date }: agent_id is the permanent ID tools take as an agent ID, suggested_orchestrator_id the name to pass where a tool asks which orchestrator acts, default_write_namespace where a write lands when no namespace is given, session_day the VantagePeers day number and session_date the UTC date (YYYY-MM-DD) it belongs to, both derived from the server clock (Day 1 = 2026-03-06 UTC): read them instead of typing a day. " +
 			"WHEN: use when a call needs your agent ID, orchestrator name or namespaces, instead of asking the user. " +
 			"EXAMPLE: whoami (no arguments).",
 		{},
@@ -14189,7 +14201,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 
 			const identity = resolveWhoamiIdentity(oauthCtx, process.env);
 			const acting = resolveActingAgent(oauthCtx, verifiedActor);
+			// One clock read feeds both fields, so the day and its date agree.
+			const nowMs = Date.now();
 			const result = {
+				session_day: deriveSessionDay(nowMs),
+				session_date: new Date(nowMs).toISOString().slice(0, 10),
 				scope_profile_name: scopeProfileName,
 				fromAllowList,
 				namespaceReadPrefixes,
