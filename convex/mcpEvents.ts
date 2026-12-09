@@ -1,8 +1,14 @@
-import { createFunctionHandle, paginationOptsValidator } from "convex/server";
+import {
+	createFunctionHandle,
+	makeFunctionReference,
+	paginationOptsValidator,
+} from "convex/server";
 import { ConvexError, v } from "convex/values";
 import {
 	McpEvents,
 	type McpEventsComponent,
+	type VerifyEndpointArgs,
+	type VerifyEndpointRef,
 } from "../packages/mcp-events/src/client";
 import { components, internal } from "./_generated/api";
 import type { QueryCtx } from "./_generated/server";
@@ -40,14 +46,27 @@ import { mutation, query } from "./lib/functions";
 //
 // DEPLOY DATA STEP (once per deployment, after the Convex deploy and before the
 // MCP rollout): `npx convex run mcpEvents:enableDelivery`. It registers the
-// delivery-time authorize handle (`authorizeDelivery`) with the component and
-// turns the scheduled sender on. Until it runs, subscriptions are accepted and
-// events are logged, but no webhook is sent. Re-running it is safe (idempotent).
+// delivery-time authorize handle (`authorizeDelivery`) and the function handle of
+// the Node sender (convex/mcpEventsSender.ts `run`) with the component and turns
+// the scheduled sender on. With no sender handle registered nothing is scheduled.
+// Until it runs, subscriptions are accepted and events are logged, but no
+// webhook is sent. Re-running it is safe (idempotent).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const events = new McpEvents<QueryCtx>(
 	components.mcpEvents as unknown as McpEventsComponent,
-	{ authorize: (ctx, request) => authorizeEvent(ctx, request) },
+	{
+		authorize: (ctx, request) => authorizeEvent(ctx, request),
+		// The Node sender lives in the host (a component cannot run Node). A named,
+		// explicitly typed reference rather than `internal.mcpEventsSender...`: the
+		// generated `internal` type depends on this module's own type, which would
+		// make `events` circular (TS7022).
+		verifyEndpoint: makeFunctionReference<
+			"action",
+			VerifyEndpointArgs,
+			{ verified: true }
+		>("mcpEventsSender:verifyEndpoint") as unknown as VerifyEndpointRef,
+	},
 );
 
 const descriptorValidator = v.object({
@@ -323,8 +342,8 @@ export const authorizeDelivery = internalQuery({
 });
 
 /**
- * The deploy data step: register the delivery-time authorize handle with the
- * component, then turn the scheduled sender on. Run once per deployment with
+ * The deploy data step: register the delivery-time authorize handle and the
+ * Node sender's handle with the component, then turn the scheduled sender on. Run once per deployment with
  * `npx convex run mcpEvents:enableDelivery`; internal, so a client cannot call it.
  */
 export const enableDelivery = internalMutation({
@@ -333,6 +352,8 @@ export const enableDelivery = internalMutation({
 	handler: async (ctx) => {
 		const handle = await createFunctionHandle(internal.mcpEvents.authorizeDelivery);
 		await events.registerAuthorize(ctx, handle);
+		const senderHandle = await createFunctionHandle(internal.mcpEventsSender.run);
+		await events.registerSender(ctx, senderHandle);
 		await events.enableDelivery(ctx);
 		return null;
 	},

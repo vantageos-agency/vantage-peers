@@ -137,6 +137,7 @@ import type * as memories from "../memories.js";
 import type * as memoriesScoped from "../memoriesScoped.js";
 import type * as messages from "../messages.js";
 import type * as mcpEvents from "../mcpEvents.js";
+import type * as mcpEventsSender from "../mcpEventsSender.js";
 import type * as meta from "../meta.js";
 import type * as migrations from "../migrations.js";
 import type * as migrations_agentIdentityRows from "../migrations/agentIdentityRows.js";
@@ -346,6 +347,7 @@ declare const fullApi: ApiFromModules<{
   memoriesScoped: typeof memoriesScoped;
   messages: typeof messages;
   mcpEvents: typeof mcpEvents;
+  mcpEventsSender: typeof mcpEventsSender;
   meta: typeof meta;
   migrations: typeof migrations;
   "migrations/agentIdentityRows": typeof migrations_agentIdentityRows;

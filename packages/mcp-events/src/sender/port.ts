@@ -79,10 +79,27 @@ export type DeliveryPort = {
 	clearGap(subscriptionId: string): Promise<void>;
 };
 
+/**
+ * The component functions the sender calls. By default they are named
+ * (convex-test resolves them against the component as root); a host action
+ * passes `components.mcpEvents.<module>.<fn>` instead (see `createSender`).
+ */
+export type PortRefs = {
+	claim: FunctionReference<"mutation", "public" | "internal">;
+	complete: FunctionReference<"mutation", "public" | "internal">;
+	endSubscription: FunctionReference<"mutation", "public" | "internal">;
+	clearGap: FunctionReference<"mutation", "public" | "internal">;
+	begin: FunctionReference<"mutation", "public" | "internal">;
+	verify: FunctionReference<"mutation", "public" | "internal">;
+	isVerified: FunctionReference<"query", "public" | "internal">;
+	secrets: FunctionReference<"query", "public" | "internal">;
+	handle: FunctionReference<"query", "public" | "internal">;
+};
+
 const mut = (name: string) => makeFunctionReference<"mutation">(name);
 const qry = (name: string) => makeFunctionReference<"query">(name);
 
-const refs = {
+export const namedRefs: PortRefs = {
 	claim: mut("delivery:claim"),
 	complete: mut("delivery:complete"),
 	endSubscription: mut("delivery:endSubscription"),
@@ -94,7 +111,7 @@ const refs = {
 	handle: qry("config:getAuthorizeHandle"),
 };
 
-export function makePort(runner: Runner): DeliveryPort {
+export function makePort(runner: Runner, refs: PortRefs = namedRefs): DeliveryPort {
 	let handleCache: { value: string | null } | undefined;
 	const handle = async (): Promise<string | null> => {
 		if (handleCache === undefined) {
