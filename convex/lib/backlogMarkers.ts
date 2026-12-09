@@ -23,7 +23,8 @@ export const BACKLOG_MARKERS_KEY = "backlogMarkers";
 // It is NOT a marker when it is the object of the work ("[backlog hygiene]", "[META] Gamma
 // backlog report") or part of a compound tag ("[REVIEW-BACKLOG]": a hyphen-joined word is
 // not a first word, the lookbehind refuses it). The bare word in a sentence ("reap the
-// backlog") is not a marker either. The other defaults are the explicit "not now" phrasings.
+// backlog") is not a marker either. The other defaults are the explicit "not now" phrasings
+// ("[PARKED ...]", "[DEFERRED ...]", "parked until ...", "do not execute now").
 // Qualifier words: product-first, post-..., later, deferred, parked, someday.
 export const DEFAULT_BACKLOG_MARKERS: readonly string[] = [
 	"\\[\\s*backlog(?=\\s*\\]|\\s*[—–:;,|]|\\s+-\\s|\\s+(?:product-first|post[-\\s]\\S+|later|deferred|parked|someday)(?![\\w-]))[^\\]]*\\]",
@@ -31,6 +32,8 @@ export const DEFAULT_BACKLOG_MARKERS: readonly string[] = [
 	"\\bdo\\s+not\\s+(?:execute|work\\s+on|start)\\s+(?:this\\s+)?now\\b",
 	"\\[\\s*parked\\b[^\\]]*\\]",
 	"\\btraced\\s+backlog\\b",
+	"\\[\\s*deferred\\b[^\\]]*\\]",
+	"\\bparked\\s+until\\b",
 ];
 
 /** The regular expression a stored pattern compiles to, or null when it is not valid. */

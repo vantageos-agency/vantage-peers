@@ -57,6 +57,11 @@ const MUST_PASS: ReadonlyArray<{ id: string; title: string }> = [
 	{ id: "k170wq9rx4resgxzmpy8wkfxb58bqbaa", title: '[REVIEW-BACKLOG] Reconcile "Solder tes 5 tâches"' },
 	{ id: "k17dt85q7km7vzkf38kfe7gsn98bqjx5", title: '[REVIEW-BACKLOG] Reconcile "Solder ta tâche VR-COUNT"' },
 	{ id: "k17djhjdr5bcdxb25y6ws05frx8c0515", title: "[META] Gamma backlog report" },
+	// A bracketed gate tag whose body merely names the parked status it excludes.
+	{
+		id: "eta-gate-exclude-parked",
+		title: "[ETA-GATE] Review gate: backlog sweep must exclude-parked tasks",
+	},
 	{
 		id: "k1751kkh9v7ek4mxzm5gg3gq2h8g2h6y",
 		title:
@@ -68,6 +73,11 @@ const MUST_BLOCK: ReadonlyArray<{ id: string; title: string }> = [
 	{ id: "k175jb1f0myfvmh3e6sva4ntx58apnq6", title: "[BACKLOG] vantage-starter — scaffold the starter" },
 	{ id: "k17cgftkmckrh05wkxw8sxqgh98c1w9w", title: OMEGA_TITLE },
 	{ id: "k17akf9pc0ncfytpvxgsc2fe1987qhqf", title: CHI_TITLE },
+	{ id: "deferred-tag", title: "[DEFERRED post-V1.0 GA] Rework the onboarding flow copy" },
+	{
+		id: "parked-until",
+		title: "[META] Own mcp-doctor PR #62 — parked until security mission closes",
+	},
 ];
 
 type T = ReturnType<typeof convexTest>;
@@ -385,7 +395,11 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 			description: OMEGA_DESCRIPTION,
 			status: "parked",
 		});
-		await t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "sigma" });
+		await t.mutation(api.tasks.unpark, {
+			taskId: id,
+			callerOrchestrator: "sigma",
+			...(await operatorClaim(t)),
+		});
 		const row = await rowOf(t, id);
 		expect(row?.status).toBe("todo");
 		expect(typeof row?.unparkedAt).toBe("number");
@@ -398,7 +412,11 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 		const t = await fixture();
 		const id = await createTask(t, { title: "Plain ready item" });
 		const msg = await refusalOf(
-			t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "sigma" }),
+			t.mutation(api.tasks.unpark, {
+				taskId: id,
+				callerOrchestrator: "sigma",
+				...(await operatorClaim(t)),
+			}),
 		);
 		expect(msg).toContain("TASK_NOT_PARKED");
 	});
@@ -407,7 +425,11 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 		const t = await fixture();
 		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
 		const msg = await refusalOf(
-			t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "eta" }),
+			t.mutation(api.tasks.unpark, {
+				taskId: id,
+				callerOrchestrator: "eta",
+				...(await operatorClaim(t)),
+			}),
 		);
 		expect(msg).toContain("RBAC_DENIED");
 		expect((await rowOf(t, id))?.status).toBe("parked");
@@ -416,8 +438,26 @@ describe("D5 — a parked task returns to todo only through an explicit unpark",
 	test("unpark without a caller is refused, never exempted", async () => {
 		const t = await fixture();
 		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
-		const msg = await refusalOf(t.mutation(api.tasks.unpark, { taskId: id }));
+		const msg = await refusalOf(
+			t.mutation(api.tasks.unpark, { taskId: id, ...(await operatorClaim(t)) }),
+		);
 		expect(msg).toMatch(/RBAC_DENIED|AUTH_REQUIRED/);
+	});
+
+	test("R-54: a claimless service-account call to unpark is refused, never served as master", async () => {
+		const t = await fixture();
+		const id = await createTask(t, { title: "Parked plain item", status: "parked" });
+		// The creator named as the caller, but no verifiedOrg / verifiedActor claim.
+		const msg = await refusalOf(
+			t.mutation(api.tasks.unpark, { taskId: id, callerOrchestrator: "sigma" }),
+		);
+		expect(msg).toContain("RBAC_DENIED");
+		expect(msg).toContain("claimless-service-account");
+		expect(msg).toContain("tasks:unpark");
+		const none = await refusalOf(t.mutation(api.tasks.unpark, { taskId: id }));
+		expect(none).toContain("claimless-service-account");
+		expect((await rowOf(t, id))?.status).toBe("parked");
+		expect((await rowOf(t, id))?.unparkedAt).toBeUndefined();
 	});
 });
 
