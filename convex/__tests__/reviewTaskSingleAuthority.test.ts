@@ -10,7 +10,8 @@ import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { seedBillableProjects } from "../../tests/lib/seedBillableProjects";
-import { seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { actingWith, seedFleetAgents, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
 
@@ -148,5 +149,80 @@ describe("one open review task per PR (by_review_pr is the single authority)", {
 		const all = await t.run(async (ctx) => ctx.db.query("tasks").collect());
 		expect(all).toHaveLength(3);
 		expect(all.filter((r) => r.reviewPrNumber !== undefined)).toHaveLength(1);
+	});
+
+	// Origin: Eta comment 7553198385 / task k176j4s7b88b0qcsg6gew7cz258c929j (R-11: the
+	// duplicate check read every organisation's rows and filtered afterwards; a mutation
+	// dropping that filter stayed green). The tenant is an index-range predicate now.
+	describe("tenant isolation of the duplicate check", () => {
+		const ORCH = "sigma";
+		const orgCaller = (t: T, slug: string, secrets: Map<string, string>) => {
+			const member = t.withIdentity({
+				subject: `user-${slug}`,
+				organizationId: slug,
+				org_id: testClerkOrgId(slug),
+			} as Parameters<T["withIdentity"]>[0]);
+			return actingWith(member, secrets.get(`${slug}/${ORCH}`) ?? "");
+		};
+		const createAs = (c: ReturnType<typeof orgCaller>, title: string) =>
+			c.mutation(api.tasks.create, {
+				project: "p",
+				title,
+				description: BRIEF,
+				assignedTo: ORCH,
+				priority: "high",
+				status: "todo",
+				createdBy: ORCH,
+			} as never);
+		async function twoOrgs() {
+			const t = convexTest(schema, modules);
+			await seedBillableProjects(t);
+			await t.run(async (ctx) => {
+				for (const slug of ["org-a", "org-b"]) {
+					await ctx.db.insert("client_org_mapping", {
+						clerkOrgSlug: slug,
+						clerkOrgId: testClerkOrgId(slug),
+						allowedOrchestrators: [ORCH],
+						scopes: ["view-own-tasks"],
+						displayName: slug,
+						isActive: true,
+						createdAt: Date.now(),
+					});
+				}
+			});
+			const secrets = await seedOrgAgents(t, [
+				["org-a", ORCH],
+				["org-b", ORCH],
+			]);
+			return { t: t as unknown as T, a: orgCaller(t, "org-a", secrets), b: orgCaller(t, "org-b", secrets) };
+		}
+
+		test("T8: org-a's open review task for repo X PR #N does not refuse org-b's create, and no refusal names it", async () => {
+			const { t, a, b } = await twoOrgs();
+			const first = await createAs(a, "[REVIEW] PR #42 acme/app — org a");
+			const second = await createAs(b, "[REVIEW] PR #42 acme/app — org b");
+			expect(second).not.toBe(first);
+			const rows = await openReviewRows(t);
+			expect(rows).toHaveLength(2);
+			expect(rows.map((r) => r.orgId).sort()).toEqual(["org-a", "org-b"]);
+			// Inside one organisation the refusal still fires, and names only that org's task.
+			const text = await refusal(createAs(b, "[REVIEW] PR #42 acme/app — org b again"));
+			expect(text).toContain("REVIEW_TASK_EXISTS");
+			expect(text).toContain(String(second));
+			expect(text).not.toContain(String(first));
+		});
+
+		test("T9: a fleet-master row (no orgId) and an org row for one PR do not see each other", async () => {
+			const { t, a } = await twoOrgs();
+			const master = await createReview(t, "[REVIEW] PR #77 acme/app — master");
+			const org = await createAs(a, "[REVIEW] PR #77 acme/app — org a");
+			expect(org).not.toBe(master);
+			const rows = await openReviewRows(t);
+			expect(rows).toHaveLength(2);
+			// The master's own duplicate is still refused, naming the master row only.
+			const text = await refusal(createReview(t, "[REVIEW] PR #77 acme/app — master again"));
+			expect(text).toContain(String(master));
+			expect(text).not.toContain(String(org));
+		});
 	});
 });
