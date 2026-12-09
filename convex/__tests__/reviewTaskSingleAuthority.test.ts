@@ -177,6 +177,7 @@ describe("one open review task per PR (by_review_pr is the single authority)", {
 		async function twoOrgs() {
 			const t = convexTest(schema, modules);
 			await seedBillableProjects(t);
+			await seedFleetAgents(t, ["eta", "sigma"]);
 			await t.run(async (ctx) => {
 				for (const slug of ["org-a", "org-b"]) {
 					await ctx.db.insert("client_org_mapping", {
@@ -194,7 +195,8 @@ describe("one open review task per PR (by_review_pr is the single authority)", {
 				["org-a", ORCH],
 				["org-b", ORCH],
 			]);
-			return { t: t as unknown as T, a: orgCaller(t, "org-a", secrets), b: orgCaller(t, "org-b", secrets) };
+			const master = t.withIdentity({ subject: "test-service-account-user-id" }) as unknown as T;
+			return { t: t as unknown as T, master, a: orgCaller(t, "org-a", secrets), b: orgCaller(t, "org-b", secrets) };
 		}
 
 		test("T8: org-a's open review task for repo X PR #N does not refuse org-b's create, and no refusal names it", async () => {
@@ -213,14 +215,14 @@ describe("one open review task per PR (by_review_pr is the single authority)", {
 		});
 
 		test("T9: a fleet-master row (no orgId) and an org row for one PR do not see each other", async () => {
-			const { t, a } = await twoOrgs();
-			const master = await createReview(t, "[REVIEW] PR #77 acme/app — master");
+			const { t, master: m, a } = await twoOrgs();
+			const master = await createReview(m, "[REVIEW] PR #77 acme/app — master");
 			const org = await createAs(a, "[REVIEW] PR #77 acme/app — org a");
 			expect(org).not.toBe(master);
 			const rows = await openReviewRows(t);
 			expect(rows).toHaveLength(2);
 			// The master's own duplicate is still refused, naming the master row only.
-			const text = await refusal(createReview(t, "[REVIEW] PR #77 acme/app — master again"));
+			const text = await refusal(createReview(m, "[REVIEW] PR #77 acme/app — master again"));
 			expect(text).toContain(String(master));
 			expect(text).not.toContain(String(org));
 		});
