@@ -133,6 +133,7 @@ const WRITE_IDEMPOTENCY: Record<string, boolean> = {
 	delete_message: true, // the message is gone; a repeat is refused
 	set_summary: true, // overwrites currentTask (lastSeen re-stamped)
 	fail_task: true, // a closed task is refused (CANNOT_FAIL_CLOSED_TASK)
+	unpark_task: true, // a task that is not parked is refused (TASK_NOT_PARKED)
 	start_task: true, // an open segment is refused (START_REFUSED_OPEN_SEGMENT)
 	pause_task: true, // no open segment is refused (PAUSE_REFUSED_NO_OPEN_SEGMENT)
 	resume_task: true, // a task not paused is refused (RESUME_REFUSED_NOT_PAUSED)

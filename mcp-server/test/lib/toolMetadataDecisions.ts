@@ -120,6 +120,7 @@ export const STRUCTURED_TOOLS = [
 	"create_task",
 	"complete_task",
 	"fail_task",
+	"unpark_task",
 	"block_task",
 	"add_task_dependency",
 	"reorder_queue",

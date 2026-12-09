@@ -86,6 +86,6 @@ export async function requireNoBacklogMarkerAsTodo(
 	const hit = findBacklogMarker(await loadBacklogMarkers(ctx), input);
 	if (hit === null) return;
 	throw new ConvexError(
-		`${TASK_BACKLOG_MARKER_CODE}: ${input.door} refused status "todo" — the ${hit.field} carries the backlog marker "${hit.matched}" (pattern ${hit.pattern}). A task that must not be worked now is not todo: use status "parked", and unpark_task it when it should run — ${JSON.stringify({ code: TASK_BACKLOG_MARKER_CODE, door: input.door, field: hit.field, marker: hit.matched, use: "parked" })}`,
+		`TASK_BACKLOG_MARKER_REQUIRES_PARKED: ${input.door} refused status "todo" — the ${hit.field} carries the backlog marker "${hit.matched}" (pattern ${hit.pattern}). A task that must not be worked now is not todo: use status "parked", and unpark_task it when it should run — ${JSON.stringify({ code: TASK_BACKLOG_MARKER_CODE, door: input.door, field: hit.field, marker: hit.matched, use: "parked" })}`,
 	);
 }
