@@ -470,7 +470,15 @@ export default defineSchema({
 			// mandatory cancelReason). See tasks.completionOutcome below and
 			// deriveTerminalStatus (convex/tasks.ts) for the derivation.
 			v.literal("failed"),
+			// A task that must not be worked now (a backlog line, "do NOT execute
+			// now"). Never handed out by next_task, never counted by the station
+			// waker (it counts status "todo"), never touched by the unblock sweep.
+			// Leaves ONLY through tasks:unpark, which records unparkedAt/unparkedBy.
+			v.literal("parked"),
 		),
+		unparkedAt: v.optional(v.number()), // when the explicit unpark happened
+		unparkedBy: v.optional(v.string()), // the verified actor label that unparked it
+		unparkedById: v.optional(v.string()), // the same actor BY ID (agent id, or "user:<subject>")
 		completionNote: v.optional(v.string()), // what was actually done — written on complete/review
 		assignedToInstance: v.optional(v.string()), // instance-level assignment: "pi-vps", "tau-chromebook"
 		claimedByInstance: v.optional(v.string()), // which instance is working on this

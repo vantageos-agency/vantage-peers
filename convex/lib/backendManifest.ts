@@ -7,7 +7,7 @@
 // REQUIRED_CONTRACT_VERSION in mcp-server/src/backendContract.ts, when the MCP
 // starts passing a new argument to a function that already exists.
 
-export const BACKEND_CONTRACT_VERSION = 42;
+export const BACKEND_CONTRACT_VERSION = 43;
 
 export const BACKEND_FUNCTIONS: readonly string[] = [
 	"agentCredentials:getAgentCredentialStatus",
@@ -233,6 +233,7 @@ export const BACKEND_FUNCTIONS: readonly string[] = [
 	"tasks:searchTasksByKeyword",
 	"tasks:start",
 	"tasks:taskDurationDistribution",
+	"tasks:unpark",
 	"tasks:update",
 	"toolUsage:getToolUsage",
 	"toolUsage:record",

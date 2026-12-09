@@ -938,7 +938,7 @@ interface ParsedTask {
 	description: string;
 	assignedTo: string;
 	priority: "urgent" | "high" | "medium" | "low";
-	status: "todo" | "in_progress" | "review" | "blocked" | "done";
+	status: "todo" | "in_progress" | "review" | "blocked" | "done" | "parked";
 	createdBy: string;
 	/** The `project` frontmatter field of the entry, when it names one. */
 	project?: string;
@@ -997,7 +997,7 @@ function parseEntry(entry: BundleEntry): ParsedEntry | null {
 		const prio = typeof fm.priority === "string" ? fm.priority : "medium";
 		const allowedPrio = ["urgent", "high", "medium", "low"];
 		const status = typeof fm.status === "string" ? fm.status : "todo";
-		const allowedStatus = ["todo", "in_progress", "review", "blocked", "done"];
+		const allowedStatus = ["todo", "in_progress", "review", "blocked", "done", "parked"];
 		return {
 			kind: "task",
 			title: typeof fm.title === "string" ? fm.title : "untitled",

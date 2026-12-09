@@ -787,6 +787,8 @@ export const _insertImportedTask = internalMutation({
 			v.literal("review"),
 			v.literal("blocked"),
 			v.literal("done"),
+			// An exported parked task re-imports as parked, never as todo.
+			v.literal("parked"),
 		),
 		createdBy: creatorValidator,
 		// R-18 idempotency key — sha256(title + "\n" + (description ?? "")),
