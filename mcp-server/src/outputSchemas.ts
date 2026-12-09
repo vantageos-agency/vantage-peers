@@ -1,6 +1,6 @@
 /**
- * The outputSchema each structured tool ADVERTISES in tools/list (task
- * k1793xkjhzh1xm23gmmwjgwfyx8htbv0, PR C, finding 6).
+ * The outputSchema each structured tool ADVERTISES in tools/list (PR C,
+ * finding 6).
  *
  * A tool declares one only when every success path of its handler returns
  * `structuredContent` that is the same object as its JSON text. The SDK then
@@ -8,13 +8,13 @@
  * contract the handler must honour, not documentation only.
  *
  * ── THE FORM every output schema follows ─────────────────────────────────────
- * (task k1766s9rdv2e98retx86ftpdjx8hvxrk; the tools that do not declare a
- * schema yet adopt this same form when they do.)
+ * (the tools that do not declare a schema yet adopt this same form when
+ * they do.)
  *
  *   1. OPEN objects (z.looseObject), never `additionalProperties: false`: a
  *      client validates against the schema it read at connect time, so a field
- *      added later must still pass (task k17e9sx6e8wd951b47wvm0p5qn8hampb,
- *      output-schema-additive.test.ts).
+ *      added later must still pass
+ *      (output-schema-additive.test.ts).
  *   2. REQUIRED is what the Convex `returns:` validator (or the handler's own
  *      construction) guarantees on every success; anything else is
  *      `.optional()`. A value whose set may grow (a status, a priority) is a
@@ -39,7 +39,7 @@
  *      `isError: true` with structuredContent
  *      `{ error: { code: "invalid_cursor", message } }` and nothing else
  *      (`invalidCursorResult` in paging.ts; resources/references/mcp-standard.md
- *      C-11 (b), after SEP-1303; task k171rk9evy8yy48tfx765zqwk18hwdvh). The
+ *      C-11 (b), after SEP-1303). The
  *      schemas here do not describe that shape and need not: the server SDK
  *      returns before validating any isError result
  *      (@modelcontextprotocol/server 2.3.0, McpServer.validateToolOutput:
@@ -1292,7 +1292,7 @@ export const linkIssueToPatternServedOutputSchema = z.looseObject({
 		.describe("True: the link exists (an existing link is left as it was)."),
 });
 
-// ── lists and searches (task k17592gg5t2tencwxks3kysghx8htqg8, outputs 1/3) ──
+// ── lists and searches (outputs 1/3) ──
 // The text of these tools is unchanged. Their structuredContent is the object
 // form of the same answer (src/structuredResult.ts): { items } for a search
 // whose text is a bare array, { items, nextCursor, truncated } for a page
@@ -1905,8 +1905,7 @@ export const getOwnerToolUsageServedOutputSchema = matchesOf(
 	"One row per tool, summed across the person's agents and its own calls; empty when none was called.",
 );
 
-// ── null-able reads, the inbox, Knowledge Base / OKF (task
-// k170byeq1nzzv2q1z6qpag5fp18hvj8a, outputs 2/3) ────────────────────────────
+// ── null-able reads, the inbox, Knowledge Base / OKF (outputs 2/3) ─────────
 // The text of these tools is unchanged (src/structuredResult.ts says how the
 // structured form is derived from the same values).
 
@@ -2361,7 +2360,7 @@ export const claimUploadServedOutputSchema = z.looseObject({
 	orgId: z.string().describe("The organisation the file is bound to, by slug."),
 });
 
-// ── the last ten (task k17d1q04zkfqnwxnjf6rjdbtqh8htnd0, coverage 3/3) ─────
+// ── the last ten (coverage 3/3) ─────
 // Each answers the same object as its JSON text; debate_get_room's transcript
 // goes through capPage (the room whole, the turns cut and declared when the
 // whole answer exceeds the cap).

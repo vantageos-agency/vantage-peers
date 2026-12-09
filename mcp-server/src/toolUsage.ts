@@ -3,8 +3,8 @@ import { claimFor, type DoorClient } from "./doorCall.js";
 import { type DoorScopeArgs, verifiedOrgSlugOf } from "./doorScope.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// toolUsage — the MCP side of "which tools has this caller called" (task
-// k17cbr6y6da096t5e1k869kgb18hd0ht; Convex side: convex/toolUsage.ts).
+// toolUsage — the MCP side of "which tools has this caller called"
+// (Convex side: convex/toolUsage.ts).
 //
 // The caller key is derived from the VERIFIED oauthContext only, never from a
 // tool argument:

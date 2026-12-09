@@ -1,5 +1,5 @@
 /**
- * The VantagePeers icon on the MCP origin (task k17455xv7tzgdqr6ys861pd38h8habp5).
+ * The VantagePeers icon on the MCP origin.
  * Rendered from the brand source vantageos-agency/vantage-peers-site public/logo-v.svg,
  * byte-identical to the files www.vantagepeers.com serves after its own fix:
  *   favicon.ico          7726 bytes, sha256 e7a9c18610cae5df… (16, 32, 48, 256 px)

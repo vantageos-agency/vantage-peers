@@ -1,5 +1,5 @@
 /**
- * Client-filled list arguments (task k172pt7ync7d6vw8a5gc7h03098hb7b7).
+ * Client-filled list arguments.
  *
  * Some MCP clients (Claude.ai's connector, measured) serialise an array
  * argument as a JSON string. A schema that validates the raw value then refuses

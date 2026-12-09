@@ -2,7 +2,7 @@ import type { OAuthContext, SeatOrgResolution } from "./auth.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // doorScope — the ONE resolver of the scope arguments an MCP tool hands a Convex
-// door (task k176y0q5jcz3m8m673bf61kva98h49js).
+// door.
 //
 // Why one. Every tool used to compose its own scope from four helpers
 // (personDoorArgs, seatOrgDoorArgs, verifiedOrgArgs, inboxOrgArgs). A write tool
@@ -114,7 +114,7 @@ export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {
 	"briefingNotes:get": { verifiedOrg: "always" },
 	"briefingNotes:list": { verifiedOrg: "always" },
 	"briefingNotes:searchBriefingNotesByKeyword": { verifiedOrg: "always" },
-	// diary (task k176723g3m5cczsq44ak9fbgm58hd0tx): a seat reaches these as the
+	// diary: a seat reaches these as the
 	// service account, so the door runs under the verified org's member scope
 	"diary:write": { verifiedOrg: "always" },
 	"diary:get": { verifiedOrg: "always" },
@@ -138,7 +138,7 @@ export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {
 	"kbMutations:generateUploadUrl": { verifiedOrg: "always" },
 	"kbMutations:generateUploadUrlWithTicket": { verifiedOrg: "always" },
 	"kbMutations:claimUpload": { verifiedOrg: "always" },
-	// MCP Events (task k1764xw6f0gt278k1ew4r1nqcn8fjach): the wire adapter
+	// MCP Events: the wire adapter
 	// (src/events/adapter.ts) reaches these with the caller's verified claim; the
 	// principal and tenant are resolved in Convex from it, never from an argument.
 	"mcpEvents:listEvents": { verifiedOrg: "always" },
@@ -148,12 +148,12 @@ export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {
 		verifiedOrg: "unless-person",
 	},
 	"mcpEvents:poll": { verifiedPerson: true, verifiedOrg: "unless-person" },
-	// tool usage (task k17cbr6y6da096t5e1k869kgb18hd0ht): a person bearer reads as
+	// tool usage: a person bearer reads as
 	// itself; the org is the acting org the client wrapper attaches
 	"toolUsage:record": { verifiedPerson: true, verifiedOrg: "always" },
 	"toolUsage:getToolUsage": { verifiedPerson: true, verifiedOrg: "always" },
 	"toolUsage:usageByOwner": { verifiedPerson: true, verifiedOrg: "always" },
-	// S-28 expand (task k17bcj237901qqfghbzsnj13258k0adb): the 31 doors that took
+	// S-28 expand: the 31 doors that took
 	// no claim argument. Each takes `verifiedOrg` now (claimless stays served).
 	"tasks:get": { verifiedOrg: "always" },
 	"missions:list": { verifiedOrg: "always" },

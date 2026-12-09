@@ -14,8 +14,7 @@
  *   2.5. Clerk JWT — verified against Clerk's JWKS, then resolved against
  *      client_org_mapping (see the (2.5) branch below for the full doctrine).
  *
- * task k173r2p1yh94m5f7yvgr1b30gx8dn3ez removed the two legacy fall-through
- * branches that used to sit after (2.5): a DCR-token path (oauthTokens/
+ * The two legacy fall-through branches that used to sit after (2.5): a DCR-token path (oauthTokens/
  * oauthClients tables, owned by the now-deleted convex/oauthDcr.ts) and a
  * legacy-bearer path (mcpTenants table, owned by the now-deleted
  * convex/mcpTenants.ts). Both tables were empty on every deployment
@@ -165,8 +164,8 @@ export type OAuthContext = {
 	/**
 	 * The agent a one-agent SEAT token acts as, by `agents` ROW ID, stamped by
 	 * Convex at mint and at refresh and re-read live on every request
-	 * (`oauth:getAccessTokenByHash`). Pi ruling k174d95s5qqy8t2r5rdrz3pr3d8fqv82:
-	 * the MCP forwards IDs only.
+	 * (`oauth:getAccessTokenByHash`). The MCP forwards IDs
+	 * only.
 	 *
 	 *   - object    : the seat acts as this agent. `agentName` is the agent's
 	 *                 CURRENT label (what a typed name is compared to); `orgId` is
@@ -698,7 +697,7 @@ export function personalActorOf(
  * The organisation an MCP SEAT acts for, derived ONLY from the verified
  * principal the bearer middleware resolved — the token row's snapshotted org
  * (`clerkOrgSlug`) and/or the credential-bound actor's org — never from a tool
- * argument. Task k174f54w3fv3amnk16v68tb3jh8frxxt.
+ * argument.
  *
  * Why it exists: a non-master seat reaches Convex as the fleet SERVICE ACCOUNT
  * (master, no org), so a Convex door that scopes recipients by the caller's org
@@ -1090,7 +1089,7 @@ export function checkNamespaceRead(
 	if (!ctx) return NO_CONTEXT_REFUSAL;
 	if (isMasterScope(ctx)) return null;
 	if (!namespace) {
-		// Day 88 P0 fix: a list-across (namespace undefined) call from a
+		// P0 fix: a list-across (namespace undefined) call from a
 		// non-master scope cannot be served safely — the underlying query
 		// returns rows across every tenant. Reject with an explicit message
 		// telling the caller to pass a namespace they own. Previously this
@@ -1537,7 +1536,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 		// connector looks for `resource_metadata=` to bootstrap PRM discovery; with
 		// `resource=` the entire DCR chain breaks before any token is issued.
 		//
-		// Day 107 Cédric BLOCKER root cause: a hardcoded fallback to the
+		// Root cause of a Self-host BLOCKER: a hardcoded fallback to the
 		// VantagePeers Cloud production URL ("vantage-peers-production.up.railway.app")
 		// meant Self-host deploys that forgot PUBLIC_BASE_URL silently advertised
 		// Sigma's PRM endpoint, breaking every Self-host customer's DCR chain with
@@ -1737,7 +1736,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 		// so a registered/anonymous client can never widen what the mapping
 		// grants. Falls through silently if the token is not a valid Clerk JWT.
 		//
-		// task k17bf7bsfrm255x4pr5r96q5g58cw691 — PATH B REWIRE: this branch used
+		// PATH B REWIRE: this branch used
 		// to hardcode scopeProfile="team-member", fromAllowList=[] regardless of
 		// which org the verified JWT carried ("two authorities, one wins
 		// silently" — the mapping was consulted nowhere on this path). The fix
@@ -1878,8 +1877,8 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 					scopeProfile: "team-member",
 					fromAllowList: mapping.allowedOrchestrators,
 					// A Clerk session JWT is a signed-in person, so it reads the same
-					// as a person's OAuth token: project/<orgId> read-only (Pi ruling
-					// k175syk4m5a54ra8k36rxdcha58frsnw), writes stay team/<orgId>.
+					// as a person's OAuth token: project/<orgId> read-only, writes stay
+					// team/<orgId>.
 					namespaceReadPrefixes: [`team/${orgId}`, `project/${orgId}`],
 					namespaceWritePrefixes: [`team/${orgId}`],
 					expiresAt: clerkResult.exp * 1000,
@@ -1901,8 +1900,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 		}
 
 		// ── (terminal) No matching auth path — REFUSE ───────────────────────────
-		// task k173r2p1yh94m5f7yvgr1b30gx8dn3ez removed two legacy bearer branches
-		// that used to sit here:
+		// Two legacy bearer branches that used to sit here were removed:
 		//   (3) DCR OAuth token   — oauthTokens/oauthClients tables + oauthDcr.ts
 		//   (4) Legacy internal bearer — mcpTenants table + mcpTenants.ts
 		// Both tables were empty on every deployment inspected before removal —

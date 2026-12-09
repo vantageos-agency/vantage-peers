@@ -1,6 +1,5 @@
 /**
- * structuredContent for the lists and searches (task
- * k17592gg5t2tencwxks3kysghx8htqg8, outputs 1/3).
+ * structuredContent for the lists and searches (outputs 1/3).
  *
  * Their TEXT is unchanged, byte for byte: a client that reads only the text sees
  * what it saw before. MCP requires structuredContent to be an object, so the
@@ -74,8 +73,7 @@ export function pageStructured(
 }
 
 /**
- * The structured form of a read that may find nothing (task
- * k170byeq1nzzv2q1z6qpag5fp18hvj8a): its text stays the row as JSON, or JSON
+ * The structured form of a read that may find nothing: its text stays the row as JSON, or JSON
  * null; an outputSchema must be an object, so the absence is said as
  * { found: false, id } (id: what was asked for) and a row as
  * { found: true, item }.

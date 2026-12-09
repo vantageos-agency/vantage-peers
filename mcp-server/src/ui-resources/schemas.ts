@@ -1,7 +1,6 @@
 /**
  * Zod discriminated union schemas for VantagePeers ui:// resources M3 json-render.
  *
- * Mission instance : sigma-vantage-peers-mcp-gui-iframe-embed-v1 (k5730xct6rvrwkvxhy5t5js12d87jwfw).
  * M2 prepares these schemas for M3 Registry json-render + __VP_TOOL_RESULT__<json> stream marker.
  *
  * Cross-fleet : Mu vantage-bridge sidepanel S3 will consume the same schemas

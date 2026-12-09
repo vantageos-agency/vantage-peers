@@ -65,8 +65,8 @@ const RETRIED_METHODS = new Set(["query"]);
  *     access it already had at the Convex layer while leaving the MCP-layer
  *     guard as the (unchanged) isolation boundary for it.
  *
- *     Task k173r2p1yh94m5f7yvgr1b30gx8dn3ez removed the DCR-token and
- *     legacy mcpTenants bearer branches entirely (auth.ts no longer sets
+ *     The DCR-token and
+ *     legacy mcpTenants bearer branches were removed entirely (auth.ts no longer sets
  *     an oauthContext for either shape — that credential class is refused
  *     with 401 before it ever reaches this selector).
  */
@@ -98,7 +98,7 @@ export function selectConvexClientForRequest(
 		return createServiceAccountClient(convexUrl);
 	}
 	// Every other bearer reaches Convex as the service account ACTING FOR its own
-	// organisation (task k179y0wpsd6fv7055f4p2w6b358hdrxe). The org is the
+	// organisation. The org is the
 	// permanent ID `oauth:getAccessTokenByHash` read LIVE from the token row's
 	// ACTIVE mapping: a verified claim of the principal, never a tool argument.
 	// A bearer whose org resolves to no ID gets no client at all.

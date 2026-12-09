@@ -11,10 +11,6 @@
  * arguments.
  *
  * RFC parent: decisions/okf-bridge-phase-1-rfc-2026-06-18.md (commit 6613610).
- * Mission:    k5779qbxhwrfjmj02t31yvehns8911jp (VP Cloud Dashboard).
- * Task:       k1796g7g7y03gn9rd6z7psenk98910vt.
- *
- * Orchestrator: Sigma — VantagePeers | 2026-06-20
  */
 
 import type { McpServer } from "@modelcontextprotocol/server";

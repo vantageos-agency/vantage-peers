@@ -1,0 +1,75 @@
+{
+	"_doc": "Legitimate shape matches in the npm-published surface of mcp-server. Read by scripts/check-npm-surface-shape.mjs. Each entry: match (exact matched text), optional file (package-relative), optional context (substring the line must contain), reason (ten characters or more). An entry that matches nothing fails the check.",
+	"entries": [
+		{
+			"match": "j57fakefakefakefakefakefakefakef",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example document id in tool descriptions; the repeated 'fake' body is not a real row"
+		},
+		{
+			"match": "m97fakefakefakefakefakefakefakef",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example fix-pattern id in tool descriptions; not a real row"
+		},
+		{
+			"match": "b2vfakefakefakefakefakefakefakef",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example task id (pause_task / resume_task); not a real row"
+		},
+		{
+			"match": "r57fakefakefakefakefakefakefakef",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example agent id (reorder_queue / next_task); not a real row"
+		},
+		{
+			"match": "k17fakefakefakefakefakefakefake1",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example task id (reorder_queue taskIds); not a real row"
+		},
+		{
+			"match": "k17fakefakefakefakefakefakefake2",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example task id (reorder_queue taskIds); not a real row"
+		},
+		{
+			"match": "k17fakefakefakefakefakefakefakef",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example task id (get_task); not a real row"
+		},
+		{
+			"match": "k57fakefakefakefakefakefakefakef",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example mission / mandate / recurring-task id; not a real row"
+		},
+		{
+			"match": "jn7fakefakefakefakefakefakefakef",
+			"file": "src/tools.ts",
+			"context": "EXAMPLE:",
+			"reason": "fictitious example message id (get_message); not a real row"
+		},
+		{
+			"match": "Day 1",
+			"file": "src/tools.ts",
+			"context": "(Day 1 = 2026-03-06 UTC)",
+			"reason": "public API semantics: the sessionDay field is numbered from this epoch, and the tool descriptions must say so"
+		},
+		{
+			"match": "526201bbc80231daa40ffcdecfc9da4e54e5dc93",
+			"file": "src/serverCard.ts",
+			"reason": "pins the revision of the PUBLIC upstream spec repository (modelcontextprotocol/experimental-ext-server-card) the vendored schema was taken from; not an internal commit"
+		},
+		{
+			"match": "2c772b51edb367f154771d84ddbae87ddba00a624422c8e46f218a9ac03bf042",
+			"file": "src/serverCard.ts",
+			"reason": "sha256 of the vendored public schema.json, so the vendored copy is verifiable against upstream; not an internal identifier"
+		}
+	]
+}
