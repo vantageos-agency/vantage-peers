@@ -3074,6 +3074,19 @@ export const unpark = mutation({
 			verifiedPerson,
 			verifiedOrg,
 		} = args;
+		// R-54: the fleet service account acts inside a transport-verified
+		// organisation (`verifiedOrg`, or the agent it verified, `verifiedActor`).
+		// With neither it is refused (RBAC_DENIED `claimless-service-account`), never
+		// served as master over every tenant's parked tasks. Same helper as
+		// `attachReviewArtifact`; a session or member caller is untouched.
+		const transportScope = await withOrgScope(ctx, {
+			allowNoIdentityMaster: false,
+		});
+		refuseClaimlessServiceAccount(
+			transportScope,
+			{ verifiedActor, verifiedOrg },
+			"tasks:unpark",
+		);
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			callerOrchestrator,
