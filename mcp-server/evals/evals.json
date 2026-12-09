@@ -2633,7 +2633,9 @@
 				"jsonKeys": ["taskId", "status"],
 				"textIncludes": ["\"status\": \"todo\""]
 			},
-			"expectations": ["tasks:unpark is called; the parked task returns to todo and records unparkedAt and unparkedBy"],
+			"expectations": [
+				"tasks:unpark is called; the parked task returns to todo and records unparkedAt and unparkedBy"
+			],
 			"source": "src/tools.ts:7394"
 		},
 		{

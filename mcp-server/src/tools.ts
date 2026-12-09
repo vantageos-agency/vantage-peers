@@ -6309,7 +6309,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			status: taskStatusSchema
 				.default("todo")
 				.describe(
-					'The state the task starts in; set another one only when importing work already under way. ' +
+					"The state the task starts in; set another one only when importing work already under way. " +
 						'Use "parked" for a backlog line that must not be worked now ("[BACKLOG]", "do NOT execute now"): a parked task is never handed out by next_task and never counted as work. ' +
 						'Such a line created as "todo" is refused TASK_BACKLOG_MARKER_REQUIRES_PARKED.',
 				),
@@ -7083,7 +7083,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.optional()
 				.describe(
 					"A new state. Omit to keep it. Blocking goes through block_task and failing through fail_task, each with its own evidence gate; setting done re-stamps completedAt. " +
-					'Setting "parked" sets the task aside (never handed out, not counted as work); a parked task returns to todo only through unpark_task, and a title or description carrying a backlog marker cannot be set to "todo" (TASK_BACKLOG_MARKER_REQUIRES_PARKED).',
+						'Setting "parked" sets the task aside (never handed out, not counted as work); a parked task returns to todo only through unpark_task, and a title or description carrying a backlog marker cannot be set to "todo" (TASK_BACKLOG_MARKER_REQUIRES_PARKED).',
 				),
 			dependsOn: z
 				.array(taskIdSchema)
