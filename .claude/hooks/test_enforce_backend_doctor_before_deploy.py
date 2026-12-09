@@ -641,6 +641,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "0a124cc284bcd53811ceb3178126b203f03c3bb6",
             # re-baselined on 0.10.2, the published latest: CR-4 0 -> 1 added, the other nine identical to 0.10.1 (task k17575ttb1yyrtxtbmp9bz35md8k9dyw)
             "cd80257d1867839101ac168dab61d1c5495ef54f",
+            # R-55 22 -> 21, missions.list / briefingNotes.list page by createdBefore before the bound (task k17fyg55yee3mrxegwq13an69x8cg8em)
+            "a44bc6551517f1485953f9185f850dfb90b7c63f",
         }
         line = entry["output_line"]
         assert line.startswith((f"{rule}: ", f"{rule} VERDICT: ")), rule
