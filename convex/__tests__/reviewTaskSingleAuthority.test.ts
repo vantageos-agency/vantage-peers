@@ -72,7 +72,7 @@ async function refusal(p: Promise<unknown>): Promise<string> {
 		await p;
 	} catch (e) {
 		expect(e).toBeInstanceOf(ConvexError);
-		const data = (e as ConvexError<unknown>).data;
+		const data = (e as ConvexError<string>).data;
 		return typeof data === "string" ? data : JSON.stringify(data);
 	}
 	throw new Error("expected a refusal, the call succeeded");
