@@ -3108,9 +3108,14 @@ export const unpark = mutation({
 		// A claimless call (the fleet service account with no verifiedActor) resolves no
 		// organisation in the session branch above and is refused there, as at reorderQueue.
 		// The task's stored tenant must be the principal's own before anything is written
-		// (same guard as the reorderQueue patch: a row stamped with no tenant is nobody's).
+		// (same guard as the reorderQueue patch, reading the row's own orgId and clerkOrgId: a row
+		// stamped with no tenant is nobody's).
 		const stored = await ctx.db.get(args.taskId);
-		if (stored === null || !sameOrg({ id: stored.clerkOrgId }, { id: principal.orgId })) {
+		if (
+			stored === null ||
+			(stored.orgId === undefined && stored.clerkOrgId === undefined) ||
+			!sameOrg({ id: stored.clerkOrgId }, { id: principal.orgId })
+		) {
 			throw rbacDenied(
 				door,
 				"unpark-task-other-organisation",
