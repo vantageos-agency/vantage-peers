@@ -70,6 +70,7 @@ import type * as lib_auth from "../lib/auth.js";
 import type * as lib_authOrgMapping from "../lib/authOrgMapping.js";
 import type * as lib_backendManifest from "../lib/backendManifest.js";
 import type * as lib_blockedOnMe from "../lib/blockedOnMe.js";
+import type * as lib_codeWorkTask from "../lib/codeWorkTask.js";
 import type * as lib_commitSha from "../lib/commitSha.js";
 import type * as lib_debateTemplate from "../lib/debateTemplate.js";
 import type * as lib_documentClientDenial from "../lib/documentClientDenial.js";
@@ -276,6 +277,7 @@ declare const fullApi: ApiFromModules<{
   "lib/authOrgMapping": typeof lib_authOrgMapping;
   "lib/backendManifest": typeof lib_backendManifest;
   "lib/blockedOnMe": typeof lib_blockedOnMe;
+  "lib/codeWorkTask": typeof lib_codeWorkTask;
   "lib/commitSha": typeof lib_commitSha;
   "lib/debateTemplate": typeof lib_debateTemplate;
   "lib/documentClientDenial": typeof lib_documentClientDenial;

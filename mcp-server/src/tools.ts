@@ -6350,7 +6350,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.optional()
 				.describe(
 					"Only to assign the task against its repository's route (to a station other than the route's owner or reviewer). " +
-						"At least 10 characters saying why; it is recorded on the task. It never excuses a repository you have not declared. Omit it for a task that follows the route.",
+						"Say why, in a sentence; it is recorded on the task. It never excuses a repository you have not declared. Omit it for a task that follows the route.",
 				),
 		},
 		{
@@ -7132,7 +7132,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.optional()
 				.describe(
 					"Only when reassigning (assignedTo) a task that has a stored repository to a station other than that repository's route allows (its owner, or for a review task its reviewer or fallback). " +
-						"At least 10 characters saying why; it is recorded on the task. Without it such a reassignment is refused. Omit it otherwise.",
+						"Say why, in a sentence; it is recorded on the task. Without it such a reassignment is refused. Omit it otherwise.",
 				),
 		},
 		{
