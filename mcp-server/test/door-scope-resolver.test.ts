@@ -375,6 +375,7 @@ const SITES: [string, string, Legacy, boolean][] = [
 	["update_task", "tasks:update", personAndOrg, true],
 	["complete_task", "tasks:complete", personAndOrg, true],
 	["start_task", "tasks:start", personAndOrg, true],
+	["unpark_task", "tasks:unpark", personAndOrg, true],
 	["fail_task", "tasks:failTask", org, false],
 	["pause_task", "tasks:pause", org, false],
 	["resume_task", "tasks:resume", org, false],

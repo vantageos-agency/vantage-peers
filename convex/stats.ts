@@ -303,6 +303,7 @@ const TASK_STATUSES = [
 	"done",
 	"cancelled",
 	"failed",
+	"parked",
 ] as const;
 
 /**

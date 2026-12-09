@@ -1,4 +1,5 @@
 import { requireProject } from "./lib/taskProject";
+import { requireNoBacklogMarkerAsTodo } from "./lib/backlogMarkers";
 import {
 	type ActingPrincipal,
 	assertOrgAdmin,
@@ -168,6 +169,8 @@ const statusValidator = v.union(
 	v.literal("cancelled"),
 	// T1 — see convex/schema.ts:status for the full rationale.
 	v.literal("failed"),
+	// A task that must not be worked now — see convex/schema.ts:status.
+	v.literal("parked"),
 );
 
 // Valid task status values for runtime validation
@@ -179,6 +182,7 @@ const TASK_STATUSES = [
 	"done",
 	"cancelled",
 	"failed",
+	"parked",
 ] as const;
 type TaskStatus = (typeof TASK_STATUSES)[number];
 
@@ -598,6 +602,10 @@ const taskFullValidator = v.object({
 	// Day 157 — terminal cancelled status (see schema.ts).
 	cancelledBy: v.optional(creatorValidator),
 	cancelReason: v.optional(v.string()),
+	// A parked task that was explicitly unparked (tasks:unpark) — see convex/schema.ts.
+	unparkedAt: v.optional(v.number()),
+	unparkedBy: v.optional(v.string()),
+	unparkedById: v.optional(v.string()),
 	// Day 159 — block_task commitment fields (see schema.ts:293,298).
 	blockedOnTaskId: v.optional(v.id("tasks")),
 	blockedOnNobodyReason: v.optional(v.string()),
@@ -1145,6 +1153,7 @@ export const create = mutation({
 			// Last check before the write: a caller refused for who they are
 			// learns nothing about the project rule.
 			taskArgs.project = requireProject(taskArgs.project, "tasks:create");
+			await requireNoBacklogMarkerAsTodo(ctx, { ...taskArgs, door: "tasks:create" });
 			return await judgeRoute(
 				await insertTask(
 					ctx,
@@ -1164,6 +1173,7 @@ export const create = mutation({
 		const createdById = scope.callerActorId;
 		// Last check before the write (see the human path above).
 		taskArgs.project = requireProject(taskArgs.project, "tasks:create");
+		await requireNoBacklogMarkerAsTodo(ctx, { ...taskArgs, door: "tasks:create" });
 		return await judgeRoute(
 			await insertTask(
 				ctx,
@@ -1259,6 +1269,9 @@ export const get = query({
 			// Day 157 — terminal cancelled status (see schema.ts).
 			cancelledBy: v.optional(creatorValidator),
 			cancelReason: v.optional(v.string()),
+			unparkedAt: v.optional(v.number()),
+			unparkedBy: v.optional(v.string()),
+			unparkedById: v.optional(v.string()),
 			// Day 159 — block_task commitment fields (see schema.ts:293,298).
 			blockedOnTaskId: v.optional(v.id("tasks")),
 			blockedOnNobodyReason: v.optional(v.string()),
@@ -1397,6 +1410,9 @@ export const getById = query({
 			// Day 157 — terminal cancelled status (see schema.ts).
 			cancelledBy: v.optional(creatorValidator),
 			cancelReason: v.optional(v.string()),
+			unparkedAt: v.optional(v.number()),
+			unparkedBy: v.optional(v.string()),
+			unparkedById: v.optional(v.string()),
 			// Day 159 — block_task commitment fields (see schema.ts:293,298).
 			blockedOnTaskId: v.optional(v.id("tasks")),
 			blockedOnNobodyReason: v.optional(v.string()),
@@ -2764,6 +2780,33 @@ export const update = mutation({
 		const routeOverride = validRouteOverride(fields.routeOverrideReason, "tasks:update");
 		if (routeOverride !== undefined) fields.routeOverrideReason = routeOverride;
 
+		// A parked task leaves "parked" only through tasks:unpark, the explicit
+		// decision; update_task cannot move it back to todo. Judged after
+		// authorisation, so a refused caller learns nothing about the row.
+		if (task.status === "parked" && fields.status === "todo") {
+			throw new ConvexError(
+				`TASK_PARKED_USE_UNPARK: task ${taskId} is parked — update_task cannot set it to "todo". Use unpark_task (tasks:unpark), the explicit decision that it should be worked now — ${JSON.stringify({ code: "TASK_PARKED_USE_UNPARK", taskId, use: "unpark" })}`,
+			);
+		}
+		// A backlog marker cannot be stored as todo. Judged on the row AS IT WILL BE
+		// STORED, and only when this call sets status todo or rewrites the title or
+		// description: an unrelated edit of a legacy row is not refused for text it did
+		// not touch (the park migration moves those).
+		const effectiveStatus = fields.status ?? task.status;
+		if (
+			effectiveStatus === "todo" &&
+			(fields.status === "todo" ||
+				fields.title !== undefined ||
+				fields.description !== undefined)
+		) {
+			await requireNoBacklogMarkerAsTodo(ctx, {
+				status: effectiveStatus,
+				title: fields.title ?? task.title,
+				description: fields.description ?? task.description,
+				door: "tasks:update",
+			});
+		}
+
 		// Build patch object with only provided fields
 		const patch: Record<string, any> = { updatedAt: Date.now() };
 		for (const [key, value] of Object.entries(fields)) {
@@ -2960,7 +3003,8 @@ export const update = mutation({
 			((patch.assignedTo !== undefined && patch.assignedTo !== task.assignedTo) ||
 				patch.status === "done" ||
 				patch.status === "cancelled" ||
-				patch.status === "failed")
+				patch.status === "failed" ||
+				patch.status === "parked")
 		) {
 			patch.queueRank = undefined;
 		}
@@ -2999,6 +3043,78 @@ export const update = mutation({
 			await unblockWaitersOn(ctx, taskId, patch.completedAt ?? Date.now());
 		}
 
+		return null;
+	},
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// unpark — the ONLY way a parked task returns to todo. Same caller authority as
+// `update` on that task (creator, assignee, fleet system, or the human member path);
+// the backlog-marker check does not apply: unparking is the explicit decision that the
+// task should be worked now. Records unparkedAt and unparkedBy (+ the actor ID).
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const unpark = mutation({
+	args: {
+		taskId: v.id("tasks"),
+		callerOrchestrator: v.optional(creatorValidator),
+		agentCredentialSecret: v.optional(v.string()),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
+		verifiedPerson: v.optional(verifiedPersonValidator),
+	},
+	returns: v.null(),
+	handler: async (ctx, args) => {
+		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:unpark", …) (imperative); the dashboard has no unpark control. The AUTH_REQUIRED/RBAC_DENIED throw is a refusal the MCP layer catches, never a render crash.
+		const {
+			taskId,
+			callerOrchestrator,
+			agentCredentialSecret,
+			verifiedActor,
+			verifiedPerson,
+			verifiedOrg,
+		} = args;
+		const callerScope = await requireAuthenticatedCaller(
+			ctx,
+			callerOrchestrator,
+			agentCredentialSecret,
+			verifiedActor,
+			{ proof: verifiedPerson, door: "tasks:unpark" },
+			{ proof: verifiedOrg, door: "tasks:unpark" },
+		);
+		const actingName = actingNameOf(callerScope, callerOrchestrator);
+		const verifiedOrgSlug = await resolveDoorVerifiedOrg(ctx, verifiedOrg, "tasks:unpark");
+		const task = await ctx.db.get(taskId);
+		if (task === null) {
+			throw new ConvexError(
+				`TASK_NOT_FOUND: Task ${taskId} not found — ${JSON.stringify({ taskId })}`,
+			);
+		}
+		await assertRowInVerifiedOrg(ctx, task, verifiedOrgSlug, taskId, "tasks:unpark");
+		const memberActor = await authorizeTaskActor(
+			ctx,
+			task,
+			actingName,
+			taskId,
+			callerScope,
+			"tasks:unpark",
+		);
+		if (task.status !== "parked") {
+			throw new ConvexError(
+				`TASK_NOT_PARKED: task ${taskId} is "${task.status}", not parked — only a parked task can be unparked — ${JSON.stringify({ code: "TASK_NOT_PARKED", taskId, status: task.status })}`,
+			);
+		}
+		const actor = memberActor ?? actingName;
+		const actorId = memberActor ?? callerScope.callerActorId;
+		const now = Date.now();
+		await ctx.db.patch(taskId, {
+			status: "todo",
+			unparkedAt: now,
+			...(actor !== undefined ? { unparkedBy: actor } : {}),
+			...(actorId !== undefined ? { unparkedById: actorId } : {}),
+			...(memberActor !== undefined ? { lastActedBy: memberActor } : {}),
+			updatedAt: now,
+		});
 		return null;
 	},
 });
@@ -6947,6 +7063,7 @@ export const searchTasksByKeyword = query({
 				v.literal("review"),
 				v.literal("blocked"),
 				v.literal("done"),
+				v.literal("parked"),
 			),
 		),
 		project: v.optional(v.string()),
