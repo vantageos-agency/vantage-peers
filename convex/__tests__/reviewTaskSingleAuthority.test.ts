@@ -78,7 +78,13 @@ async function refusal(p: Promise<unknown>): Promise<string> {
 	throw new Error("expected a refusal, the call succeeded");
 }
 
-describe("one open review task per PR (by_review_pr is the single authority)", () => {
+// The first mutation of each test lazily imports and transforms the whole convex/
+// module glob (tasks.ts is among the largest). Alone that costs ~0.7 s; inside the
+// 850-file full run, with every worker transforming at once, it can pass vitest's 5 s
+// default, which fails the first tests of the file (T1, T2) while the logic is sound.
+// The budget is the cold-import cost under load, the same declaration the other
+// module-glob suites make (e.g. unownedModules.twoPoles.test.ts, 60_000).
+describe("one open review task per PR (by_review_pr is the single authority)", { timeout: 60_000 }, () => {
 	test("T1: create_task then the webhook -> one open task, the create_task brief intact", async () => {
 		const t = await createT();
 		const id = await createReview(t, "[REVIEW] PR #42 acme/app — x");
