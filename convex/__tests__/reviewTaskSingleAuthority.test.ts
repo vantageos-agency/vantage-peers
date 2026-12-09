@@ -1,0 +1,146 @@
+/// <reference types="vite/client" />
+// A PR has at most ONE open review task, whichever door created it. The single
+// authority is the server-side by_review_pr key (reviewPrRepoFullName,
+// reviewPrNumber, status): the public tasks:create stamps it and refuses a second
+// open task for the same PR; the webhook path (createOrUpdateReviewTask) reads the
+// same key and never rewrites a brief a station wrote. No timer, no retry: the
+// check and the insert share one serializable mutation.
+
+import { ConvexError } from "convex/values";
+import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { seedBillableProjects } from "../../tests/lib/seedBillableProjects";
+import { seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import { api, internal } from "../_generated/api";
+import schema from "../schema";
+
+const modules = Object.fromEntries(
+	Object.entries(import.meta.glob("../**/*.ts")).filter(
+		([path]) =>
+			!path.includes("ragSync") &&
+			!path.includes("search") &&
+			!path.includes("backfill"),
+	),
+);
+
+type T = ReturnType<typeof convexTest>;
+
+async function createT(): Promise<T> {
+	const t = convexTest(schema, modules).withIdentity({
+		subject: "test-service-account-user-id",
+	}) as unknown as T;
+	await seedBillableProjects(t);
+	await seedFleetAgents(t, ["eta", "sigma"]);
+	return t;
+}
+
+const BRIEF = "Human-written brief: review scope, risks, and what to run.";
+
+const createReview = (t: T, title: string, description = BRIEF) =>
+	t.mutation(api.tasks.create, {
+		project: "test-project",
+		title,
+		description,
+		assignedTo: "eta",
+		priority: "high",
+		status: "todo",
+		createdBy: "sigma",
+	});
+
+const webhook = (t: T, repoFullName: string, prNumber: number) =>
+	t.mutation(internal.tasks.createOrUpdateReviewTask, {
+		repoFullName,
+		prNumber,
+		prTitle: "webhook title",
+		description: "webhook boilerplate",
+		assignedTo: "eta",
+		project: "test-project",
+		priority: "medium",
+		createdBy: "system",
+		tags: ["github", "pr-review"],
+	});
+
+const openReviewRows = (t: T) =>
+	t.run(async (ctx) =>
+		(await ctx.db.query("tasks").collect()).filter(
+			(r) => r.isReviewTask === true && r.status !== "done" && r.status !== "cancelled",
+		),
+	);
+
+async function refusal(p: Promise<unknown>): Promise<string> {
+	try {
+		await p;
+	} catch (e) {
+		expect(e).toBeInstanceOf(ConvexError);
+		const data = (e as ConvexError<unknown>).data;
+		return typeof data === "string" ? data : JSON.stringify(data);
+	}
+	throw new Error("expected a refusal, the call succeeded");
+}
+
+describe("one open review task per PR (by_review_pr is the single authority)", () => {
+	test("T1: create_task then the webhook -> one open task, the create_task brief intact", async () => {
+		const t = await createT();
+		const id = await createReview(t, "[REVIEW] PR #42 acme/app — x");
+		const hookId = await webhook(t, "acme/app", 42);
+		expect(hookId).toBe(id);
+		const rows = await openReviewRows(t);
+		expect(rows).toHaveLength(1);
+		expect(rows[0].title).toBe("[REVIEW] PR #42 acme/app — x");
+		expect(rows[0].description).toBe(BRIEF);
+		expect(rows[0].priority).toBe("high");
+	});
+
+	test("T2: two create_task for one PR -> second refused REVIEW_TASK_EXISTS naming the first", async () => {
+		const t = await createT();
+		const first = await createReview(t, "[REVIEW] PR #42 acme/app — x");
+		const text = await refusal(createReview(t, "[REVIEW] PR #42 acme/app — again"));
+		expect(text).toContain("REVIEW_TASK_EXISTS");
+		expect(text).toContain(first);
+		expect(await openReviewRows(t)).toHaveLength(1);
+	});
+
+	test("T3: webhook first, then create_task -> refused, one open row", async () => {
+		const t = await createT();
+		const hookId = await webhook(t, "acme/app", 42);
+		const text = await refusal(createReview(t, "[REVIEW] PR #42 acme/app — x"));
+		expect(text).toContain("REVIEW_TASK_EXISTS");
+		expect(text).toContain(String(hookId));
+		expect(await openReviewRows(t)).toHaveLength(1);
+	});
+
+	test("T4: unwired repo, create_task alone -> one row stamped with the PR key", async () => {
+		const t = await createT();
+		await createReview(t, "[REVIEW] PR #7 acme/app — x");
+		const rows = await openReviewRows(t);
+		expect(rows).toHaveLength(1);
+		expect(rows[0].reviewPrRepoFullName).toBe("acme/app");
+		expect(rows[0].reviewPrNumber).toBe(7);
+	});
+
+	test("T5: a done review task never blocks a re-pin", async () => {
+		const t = await createT();
+		const first = await createReview(t, "[REVIEW] PR #42 acme/app — x");
+		await t.run(async (ctx) => ctx.db.patch(first, { status: "done" }));
+		const second = await createReview(t, "[REVIEW] PR #42 acme/app — re-pin");
+		expect(second).not.toBe(first);
+		expect(await openReviewRows(t)).toHaveLength(1);
+	});
+
+	test("T6: same PR number on another repo is accepted", async () => {
+		const t = await createT();
+		await createReview(t, "[REVIEW] PR #42 acme/app — x");
+		await createReview(t, "[REVIEW] PR #42 acme/other — x");
+		expect(await openReviewRows(t)).toHaveLength(2);
+	});
+
+	test("T7: non-review titles mentioning PR #42 are unaffected", async () => {
+		const t = await createT();
+		await createReview(t, "[REVIEW] PR #42 acme/app — x");
+		await createReview(t, "Follow up on PR #42 acme/app");
+		await createReview(t, "Follow up on PR #42 acme/app");
+		const all = await t.run(async (ctx) => ctx.db.query("tasks").collect());
+		expect(all).toHaveLength(3);
+		expect(all.filter((r) => r.reviewPrNumber !== undefined)).toHaveLength(1);
+	});
+});
