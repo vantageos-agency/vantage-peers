@@ -38,6 +38,7 @@ import {
 } from "./lib/missionActors";
 import { requireId } from "./lib/ids";
 import { resolveHumanActor } from "./lib/humanActor";
+import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
 import {
 	resolveVerifiedPerson,
 	verifiedPersonValidator,
@@ -307,6 +308,16 @@ export const create = mutation({
 					actForOrgMapping: forOrg.mapping,
 				});
 			}
+		}
+		// The fleet's own work orders are written in English (task
+		// k176hj04wwnpv5shn5x61dw93s8cepdh). Judged on the FINAL scope, so a create made
+		// for a client organisation is never refused here; client organisations write in
+		// their own language.
+		if (scope.isMaster) {
+			requireEnglishWorkOrder(
+				{ name: args.name, description: args.description, brief: args.brief },
+				"missions:create",
+			);
 		}
 		if (!scope.isMaster && scope.orgSlug === null) {
 			throw new ConvexError(
