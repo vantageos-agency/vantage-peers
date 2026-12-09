@@ -7390,26 +7390,22 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	defineTool(
 		server,
 		authCtx,
-		{ kind: "from", fromArg: "callerOrchestrator" },
+		{
+			kind: "public",
+			reason:
+				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:unpark on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the task's creator or assignee agent, judged by agent ID, in the task's own organisation; a person bearer carries no verifiedActor over MCP, so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged",
+		},
 		"unpark_task",
 		"Return a parked task to todo: the explicit decision that a backlog line should now be worked. " +
 			"A parked task is one set aside because it must not be worked now; it is never handed out by next_task and not counted as work until unparked. " +
 			"Returns { taskId, status: 'todo' }. The server records when and by whom it was unparked (unparkedAt, unparkedBy). " +
-			"Allowed to whoever may update the task (its creator or assignee); a task that is not parked is refused TASK_NOT_PARKED. " +
+			"Allowed to the task's creator or assignee, judged by the agent your connection resolves (no acting name is taken); another agent, a claimless call and another organisation's task are refused (RBAC_DENIED); a task that is not parked is refused TASK_NOT_PARKED. " +
 			"WHEN: a product deliverable now needs the work a backlog line traced. " +
-			"EXAMPLE: unpark_task taskId='k178d3ns...' callerOrchestrator='beta'.",
+			"EXAMPLE: unpark_task taskId='k178d3ns...'.",
 		{
 			taskId: taskIdSchema.describe(
 				"The parked task to return to todo: its taskId as returned by create_task, list_tasks (status ['parked']) or get_task.",
 			),
-			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
-			callerOrchestrator: creatorSchema
-				.optional()
-				.describe(
-					"The agent acting on this task; it must be the task's creator or assignee. " +
-						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-						"Without a resolved agent, omitting it is refused. A signed-in person may omit it and acts in its own name.",
-				),
 		},
 		{
 			outputSchema: taskStatusServedOutputSchema,
@@ -7418,16 +7414,16 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			openWorldHint: false,
 			destructiveHint: false,
 			title: "Unpark task",
-			personDoor: true,
 		},
-		async ({ taskId, callerOrchestrator }) => {
+		async ({ taskId }) => {
 			try {
 				const orgDenied = unresolvedOrgDenial("unpark_task");
 				if (orgDenied) return orgDenied;
+				// verifiedActor is added by the wrapped client (VERIFIED_ACTOR_DOORS);
+				// the door judges the caller, the tool names no one.
 				await convex.mutation("tasks:unpark", {
 					taskId: taskId as Id<"tasks">,
-					callerOrchestrator,
-					...doorClaim("tasks:unpark", callerOrchestrator),
+					...doorClaim("tasks:unpark"),
 				});
 				const structured: Record<string, unknown> = {
 					taskId,

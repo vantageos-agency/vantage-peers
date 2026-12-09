@@ -365,7 +365,7 @@ taskDoor(
 taskDoor(
 	"unpark_task",
 	"parked",
-	(taskId) => ({ taskId, callerOrchestrator: "mimir" }),
+	(taskId) => ({ taskId }),
 	(r) => r?.status === "todo",
 );
 taskDoor(

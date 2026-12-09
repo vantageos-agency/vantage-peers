@@ -34,14 +34,22 @@ function resolveRef(dotted: string) {
 	return (anyApi as Record<string, Record<string, unknown>>)[mod][fn];
 }
 
+// `verifiedActor` is what the wrapped client adds to a VERIFIED_ACTOR_DOORS door from the
+// connection's resolved agent (the tool names no one); this fake stands in for it.
 function makeFakeConvexClient(
 	t: ReturnType<typeof convexTest>,
+	actorClaim?: () => { agentId: string; orgSlug: string },
 ): ConvexHttpClient {
 	return {
 		query: (name: string, args: unknown) =>
 			t.query(resolveRef(name) as never, args as never),
 		mutation: (name: string, args: unknown) =>
-			t.mutation(resolveRef(name) as never, args as never),
+			t.mutation(
+				resolveRef(name) as never,
+				(name === "tasks:unpark" && actorClaim !== undefined
+					? { ...(args as object), verifiedActor: actorClaim() }
+					: args) as never,
+			),
 		action: (name: string, args: unknown) =>
 			t.action(resolveRef(name) as never, args as never),
 	} as unknown as ConvexHttpClient;
@@ -102,19 +110,22 @@ const titlesOf = (rows: unknown): string[] => {
 describe("parked status at the MCP boundary", () => {
 	let t: ReturnType<typeof convexTest>;
 	let tools: Map<string, CapturedTool>;
+	let sigmaClaim: { agentId: string; orgSlug: string };
 
 	beforeAll(async () => {
 		t = convexTest(schema as never, modules as never).withIdentity({
 			subject: "test-service-account-user-id",
 		});
-		await seedFleetAgents(t, ["sigma"]);
+		const agents = await seedFleetAgents(t, ["sigma"]);
+		const sigma = await t.run(async (ctx) => await ctx.db.get(agents.sigma));
+		sigmaClaim = { agentId: agents.sigma as string, orgSlug: sigma?.orgSlug ?? "" };
 		await seedBillableProjects(t);
 		// The marker list is data: seed the defaults the way the operator does.
 		await t.mutation(
 			anyApi.taskBacklogMarkers.seedDefaults as never,
 			{} as never,
 		);
-		tools = captureTools(makeFakeConvexClient(t));
+		tools = captureTools(makeFakeConvexClient(t, () => sigmaClaim));
 	});
 
 	const base = {
@@ -184,14 +195,22 @@ describe("parked status at the MCP boundary", () => {
 			title: "Parked then unparked",
 			status: "parked",
 		});
+		// A seat's task is stamped with its organisation; the door judges the target by it.
+		await t.run(async (ctx) => {
+			const agent = await ctx.db.get(sigmaClaim.agentId as never);
+			await ctx.db.patch(created.taskId as never, {
+				orgId: sigmaClaim.orgSlug,
+				clerkOrgId: (agent as { clerkOrgId?: string } | null)?.clerkOrgId,
+			} as never);
+		});
 		const res = await callJson(tool("unpark_task"), {
 			taskId: created.taskId,
-			callerOrchestrator: "sigma",
 		});
 		expect(res).toEqual({ taskId: created.taskId, status: "todo" });
 		const row = await callJson(tool("get_task"), { taskId: created.taskId });
 		expect(row.status).toBe("todo");
 		expect(typeof row.unparkedAt).toBe("number");
 		expect(row.unparkedBy).toBe("sigma");
+		expect(row.unparkedById).toBe(sigmaClaim.agentId);
 	});
 });

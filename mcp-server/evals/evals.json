@@ -2634,31 +2634,10 @@
 				"textIncludes": ["\"status\": \"todo\""]
 			},
 			"expectations": [
-				"tasks:unpark is called; the parked task returns to todo and records unparkedAt and unparkedBy"
+				"tasks:unpark is called with verifiedActor added by the wrapped client, never a typed name; only the task's creator or assignee (by agent ID) is admitted",
+				"the parked task returns to todo and records unparkedAt and unparkedBy"
 			],
-			"source": "src/tools.ts:7394"
-		},
-		{
-			"id": "unpark_task.typed-name-without-agent-credential",
-			"tool": "unpark_task",
-			"op": "callTool",
-			"caller": "master",
-			"runner": "offline",
-			"prompt": "Do this as 'pi' (the client types the acting name in `callerOrchestrator`).",
-			"args": {
-				"taskId": "k1712121212121212121212121212121",
-				"callerOrchestrator": "pi"
-			},
-			"expect": {
-				"isError": true,
-				"textIncludes": ["AGENT_CREDENTIAL_REQUIRED"]
-			},
-			"expectations": [
-				"`callerOrchestrator` is a claim, not an identity: with no per-agent credential on the request, strict mode (the default when VANTAGE_ACTOR_CREDENTIAL_MODE is unset) refuses it",
-				"refused in defineTool (bindActingNames) before the handler and before any backend call",
-				"isError=true, text starts 'AGENT_CREDENTIAL_REQUIRED:' and names the x-vantage-agent-credential header"
-			],
-			"source": "src/registerTool.ts:367"
+			"source": "src/tools.ts:7398"
 		},
 		{
 			"id": "unpark_task.missing-task-id",

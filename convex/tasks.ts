@@ -3048,84 +3048,97 @@ export const update = mutation({
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// unpark — the ONLY way a parked task returns to todo. Same caller authority as
-// `update` on that task (creator, assignee, fleet system, or the human member path);
-// the backlog-marker check does not apply: unparking is the explicit decision that the
-// task should be worked now. Records unparkedAt and unparkedBy (+ the actor ID).
+// unpark — the ONLY way a parked task returns to todo. An identity-bound door, the
+// shape of `reorderQueue`: the caller is the principal the package resolves from the
+// verified session (a person, who must administer the organisation) or from the
+// transport's `verifiedActor` claim (an agent, judged by ID); no name is argued and
+// no organisation is taken from an argument. Admitted: the task's creator or its
+// assignee BY AGENT ID, the fleet principal, or an organisation admin person. The
+// backlog-marker check does not apply: unparking is the explicit decision that the
+// task should be worked now. Records unparkedAt, unparkedBy (the resolved agent's
+// label) and unparkedById (its ID).
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const unpark = mutation({
 	args: {
 		taskId: v.id("tasks"),
-		callerOrchestrator: v.optional(creatorValidator),
-		agentCredentialSecret: v.optional(v.string()),
+		// An AGENT caller: the claim the MCP transport verified, judged by the package
+		// against the fleet service account. Absent = a signed-in person.
 		verifiedActor: v.optional(verifiedActorValidator),
-		verifiedOrg: v.optional(verifiedOrgValidator),
-		verifiedPerson: v.optional(verifiedPersonValidator),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:unpark", …) (imperative); the dashboard has no unpark control. The AUTH_REQUIRED/RBAC_DENIED throw is a refusal the MCP layer catches, never a render crash.
-		const {
-			taskId,
-			callerOrchestrator,
-			agentCredentialSecret,
-			verifiedActor,
-			verifiedPerson,
-			verifiedOrg,
-		} = args;
-		// R-54: the fleet service account acts inside a transport-verified
-		// organisation (`verifiedOrg`, or the agent it verified, `verifiedActor`).
-		// With neither it is refused (RBAC_DENIED `claimless-service-account`), never
-		// served as master over every tenant's parked tasks. Same helper as
-		// `attachReviewArtifact`; a session or member caller is untouched.
+		const door = "tasks:unpark";
+		// R-54: the fleet service account acts inside a transport-verified claim. With
+		// none it is refused (RBAC_DENIED `claimless-service-account`), never served as
+		// master over every tenant's parked tasks; a session or member caller is untouched.
 		const transportScope = await withOrgScope(ctx, {
 			allowNoIdentityMaster: false,
 		});
-		refuseClaimlessServiceAccount(
-			transportScope,
-			{ verifiedActor, verifiedOrg },
-			"tasks:unpark",
-		);
-		const callerScope = await requireAuthenticatedCaller(
-			ctx,
-			callerOrchestrator,
-			agentCredentialSecret,
-			verifiedActor,
-			{ proof: verifiedPerson, door: "tasks:unpark" },
-			{ proof: verifiedOrg, door: "tasks:unpark" },
-		);
-		const actingName = actingNameOf(callerScope, callerOrchestrator);
-		const verifiedOrgSlug = await resolveDoorVerifiedOrg(ctx, verifiedOrg, "tasks:unpark");
-		const task = await ctx.db.get(taskId);
-		if (task === null) {
-			throw new ConvexError(
-				`TASK_NOT_FOUND: Task ${taskId} not found — ${JSON.stringify({ taskId })}`,
+		refuseClaimlessServiceAccount(transportScope, { verifiedActor: args.verifiedActor }, door);
+		// WHO: an agent is resolved by the package from the transport and the service
+		// account's claim; a person from the verified session, who must administer
+		// the organisation. Neither takes an organisation from an argument.
+		let principal: ActingPrincipal;
+		if (args.verifiedActor === undefined) {
+			const caller = await resolveSessionCaller(ctx, door);
+			const admin = assertOrgAdmin(caller.principal, caller.org.id, {
+				adminRoles: ORG_ADMIN_ROLES,
+				door: door,
+			});
+			if (!admin.ok) throw refusalError(admin.refusal);
+			principal = caller.principal;
+		} else {
+			const agentId = args.verifiedActor.agentId;
+			const stamped = (await ctx.db.get(agentId))?.clerkOrgId;
+			const writer = await resolveAgentWriterFromIdentity(
+				ctx.auth,
+				{ verifiedActor: stamped === undefined ? null : { agentId, orgId: stamped } },
+				{
+					principalLookups: orgByIdPrincipalLookups(ctx),
+					orgLookups: orgByIdLookups(ctx),
+					serviceAccountLookups: serviceAccountIdentityLookups(ctx),
+				},
+				{ door },
 			);
+			if (!writer.ok) throw refusalError(writer.refusal);
+			principal = writer.principal;
 		}
-		await assertRowInVerifiedOrg(ctx, task, verifiedOrgSlug, taskId, "tasks:unpark");
-		const memberActor = await authorizeTaskActor(
-			ctx,
-			task,
-			actingName,
-			taskId,
-			callerScope,
-			"tasks:unpark",
-		);
+
+		// The task, read by ID and judged against the principal's organisation by the
+		// package: another organisation's task is REFUSED naming the task, never
+		// unparked and never reported as absent; a task that does not exist is
+		// TASK_NOT_FOUND.
+		const task = await loadTaskOfPrincipalOrg(ctx, principal, args.taskId, door);
+
+		// WHAT: the creator or the assignee, compared BY AGENT ID. An administrator
+		// person was admitted above; the fleet principal is the package's verdict.
+		if (args.verifiedActor !== undefined && principal.kind !== "fleet") {
+			const isParty =
+				task.createdById === principal.principalId ||
+				task.assignedToId === principal.principalId;
+			if (!isParty) {
+				throw rbacDenied(
+					door,
+					"unpark-not-creator-or-assignee",
+					`caller is neither the creator nor the assignee of task ${args.taskId}`,
+				);
+			}
+		}
 		if (task.status !== "parked") {
 			throw new ConvexError(
-				`TASK_NOT_PARKED: task ${taskId} is "${task.status}", not parked — only a parked task can be unparked — ${JSON.stringify({ code: "TASK_NOT_PARKED", taskId, status: task.status })}`,
+				`TASK_NOT_PARKED: task ${args.taskId} is "${task.status}", not parked — only a parked task can be unparked — ${JSON.stringify({ code: "TASK_NOT_PARKED", taskId: args.taskId, status: task.status })}`,
 			);
 		}
-		const actor = memberActor ?? actingName;
-		const actorId = memberActor ?? callerScope.callerActorId;
+		const actorRow =
+			args.verifiedActor === undefined ? null : await ctx.db.get(args.verifiedActor.agentId);
 		const now = Date.now();
-		await ctx.db.patch(taskId, {
+		await ctx.db.patch(args.taskId, {
 			status: "todo",
 			unparkedAt: now,
-			...(actor !== undefined ? { unparkedBy: actor } : {}),
-			...(actorId !== undefined ? { unparkedById: actorId } : {}),
-			...(memberActor !== undefined ? { lastActedBy: memberActor } : {}),
+			unparkedBy: actorRow?.name ?? principal.principalId,
+			unparkedById: principal.principalId,
 			updatedAt: now,
 		});
 		return null;
