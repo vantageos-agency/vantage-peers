@@ -134,8 +134,8 @@ describe("parked status at the MCP boundary", () => {
 		expect(res.status).toBe("parked");
 	});
 
-	it("list_tasks accepts ['parked']; ['open'] and next_task never return it", async () => {
-		const todo = await callJson(tool("create_task"), {
+	it("list_tasks accepts ['parked']; 'open' never returns it (next_task is pinned in convex/tests/tasks/parked.test.ts)", async () => {
+		await callJson(tool("create_task"), {
 			...base,
 			title: "Ready by the tool test",
 			status: "todo",
@@ -150,9 +150,6 @@ describe("parked status at the MCP boundary", () => {
 			status: "open",
 		});
 		expect(titlesOf(open)).toEqual(["Ready by the tool test"]);
-		const next = await callJson(tool("next_task"), { assignedTo: "sigma" });
-		expect(next.found).toBe(true);
-		expect((next.task as { _id: string })._id).toBe(todo.taskId);
 	});
 
 	it("a backlog line created as todo is refused with the parked code; update_task parks it", async () => {
