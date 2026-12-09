@@ -282,7 +282,6 @@ describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", (
 			}),
 			pilot: SEAT,
 			createdBy: SEAT,
-			agentCredentialSecret: clientSecret,
 		} as never);
 		expect(id).toBeTruthy();
 	});
