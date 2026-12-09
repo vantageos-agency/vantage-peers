@@ -19,9 +19,6 @@
  *   ui://vp/v1/messages-feed?recipient=sigma&limit=20
  *
  * Pattern Hybrid 60% static lit-ui + 11% Gen UI + 27% Hybrid (cf vp-gui-views-research-2026-05-28.md).
- *
- * Reference instance Theta : theta-vantage-crm-gui-iframe-embed-v1 (blissful-gopher-531).
- * Mission Sigma : sigma-vantage-peers-mcp-gui-iframe-embed-v1 (k5730xct6rvrwkvxhy5t5js12d87jwfw).
  */
 
 import { RESOURCE_MIME_TYPE } from "@mcp-ui/server";

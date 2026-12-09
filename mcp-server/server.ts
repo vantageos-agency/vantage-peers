@@ -9,7 +9,7 @@
  * surface in src/tools.ts. This guarantees stdio and HTTP transports expose the
  * same tool set (parity locked by src/__tests__/stdio-http-parity.test.ts).
  *
- * Day 102 refactor (fix-pattern m974adhs7wtwb6pt4h0sdxn1k988mnxk):
+ * Refactor:
  * Removed ~3.6k LOC of inline `server.tool(...)` registrations that had drifted
  * out of sync with src/tools.ts, hiding 12 new CRUD-baseline tools from fleet
  * stdio consumers (Claude Code, Codex via npx vantage-peers-mcp).

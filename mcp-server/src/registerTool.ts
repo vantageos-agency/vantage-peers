@@ -25,8 +25,8 @@
  * with `scope` promoted ahead of `name`, so a migration is a one-line change.
  *
  * The `from` kind is the ONLY place the acting name of a `from`-scoped tool is
- * judged; a handler does not re-check it (task k1778c2hvae8e8vz9f5bbbbbb98g62hw
- * slice 1 removed the in-handler copies, which re-decided an answered question).
+ * judged; a handler does not re-check it (an earlier
+ * slice removed the in-handler copies, which re-decided an answered question).
  * Two gates, both before the handler, intersect and never widen:
  *   1. the actor binding — {@link bindActingNames} runs `decideActingClaim` (via `actingClaimRefusal`) on
  *      every declared acting name (`callerOrchestrator`, the `fromArg`);
@@ -112,8 +112,8 @@ export const TOOL_SCOPE_KINDS = [
 export type ToolAuthContext = {
 	readonly oauthCtx?: OAuthContext;
 	/**
-	 * Records that `toolName` was called by this request's caller (tool usage,
-	 * task k17cbr6y6da096t5e1k869kgb18hd0ht). Called by the wrapper AFTER the
+	 * Records that `toolName` was called by this request's caller (tool usage).
+	 * Called by the wrapper AFTER the
 	 * handler resolved or threw, never after a scope refusal; fire-and-forget:
 	 * a throw or a rejection is swallowed and never fails the tool.
 	 */
@@ -144,8 +144,8 @@ function mcpError(message: string): McpTextResult {
  * The refusal text for an acting name the caller's roster does not list. Text
  * only: the decision is `passesScopeFilter`'s, made at the call site. It
  * surfaces the allowed values so an LLM caller can self-correct instead of
- * guessing identifiers (Day 88, Nadia onboarding: Claude.ai guessed "Greek
- * letter" when the allowlist was ["nadia"]).
+ * guessing identifiers (observed: Claude.ai guessed "Greek letter" when the
+ * allowlist held a single person's name).
  */
 export function fromNotOnRosterRefusal(
 	ctx: OAuthContext,
@@ -453,7 +453,7 @@ export const READ_NAMESPACE_NOTE =
 /**
  * bindPersonActingNames — a PERSON (OAuth person token, #1444) acts in its OWN
  * name, "user:<subject>" read from the token row (personActorOf), never from an
- * argument. Task k176ch9tamzab3dnhye94kga1d8fkbhm. Runs only for a person with
+ * argument. Runs only for a person with
  * no agent credential, on a tool that declares acting-name arguments and is not
  * exempt (read-only / own-state). Returns:
  *   - `null`: not this caller, or an acting name names an AGENT: the agent rules
@@ -513,7 +513,7 @@ function bindPersonActingNames(
 /**
  * Wraps a tool's raw zod shape in a STRICT object schema.
  *
- * Root cause fixed here (mission k17at41v7e6re4ht9wbf3cvdah8cepjc, restored
+ * Root cause fixed here (restored
  * after the Day-159 revert of #1189/#1191): the MCP SDK parses
  * `request.params.arguments` against the tool's declared input schema in its
  * default (non-strict) mode BEFORE our handler ever runs
@@ -539,7 +539,7 @@ export function buildStrictInputSchema(
 
 /**
  * Keys a tool no longer declares but still ACCEPTS, and drops before strict
- * validation (task k17e90s1n85hjappy26vs2kww18hxjp1, Pi ruling 2026-11-10).
+ * validation (Pi ruling 2026-11-10).
  * `fields` had no effect on these seven list tools (every row comes back
  * whole); it is removed from their published input schema, and a caller that
  * still sends it must not receive a new refusal for a parameter that did

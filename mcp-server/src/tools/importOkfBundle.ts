@@ -6,7 +6,7 @@
  * namespace, deduplicating by content equality so replays of the same bundle
  * are no-ops.
  *
- * Schema mirror (RULE #24 — Day 108): the Convex import path now persists a
+ * Schema mirror (RULE #24): the Convex import path now persists a
  * per-row `contentHash` (sha256 of each entity's dedup key) on the
  * `memories` / `briefingNotes` / `tasks` tables, indexed by
  * `by_namespace_contentHash` (memories — `[namespace, isLatest, contentHash]`,
@@ -24,11 +24,6 @@
  * Self-host). The Convex action gates cross-tenant writes via the same
  * fail-closed null-identity guard that protects exportOkfBundle (Eta REVISE
  * iter-2 on #888). This wrapper only forwards arguments.
- *
- * Mission: k5779qbxhwrfjmj02t31yvehns8911jp.
- * Task:    k17fja9v7pgnf25yvzkwrj5ch5891bb3.
- *
- * Orchestrator: Sigma — VantagePeers | 2026-06-20
  */
 
 import type { McpServer } from "@modelcontextprotocol/server";

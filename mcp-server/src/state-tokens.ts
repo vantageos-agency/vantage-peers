@@ -2,7 +2,7 @@
  * State tokens — server-side resolution of "living artifact" state at
  * send_message time.
  *
- * ROOT CAUSE (Day 128 brief, VP task from Sigma):
+ * ROOT CAUSE:
  * Orchestrators hand-type living-artifact state into `send_message` prose
  * ("PR #54 -> OPEN", "latest 0.4.6-alpha", "task k17... todo"). That state
  * is read at the START of composing a long message and can be stale by the

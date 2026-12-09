@@ -24,11 +24,7 @@
  *   text/markdown    → raw UTF-8 decode
  *   text/plain       → raw UTF-8 decode
  *
- * Mission: k5779qbxhwrfjmj02t31yvehns8911jp (VP Cloud Dashboard OKF Phase 2).
- * Task:    k17bdmhr2hffhz2t96p65j70nh891wcp (B5 KB ingest).
- * B4 dep:  PR #915 squash 64ca2ba (Clerk JWT layer 2.5 live in prod).
- *
- * Orchestrator: Sigma — VantagePeers | 2026-06-27
+ * Depends on the Clerk JWT auth layer (2.5) in src/auth.ts, PR #915.
  */
 
 import type { McpServer } from "@modelcontextprotocol/server";

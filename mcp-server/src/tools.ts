@@ -409,8 +409,8 @@ export function capListResponseBytes(
 }
 
 /**
- * The byte cap of a paged list that also answers structuredContent (task
- * k17592gg5t2tencwxks3kysghx8htqg8, Eta REVISE on #1714): the rows travel
+ * The byte cap of a paged list that also answers structuredContent (review of
+ * #1714): the rows travel
  * twice, in the text and in structuredContent, so the cap is measured on the
  * WHOLE serialized result ({ content: [text], structuredContent }), never on
  * the text alone.
@@ -460,7 +460,7 @@ export function capPage(
 
 /**
  * capPage for a tool whose text is exactly JSON.stringify(structuredContent)
- * (task k17e90s1n85hjappy26vs2kww18hxjp1, the Manufact 2250 experiment:
+ * (the Manufact 2250 experiment:
  * get_owner_tool_usage, list_diaries). The same rows are kept and cut the same
  * way; the text is the structured object itself, envelope included, so a cut
  * is said by `truncated: true` in both channels, and the whole result is
@@ -587,8 +587,7 @@ function capPageWith(
 
 /**
  * capPage's measurement for an answer that is an OBJECT holding one list in a
- * field (debate_get_room: { room, turns }), task
- * k17d1q04zkfqnwxnjf6rjdbtqh8htnd0. The whole serialized result (text +
+ * field (debate_get_room: { room, turns }). The whole serialized result (text +
  * structuredContent, the same object) is bounded by `maxBytes`. Under it the
  * text is the object's JSON, unchanged, and structuredContent the object.
  * Over it the list is halved until the whole result fits (one entry at
@@ -651,7 +650,7 @@ export function capPageField(
 
 /**
  * capListResponseBytes, also saying whether it cut and which rows the text it
- * returns shows (task k17592gg5t2tencwxks3kysghx8htqg8): the structuredContent
+ * returns shows: the structuredContent
  * of a list is built from these, so it can never disagree with the text.
  * Uncut, `shown` is `items` when it is an array (else empty) and the text is
  * `rawText` unchanged.
@@ -961,7 +960,7 @@ export const bulkCompleteTasksArgsSchema = z.object({
 				.describe(
 					"Close only tasks assigned to this orchestrator, e.g. 'beta'. Omit for every assignee.",
 				),
-			// Day 163 (k171rbm2txe42jxzddyqakbg7n8ch7zr) — mirrors the Convex
+			// Mirrors the Convex
 			// `bulkComplete` filter.status contract EXACTLY: the same four-value
 			// open-status set the scan iterates over (todo/in_progress/review/
 			// blocked — "done"/"cancelled" are terminal and never in-scope for a
@@ -1025,8 +1024,8 @@ export const getBulkCompleteRunArgsSchema = z.object({
 		),
 });
 
-// billing_summary_by_project — Day 130 (k17dhcmzqafve1ayzvh833kf558ae019)
-// closure-gate mission, deliverable #6: refacturation base. Backed by
+// billing_summary_by_project — closure-gate deliverable #6: refacturation
+// base. Backed by
 // Convex `tasks:billingSummaryByProject`.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1098,7 +1097,7 @@ export const TEXT_SEARCH_TOOL_DESCRIPTION =
 	"BM25 full-text keyword search over VantagePeers memories for exact term matching. " +
 	"Returns { items[{ memoryId, namespace, type, content }], truncated? }, best match first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
 	"WHEN: the words or ID to find are known exactly (recall ranks by meaning instead). " +
-	"EXAMPLE: text_search query='Day 92 C3 descriptions' namespace='project/vantage-peers' limit=10.";
+	"EXAMPLE: text_search query='cursor pagination decision' namespace='project/vantage-peers' limit=10.";
 
 export const LIST_BRIEFING_NOTES_TOOL_DESCRIPTION = `List briefing notes filtered by topic, newest first, with cursor paging support. \
 ${listContract("list_briefing_notes")} \
@@ -1119,8 +1118,7 @@ export const SEARCH_BRIEFING_NOTES_BY_KEYWORD_TOOL_DESCRIPTION =
 // decisive verb) but NO source citation line — Eta heuristic proxy for
 // "claimed fleet state without recall upstream".
 //
-// Pi-approved Option C (msg jn779tfjpg68v01db67b4ht20c189c8yw-class).
-// Mission k571gcctka8mq5jbkgpj0a0b2n892ctg — Bloc A PR-I.
+// Design option C, Bloc A PR-I.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const IMPROVISATION_DIGEST_TOOL_NAME = "improvisation_digest";
@@ -1177,7 +1175,7 @@ export const improvisationDigestArgsSchema = z.object({
 // Mirrors `api.briefingNotes.update` Convex mutation. `noteId` is a permissive
 // `z.string()` because Convex `v.id("briefingNotes")` enforces the real shape
 // server-side (same pattern as `update_task`). `callerOrchestrator` is REQUIRED
-// (deny-by-default RBAC per memory j573cwcs3znp0xsvtg34x435jh84b0eg). Arrays
+// (deny-by-default RBAC). Arrays
 // are FULL REPLACE — to clear, pass an empty array; to keep, omit entirely.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -1258,7 +1256,7 @@ export const taskStatusSchema = z
 	.enum(taskStatusValues)
 	.describe("Task status");
 
-// Day 159 — update_task must not advertise "blocked" as a settable status:
+// update_task must not advertise "blocked" as a settable status:
 // the server (convex/tasks.ts `update`) refuses status="blocked" through this
 // verb (BLOCK_VIA_UPDATE_REFUSED) and redirects to block_task, which carries
 // the anti-anonymous-block gate (a cited blockedOnTaskId or an explicit
@@ -1372,10 +1370,9 @@ const coreTeamSchema = z
 // ─────────────────────────────────────────────────────────────────────────────
 // A.7 — project day number derivation
 //
-// VantagePeers uses a sequential "Day N" numbering convention where Day 1 =
-// 2026-03-06 UTC. This is the confirmed epoch: Day 88 = 2026-06-01 (87 days
-// after Day 1), verified from Pi VP task k178tqgzhbhzg1h4vbgn4kwdm987vntn
-// Day 88 brief (2026-06-01).
+// VantagePeers numbers session days sequentially from an epoch: session
+// day 1 is 2026-03-06 UTC, so 2026-06-01 is session day 88 (87 days after
+// the epoch).
 //
 // No Convex-side day-counter table exists. The value is purely clock-based:
 //   dayNumber = floor((nowUTC_midnight - epoch_midnight) / MS_PER_DAY) + 1
@@ -1383,7 +1380,7 @@ const coreTeamSchema = z
 // Callers who pass explicit sessionDay always override this derivation.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** UTC midnight of Day 1 (2026-03-06). All arithmetic is in whole UTC days. */
+/** UTC midnight of session day 1 (2026-03-06). All arithmetic is in whole UTC days. */
 const VP_DAY1_EPOCH_UTC_MS = Date.UTC(2026, 2, 6); // month is 0-indexed: 2 = March
 
 /**
@@ -1685,7 +1682,7 @@ export function mcpConvexError(error: unknown): {
 	if (error instanceof DoorClaimRefusal) {
 		return mcpError(error.message);
 	}
-	// Empirical probe (Day 127, 2026-07-10 — Sigma): Convex redacts
+	// Empirical probe (2026-07-10): Convex redacts
 	// `error.message` to a bare "[Request ID: ...] Server Error" string for
 	// ConvexError throws, but the ACTUAL actionable payload passed to
 	// `throw new ConvexError(...)` server-side survives on `error.data`
@@ -1739,7 +1736,7 @@ export function mcpConvexError(error: unknown): {
 
 // Open to added fields (z.looseObject): a client validates against the schema
 // it read at connect time, so a closed object breaks every older connection on
-// any additive change (task k17e9sx6e8wd951b47wvm0p5qn8hampb).
+// any additive change.
 export const whoamiOutputSchema = z.looseObject({
 	scope_profile_name: z
 		.string()
@@ -2594,7 +2591,7 @@ export const getErrorOutputSchema = z
 	.record(z.string(), z.unknown())
 	.nullable();
 
-// validate_task_payload (F1 — Day 92)
+// validate_task_payload (F1)
 export const validateTaskPayloadOutputSchema = z.object({
 	valid: z.boolean(),
 	errors: z.array(z.string()),
@@ -2688,8 +2685,7 @@ function rosterClaimArgs(ctx: OAuthContext | undefined): {
 }
 
 /**
- * Day 165 fix (task k175ga65p654z200ydj7s8qv5s8cnxfc) — briefingNotes
- * defense-in-depth participant check.
+ * briefingNotes defense-in-depth participant check.
  *
  * The authoritative fix lives in the Convex query itself
  * (convex/briefingNotes.ts get/list/searchBriefingNotesByKeyword): visibility
@@ -2701,7 +2697,7 @@ function rosterClaimArgs(ctx: OAuthContext | undefined): {
  * `createdBy`/`namespace` — they have no notion of `participants`, and they
  * are the ONLY tenant-isolation enforcement some of these tools have when
  * routed through the MCP server's fixed service-account Convex identity
- * (Day 141 fix note: `ctx.auth` resolves the MCP service account, not the
+ * (note: `ctx.auth` resolves the MCP service account, not the
  * real caller, so Convex's own org-scope check does not apply here — the
  * real caller identity only exists as `oauthCtx` at this layer).
  *
@@ -2825,8 +2821,7 @@ async function listPeersFromOrgRoster(
 	// org (`__actingOrg`, authenticatedConvexClient.ts) or carries their own
 	// Clerk session, so Convex resolves an ordinary member and the door answers
 	// `{ refused: true, items: [] }` every time. Reading it turned the whole
-	// listing into a refusal for every client seat (task
-	// k177e8dyrnykk3c56yf2b0pgfs8hhz06). The status fields are null because they
+	// listing into a refusal for every client seat. The status fields are null because they
 	// were not read, never because a profile row is known to be absent.
 	const orgPeers = directory.map(({ name, agentId }) => ({
 		id: name,
@@ -2939,9 +2934,8 @@ export function registerTools(
 	// the roster). The one `filtered` tool that takes an acting name,
 	// bulk_complete_tasks, applies the roster itself (see there).
 	// THE one resolver of the scope a door call carries (doorScope.ts, through
-	// doorCall.ts claimFor, task
-	// k176y0q5jcz3m8m673bf61kva98h49js): verifiedPerson (a PERSON acting in its
-	// own name, k176ch9tamzab3dnhye94kga1d8fkbhm), verifiedOrg (the bearer's
+	// doorCall.ts claimFor): verifiedPerson (a PERSON acting in its own name),
+	// verifiedOrg (the bearer's
 	// verified org) and seatOrgSlug (a seat's org for a recipient-scoped door),
 	// each forwarded exactly when the DOOR accepts it. Every tool goes through
 	// it, write and read alike, so a write can never carry less scope than its
@@ -3025,7 +3019,7 @@ export function registerTools(
 	// fulfilledBy, a BU's new lead), as opposed to the ACTING name a credential
 	// binds (callerOrchestrator / the scope's fromArg, see registerTool.ts
 	// actingNameKeys). An assignee is not an identity claim, so it is never
-	// refused as AGENT_IDENTITY_MISMATCH (task k1748jbt7yfgrv747p8gky1f358fk1r5).
+	// refused as AGENT_IDENTITY_MISMATCH.
 	// The caller naming ITSELF passes: a name its credential binds
 	// (decideActingClaim) AND its roster lists (@vantageos/cloud-identity
 	// passesScopeFilter), the same two gates an acting name passes. Any other
@@ -3249,7 +3243,7 @@ export function registerTools(
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					memoryId,
 					namespace,
@@ -3293,7 +3287,7 @@ export function registerTools(
 		"soft_delete_memory",
 		"Soft-delete a memory so it stops appearing in recall results while remaining in the audit log. " +
 			"Returns { deleted: true, memoryId }. WHEN: use to retire an outdated fact or superseded rule without permanent data loss. " +
-			"EXAMPLE: soft_delete_memory memoryId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: soft_delete_memory memoryId='j57fakefakefakefakefakefakefakef'.",
 		{
 			memoryId: memoryIdSchema.describe(
 				"The memory to retire: its memoryId as returned by store_memory, recall or list_memories.",
@@ -3318,7 +3312,7 @@ export function registerTools(
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { deleted: true, memoryId };
 				return {
 					content: [
@@ -3350,7 +3344,7 @@ export function registerTools(
 			"Returns { memoryId, replacements, contentHashChanged }; a find text that occurs nowhere is refused (REDACT_NO_MATCH), never a silent no-op. " +
 			"WHEN: a credential was pasted into a memory and must not stay retrievable. " +
 			"Allowed for an organisation admin (any memory of the org), for the person who authored the memory, or for the agent (seat) whose verified ID authored it; anyone else is refused with RBAC_DENIED. " +
-			"EXAMPLE: erase_memory memoryId='j57dy3049btafda9m2f5d2ggk987ph3f' redactions=[{find:'sk-live-abc', replaceWith:'[REDACTED]'}].",
+			"EXAMPLE: erase_memory memoryId='j57fakefakefakefakefakefakefakef' redactions=[{find:'sk-live-abc', replaceWith:'[REDACTED]'}].",
 		{
 			memoryId: memoryIdSchema.describe(
 				"The memory holding the secret: its memoryId as returned by recall, list_memories or get_memory.",
@@ -3461,7 +3455,7 @@ export function registerTools(
 			"WHEN: authored content must be gone for good. " +
 			"Allowed for an organisation admin (any row of the org), for the person who wrote the row, or for the agent (seat) whose verified ID wrote it; a row without a stored author ID (legacy, or written by an unverified seat) is erasable by an admin only; anyone else, and any other organisation, is refused with RBAC_DENIED and the row is unchanged. " +
 			"For a secret inside a memory that must otherwise stay, use erase_memory. " +
-			"EXAMPLE: erase_row table='tasks' rowId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: erase_row table='tasks' rowId='j57fakefakefakefakefakefakefakef'.",
 		{
 			table: z
 				.enum(ERASE_ROW_TABLES)
@@ -3520,7 +3514,7 @@ export function registerTools(
 			"Returns { patternId, erased: true, cascaded }, where cascaded counts the dependent rows deleted with it (fixAttempts, searchEntry). " +
 			"WHEN: a fix pattern was recorded in error, or carries content that must be gone for good. " +
 			"Allowed for an admin of the operator organisation only (a fix pattern carries no author, as an issue row carries none); an agent that is not an admin, any client organisation, and a fleet-master call without a proof are refused with RBAC_DENIED and the pattern is unchanged. " +
-			"EXAMPLE: erase_fix_pattern patternId='m9748paffd0emrbwyskj868e1x88kvhj'.",
+			"EXAMPLE: erase_fix_pattern patternId='m97fakefakefakefakefakefakefakef'.",
 		{
 			patternId: patternIdSchema.describe(
 				"The fix pattern to erase: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it.",
@@ -3564,7 +3558,7 @@ export function registerTools(
 		"Fetch a single memory by its memoryId, including relations and episode metadata. " +
 			"Returns { _id, _creationTime, namespace, type, content, createdBy, createdById?, instanceId?, relations[{ targetId, type }], isLatest, ttl?, createdAt, updatedAt, contentHash?, clerkOrgId?, episode? { context, goal, action, outcome, insight, severity } }, the memory row: createdBy is the author, episode is present on an episode only. A memory you may not read, or that does not exist, is an error result ('Memory not found'). " +
 			"WHEN: use when you have a specific memoryId from a prior recall/store and need the full record. " +
-			"EXAMPLE: get_memory memoryId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_memory memoryId='j57fakefakefakefakefakefakefakef'.",
 		{
 			memoryId: memoryIdSchema.describe(
 				"The memory to fetch: its memoryId as returned by recall, text_search, list_memories or store_memory.",
@@ -3592,7 +3586,7 @@ export function registerTools(
 					return mcpError(`Memory not found: ${memoryId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
@@ -3890,8 +3884,8 @@ export function registerTools(
 
 	// oracle-justified: verb: an episode is only ever CREATED (the tool forwards no relations), where
 	//   store_memory UPSERTS (an "updates" relation patches the superseded memory); the two share a table
-	//   group only because both doors now read the person's token row (verifiedPerson, task
-	//   k177e8dyrnykk3c56yf2b0pgfs8hhz06). Pinned on both poles by
+	//   group only because both doors now read the person's token row (verifiedPerson).
+	//   Pinned on both poles by
 	//   convex/__tests__/storeEpisodeNeverSupersedes.test.ts:35 (storeMemory flips the target's isLatest)
 	//   and :54 (storeEpisode with the same relation leaves it latest).
 	defineTool(
@@ -3989,7 +3983,7 @@ export function registerTools(
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					memoryId,
 					type: "episode",
@@ -4013,7 +4007,7 @@ export function registerTools(
 	);
 
 	// ── get_episode ────────────────────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper: episodes are stored as memories with type='episode'
 	// (no separate table — see hotfix 7f958d0). This calls memories:getMemory
 	// and asserts type='episode' so callers get a non-leaky 404 on wrong-type IDs.
@@ -4031,7 +4025,7 @@ export function registerTools(
 			"Episodes are memories with type='episode' carrying context/goal/action/outcome/insight + severity. " +
 			"Returns { _id, _creationTime, namespace, type, content, createdBy, createdById?, instanceId?, relations[{ targetId, type }], isLatest, ttl?, createdAt, updatedAt, contentHash?, clerkOrgId?, episode? { context, goal, action, outcome, insight, severity } }, the episode's memory row: the structured fields are under episode, the author is createdBy. An ID that is not an episode, or that you may not read, is an error result ('Episode not found'). " +
 			"WHEN: use when you have an episodeId from store_episode or a prior search and need the full record. " +
-			"EXAMPLE: get_episode episodeId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_episode episodeId='j57fakefakefakefakefakefakefakef'.",
 		{
 			episodeId: episodeIdSchema.describe(
 				"The episode to fetch: the memoryId returned by store_episode, list_episodes or search_episodes_by_semantic.",
@@ -4067,7 +4061,7 @@ export function registerTools(
 					return mcpError(`Episode not found: ${episodeId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
@@ -4085,7 +4079,7 @@ export function registerTools(
 	);
 
 	// ── list_episodes ──────────────────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper on memories:listMemories with type='episode' forced.
 
 	defineTool(
@@ -4226,7 +4220,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 	);
 
 	// ── search_episodes_by_keyword ─────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper on search:textSearch with type='episode' forced.
 
 	defineTool(
@@ -4307,7 +4301,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 	);
 
 	// ── search_episodes_by_semantic ────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper on search:recall with type='episode' forced.
 
 	defineTool(
@@ -4469,7 +4463,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 								return rest;
 							})();
 				// The text is the structuredContent as JSON, { found: false, id }
-				// included (task k17e90s1n85hjappy26vs2kww18hxjp1).
+				// included.
 				const structured = foundStructured(filteredProfile, orchestratorId);
 				return {
 					content: [{ type: "text", text: JSON.stringify(structured) }],
@@ -4516,7 +4510,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					workspace: z
 						.string()
 						.describe(
-							"Where this orchestrator works, as you write it, e.g. '/root/coding/vantage-peers': stored as given and never derived; peers read it as workspace in list_peers and in get_profile's static. A profile created without it holds an empty string.",
+							"Where this orchestrator works, as you write it, e.g. '/srv/projects/vantage-peers': stored as given and never derived; peers read it as workspace in list_peers and in get_profile's static. A profile created without it holds an empty string.",
 						),
 					capabilities: z
 						.array(z.string())
@@ -4570,7 +4564,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					profileId,
 					orchestratorId,
@@ -4879,8 +4873,8 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					senderInstance = instanceCheck.instance;
 				}
 
-				// State tokens (Day 128 brief, k... — "un état tapé à la main
-				// est un mensonge en sursis"): {{pr:owner/repo#N}} /
+				// State tokens (a hand-typed state is a lie on borrowed
+				// time): {{pr:owner/repo#N}} /
 				// {{npm:pkg[@tag]}} / {{task:taskId}} are resolved against the
 				// LIVE source right now, at send time — never from a value the
 				// author typed earlier in the compose session. Resolution
@@ -4908,7 +4902,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					throw tokenError;
 				}
 
-				// Layer 2 (Day 128 brief, defence-in-depth over Layer 1 above):
+				// Layer 2 (defence-in-depth over Layer 1 above):
 				// catch a hand-typed living-artifact state claim in the
 				// `evidence:` field of the message that was typed INSTEAD of
 				// using a `{{pr:...}}` / `{{npm:...}}` / `{{task:...}}` token.
@@ -4957,7 +4951,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				contentBytes = assertContentSize(resolvedContent, "send_message");
 
 				// A.7: auto-derive sessionDay from project epoch when caller omits it.
-				// Day 1 = 2026-03-06 UTC (Day 88 confirmed as 2026-06-01).
+				// Session day 1 is 2026-03-06 UTC (see VP_DAY1_EPOCH_UTC_MS).
 				// Explicit args.sessionDay always wins (backward-compat).
 				const derivedSessionDay: number =
 					sessionDay !== undefined ? sessionDay : deriveSessionDay();
@@ -4998,7 +4992,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const sender = from ?? personActorOf(oauthCtx);
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> =
 					unverified.length > 0
 						? {
@@ -5115,7 +5109,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				// userId equality is preserved as a fallback when fromAllowList
 				// is empty (e.g. minted token without explicit allow list).
 				if (oauthCtx && !isMasterScope(oauthCtx)) {
-					// C2 (Day 92): NFC + case-insensitive comparison per B2 §6+§7.
+					// C2: NFC + case-insensitive comparison per B2 §6+§7.
 					// Raw .includes() was exact-match only, rejecting "ELAN" when
 					// fromAllowList contained "Elan". Now both sides are normalized.
 					const normRecipient = normalizeOrchestratorId(recipient);
@@ -5278,8 +5272,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 	// oracle-justified: identity-gated by its Convex door tasks:listBlockedOnMe (verifiedActor agent ID), not
 	//   in-handler org filtering like list_tasks; bounded opt-in read with no cursor; isolation at the
 	//   convex-door, boundary key agentId(verifiedActor). The instrument has no category for a door guarded
-	//   in Convex: task k1735h1xs805q1dwh3xd3vhzw98gygdy. Ruled by Pi 2026-10-28 (msg receipt
-	//   k978emevw7gpnz3vy01s3p0ntd8h5sch).
+	//   in Convex. Ruled by review 2026-10-28.
 	defineTool(
 		server,
 		authCtx,
@@ -5365,7 +5358,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const entries = waiters.entries;
 				const shown = entries.slice(0, limit ?? 50);
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					entries: shown,
 					total: waiters.total ?? entries.length,
@@ -5436,7 +5429,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { markedAsRead: count };
 				return {
 					content: [
@@ -5467,7 +5460,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 		"Delete a message and all its receipts; only the original sender or system may delete. " +
 			"Returns { deleted: true, receiptsDeleted }. " +
 			"WHEN: use to retract a mistaken broadcast or sensitive content before recipients read it. " +
-			"EXAMPLE: delete_message messageId='j57dy3049btafda9m2f5d2ggk987ph3f' callerOrchestrator='alpha'.",
+			"EXAMPLE: delete_message messageId='j57fakefakefakefakefakefakefakef' callerOrchestrator='alpha'.",
 		{
 			messageId: messageIdSchema.describe(
 				"The message to delete: its messageId as returned by send_message, list_messages or get_message.",
@@ -5500,7 +5493,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
@@ -5577,7 +5570,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					orchestratorId,
 					instanceId,
@@ -5858,7 +5851,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					...doorClaim("messages:listMessages", undefined),
 				});
 
-				// k1780azk7n8fdb7bpnx5n91sx18b5vjf — refus-total fix. Message rows
+				// Total-refusal fix. Message rows
 				// carry `from` (schema.ts:149, creatorValidator), NOT `createdBy`
 				// and NOT `namespace`. Passing rows through unmapped finds no
 				// field to discriminate on and refuses EVERY non-master caller,
@@ -5940,7 +5933,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── search_messages_by_keyword ─────────────────────────────────────────────
-	// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r).
+	// v2.11.0 — CRUD baseline PR-C-bis option B.
 	// BM25 keyword search over message content. Backed by Convex
 	// `messages:searchMessagesByKeyword` using the `search_content` searchIndex.
 
@@ -6038,7 +6031,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					fields: fields ?? "lite",
 					...doorClaim("messages:searchMessagesByKeyword", undefined),
 				});
-				// k175j2jems5deccegp4p0fy4x98b4ypn — cross-tenant content leak fix.
+				// Cross-tenant content leak fix.
 				// Convex's searchMessagesByKeyword is reached through the MCP
 				// server's fixed service-account identity for legacy bearer
 				// callers, so scope isolation must be enforced at this boundary.
@@ -6117,7 +6110,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"Show read/unread receipt status for a broadcast message by messageId. " +
 			"Returns { messageId, from, channel, createdAt, receipts: [{ recipient, recipientInstanceId, read, readAt }], truncated, scopeFiltered? }. " +
 			"WHEN: use after send_message to confirm all recipients acknowledged a critical announcement. " +
-			"EXAMPLE: list_broadcast_status messageId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: list_broadcast_status messageId='j57fakefakefakefakefakefakefakef'.",
 		{
 			messageId: messageIdSchema.describe(
 				"The broadcast to inspect: the messageId send_message returned.",
@@ -6227,7 +6220,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// plus `truncated` already give the caller an explicit, honest
 				// truncation signal without changing the response shape.
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = responsePayload;
 				return {
 					content: [
@@ -6407,7 +6400,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					taskId,
 					title,
@@ -6438,7 +6431,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "filtered",
 			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...) against createdBy (with assignedTo as an extra per-row grant): cross-scope task rows are removed AFTER the Convex read and BEFORE return. listTasksGate still validates the caller-supplied assignedTo/createdBy filter against fromAllowList, but scopeFilterList — not the gate — is what restricts the returned rows (k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8)",
+				"result set scoped in-handler via scopeFilterList(oauthCtx,...) against createdBy (with assignedTo as an extra per-row grant): cross-scope task rows are removed AFTER the Convex read and BEFORE return. listTasksGate still validates the caller-supplied assignedTo/createdBy filter against fromAllowList, but scopeFilterList — not the gate — is what restricts the returned rows",
 		},
 		"list_tasks",
 		LIST_TASKS_TOOL_DESCRIPTION,
@@ -6499,7 +6492,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const effectiveLimit =
 					limit === undefined ? undefined : clampLimit(limit);
 
-				// k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8 — cross-scope row leak fix.
+				// Cross-scope row leak fix.
 				// Mirrors search_tasks_by_keyword (tools.ts ~4348): the "lite"
 				// projection strips `createdBy`, the ONLY field scopeFilterList can
 				// discriminate on, so a lite row would refuse every non-master
@@ -6652,7 +6645,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("bulk_complete_tasks");
 				if (orgDenied) return orgDenied;
-				// k179nrp3apj700pm0h1ckewm2h8b3nz7 — the "filtered" declaration above
+				// The "filtered" declaration above
 				// claimed enforcement lives in tasks:bulkComplete, but that Convex
 				// handler only checks ownership of MATCHED TASKS against a
 				// client-SUPPLIED callerOrchestrator — it never verifies the caller
@@ -6749,7 +6742,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					return mcpError(`Bulk run not found: ${bulkRunId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
@@ -6767,7 +6760,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── search_tasks_by_keyword ────────────────────────────────────────────────
-	// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r).
+	// v2.11.0 — CRUD baseline PR-C-bis option B.
 	// BM25 keyword search over task titles. Backed by Convex `tasks:searchTasksByKeyword`
 	// which uses the `search_title` searchIndex. Filter axes: assignedTo, status,
 	// project, missionId — all pushed into the index for sub-linear scan.
@@ -6850,7 +6843,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			fields,
 		}) => {
 			try {
-				// k175j2jems5deccegp4p0fy4x98b4ypn — cross-tenant content leak fix.
+				// Cross-tenant content leak fix.
 				// Task rows DO carry `createdBy` (schema.ts:258) and the FULL
 				// branch of tasks:searchTasksByKeyword renders it — but this
 				// tool's default requested mode is "lite", and the lite
@@ -6888,7 +6881,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					fields: "full",
 					...doorClaim("tasks:searchTasksByKeyword", undefined),
 				});
-				// k174y9ra7pp8zed3bcczk6xaed8cpynp — mirror get_task/list_tasks:
+				// Mirror get_task/list_tasks:
 				// `assignedTo` is a per-row grant (convex/tasks.ts L88-89 ORs
 				// createdBy===caller || assignedTo===caller), so a non-creator
 				// assignee must still see their own task in search results.
@@ -6927,7 +6920,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── billing_summary_by_project ─────────────────────────────────────────────
-	// Day 130 (k17dhcmzqafve1ayzvh833kf558ae019) — refacturation base. Backed by
+	// Refacturation base. Backed by
 	// Convex `tasks:billingSummaryByProject`; sums machine-derived actualMinutes
 	// grouped by project. `project` is passed straight through to the Convex
 	// query args (Day-131 fix): the query itself pushes it into an
@@ -6968,7 +6961,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					},
 				);
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					byProject: result.byProject,
 					unattributedTaskCount: result.unattributedTaskCount,
@@ -6999,7 +6992,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── update_task ─────────────────────────────────────────────────────────────
-	// Reviewer-reclaim (task k17e1ar4s7pspb0rs74ms25hmd8dhv01, convex/schema.ts
+	// Reviewer-reclaim (convex/schema.ts
 	// `lastAssignedTo`): whenever this call CHANGES `assignedTo`, the backend
 	// records the OLD assignee into `lastAssignedTo` (read-only, not an
 	// update_task arg). On a `[REVIEW]`-titled or "review"-tagged task, the
@@ -7191,7 +7184,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, updated: true };
 				return {
 					content: [
@@ -7257,7 +7250,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, status: "done" };
 				return {
 					content: [
@@ -7328,7 +7321,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					taskId,
 					status: "failed",
@@ -7402,7 +7395,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					taskId,
 					status: "in_progress",
@@ -7432,7 +7425,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"Close the task's open work segment and stop the duration clock, without ending the task. " +
 			"Paused is not blocked: the task remains claimable work, just off the clock until resumed. " +
 			"Returns { taskId, status: 'todo' }. WHEN: call before stepping away from an in_progress task so its billed duration doesn't keep accruing while idle. " +
-			"EXAMPLE: pause_task taskId='b2v9k4x7p1m6q0z3w8n5r2t4y7c1u9df' callerOrchestrator='gamma'.",
+			"EXAMPLE: pause_task taskId='b2vfakefakefakefakefakefakefakef' callerOrchestrator='gamma'.",
 		{
 			taskId: taskIdSchema.describe(
 				"The task to pause: its taskId as returned by create_task, list_tasks or get_task.",
@@ -7465,7 +7458,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, status: "todo" };
 				return {
 					content: [
@@ -7491,7 +7484,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"resume_task",
 		"Open a new work segment on a paused task and set it back to in_progress. " +
 			"Returns { taskId, status: 'in_progress' }. WHEN: call after pause_task to resume the clock on the same task. " +
-			"EXAMPLE: resume_task taskId='b2v9k4x7p1m6q0z3w8n5r2t4y7c1u9df' callerOrchestrator='gamma'.",
+			"EXAMPLE: resume_task taskId='b2vfakefakefakefakefakefakefakef' callerOrchestrator='gamma'.",
 		{
 			taskId: taskIdSchema.describe(
 				"The task to resume: its taskId as returned by create_task, list_tasks or get_task.",
@@ -7524,7 +7517,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					taskId,
 					status: "in_progress",
@@ -7583,7 +7576,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.string()
 				// The door's own rule (tasks:correctSegment, convex/tasks.ts): at least
 				// 12 characters once whitespace is removed. Held by the schema, so the
-				// description does not restate it (task k1708xy6dwrb8xx36ztkxfd9d58hwf0t).
+				// description does not restate it.
 				.regex(
 					/^\s*(?:\S\s*){12}/,
 					"reason needs at least 12 characters other than spaces",
@@ -7630,7 +7623,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					taskId,
 					segmentIndex,
@@ -7698,7 +7691,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
@@ -7761,7 +7754,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
@@ -7878,7 +7871,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				}
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					taskId,
 					status: "blocked",
@@ -7965,7 +7958,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const resulting = row?.dependsOn ?? [];
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					taskId,
 					dependsOn: resulting,
@@ -7994,7 +7987,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:reorderQueue on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the assignee agent itself and a listed queue coordinator, in the assignee's own organisation; a person bearer carries no verifiedActor over MCP (the call path forwards no verifiedActor when no agent ID resolves), so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged (tasks k176p84j83gac7reyycweacyb58jvtxg, k17c5xftwzvtts05ban1dhxazs8jv4h6)",
+				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:reorderQueue on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the assignee agent itself and a listed queue coordinator, in the assignee's own organisation; a person bearer carries no verifiedActor over MCP (the call path forwards no verifiedActor when no agent ID resolves), so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"reorder_queue",
 		"Set the explicit work queue of one agent: the listed tasks get ranks 1..N in the order given (1 = next), and every other open task of that agent loses its rank. " +
@@ -8003,7 +7996,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"Who may call over MCP: the agent itself (the assignee), or a queue coordinator its organisation lists; anyone else is refused, including a person bearer (a person sets a queue from a signed-in session, not through this tool). " +
 			"Returns { ranked, cleared }: how many tasks now hold a rank and how many others lost theirs. A refusal (QUEUE_TASK_NOT_ASSIGNED, QUEUE_TASK_NOT_OPEN, QUEUE_TASK_DUPLICATE, QUEUE_TOO_LONG, RBAC_DENIED) is an error naming its cause, never a partial write. " +
 			"WHEN: to put an agent's backlog in the order it must be worked, or to clear that order. " +
-			"EXAMPLE: reorder_queue assignedToAgentId='r57bexrjnt2229qzchhj5bs3yh8j5ta1' taskIds=['k178d3ns...', 'k17bbbbb...']. " +
+			"EXAMPLE: reorder_queue assignedToAgentId='r57fakefakefakefakefakefakefakef' taskIds=['k17fakefakefakefakefakefakefake1', 'k17fakefakefakefakefakefakefake2']. " +
 			"Read the order back with list_tasks sort='queue', or take the next task with next_task.",
 		{
 			assignedToAgentId: z
@@ -8078,7 +8071,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door tasks:nextForAssignee, which refuses an unresolved caller (requireResolvedCaller) and applies the tenant INSIDE the read: doorClaim() forwards verifiedOrg on every call to tasks:nextForAssignee for a bearer that resolves an organisation, and unresolvedOrgDenial() refuses a non-master bearer with none; the fleet master, which resolves no organisation, is admitted by its verified agent ID instead: the wrapped client forwards verifiedActor (MASTER_ACTOR_CLAIM_DOORS) only for a master scope and only when no verifiedOrg rides the call, so the door judges it as an operator-organisation agent, and a master with no agent ID forwards no claim and is refused by the door (claimless-service-account); a client-organisation seat is never sent an actor; the door resolves the assignee in the claimed organisation only and serves the caller's visible tasks (tasks k176p84j83gac7reyycweacyb58jvtxg, k178q6x954qeh4mxh0b4x6sss98jtarn)",
+				"decided by its Convex door tasks:nextForAssignee, which refuses an unresolved caller (requireResolvedCaller) and applies the tenant INSIDE the read: doorClaim() forwards verifiedOrg on every call to tasks:nextForAssignee for a bearer that resolves an organisation, and unresolvedOrgDenial() refuses a non-master bearer with none; the fleet master, which resolves no organisation, is admitted by its verified agent ID instead: the wrapped client forwards verifiedActor (MASTER_ACTOR_CLAIM_DOORS) only for a master scope and only when no verifiedOrg rides the call, so the door judges it as an operator-organisation agent, and a master with no agent ID forwards no claim and is refused by the door (claimless-service-account); a client-organisation seat is never sent an actor; the door resolves the assignee in the claimed organisation only and serves the caller's visible tasks",
 		},
 		"next_task",
 		"Get the one task an agent should take next: among its todo tasks you may see, the first in queue order (ranked tasks by rank, then unranked by priority and age) whose dependencies are all done. " +
@@ -8086,7 +8079,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"Returns { found, task?{ _id, _creationTime, title, description?, status, priority, assignedTo, missionId?, queueRank? }, message? }: found is true with the task, or false with a message saying no task is pickable (an empty answer is stated, never silent). " +
 			"It only reads: start_task is what takes the task. " +
 			"WHEN: at the start of a work cycle, to know what to do next without scanning the whole backlog. " +
-			"EXAMPLE: next_task assignedToAgentId='r57bexrjnt2229qzchhj5bs3yh8j5ta1'.",
+			"EXAMPLE: next_task assignedToAgentId='r57fakefakefakefakefakefakefakef'.",
 		{
 			assignedTo: z
 				.string()
@@ -8275,7 +8268,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 					...doorClaim("tasks:listByMission", undefined),
 				});
 
-				// k174y9ra7pp8zed3bcczk6xaed8cpynp — mirror get_task: `assignedTo`
+				// Mirror get_task: `assignedTo`
 				// is a per-row grant (convex/tasks.ts L88-89 ORs createdBy||assignedTo).
 				// TENANT GATE, collection surface (same predicate as get_task).
 				// `tenantRows` is the page after the tenant gate: only these rows are
@@ -8356,7 +8349,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 		"Create a mission grouping related tasks under a project with a pilot orchestrator and agent list. " +
 			"Returns { missionId, name, project, pilot, status }; pass missionId to create_task or instantiate_template_into_mission. " +
 			"WHEN: use when starting a multi-task initiative that needs lifecycle tracking and progress reporting. " +
-			"EXAMPLE: create_mission name='Day 92 C3' project='vantage-peers' pilot='alpha' agents=['beta','gamma'] priority='high' createdBy='alpha'.",
+			"EXAMPLE: create_mission name='Q3 onboarding' project='vantage-peers' pilot='alpha' agents=['beta','gamma'] priority='high' createdBy='alpha'.",
 		{
 			name: z
 				.string()
@@ -8456,7 +8449,7 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					missionId,
 					name,
@@ -8651,7 +8644,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 		"Fetch a single mission by its ID with full details: status, pilot, agents, progress, start and target dates. " +
 			"Returns { found, item?, id? }: item is the mission when found is true, id the missionId asked for when found is false; the text is the mission as JSON, or null when it does not exist or is not visible to you. " +
 			"WHEN: use before assigning tasks or reporting to get the canonical mission state. " +
-			"EXAMPLE: get_mission missionId='k57a36y8w5t085bqr23dsmvb2d882506'.",
+			"EXAMPLE: get_mission missionId='k57fakefakefakefakefakefakefakef'.",
 		{
 			missionId: missionIdSchema.describe(
 				"The mission to fetch: its missionId as returned by create_mission or list_missions.",
@@ -8672,7 +8665,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// caller named as `pilot` or inside `agents` is a per-row grant
 				// the filter now consults directly via grantFields, instead of the
 				// caller being structurally invisible to createdBy/namespace-only
-				// matching (k174y9ra7pp8zed3bcczk6xaed8cpynp).
+				// matching.
 				const mission: Record<string, unknown> | null = await convex.query(
 					"missions:get",
 					{
@@ -8836,7 +8829,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					missionId,
 					updated: true,
@@ -8895,7 +8888,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { missionId, status };
 				return {
 					content: [
@@ -8983,7 +8976,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					diaryId,
 					date,
@@ -9100,7 +9093,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 	//   (diary.ts:138), while diary:list drains many rows, bounded per rostered orchestrator through
 	//   by_orchestrator_date (`.take(fetchCap)`, diary.ts:236-265) and resolves its caller at diary.ts:224.
 	//   The refusal gap (an anonymous caller answered an empty success, and the table taken before the
-	//   roster filter) is closed by task k17066vn8kh5v1a8xkgsx0bnxs8fjre5; the remaining asymmetry is the
+	//   roster filter) is closed; the remaining asymmetry is the
 	//   many-row read and its signed-in-no-organisation refusal envelope, tested via isRefusedEnvelope.
 	defineTool(
 		server,
@@ -9359,7 +9352,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					noteId,
 					title,
@@ -9441,7 +9434,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { noteId, updated: true };
 				return {
 					content: [
@@ -9484,7 +9477,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		"Fetch one briefing note by its noteId. " +
 			"Returns { _id, _creationTime, title, topic, participants, content, contentTruncated?, decisions?, linkedMemoryIds?, createdBy, createdAt, updatedAt?, updatedBy?, orgId? }, the stored note. A note you may not read, or that does not exist, is an error result ('Briefing note not found'). " +
 			"WHEN: use when you have a specific noteId and need the full structured record for a handoff or recap. " +
-			"EXAMPLE: get_briefing_note noteId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_briefing_note noteId='j57fakefakefakefakefakefakefakef'.",
 		{
 			noteId: noteIdSchema.describe(
 				"The note to fetch: its noteId as returned by create_briefing_note or list_briefing_notes.",
@@ -9500,7 +9493,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		},
 		async ({ noteId }) => {
 			try {
-				// Day 165 fix (task k175ga65p654z200ydj7s8qv5s8cnxfc): thread the
+				// Thread the
 				// caller's identity into the Convex query itself, so a note
 				// shared via `participants` (not just `createdBy`) is visible —
 				// membership is resolved server-side via the by_participant_note
@@ -9542,7 +9535,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					return mcpError(`Briefing note not found: ${noteId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = note;
 				return {
 					content: [
@@ -9639,7 +9632,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				// Master + legacy bearer pass through unchanged. Non-master clients
 				// see only notes whose createdBy ∈ fromAllowList OR whose namespace
 				// matches one of namespaceReadPrefixes (exact or '/' boundary) —
-				// PLUS (Day 165, task k175ga65p654z200ydj7s8qv5s8cnxfc) notes they
+				// PLUS notes they
 				// are a `participants` member of, resolved server-side by the
 				// Convex query via the by_participant_note index.
 				// Absence is NOT master: an undefined oauthCtx must not resolve
@@ -9745,7 +9738,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 	);
 
 	// ── search_briefing_notes_by_keyword ────────────────────────────────────────
-	// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r).
+	// v2.11.0 — CRUD baseline PR-C-bis option B.
 	// BM25 keyword search over briefing note content. Backed by Convex
 	// `briefingNotes:searchBriefingNotesByKeyword` using the `search_content` searchIndex.
 
@@ -9814,7 +9807,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		},
 		async ({ query, topic, createdBy, limit, fields }) => {
 			try {
-				// Day 165 (task k175ga65p654z200ydj7s8qv5s8cnxfc): thread caller
+				// Thread caller
 				// identity into the query so `participants` membership is honored
 				// the same way as get_briefing_note/list_briefing_notes.
 				// Absence is NOT master: an undefined oauthCtx must not resolve
@@ -9848,7 +9841,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 						),
 					},
 				);
-				// Day 141 fix (k17fyh3bqyh8ne1zd48sdee5958b2kk4): this query was
+				// Fix: this query was
 				// reached exclusively through the MCP server's fixed
 				// service-account Clerk identity, which carries no per-caller
 				// org — Convex's own withOrgScope() therefore resolves every
@@ -9860,13 +9853,13 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				// briefingNotes rows carry `createdBy`, which scopeFilterList
 				// matches against oauthCtx.fromAllowList.
 				//
-				// Day 165: the Convex query now also authorizes `participants`
+				// The Convex query now also authorizes `participants`
 				// members within the tenant. scopeFilterList has no notion of
 				// `participants`, so OR it with an independent per-row re-check
 				// (passesBriefingNoteParticipantScope, using `participants` — kept
 				// on lite results too, see convex/briefingNotes.ts) instead of
 				// trusting Convex's decision blindly — real defense-in-depth,
-				// same posture Day 141 relied on for tenant isolation here.
+				// same posture the fix above relied on for tenant isolation here.
 				const rawResults = requireRows(
 					results,
 					"search_briefing_notes_by_keyword",
@@ -9989,7 +9982,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, cronExpression };
 				return {
 					content: [
@@ -10137,7 +10130,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door recurringTasks:pause (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged (task k170ahhzv5dsczsgsh20mr4fah8hfbk4)",
+				"decided by its Convex door recurringTasks:pause (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"pause_recurring_task",
 		"Pause a recurring task template to stop auto-creating tasks until explicitly resumed. " +
@@ -10168,7 +10161,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
@@ -10193,7 +10186,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door recurringTasks:resume (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged (task k170ahhzv5dsczsgsh20mr4fah8hfbk4)",
+				"decided by its Convex door recurringTasks:resume (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"resume_recurring_task",
 		"Resume a paused recurring task template and recalculate its next scheduled run time. " +
@@ -10225,7 +10218,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
@@ -10254,7 +10247,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door recurringTasks:remove (authorizeScheduleActor, adminOnly) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator only, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged (task k170ahhzv5dsczsgsh20mr4fah8hfbk4)",
+				"decided by its Convex door recurringTasks:remove (authorizeScheduleActor, adminOnly) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator only, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"delete_recurring_task",
 		"Permanently delete a recurring task template, stopping all future scheduled task generation. " +
@@ -10285,7 +10278,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
@@ -10310,7 +10303,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "filtered",
 			reason:
-				"target recurring-task row is fetched (recurringTasks:getById) and passed through scopeFilterGet(oauthCtx,...) BEFORE the mutation: a row outside the caller's scope collapses to null and the update is DENIED (cross-scope mutation refused). guardDelegation still gates any NEW assignee, but scopeFilterGet is what binds the mutation to the caller's own row (k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8)",
+				"target recurring-task row is fetched (recurringTasks:getById) and passed through scopeFilterGet(oauthCtx,...) BEFORE the mutation: a row outside the caller's scope collapses to null and the update is DENIED (cross-scope mutation refused). guardDelegation still gates any NEW assignee, but scopeFilterGet is what binds the mutation to the caller's own row",
 		},
 		"update_recurring_task",
 		"Update a recurring task template's fields; cronExpression change auto-recalculates nextRunAt. " +
@@ -10383,7 +10376,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					if (assigneeDenied) return assigneeDenied;
 				}
 
-				// k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8 — cross-scope mutation guard.
+				// Cross-scope mutation guard.
 				// Before mutating, fetch the target recurring-task row and verify it
 				// is within the caller's scope. Recurring rows carry `createdBy` and
 				// `assignedTo` (convex/recurringTasks.ts), so a non-master caller
@@ -10421,7 +10414,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					recurringTaskId: result,
 					updated: true,
@@ -10994,8 +10987,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				if (isRefusedEnvelope(mandates)) {
 					return mcpRefused("list_mandates", "mandates:list");
 				}
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 / k174y9ra7pp8zed3bcczk6xaed8cpynp —
-				// mandates rows carry `requestedBy` AND `fulfilledBy` (schema.ts
+				// Mandates rows carry `requestedBy` AND `fulfilledBy` (schema.ts
 				// creatorValidator), NOT `createdBy`/`namespace`. cloud-identity
 				// 0.5.0's `grantFields` declares both as per-row grants directly —
 				// no createdBy-remap + union-by-_id workaround needed: either
@@ -11273,7 +11265,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		"get_bu",
 		"Fetch a single business unit by Convex document ID, returning null if not found. " +
 			"WHEN: use before updating or reporting on a BU to get the current canonical state. " +
-			"EXAMPLE: get_bu buId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_bu buId='j57fakefakefakefakefakefakefakef'.",
 		{
 			buId: buIdSchema.describe("Convex document ID of the business unit"),
 		},
@@ -11287,7 +11279,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		async ({ buId }) => {
 			try {
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — same remap as list_bus above:
+				// Same remap as list_bus above:
 				// businessUnits rows carry `orchestratorId`, not `createdBy`/
 				// `namespace`; unmapped this refused the lead orchestrator too.
 				const orgDenied = unresolvedOrgDenial("get_bu");
@@ -11433,7 +11425,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 						? (envelope as { nextCursor: string | null }).nextCursor
 						: null;
 
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — businessUnits rows carry
+				// The businessUnits rows carry
 				// `orchestratorId` (the BU's lead orchestrator), NOT `createdBy`
 				// and NOT `namespace` — scopeFilterList discriminates on
 				// `createdBy`/`namespace` only, so passing rows through unmapped
@@ -11621,7 +11613,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (conflict !== null) return mcpError(conflict);
 			try {
 				// The mapping is written IN the bearer's verified org, as its read
-				// sibling list_repo_mappings reads it (task k176y0q5jcz3m8m673bf61kva98h49js).
+				// sibling list_repo_mappings reads it.
 				const orgDenied = unresolvedOrgDenial("add_repo_mapping");
 				if (orgDenied) return orgDenied;
 				const id = await convex.mutation("githubRepoMapping:add", {
@@ -11641,7 +11633,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					id,
 					repo,
@@ -11861,7 +11853,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { repo, ...result };
 				return {
 					content: [
@@ -12159,8 +12151,8 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			if (orgDenied !== null) return orgDenied;
 			// Both cursors are opaque MCP tokens wrapping the Convex cursor
 			// ({ backendCursor }), so a cursor that does not decode is known here
-			// and answered invalid_cursor before any Convex call (task
-			// k171rk9evy8yy48tfx765zqwk18hwdvh, C-11 (b)). A token of another
+			// and answered invalid_cursor before any Convex call
+			// (C-11 (b)). A token of another
 			// tool's shape is not a cursor of this one.
 			const backendCursorOf = (
 				token: string | undefined,
@@ -12210,7 +12202,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						})
 					: undefined;
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const bindingItems = requireItems(
 					isPlainObject(bindingsPage) ? bindingsPage : null,
 					"get_github_owner_bindings",
@@ -12921,7 +12913,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					patternId,
 					validatedFix,
@@ -13220,7 +13212,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					patternId,
 					issueId,
@@ -13276,8 +13268,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// S3.1.C3 — scope-aware filter replaces guardMasterOnly.
 				// S-35: with a verified org the door applies that org's roster inside the
 				// read; a non-master bearer with no resolvable org presents its OWN roster
-				// (`callerRoster`) and the door applies it the same way (task
-				// k17edzy4wpq0ng4cbytgj8ev6n8k0hsd). The master presents none.
+				// (`callerRoster`) and the door applies it the same way. The master presents none.
 				const templateScope = doorClaim(
 					"missionTemplates:getByName",
 					undefined,
@@ -13747,7 +13738,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	defineTool(
 		server,
 		authCtx,
-		// k177617dqg6z5c099p1rdp5rqn8b2rp0 — errorLogs rows (schema.ts) carry
+		// The errorLogs rows (schema.ts) carry
 		// NEITHER a client-owner field (no `createdBy`-equivalent, no per-tenant
 		// namespace) NOR any conceivable client owner: they are fleet-operations
 		// monitoring data (deployment/functionName/stackTrace across ALL
@@ -13806,7 +13797,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			paginationMax: 200,
 		},
 		async ({ deployment, limit, fields, cursor }) => {
-			// k177617dqg6z5c099p1rdp5rqn8b2rp0 — errorLogs has no client-owner
+			// The errorLogs table has no client-owner
 			// field; the defineTool wrapper enforces master for oauthCtx callers,
 			// this redundant in-handler check covers the legacy-bearer path the
 			// same way delete_bu/guardMasterOnly already does elsewhere.
@@ -13828,7 +13819,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				const effectiveLimit =
 					limit === undefined ? undefined : clampLimit(limit);
 
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
+				// Master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
 				const errors = await convex.query("errorMonitor:listErrors", {
 					deployment,
@@ -13896,13 +13887,13 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	defineTool(
 		server,
 		authCtx,
-		// k177617dqg6z5c099p1rdp5rqn8b2rp0 — see list_errors above: errorLogs
+		// See list_errors above: errorLogs
 		// has no client-owner field; master-only, same class fix.
 		{ kind: "master" },
 		"get_error",
 		"Fetch a single error log entry by Convex document ID, including full stack trace and issue linkage. " +
 			"WHEN: use after list_errors to retrieve the full stack trace for a specific error entry. " +
-			"EXAMPLE: get_error errorId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_error errorId='j57fakefakefakefakefakefakefakef'.",
 		{
 			errorId: errorIdSchema.describe(
 				"Convex document ID of the errorLogs entry",
@@ -13916,12 +13907,12 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			outputSchema: getErrorServedOutputSchema,
 		},
 		async ({ errorId }) => {
-			// k177617dqg6z5c099p1rdp5rqn8b2rp0 — redundant legacy-bearer guard,
+			// Redundant legacy-bearer guard,
 			// same pattern as list_errors above.
 			const masterDenied = guardMasterOnly("get_error");
 			if (masterDenied) return masterDenied;
 			try {
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
+				// Master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
 				const error = await convex.query("errorMonitor:getError", {
 					errorId,
@@ -13950,7 +13941,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// ── get_tool_usage ──────────────────────────────────────────────────────────
 	//
 	// Which MCP tools a caller has called in its organisation: {tool, firstAt,
-	// lastAt, count}[] (task k17cbr6y6da096t5e1k869kgb18hd0ht). The Convex door
+	// lastAt, count}[]. The Convex door
 	// (toolUsage:getToolUsage) decides who may read whom: the caller's own rows, any
 	// caller of its organisation for an org admin or the fleet, a refusal otherwise.
 	defineTool(
@@ -14104,9 +14095,9 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// connector calls whoami first, then uses suggested_orchestrator_id as `from`
 	// on all subsequent send_message / create_task calls.
 	//
-	// Customer friction closed: Nadia Day 92 Acme RH skill had to ask the user
-	// for orchestrator_id because no programmatic discovery path existed from
-	// the bearer scope context. Mission k57a36y8w5t085bqr23dsmvb2d882506 A3.
+	// Customer friction closed: a client skill had to ask the user for
+	// orchestrator_id because no programmatic discovery path existed from the
+	// bearer scope context.
 	//
 	// suggested_orchestrator_id derivation rule:
 	//   - master scope → "master"
@@ -14222,8 +14213,8 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// LECTURE — pure lint, no DB write. Runs all VP write-path validation axes
 	// at once and returns ALL failures in a single response. Orchestrators call
 	// this before the real create_task / update_task / complete_task /
-	// send_message to avoid the 2-3 sequential hook-rejection loops that
-	// Laurent Day 92 diagnosed ("tu échoue 2 ou 3 fois à chaque fois").
+	// send_message to avoid the 2-3 sequential hook-rejection loops a caller
+	// otherwise went through.
 	//
 	// Axes covered (replaces 5 retired PreToolUse hooks):
 	//   1. VERIFICATION: + TESTS: presence  → auto-inject-warn
@@ -14236,8 +14227,6 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// Retired hooks: enforce-task-quality.py, enforce-task-delegation.py,
 	//   enforce-no-task-in-message.py, enforce-evidence-bound-completion.py,
 	//   enforce-friction-field.py
-	//
-	// Day 92 F1 — mission k57a36y8w5t085bqr23dsmvb2d882506
 
 	defineTool(
 		server,
@@ -14295,7 +14284,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_task ────────────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix (task k172735brsw6bc3j2dkkkfxqrx88kkjq).
+	// Phase 1 get_by_id surface fix.
 	// Pi reported get_<entity>_by_id surface incomplete. Convex tasks:getById exists.
 	defineTool(
 		server,
@@ -14309,7 +14298,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		"Fetch one task by its taskId. " +
 			"Returns { _id, _creationTime, title, description?, assignedTo, assignedToId?, priority, status, project?, tags?, dependsOn?, missionId?, completionNote?, completionOutcome?, workSegments?[{ start }], estimatedMinutes?, actualMinutes?, startedAt?, completedAt?, dueDate?, blockedOnTaskId?, blockedCause?, deliverableState? { state, checkedAt }, deliverableDivergence?, queueRank?, createdBy?, createdAt?, updatedAt?, orgId? }, the stored task; queueRank is its place in its assignee's queue (1 = next) and is present when the task is ranked; deliverableDivergence is present when a published deliverable is still open. A task you may not read, or that does not exist, is an error result ('Task not found'). " +
 			"WHEN: use when you hold a taskId and need the full record: the brief in description, its work segments and its completion note. " +
-			"EXAMPLE: get_task taskId='k172735brsw6bc3j2dkkkfxqrx88kkjq'.",
+			"EXAMPLE: get_task taskId='k17fakefakefakefakefakefakefakef'.",
 		{
 			taskId: taskIdSchema.describe(
 				"The task to fetch: its taskId as returned by create_task, list_tasks or search_tasks_by_keyword.",
@@ -14336,7 +14325,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				if (!rowVisibleToActorTenant(oauthCtx, row)) {
 					return mcpError(`Task not found: ${taskId}`);
 				}
-				// k174y9ra7pp8zed3bcczk6xaed8cpynp — tasks carry `assignedTo` as a
+				// Tasks carry `assignedTo` as a
 				// per-row grant distinct from `createdBy` (convex/tasks.ts L88-89
 				// ORs createdBy===caller || assignedTo===caller for task-scoped
 				// mutations); mirror that OR here so a non-creator assignee can see
@@ -14349,7 +14338,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					return mcpError(`Task not found: ${taskId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
@@ -14367,7 +14356,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_fix_pattern ─────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix. Convex fixPatterns:get exists.
+	// Phase 1 get_by_id surface fix. Convex fixPatterns:get exists.
 	// oracle-justified: crud is `?` because fixPatterns:get loads one pattern by id and then lists its attempts
 	//   (ctx.db.get plus an indexed take(100)), a get+list composite the closed verb set has no single
 	//   value for; search_fix_patterns is a pure SEARCH.
@@ -14383,7 +14372,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		"Fetch a single fix pattern by its patternId, with up to 100 of its fix attempts. " +
 			"Returns { _id, _creationTime, symptom, rootCause, validatedFix?, files?, tags, stack, sourceProject, linkedIssueIds?, createdBy, severity, createdAt, updatedAt, attempts[{ _id, description, commit?, worked, why, createdBy, createdAt }] }. A pattern you may not read is refused with RBAC_DENIED, and one that does not exist is an error result ('Fix pattern not found'). " +
 			"WHEN: use when you have a patternId from list_fix_patterns/search_fix_patterns and need the full record with attempts history. " +
-			"EXAMPLE: get_fix_pattern patternId='m9748paffd0emrbwyskj868e1x88kvhj'.",
+			"EXAMPLE: get_fix_pattern patternId='m97fakefakefakefakefakefakefakef'.",
 		{
 			patternId: patternIdSchema.describe(
 				"The fix pattern to fetch, by the patternId create_fix_pattern, search_fix_patterns or list_fix_patterns returns.",
@@ -14405,8 +14394,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// attempts are read. Master forwards none.
 				// The wrapped client forwards the acting agent's verifiedActor for a
 				// non-master bearer only (verifiedActor.ts MASTER_UNNARROWED_DOORS): a
-				// fleet-master seat lists every pattern, so it reads every pattern
-				// (task k17a388w6d0cxmyw8gfk5tryp18hvw2k).
+				// fleet-master seat lists every pattern, so it reads every pattern.
 				const row = await convex.query("fixPatterns:get", {
 					patternId,
 					...rosterClaimArgs(oauthCtx),
@@ -14427,7 +14415,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
@@ -14445,7 +14433,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_mandate ─────────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix. Convex mandates:get exists.
+	// Phase 1 get_by_id surface fix. Convex mandates:get exists.
 	defineTool(
 		server,
 		authCtx,
@@ -14457,7 +14445,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		"get_mandate",
 		"Fetch a single spending mandate by its Convex document ID with limits, current spend, and approver chain. " +
 			"WHEN: use when you have a mandateId from list_mandates and need the full record before validateSpending/settleMandate. " +
-			"EXAMPLE: get_mandate mandateId='k57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_mandate mandateId='k57fakefakefakefakefakefakefakef'.",
 		{
 			mandateId: mandateIdSchema.describe("Mandate document ID"),
 		},
@@ -14470,8 +14458,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		async ({ mandateId }) => {
 			try {
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 / k174y9ra7pp8zed3bcczk6xaed8cpynp —
-				// same carrier as list_mandates above: mandates rows carry
+				// Same carrier as list_mandates above: mandates rows carry
 				// `requestedBy` AND `fulfilledBy`, not `createdBy`/`namespace`.
 				// cloud-identity 0.5.0's `grantFields` consults both directly —
 				// no createdBy-remap workaround needed.
@@ -14504,7 +14491,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_repo_mapping ────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix. Convex githubRepoMapping:getByRepo exists.
+	// Phase 1 get_by_id surface fix. Convex githubRepoMapping:getByRepo exists.
 	// Lookup key is `repo` (string e.g. "vantageos-agency/vantage-peers-plugin"), not a doc ID.
 
 	// oracle-justified: a single-row lookup by repo key, so its verb (READ-GET) differs from
@@ -14588,7 +14575,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_message ─────────────────────────────────────────────────────────────
-	// Day 100 — Phase 2b get_by_id surface fix (task k172735brsw6bc3j2dkkkfxqrx88kkjq).
+	// Phase 2b get_by_id surface fix.
 	// Convex messages:getById landed in Phase 2a (PR #735, commit 2ebdaba).
 	// Note: episodes were dropped from Phase 2b scope — episodes are stored as
 	// memories with episode metadata (no separate table), use get_memory instead.
@@ -14605,7 +14592,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			"Returns { _id, _creationTime, from, fromId?, fromInstanceId?, channel, content, sessionDay?, tenantId?, tenantOrgId?, createdAt }: from is the sender, tenantId the organisation it was sent in. A message you may not read, or that does not exist, is an error result ('Message not found'). " +
 			"WHEN: use when you have a messageId from list_messages/check_messages and need the raw row (e.g. " +
 			"for read-receipt audit, delete confirmation, or referencing in a fix pattern). " +
-			"EXAMPLE: get_message messageId='jn7eg21wdaxzdcpdxwkvhaxqnh88jqg2'.",
+			"EXAMPLE: get_message messageId='jn7fakefakefakefakefakefakefakef'.",
 		{
 			messageId: messageIdSchema.describe(
 				"The message: its messageId as returned by send_message, list_messages or search_messages_by_keyword.",
@@ -14665,7 +14652,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					return mcpError(`Message not found: ${messageId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
@@ -14683,7 +14670,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_recurring_task ──────────────────────────────────────────────────────
-	// Day 100 — Phase 2b get_by_id surface fix. Convex recurringTasks:getById
+	// Phase 2b get_by_id surface fix. Convex recurringTasks:getById
 	// landed in Phase 2a (PR #735, commit 2ebdaba).
 	defineTool(
 		server,
@@ -14698,7 +14685,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			"Returns { _id, _creationTime, title, description?, assignedTo, assignedToId?, priority, project?, tags?, cronExpression, nextRunAt, lastCreatedAt?, lastTaskId?, skippedRuns?, lastSkippedAt?, lastSkipReason?, active, createdBy, orgId? }, the stored template; a template you may not read, or that does not exist, is an error result ('Recurring task not found'). " +
 			"lastTaskId is the last task the schedule created; skippedRuns counts the consecutive runs that created nothing because that task was still open, and resets when a task is created. " +
 			"WHEN: use when you hold a recurringTaskId and need its schedule, assignee and last run. " +
-			"EXAMPLE: get_recurring_task recurringTaskId='k57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_recurring_task recurringTaskId='k57fakefakefakefakefakefakefakef'.",
 		{
 			recurringTaskId: recurringTaskIdSchema.describe(
 				"The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks.",
@@ -14723,7 +14710,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					return mcpError(`Recurring task not found: ${recurringTaskId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
@@ -14747,27 +14734,23 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 
 	// ── validate_okf_bundle (B1 — OKF Phase 2-A) ──────────────────────────────
 	// Thin proxy to convex action `okfBundleNode:validateOkfBundle`. Read-only;
-	// validates bundle conformance per RFC §3.5 without importing it. Mission
-	// k5779qbxhwrfjmj02t31yvehns8911jp, task k1796g7g7y03gn9rd6z7psenk98910vt.
+	// validates bundle conformance per RFC §3.5 without importing it.
 	registerValidateOkfBundle(server, convex);
 
 	// ── import_okf_bundle (B2 — OKF Phase 2-B) ────────────────────────────────
 	// Thin proxy to convex action `okfBundleNode:importOkfBundle`. Mutation;
 	// imports memories+briefings+tasks into target namespace with dedup-by-content.
-	// Mission k5779qbxhwrfjmj02t31yvehns8911jp, task k17fja9v7pgnf25yvzkwrj5ch5891bb3.
 	registerImportOkfBundle(server, convex, oauthCtx);
 
 	// ── store_document_chunked + soft_delete_document (B5 — KB ingest) ─────────
 	// Thin proxies to convex actions `kb:storeDocumentChunked` and
 	// `kb:softDeleteDocument`. Ingest pipeline: upload binary → text extract →
 	// chunk → store at namespace team/<orgId>/<docId>. Requires Clerk JWT org_id.
-	// Mission k5779qbxhwrfjmj02t31yvehns8911jp, task k17bdmhr2hffhz2t96p65j70nh891wcp.
 	registerKbIngestTools(server, convex, oauthCtx);
 
 	// ── improvisation_digest (PR-I — Bloc A T-GREEN) ──────────────────────────
 	// Advisory scan of VP tasks+messages+memories for fleet/state claims without
-	// source citation line (Eta heuristic, Pi-approved Option C).
-	// Mission k571gcctka8mq5jbkgpj0a0b2n892ctg.
+	// source citation line (Eta heuristic, design option C).
 	defineTool(
 		server,
 		authCtx,
