@@ -489,6 +489,17 @@ env_pole "Pole 21 (rag-deny-test, env GIT_DIR=<other>/.git git commit)" \
 env_pole "Pole 21b (rag-deny-test, export GIT_DIR=<other>/.git; git commit)" \
   "$RAG_HOOK" "$MAIN_REPO" "export GIT_DIR=$OTHER_RAG/.git; git commit -m x" 2
 
+# Poles 21c-21f (Eta REVISE #1902): the redirected commit is NOT the first
+# `git <verb>` of the chain. Every segment carrying the verb is examined.
+env_pole "Pole 21c (schema-mirror, git commit && GIT_DIR=<other>/.git git commit)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "git commit --allow-empty -m a && GIT_DIR=$OTHER_SCHEMA/.git git commit -m x" 2
+env_pole "Pole 21d (schema-mirror, git log --grep commit; GIT_DIR=<other>/.git git commit)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "git log --grep commit; GIT_DIR=$OTHER_SCHEMA/.git git commit -m x" 2
+env_pole "Pole 21e (rag-deny-test, git commit && GIT_DIR=<other>/.git git commit)" \
+  "$RAG_HOOK" "$MAIN_REPO" "git commit --allow-empty -m a && GIT_DIR=$OTHER_RAG/.git git commit -m x" 2
+env_pole "Pole 21f (rag-deny-test, git log --grep commit; GIT_DIR=<other>/.git git commit)" \
+  "$RAG_HOOK" "$MAIN_REPO" "git log --grep commit; GIT_DIR=$OTHER_RAG/.git git commit -m x" 2
+
 # False-positive guard: a commit MESSAGE that mentions GIT_DIR= is not an
 # assignment. Clean cwd -> must stay exit 0.
 env_pole "Pole 22 (schema-mirror, message MENTIONS GIT_DIR= in quotes, clean cwd)" \

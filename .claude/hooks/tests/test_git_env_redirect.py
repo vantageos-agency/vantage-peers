@@ -132,6 +132,17 @@ class TestRefusedSpellings(unittest.TestCase):
                 self.assertEqual(code, 2, out)
                 self.assertIn("Spelling caught:", out)
 
+    def test_redirect_after_an_earlier_git_verb_in_the_chain_is_refused(self):
+        # Eta REVISE #1902: find_env_redirect read only the FIRST git call carrying
+        # the verb, so a redirected commit later in the chain passed unjudged.
+        for hook, other in ((SCHEMA_HOOK, self.other_schema), (RAG_HOOK, self.other_rag)):
+            for cmd in (f"git commit --allow-empty -m a && GIT_DIR={other}/.git git commit -m x",
+                        f"git log --grep commit; GIT_DIR={other}/.git git commit -m x"):
+                with self.subTest(hook=os.path.basename(hook), cmd=cmd):
+                    code, out = _run(hook, cmd, self.session)
+                    self.assertEqual(code, 2, out)
+                    self.assertIn("Spelling caught:", out)
+
     def test_message_mentioning_git_dir_is_judged_normally(self):
         cmd = 'git commit -m "docs: explain GIT_DIR=/x and env GIT_WORK_TREE=/y"'
         self.assertEqual(_run(SCHEMA_HOOK, cmd, self.session)[0], 0)
@@ -200,6 +211,11 @@ class TestClassifier(unittest.TestCase):
             "GIT_WORK_TREE=$HOME GIT_DIR=/o/.git git commit": False,
             "GIT_WORK_TREE=/o GIT_DIR=/o/.git git commit": True,
             "env GIT_DIR=/o/.git GIT_WORK_TREE=/o git commit": True,
+            "git commit -m a && GIT_DIR=/o/.git git commit -m x": False,
+            "git log --grep commit; GIT_DIR=/o/.git git commit -m x": False,
+            # two commits in one chain: the hook judges one repository, so the
+            # legal pair is no longer the whole subject and is refused
+            "git commit -m a && GIT_WORK_TREE=/o GIT_DIR=/o/.git git commit": False,
         }
         for cmd, expected in cases.items():
             with self.subTest(cmd):
