@@ -37,6 +37,11 @@
  * a caller hitting this on a mutation still needs the manual second attempt
  * documented in the incident (unchanged behaviour — not a regression, a
  * scope boundary named up front).
+ *
+ * ONE exception, decided by the backend and not by this file: a
+ * messages:sendMessage carrying an idempotencyKey (isReplaySafeMutation in
+ * authenticatedConvexClient.ts). The backend returns the first message for a
+ * repeated (sender, key), so a replay of a call that did execute is harmless.
  */
 
 /**

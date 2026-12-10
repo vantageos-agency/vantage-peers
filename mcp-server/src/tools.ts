@@ -8,6 +8,7 @@
  * duplicated.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -4824,6 +4825,16 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 						"Omit it: it is derived from your credential. " +
 						"A slug other than your own organisation's is refused unless you are the fleet master.",
 				),
+			idempotencyKey: z
+				.string()
+				.min(16)
+				.max(128)
+				.regex(/^[A-Za-z0-9_-]+$/)
+				.optional()
+				.describe(
+					"Makes a retry of THIS send safe: the same key from the same sender sends one message, never two (16-128 characters of A-Z a-z 0-9 _ -). " +
+						"Omit it: one is generated for each call. Pass your own only to repeat a send you already attempted.",
+				),
 		},
 		{
 			outputSchema: sendMessageServedOutputSchema,
@@ -4843,6 +4854,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			content,
 			sessionDay,
 			tenantId,
+			idempotencyKey,
 		}) => {
 			let contentBytes = 0;
 			try {
@@ -4999,6 +5011,10 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					content: resolvedContent,
 					sessionDay: derivedSessionDay,
 					tenantId,
+					// One key per tool call: the dead-socket replay of this mutation
+					// (authenticatedConvexClient.ts isReplaySafeMutation) is then one
+					// message, never two.
+					idempotencyKey: idempotencyKey ?? randomUUID(),
 					...seatDoor.claim,
 				});
 				const sender = from ?? personActorOf(oauthCtx);

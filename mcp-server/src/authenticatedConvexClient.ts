@@ -30,9 +30,29 @@ const INTERCEPTED_METHODS = new Set(["query", "mutation", "action"]);
 /**
  * Methods retried once on a dead-keep-alive-socket error (see
  * socketRetry.ts's module doc for the duplication analysis). `query` only —
- * `mutation` and `action` are side-effecting and are NOT retried here.
+ * `mutation` and `action` are side-effecting and are NOT retried here, with ONE
+ * named exception for a mutation: {@link isReplaySafeMutation}.
  */
 const RETRIED_METHODS = new Set(["query"]);
+
+/**
+ * The one mutation a dead-socket replay is safe for: messages:sendMessage
+ * carrying a non-empty idempotencyKey (task k17a2t0tn9msbegtzkhct4fv7s8e1aqc).
+ * The backend collapses a repeated (sender, key) in one organisation to a single
+ * message and receipt set, so a replay of a call that did execute returns the
+ * first message instead of writing a second. Every other mutation, an unkeyed or
+ * empty-key send, and every action stay at exactly one attempt: no other function
+ * has that backend guarantee, however it names its arguments.
+ */
+export function isReplaySafeMutation(
+	fn: unknown,
+	args: unknown,
+): boolean {
+	if (fn !== "messages:sendMessage") return false;
+	if (typeof args !== "object" || args === null) return false;
+	const key = (args as { idempotencyKey?: unknown }).idempotencyKey;
+	return typeof key === "string" && key !== "";
+}
 
 /**
  * Selects the per-request Convex client identity to attach to a /mcp call.
@@ -184,8 +204,9 @@ function refusingClient(reason: string): ConvexHttpClient {
 
 /**
  * Wraps an already-authenticated (`.setAuth()` already called) ConvexHttpClient
- * so that `.query()` alone gets the single dead-socket retry (see
- * socketRetry.ts). Used by the clerkJwt branch above, which — unlike
+ * so that `.query()` gets the single dead-socket retry (see socketRetry.ts), and
+ * `.mutation()` gets it only for a keyed messages:sendMessage
+ * ({@link isReplaySafeMutation}). Used by the clerkJwt branch above, which — unlike
  * {@link createServiceAccountConvexClient} — has no per-call token-refresh
  * work to do, so it only needs the retry behaviour, not a full auth-refresh
  * proxy.
@@ -202,6 +223,14 @@ export function withQueryRetry(client: ConvexHttpClient): ConvexHttpClient {
 		withSingleRetryOnSocketClose(() =>
 			(originalQuery as (...a: unknown[]) => Promise<unknown>)(...args),
 		)) as typeof client.query;
+	const originalMutation = client.mutation.bind(client);
+	client.mutation = ((...args: unknown[]) => {
+		const attempt = () =>
+			(originalMutation as (...a: unknown[]) => Promise<unknown>)(...args);
+		return isReplaySafeMutation(args[0], args[1])
+			? withSingleRetryOnSocketClose(attempt)
+			: attempt();
+	}) as typeof client.mutation;
 	return client;
 }
 
@@ -240,7 +269,8 @@ export function createServiceAccountConvexClient(
 					return (original as (...a: unknown[]) => unknown).apply(target, args);
 				};
 				return async (...args: unknown[]) =>
-					RETRIED_METHODS.has(prop)
+					RETRIED_METHODS.has(prop) ||
+					(prop === "mutation" && isReplaySafeMutation(args[0], args[1]))
 						? withSingleRetryOnSocketClose(() => runOnce(...args))
 						: runOnce(...args);
 			}

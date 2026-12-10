@@ -241,6 +241,22 @@ interface SendMessageArgs {
 	content: string;
 	sessionDay?: number;
 	tenantId?: string;
+	// Replay key (see requireValidIdempotencyKey). Public door only.
+	idempotencyKey?: string;
+}
+
+const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+
+// A key is 16-128 characters of [A-Za-z0-9_-]: long enough that a collision
+// between two honest callers is not a thing, bounded so a row cannot be
+// inflated through it. Refused, never trimmed or coerced.
+function requireValidIdempotencyKey(key: string | undefined): void {
+	if (key === undefined) return;
+	if (!IDEMPOTENCY_KEY_PATTERN.test(key)) {
+		throw new ConvexError(
+			`INVALID_ARGUMENT: idempotencyKey must be 16-128 characters of A-Z a-z 0-9 _ - — ${JSON.stringify({ reason: "invalid-idempotency-key", door: "messages:sendMessage", length: key.length })}`,
+		);
+	}
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -740,8 +756,37 @@ async function sendMessageCore(
 		// Permanent Clerk org id of the derived tenant (Pi ruling (d)), read from the
 		// tenant's mapping row; the slug above stays the label.
 		const derivedTenantOrgId = await clerkOrgIdForSlug(ctx, derivedTenantId);
+
+		// Replay of a keyed send: every authorisation and recipient check above has
+		// passed again for THIS caller, so what is returned is the message this same
+		// sender, in this same organisation, already wrote under this key. Nothing is
+		// inserted: no second message, no second receipt set. The return stays the
+		// message id, the same shape a fresh send returns (a `deduplicated` flag
+		// would change the `v.id("messages")` every MCP reader and the dashboard
+		// read, for no caller that needs it).
+		if (args.idempotencyKey !== undefined) {
+			const key = args.idempotencyKey;
+			const earlier = await ctx.db
+				.query("messages")
+				.withIndex("by_sender_idempotency", (q) =>
+					q
+						.eq("from", args.from)
+						.eq("idempotencyKey", key)
+						.eq("tenantId", derivedTenantId),
+				)
+				.take(4);
+			const same = earlier.find(
+				(m) =>
+					m.tenantOrgId === derivedTenantOrgId &&
+					(m.fromId === undefined || fromId === undefined || m.fromId === fromId),
+			);
+			if (same !== undefined) return same._id;
+		}
 		const messageId = await ctx.db.insert("messages", {
 			from: args.from,
+			...(args.idempotencyKey !== undefined
+				? { idempotencyKey: args.idempotencyKey }
+				: {}),
 			...(fromId !== undefined ? { fromId } : {}),
 			fromInstanceId: args.fromInstanceId,
 			channel,
@@ -1249,6 +1294,7 @@ async function sendAsHuman(
 		content: string;
 		sessionDay?: number;
 		tenantId?: string;
+		idempotencyKey?: string;
 		agentCredentialSecret?: string;
 		verifiedActor?: unknown;
 	},
@@ -1288,6 +1334,7 @@ async function sendAsHuman(
 			content: args.content,
 			sessionDay: args.sessionDay,
 			tenantId: args.tenantId,
+			idempotencyKey: args.idempotencyKey,
 		},
 		scope,
 	);
@@ -1338,6 +1385,11 @@ export const sendMessage = mutation({
 		// beside seatOrgSlug (slug-takeover class, ledger row A-6). When present
 		// it is the only key into client_org_mapping; the label is then ignored.
 		seatOrgClerkId: v.optional(v.string()),
+		// Makes the call safe to replay: the same sender and key, in the same
+		// organisation, is one message and one receipt set. 16-128 characters of
+		// [A-Za-z0-9_-]. The MCP sends one per send_message call; a replay after a
+		// dead socket returns the first message's id.
+		idempotencyKey: v.optional(v.string()),
 	},
 	returns: v.id("messages"),
 	handler: async (ctx, args) => {
@@ -1347,6 +1399,7 @@ export const sendMessage = mutation({
 		// against the SAME `orgSlug` the rest of this handler already derives
 		// (reused below by sendMessageCore — never re-derived).
 		requireOneRecipientForm(args);
+		requireValidIdempotencyKey(args.idempotencyKey);
 		const {
 			verifiedPerson,
 			seatOrgSlug,

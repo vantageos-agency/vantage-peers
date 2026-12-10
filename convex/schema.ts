@@ -222,10 +222,22 @@ export default defineSchema({
 		channel: v.string(),
 		content: v.string(),
 		sessionDay: v.optional(v.number()),
+		// Caller-chosen key that makes a send safe to replay (messages:sendMessage,
+		// task k17a2t0tn9msbegtzkhct4fv7s8e1aqc). Absent on every row written
+		// without one. Additive: optional, no backfill.
+		idempotencyKey: v.optional(v.string()),
 		createdAt: v.number(),
 	})
 		.index("by_day", ["sessionDay"])
 		.index("by_from", ["from", "createdAt"])
+		// The replay lookup. The sender column is `from`, NOT `fromId`: `from` is
+		// required on every row, while `fromId` stays unset when the label has no
+		// agents row (the expand-phase "undecidable" case), and an index over an
+		// unset column would let a sender with no ID never be deduplicated.
+		// `tenantId` is the third segment so a same-label sender of another
+		// organisation can neither match nor shadow the lookup; the handler also
+		// compares `fromId` when both rows carry one.
+		.index("by_sender_idempotency", ["from", "idempotencyKey", "tenantId"])
 		.index("by_fromId", ["fromId", "createdAt"])
 		.index("by_channel", ["channel", "createdAt"])
 		.index("by_tenant_channel", ["tenantId", "channel", "createdAt"])
