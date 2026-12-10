@@ -44,23 +44,25 @@ type Handlers = {
 function stubFetch({ files = [], jev }: Handlers) {
 	const calls: { url: string; init?: RequestInit }[] = [];
 	let jevCalls = 0;
-	const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-		const url = String(input);
-		calls.push({ url, ...(init ? { init } : {}) });
-		if (url.startsWith("https://api.github.com/")) {
-			const page = Number(new URL(url).searchParams.get("page") ?? "1");
-			const list =
-				typeof files === "function" ? files(page) : page === 1 ? files : [];
-			return new Response(JSON.stringify(list), { status: 200 });
-		}
-		if (url === "https://ai-gateway.vercel.sh/v4/ai/evaluation-model") {
-			jevCalls += 1;
-			const state = JSON.parse(String(init?.body)).state as string;
-			if (!jev) throw new Error("jev handler missing");
-			return await jev(state, jevCalls);
-		}
-		throw new Error(`unexpected fetch ${url}`);
-	});
+	const fn = vi.fn(
+		async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+			const url = String(input);
+			calls.push({ url, ...(init ? { init } : {}) });
+			if (url.startsWith("https://api.github.com/")) {
+				const page = Number(new URL(url).searchParams.get("page") ?? "1");
+				const list =
+					typeof files === "function" ? files(page) : page === 1 ? files : [];
+				return new Response(JSON.stringify(list), { status: 200 });
+			}
+			if (url === "https://ai-gateway.vercel.sh/v4/ai/evaluation-model") {
+				jevCalls += 1;
+				const state = JSON.parse(String(init?.body)).state as string;
+				if (!jev) throw new Error("jev handler missing");
+				return await jev(state, jevCalls);
+			}
+			throw new Error(`unexpected fetch ${url}`);
+		},
+	);
 	vi.stubGlobal("fetch", fn);
 	return { calls, jevCalls: () => jevCalls };
 }

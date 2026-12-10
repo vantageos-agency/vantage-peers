@@ -14,6 +14,7 @@ import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalAction } from "./_generated/server";
 import {
+	aggregateProbabilities,
 	buildStates,
 	type CommandSignals,
 	commandSignals,
@@ -234,12 +235,8 @@ async function askAll(
 			)),
 		);
 	}
-	// Max per question across states: a risk seen in any part of the diff counts.
-	return {
-		docs_only: Math.max(...per.map((p) => p.docs_only)),
-		touches_auth: Math.max(...per.map((p) => p.touches_auth)),
-		adds_tests: Math.max(...per.map((p) => p.adds_tests)),
-	};
+	// Per-question aggregate across states (docs_only MIN, the others MAX).
+	return aggregateProbabilities(per);
 }
 
 export const shadowRoute = internalAction({
