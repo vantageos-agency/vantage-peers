@@ -353,7 +353,7 @@ describe("reviewRouter.shadowRoute large diffs", () => {
 		expect(seen.some((s) => s.includes("b".repeat(30000)))).toBe(true);
 	});
 
-	test("max probability per question across states", async () => {
+	test("aggregate across states: docs_only=min, touches_auth=max, adds_tests=max", async () => {
 		const files: FileFx[] = [
 			{ filename: "a.ts", status: "modified", patch: "a".repeat(30000) },
 			{ filename: "b.ts", status: "modified", patch: "b".repeat(30000) },
@@ -366,11 +366,40 @@ describe("reviewRouter.shadowRoute large diffs", () => {
 					: ok({ docs_only: 0.9, touches_auth: 0.8, adds_tests: 0.1 }),
 		});
 		expect(log.probabilities).toEqual({
-			docs_only: 0.9,
+			docs_only: 0.2,
 			touches_auth: 0.8,
 			adds_tests: 0.9,
 		});
 		expect(log.route).toBe("security");
+	});
+
+	test("split README + code PR is never skip: README state docs_only 0.99, code state 0.02 -> review", async () => {
+		const files: FileFx[] = [
+			{ filename: "README.md", status: "modified", patch: "r".repeat(30000) },
+			{ filename: "src/code.ts", status: "modified", patch: "c".repeat(30000) },
+		];
+		const { log } = await run({
+			files,
+			jev: (state) =>
+				state.includes("FILE: README.md")
+					? ok({ docs_only: 0.99, touches_auth: 0, adds_tests: 0 })
+					: ok({ docs_only: 0.02, touches_auth: 0, adds_tests: 0 }),
+		});
+		expect(log.states).toBe(2);
+		expect(log.probabilities.docs_only).toBe(0.02);
+		expect(log.route).toBe("review");
+	});
+
+	test("split PR where every file state is documentation still skips", async () => {
+		const files: FileFx[] = [
+			{ filename: "docs/a.md", status: "modified", patch: "a".repeat(30000) },
+			{ filename: "docs/b.md", status: "modified", patch: "b".repeat(30000) },
+		];
+		const { log } = await run({
+			files,
+			jev: () => ok({ docs_only: 0.95, touches_auth: 0, adds_tests: 0 }),
+		});
+		expect(log.route).toBe("skip");
 	});
 
 	test("one state failing fails the whole route to review", async () => {
