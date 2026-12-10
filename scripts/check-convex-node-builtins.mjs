@@ -36,26 +36,59 @@
  * The "use node" test mirrors `hasUseNodeDirective()` in the same file: the
  * string must be a directive in the program prologue, not merely present.
  *
- * NAMED GAP: a non-entry file (e.g. a `*.helper.ts`) that imports a builtin
- * and is itself imported by an entry point also breaks the bundle; this guard
- * checks entry points only and does not follow imports.
+ * IMPORT FOLLOWING (closes the former NAMED GAP): a non-entry file (e.g. a
+ * `*.helper.ts`) that imports a builtin and is imported by an entry point also
+ * breaks the isolate bundle, because the bundler pulls it in transitively. From
+ * each isolate entry point (an entry whose top-level directive is not "use
+ * node") the guard follows relative specifiers (`./`, `../`, `.`, `..`)
+ * transitively, resolving them the way esbuild does: the exact file, a `.js`
+ * family specifier to its `.ts` family sibling, then each extension, then a
+ * directory `index`. The walk stops:
+ *   - at a bare specifier (node_modules is not user code),
+ *   - at a file whose top-level directive is "use node" (not isolate-bundled
+ *     as a consumer of builtins: neither flagged nor followed),
+ *   - at a file already visited (cycles terminate; a shared helper is reported
+ *     once, naming the first importer that reached it).
+ * A "use node" ENTRY is not isolate-bundled, so its imports are not followed.
+ * A relative specifier that resolves to no file is listed as a NOTE and does
+ * not change the exit code: the bundler reports it itself and it is not this
+ * guard's class. A dynamic import whose argument is not a string literal cannot
+ * be followed (named gap).
+ *
+ * BUNDLER SHIM: the CLI replaces `async_hooks` / `node:async_hooks` with a shim
+ * in the browser (isolate) platform (`convex-async-hooks-shim` in
+ * node_modules/convex/dist/cjs/bundler/debugBundle.js, filter
+ * /^(node:)?async_hooks$/), so those two specifiers are exempt. Subpaths and
+ * every other builtin are still flagged.
+ *
+ * STRINGS AND COMMENTS: a builtin named inside a string literal, template
+ * literal text or comment is not an import. The scanner masks those (keeping
+ * every newline, so line numbers hold), treats `${ ... }` substitutions as
+ * code, recognises regex literals so a quote inside one cannot open a phantom
+ * string, and ends an unterminated quote at the line break so it cannot swallow
+ * the rest of the file.
  *
  * Exit codes — THREE outcomes, not two (same contract as check-tool-counts.mjs):
  *   0  PASS: at least one entry point scanned, no violation
  *   1  VIOLATION: each offending file:line and imported module is named
- *   2  REFUSAL TO JUDGE: convex/ missing or unreadable, a file unreadable, or
- *      zero entry points scanned (an empty scan never passes)
+ *   2  REFUSAL TO JUDGE: convex/ missing or unreadable, a file unreadable,
+ *      zero entry points scanned (an empty scan never passes), or an argument
+ *      the script does not understand
  *
  * Usage:
  *   node scripts/check-convex-node-builtins.mjs                     # scans <repo>/convex
  *   node scripts/check-convex-node-builtins.mjs --convex-dir=<dir>  # scans another tree
+ *
+ * Any other argument, including the space form `--convex-dir <dir>` and an
+ * empty `--convex-dir=`, exits 2 naming it: an ignored flag would scan a tree
+ * nobody asked about and report green.
  *
  * Stdlib only (Node >= 20). Read-only.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { builtinModules } from "node:module";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -63,9 +96,36 @@ const __dirname = dirname(__filename);
 const REPO_ROOT = resolve(__dirname, "..");
 
 // ─── Args ────────────────────────────────────────────────────────────────────
+// Strict: the only accepted argument is --convex-dir=<non-empty path>. Anything
+// else is refused by name before any scan (exit 2), never ignored.
 const args = process.argv.slice(2);
-const convexDirArg =
-	(args.find((a) => a.startsWith("--convex-dir=")) || "").slice(13) || null;
+const ARG_REFUSALS = [];
+let convexDirArg = null;
+for (const a of args) {
+	if (a.startsWith("--convex-dir=")) {
+		const value = a.slice("--convex-dir=".length);
+		if (value === "") {
+			ARG_REFUSALS.push(`argument "${a}" has an empty value`);
+		} else {
+			convexDirArg = value;
+		}
+	} else if (a === "--convex-dir") {
+		ARG_REFUSALS.push(
+			`argument "--convex-dir" must be written --convex-dir=<path> (the space form is not accepted)`,
+		);
+	} else {
+		ARG_REFUSALS.push(
+			`unknown argument "${a}" (the only argument is --convex-dir=<path>)`,
+		);
+	}
+}
+if (ARG_REFUSALS.length > 0) {
+	process.stderr.write(
+		`REFUSING TO JUDGE — ${ARG_REFUSALS.length} argument(s) not understood:\n`,
+	);
+	for (const r of ARG_REFUSALS) process.stderr.write(`  ${r}\n`);
+	process.exit(2);
+}
 const CONVEX_DIR = convexDirArg
 	? resolve(convexDirArg)
 	: join(REPO_ROOT, "convex");
@@ -134,45 +194,167 @@ function refuse(msg) {
 }
 
 // ─── Source analysis ─────────────────────────────────────────────────────────
+const REGEX_PRECEDERS = new Set([..."(,=:[!&|?{};+-*%<>~^"]);
+const REGEX_KEYWORDS = new Set([
+	"return",
+	"typeof",
+	"case",
+	"do",
+	"else",
+	"in",
+	"of",
+	"instanceof",
+	"new",
+	"delete",
+	"void",
+	"throw",
+	"yield",
+	"await",
+]);
+
 /**
- * Replace comments with spaces (newlines kept, so offsets and line numbers are
- * preserved). String and template literal contents are left intact so module
- * specifiers survive; a comment marker inside a string is not treated as one.
+ * One pass over the source producing two same-length views (every newline kept,
+ * so an offset or a line number in either view is the same in the source):
+ *   - `code`:   comments blanked; string and template text intact. Used for the
+ *               "use node" directive, whose value is a string.
+ *   - `masked`: comments blanked AND the text of string and template literals
+ *               replaced by `_`, quotes kept. Used for import matching, so a
+ *               builtin named inside a string is not an import; the real
+ *               specifier is read back from `code` at the match offsets.
+ * Template substitutions `${ ... }` are code. Regex literals are recognised by
+ * the usual previous-token heuristic and, when no closing `/` exists on the
+ * line, treated as division. A non-template quote ends at the line break.
  */
-function blankComments(src) {
-	const out = src.split("");
+function scan(src) {
+	const n = src.length;
+	const code = src.split("");
+	const masked = src.split("");
+	const blank = (i) => {
+		if (src[i] !== "\n") {
+			code[i] = " ";
+			masked[i] = " ";
+		}
+	};
+	const fill = (i) => {
+		if (src[i] !== "\n") masked[i] = "_";
+	};
+	const tpl = []; // brace depth at which each open `${` began
+	let depth = 0;
+	let inTpl = false;
+	let last = ""; // last significant non-word character
+	let lastWord = ""; // last identifier/keyword when it was the last token
 	let i = 0;
-	while (i < src.length) {
+	while (i < n) {
 		const c = src[i];
-		const n = src[i + 1];
-		if (c === "/" && n === "/") {
-			while (i < src.length && src[i] !== "\n") out[i++] = " ";
-		} else if (c === "/" && n === "*") {
-			out[i++] = " ";
-			out[i++] = " ";
-			while (i < src.length && !(src[i] === "*" && src[i + 1] === "/")) {
-				if (src[i] !== "\n") out[i] = " ";
+		if (inTpl) {
+			if (c === "\\") {
+				fill(i);
+				if (i + 1 < n) fill(i + 1);
+				i += 2;
+			} else if (c === "`") {
+				inTpl = false;
+				last = "`";
+				lastWord = "";
+				i++;
+			} else if (c === "$" && src[i + 1] === "{") {
+				tpl.push(depth);
+				inTpl = false;
+				last = "{";
+				lastWord = "";
+				i += 2;
+			} else {
+				fill(i);
 				i++;
 			}
-			if (i < src.length) {
-				out[i++] = " ";
-				out[i++] = " ";
+			continue;
+		}
+		const nx = src[i + 1];
+		if (c === "/" && nx === "/") {
+			while (i < n && src[i] !== "\n") blank(i++);
+		} else if (c === "/" && nx === "*") {
+			blank(i++);
+			blank(i++);
+			while (i < n && !(src[i] === "*" && src[i + 1] === "/")) blank(i++);
+			if (i < n) {
+				blank(i++);
+				blank(i++);
 			}
-		} else if (c === '"' || c === "'" || c === "`") {
+		} else if (c === '"' || c === "'") {
 			i++;
-			while (i < src.length && src[i] !== c) {
-				if (src[i] === "\\") i++;
+			while (i < n && src[i] !== c && src[i] !== "\n") {
+				if (src[i] === "\\" && i + 1 < n && src[i + 1] !== "\n") fill(i++);
+				fill(i++);
+			}
+			if (i < n && src[i] === c) i++;
+			last = c;
+			lastWord = "";
+		} else if (c === "`") {
+			inTpl = true;
+			i++;
+		} else if (
+			c === "/" &&
+			(last === "" || REGEX_PRECEDERS.has(last) || REGEX_KEYWORDS.has(lastWord))
+		) {
+			let j = i + 1;
+			let inClass = false;
+			let closed = false;
+			while (j < n && src[j] !== "\n") {
+				if (src[j] === "\\") {
+					j += 2;
+					continue;
+				}
+				if (src[j] === "[") inClass = true;
+				else if (src[j] === "]") inClass = false;
+				else if (src[j] === "/" && !inClass) {
+					closed = true;
+					break;
+				}
+				j++;
+			}
+			if (closed) {
+				for (let k = i + 1; k < j; k++) fill(k);
+				i = j + 1;
+				while (i < n && /[a-z]/i.test(src[i])) i++;
+				last = ")";
+				lastWord = "";
+			} else {
+				last = "/";
+				lastWord = "";
 				i++;
 			}
+		} else if (c === "{") {
+			depth++;
+			last = "{";
+			lastWord = "";
+			i++;
+		} else if (c === "}") {
+			if (tpl.length > 0 && tpl[tpl.length - 1] === depth) {
+				tpl.pop();
+				inTpl = true;
+			} else {
+				depth--;
+			}
+			last = "}";
+			lastWord = "";
+			i++;
+		} else if (/[\w$]/.test(c)) {
+			let j = i;
+			while (j < n && /[\w$]/.test(src[j])) j++;
+			lastWord = src.slice(i, j);
+			last = "a";
+			i = j;
+		} else if (/\s/.test(c)) {
 			i++;
 		} else {
+			last = c;
+			lastWord = "";
 			i++;
 		}
 	}
-	return out.join("");
+	return { code: code.join(""), masked: masked.join("") };
 }
 
-/** True when "use node" is a directive in the program prologue. */
+/** True when "use node" is a directive in the program prologue (`code` view). */
 function hasUseNodeDirective(code) {
 	let rest = code.replace(/^#![^\n]*/, "");
 	const directive = /^\s*(["'])([^"'\n]*)\1\s*;?/;
@@ -184,37 +366,99 @@ function hasUseNodeDirective(code) {
 	}
 }
 
+// The CLI shims these two specifiers for the isolate platform (header).
+const BUNDLER_SHIMMED = new Set(["async_hooks", "node:async_hooks"]);
+
 function isBuiltin(specifier) {
+	if (BUNDLER_SHIMMED.has(specifier)) return false;
 	if (specifier.startsWith("node:")) return true;
 	return BUILTINS.has(specifier) || BUILTINS.has(specifier.split("/")[0]);
 }
 
+function isRelative(specifier) {
+	return (
+		specifier === "." ||
+		specifier === ".." ||
+		specifier.startsWith("./") ||
+		specifier.startsWith("../")
+	);
+}
+
+// Capture group 2 is the specifier (filler in the masked view). Flag `d` gives
+// its offsets, so the real text is read from the comment-stripped view.
 const IMPORT_PATTERNS = [
 	// import x from "m" / import { a, b } from "m" (type-only imports are erased)
-	/\bimport\s+(?!type\b)[\w$*{},\s]*?\bfrom\s*(["'])([^"'\n]+)\1/g,
+	/\bimport\s+(?!type\b)[\w$*{},\s]*?\bfrom\s*(["'])([^"'\n]+)\1/dg,
 	// import "m"
-	/\bimport\s*(["'])([^"'\n]+)\1/g,
+	/\bimport\s*(["'])([^"'\n]+)\1/dg,
 	// export * from "m" / export { a } from "m" (type-only re-exports are erased)
-	/\bexport\s+(?!type\b)(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(["'])([^"'\n]+)\1/g,
+	/\bexport\s+(?!type\b)(?:\*(?:\s+as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(["'])([^"'\n]+)\1/dg,
 	// require("m")
-	/\brequire\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g,
+	/\brequire\s*\(\s*(["'`])([^"'`\n]+)\1\s*\)/dg,
 	// import("m")
-	/\bimport\s*\(\s*(["'])([^"'\n]+)\1\s*\)/g,
+	/\bimport\s*\(\s*(["'`])([^"'`\n]+)\1\s*\)/dg,
 ];
 
-function builtinImports(code) {
+/** Every module specifier of the file, with its line, from the masked view. */
+function specifiersOf({ code, masked }) {
 	const found = new Map();
 	for (const pattern of IMPORT_PATTERNS) {
 		pattern.lastIndex = 0;
-		for (const m of code.matchAll(pattern)) {
-			const specifier = m[2];
-			if (!isBuiltin(specifier)) continue;
-			const offset = m.index + m[0].lastIndexOf(specifier);
-			const line = code.slice(0, offset).split("\n").length;
+		for (const m of masked.matchAll(pattern)) {
+			const [start, end] = m.indices[2];
+			const specifier = code.slice(start, end);
+			const line = code.slice(0, start).split("\n").length;
 			found.set(`${line}:${specifier}`, { line, specifier });
 		}
 	}
 	return [...found.values()].sort((a, b) => a.line - b.line);
+}
+
+// ─── Relative import resolution (esbuild order) ──────────────────────────────
+const RESOLVE_EXTENSIONS = [
+	".ts",
+	".tsx",
+	".js",
+	".mjs",
+	".cjs",
+	".mts",
+	".cts",
+	".jsx",
+];
+const TS_FOR_JS = {
+	".js": [".ts", ".tsx"],
+	".jsx": [".tsx"],
+	".mjs": [".mts"],
+	".cjs": [".cts"],
+};
+
+function isFile(path) {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+function resolveRelative(fromFile, specifier) {
+	const base = resolve(dirname(fromFile), specifier);
+	const candidates = [base];
+	const ext = extname(base);
+	if (TS_FOR_JS[ext]) {
+		const stem = base.slice(0, -ext.length);
+		for (const e of TS_FOR_JS[ext]) candidates.push(stem + e);
+	}
+	for (const e of RESOLVE_EXTENSIONS) candidates.push(base + e);
+	// Declaration files resolve for the type checker and carry no runtime code:
+	// an import that only reaches one is erased by the bundler. Resolved so it is
+	// not reported as missing, never scanned (see `analyse`).
+	candidates.push(`${base}.d.ts`);
+	for (const e of RESOLVE_EXTENSIONS) candidates.push(join(base, `index${e}`));
+	return candidates.find(isFile) || null;
+}
+
+function inNodeModules(file) {
+	return file.split(sep).includes("node_modules");
 }
 
 // ─── Main ────────────────────────────────────────────────────────────────────
@@ -230,29 +474,68 @@ function main() {
 	}
 
 	let scanned = 0;
+	let followed = 0;
+	const unresolved = [];
 	if (REFUSALS.length === 0) {
 		const files = [];
 		walk(CONVEX_DIR, files);
-		for (const file of files) {
+		const entries = files.filter((file) => {
 			const relPath = relative(CONVEX_DIR, file);
-			const base = relPath.split(sep).pop();
-			if (!isEntryPoint(relPath, base)) continue;
+			return isEntryPoint(relPath, relPath.split(sep).pop());
+		});
+		// Every entry is visited by its own turn below; a helper walk reaching one
+		// must not scan it twice.
+		const visited = new Set(entries);
+		const queue = [];
+
+		const analyse = (file, viaFile) => {
 			let source;
 			try {
 				source = readFileSync(file, "utf8");
 			} catch (err) {
-				refuse(`cannot read entry point ${file}: ${err.message}`);
-				continue;
-			}
-			scanned++;
-			const code = blankComments(source);
-			const imports = builtinImports(code);
-			if (imports.length === 0 || hasUseNodeDirective(code)) continue;
-			for (const { line, specifier } of imports) {
-				VIOLATIONS.push(
-					`${relative(REPO_ROOT, file)}:${line} imports Node builtin "${specifier}" without a top-level "use node" directive`,
+				refuse(
+					`cannot read ${viaFile ? "imported file" : "entry point"} ${file}: ${err.message}`,
 				);
+				return;
 			}
+			const views = scan(source);
+			// A "use node" file is not isolate-bundled: not flagged, not followed.
+			if (hasUseNodeDirective(views.code)) return;
+			const via = viaFile
+				? ` (imported by ${relative(REPO_ROOT, viaFile)})`
+				: "";
+			for (const { line, specifier } of specifiersOf(views)) {
+				if (isBuiltin(specifier)) {
+					VIOLATIONS.push(
+						`${relative(REPO_ROOT, file)}:${line} imports Node builtin "${specifier}" without a top-level "use node" directive${via}`,
+					);
+				} else if (isRelative(specifier)) {
+					const target = resolveRelative(file, specifier);
+					if (!target) {
+						unresolved.push(
+							`${relative(REPO_ROOT, file)}:${line} "${specifier}"`,
+						);
+					} else if (
+						!visited.has(target) &&
+						!inNodeModules(target) &&
+						!target.endsWith(".d.ts") &&
+						ENTRY_POINT_EXTENSIONS.includes(extname(target))
+					) {
+						visited.add(target);
+						queue.push({ file: target, from: file });
+					}
+				}
+			}
+		};
+
+		for (const file of entries) {
+			scanned++;
+			analyse(file, null);
+		}
+		while (queue.length > 0) {
+			const { file, from } = queue.shift();
+			followed++;
+			analyse(file, from);
 		}
 		if (REFUSALS.length === 0 && scanned === 0) {
 			refuse(
@@ -262,6 +545,15 @@ function main() {
 	}
 
 	info(`Scanned ${scanned} Convex entry-point file(s) under ${CONVEX_DIR}`);
+	info(
+		`Followed ${followed} non-entry file(s) imported from isolate entry points`,
+	);
+	if (unresolved.length > 0) {
+		info(
+			`NOTE: ${unresolved.length} relative import(s) resolved to no file (the bundler reports these itself; not judged here):`,
+		);
+		for (const u of unresolved) info(`  ${u}`);
+	}
 
 	if (REFUSALS.length > 0) {
 		process.stderr.write(
@@ -272,16 +564,16 @@ function main() {
 	}
 	if (VIOLATIONS.length > 0) {
 		info(
-			`\nFAIL — ${VIOLATIONS.length} Node builtin import(s) in Convex entry points:`,
+			`\nFAIL — ${VIOLATIONS.length} Node builtin import(s) reachable from the isolate bundle:`,
 		);
 		for (const v of VIOLATIONS) info(`  ${v}`);
 		info(
-			`\nThe Convex CLI bundles every such file and refuses the deploy. Either add "use node" as the first statement (the file then runs in the Node runtime), or move the file out of convex/ if it is not a Convex module.`,
+			`\nThe Convex CLI bundles every such file and refuses the deploy. Either add "use node" as the first statement of the file named (the file then runs in the Node runtime), or move it out of convex/ / stop importing it from a non-"use node" module.`,
 		);
 		process.exit(1);
 	}
 	info(
-		`\nOK — no Node builtin import without "use node" in any Convex entry point.`,
+		`\nOK — no Node builtin import without "use node" reachable from any Convex isolate entry point.`,
 	);
 }
 

@@ -159,13 +159,40 @@ def test_must_pass_test_file_importing_node_fs(tmp_path):
     assert "Scanned 1 Convex entry-point file(s)" in p.stdout
 
 
-# origin: entryPoints() skips the top-level _generated/ directory.
+# origin: entryPoints() skips the top-level _generated/ directory. The fixture's ping.ts no
+# longer imports ./_generated/server: since the guard follows imports (task
+# k178zzn2gef2xza19qmsapcs7h8efmk1) an entry importing a generated file that names a
+# builtin IS a bundle the CLI refuses, pinned by the next case.
 def test_must_pass_generated_content(tmp_path):
     root = _make_workdir(tmp_path)
+    _write(root, "ping.ts", "export const ping = 1;\n")
     _write(root, "_generated/server.js", 'import fs from "node:fs";\nexport default fs;\n')
     p = run(root)
     assert p.returncode == 0, _detail(p)
     assert "Scanned 1 Convex entry-point file(s)" in p.stdout
+
+
+# origin: Eta C8 generalised — _generated/ is not an ENTRY, but an entry that imports a file
+# there pulls it into the isolate bundle, so the helper walk must reach it.
+def test_c8_must_block_generated_file_reached_by_import(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "_generated/server.js", 'import fs from "node:fs";\nexport default fs;\n')
+    p = run(root)  # ping.ts imports ./_generated/server
+    assert p.returncode == 1, _detail(p)
+    assert 'convex/_generated/server.js:1 imports Node builtin "node:fs"' in p.stdout
+
+
+# origin: real tree measurement — convex/_generated/dataModel.d.ts is imported as
+# "./_generated/dataModel" by tasks.ts and others; it is a declaration file (erased), so it
+# must resolve without a NOTE and without being scanned.
+def test_c8_declaration_file_import_resolves_silently(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "ping.ts", "export const ping = 1;\n")  # the fixture's own import has no target here
+    _write(root, "_generated/dataModel.d.ts", 'import fs from "node:fs";\nexport type D = typeof fs;\n')
+    _write(root, "user.ts", 'import { D } from "./_generated/dataModel";\nexport type U = D;\n')
+    p = run(root)
+    assert p.returncode == 0, _detail(p)
+    assert "NOTE" not in p.stdout
 
 
 # origin: comments and type-only imports are erased before bundling.
