@@ -371,3 +371,52 @@ describe.each(SITES)("$tool — a token bound to no organisation", (s) => {
 		expect(res.content[0].text).toContain("verified-org-unresolved");
 	});
 });
+
+// list_issues is master-only at the tool gate, but the handler hands the RAW
+// OAuthContext (no `scope` field) to scopeFilterList, so a master-flagged
+// caller whose roster is not the wildcard is narrowed row by row. The bound
+// (page full) must still be read on the raw page the door returned.
+describe("list_issues — the page-full bound is read on the raw page", () => {
+	const masterCtx = (): OAuthContext => ({
+		...alphaCtx(),
+		isMaster: true,
+		scopeProfile: "master",
+	});
+	const row = (n: number, createdBy: string) => ({
+		_id: `i${n}`,
+		_creationTime: 100 - n,
+		createdBy,
+		status: "open",
+	});
+	const run = async (rows: unknown[], limit: number) => {
+		const tools = capture({ "issues:listByProject": rows }, masterCtx());
+		const res = await registered(tools, "list_issues")({
+			project: "p",
+			limit,
+		});
+		expect(res.isError).not.toBe(true);
+		return JSON.parse(res.content[0].text) as {
+			count: number;
+			issues: unknown[];
+			nextCursor?: string;
+			scopeFiltered?: number;
+		};
+	};
+
+	it("NEGATIVE: a full raw page narrowed to a minority still carries the cursor", async () => {
+		const out = await run(
+			[row(1, "alpha"), row(2, "beta"), row(3, "beta"), row(4, "beta")],
+			4,
+		);
+		expect(out.issues).toHaveLength(1);
+		expect(out.count).toBe(1);
+		expect(typeof out.nextCursor).toBe("string");
+		expect(out.scopeFiltered).toBe(3);
+	});
+
+	it("ABSENT-END: a genuinely final partial raw page carries no cursor", async () => {
+		const out = await run([row(1, "alpha"), row(2, "beta")], 4);
+		expect(out.issues).toHaveLength(1);
+		expect(out.nextCursor).toBeUndefined();
+	});
+});
