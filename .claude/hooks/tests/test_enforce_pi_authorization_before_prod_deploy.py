@@ -1866,6 +1866,174 @@ def test_offline_signature_generate_keypair_prints_the_private_key_only_as_an_en
     assert public_b64 not in proc.stdout
 
 
+# ---------------------------------------------------------------------------
+# A FAULT CONFINED TO THE TASKS MODULE (task k17308qam5xjptgxfbwj1b6wn18f9xtj).
+#
+# `tasks:get` errors with the opaque "[Request ID: x] Server Error" for a
+# malformed id, an absent id AND a genuine fault inside convex/tasks.ts --
+# byte-identical on the wire. The credential control (`missions:list`) lives in
+# a DIFFERENT module: its success proves the credential works and the
+# deployment serves, never that the tasks module does. So a tasks-module-only
+# fault used to read as BLOCK "token-absent" -- "the id names NO task" -- while
+# the token may be perfectly valid. A BLOCK now needs evidence that the TASKS
+# module itself serves this caller (a same-module identified read), or an id
+# whose SHAPE proves it cannot name a row.
+#
+# The transport is replaced in-process by a router keyed on the function path;
+# nothing leaves this machine. Any `tasks:` path other than `tasks:get` is the
+# same-module control, so these poles run unchanged against the hook before the
+# control existed (RED) and after (GREEN).
+# ---------------------------------------------------------------------------
+
+_FAULT_TASK_ID = "k17afmvqm7dbccf272t4knt7gd8f6d0d"
+_OPAQUE_FAULT = {"status": "error", "errorMessage": "[Request ID: x] Server Error"}
+
+
+def _load_guard_with_router(*, missions, tasks_control, tasks_get=None):
+    """The real hook, its `_post_json` routed by Convex function path."""
+    guard = load_hook_module()
+    calls = []
+
+    def routed_post_json(url, payload, headers, *, form=None):
+        path = (payload or {}).get("path", "")
+        calls.append({"path": path, "authorized": bool(headers.get("Authorization"))})
+        if path == "tasks:get":
+            return tasks_get if tasks_get is not None else dict(_OPAQUE_FAULT)
+        if path == "missions:list":
+            return missions
+        if path.startswith("tasks:"):
+            return tasks_control
+        raise OSError(f"unexpected path in this pole: {path!r}")
+
+    guard._post_json = routed_post_json
+    return guard, calls
+
+
+@contextlib.contextmanager
+def _identity_and_audit(guard):
+    """A stub identity and a scratch audit log, restored afterwards."""
+    saved = {k: os.environ.get(k) for k in ("VP_GUARD_CONVEX_TOKEN", "PI_AUTHORIZED_TASK_ID",
+                                            "PI_AUTH_ORCHESTRATOR")}
+    os.environ.update(STUB_IDENTITY_ENV)
+    os.environ.pop("PI_AUTHORIZED_TASK_ID", None)
+    os.environ.pop("PI_AUTH_ORCHESTRATOR", None)
+    log = _scratch_dir("audit-tasksfault-") / "audit.log"
+    guard.AUDIT_LOG = str(log)
+    try:
+        yield log
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _run_hook_in_process(guard, command):
+    import io
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        rc = guard.run_hook(command)
+    return rc, err.getvalue()
+
+
+def test_tasks_module_fault_refuses_to_judge_rather_than_blocking():
+    """MUST_REFUSE. tasks:get errors opaquely, the credential control is served,
+    and the same-module tasks control errors opaquely too. The tasks module is
+    not shown to serve this caller, so "the id names no task" is unproven: the
+    answer is REFUSE TO JUDGE, never BLOCK token-absent."""
+    guard, calls = _load_guard_with_router(
+        missions={"status": "success", "value": []},
+        tasks_control=dict(_OPAQUE_FAULT),
+    )
+    with _identity_and_audit(guard) as log:
+        outcome, task, why = guard.read_task(_FAULT_TASK_ID)
+        assert outcome == guard.ReadOutcome.UNREADABLE, (
+            f"a fault confined to the tasks module read as {outcome!r} (task={task!r}); "
+            f"the credential control proves nothing about convex/tasks.ts. calls={calls}"
+        )
+        assert "tasks" in why, f"the refusal must name the tasks module, why={why!r}"
+
+        rc, out = _run_hook_in_process(
+            guard, f"npx convex deploy --yes # pi-authorized: {_FAULT_TASK_ID}")
+        entries = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+    assert rc == 2, f"refuse-to-judge still stops the deploy, rc={rc} out={out}"
+    assert "COULD NOT CHECK" in out, f"must read as could-not-check, out={out}"
+    assert "token-absent" not in out and "BLOCKED:" not in out, (
+        f"a tasks-module fault was spelled as an absent token, out={out}"
+    )
+    assert entries and entries[-1]["verdict"] == "refuse-to-judge", (
+        f"the audit verdict must be refuse-to-judge, got {entries}"
+    )
+    controls = [c for c in calls if c["path"].startswith("tasks:") and c["path"] != "tasks:get"]
+    assert controls and all(c["authorized"] for c in controls), (
+        f"the same-module control must be asked, WITH the credential, calls={calls}"
+    )
+
+
+def test_tasks_module_serving_keeps_forged_id_a_block():
+    """MUST_BLOCK kept green. Same wire, but the tasks module DOES serve this
+    caller its own control: the fault is in the id. BLOCK token-absent."""
+    guard, calls = _load_guard_with_router(
+        missions={"status": "success", "value": []},
+        tasks_control={"status": "success", "value": None},
+    )
+    with _identity_and_audit(guard) as log:
+        outcome, task, why = guard.read_task(_FAULT_TASK_ID)
+        assert (outcome, task) == (guard.ReadOutcome.READ, None), (
+            f"a served tasks module must leave a forged id an absence, got {outcome!r} {why!r}"
+        )
+        rc, out = _run_hook_in_process(
+            guard, f"npx convex deploy --yes # pi-authorized: {_FAULT_TASK_ID}")
+        entries = [json.loads(line) for line in log.read_text().splitlines() if line.strip()]
+    assert rc == 2 and "BLOCKED" in out and "token-absent" in out, f"rc={rc} out={out}"
+    assert entries[-1]["verdict"] == "block" and entries[-1]["reason"] == "token-absent", entries
+
+
+def test_tasks_control_refusing_the_caller_refuses_to_judge():
+    """The tasks control answers RBAC_DENIED while missions:list served: the
+    tasks module does not serve this caller. Not a BLOCK."""
+    guard, _ = _load_guard_with_router(
+        missions={"status": "success", "value": []},
+        tasks_control={"status": "error", "errorMessage": "[Request ID: x] Server Error",
+                       "errorData": 'RBAC_DENIED: "tasks:x" claimless-service-account'},
+    )
+    with _identity_and_audit(guard):
+        outcome, _, why = guard.read_task(_FAULT_TASK_ID)
+    assert outcome == guard.ReadOutcome.UNREADABLE, f"got {outcome!r} {why!r}"
+
+
+def test_id_that_cannot_be_a_convex_id_blocks_without_any_control():
+    """MUST_BLOCK on shape. An id that is not 32 chars of [a-z0-9] cannot name a
+    row (the shape every Convex id this fleet accepts has --
+    mcp-server/src/tools.ts `convexIdPattern`). That is a BLOCK even when no
+    control can be served, because nothing the store could say changes it."""
+    for bad_id in ("k17afmvqm7dbccf272t4knt7gd8f6d0dx",   # 33 chars
+                   "k17afmvqm7dbccf272t4knt7gd8f6d0",     # 31 chars
+                   "k17afmvqm7dbccf272t4knt7gd8f6D0d"):   # uppercase
+        guard, calls = _load_guard_with_router(
+            missions=dict(_OPAQUE_FAULT),
+            tasks_control=dict(_OPAQUE_FAULT),
+        )
+        with _identity_and_audit(guard):
+            outcome, task, why = guard.read_task(bad_id)
+        assert (outcome, task) == (guard.ReadOutcome.READ, None), (
+            f"{bad_id!r} cannot name a row and must BLOCK, got {outcome!r} {why!r}"
+        )
+        assert not [c for c in calls if c["path"] != "tasks:get"], (
+            f"a shape-proven absence needs no control, calls={calls}"
+        )
+
+
+def test_tasks_control_is_a_same_module_read_distinct_from_the_token_read():
+    """The control must live in the tasks module, must not be the token read
+    itself, and the credential control must stay missions:list."""
+    guard = load_hook_module()
+    assert guard.LIVENESS_PATH == "missions:list"
+    assert guard.TASKS_CONTROL_PATH.startswith("tasks:")
+    assert guard.TASKS_CONTROL_PATH != "tasks:get"
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
