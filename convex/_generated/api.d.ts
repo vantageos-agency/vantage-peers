@@ -168,6 +168,7 @@ import type * as migrations_fleetOrgStamp from "../migrations/fleetOrgStamp.js";
 import type * as migrations_fleetWriteStamp from "../migrations/fleetWriteStamp.js";
 import type * as migrations_linkServiceAccountAgent from "../migrations/linkServiceAccountAgent.js";
 import type * as migrations_moveRepoMappingToOrg from "../migrations/moveRepoMappingToOrg.js";
+import type * as migrations_oauthOrphanTokens from "../migrations/oauthOrphanTokens.js";
 import type * as migrations_offloadNoteBody from "../migrations/offloadNoteBody.js";
 import type * as migrations_parkBacklogTodos from "../migrations/parkBacklogTodos.js";
 import type * as migrations_reindexMemoriesByPeriod from "../migrations/reindexMemoriesByPeriod.js";
@@ -381,6 +382,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/fleetWriteStamp": typeof migrations_fleetWriteStamp;
   "migrations/linkServiceAccountAgent": typeof migrations_linkServiceAccountAgent;
   "migrations/moveRepoMappingToOrg": typeof migrations_moveRepoMappingToOrg;
+  "migrations/oauthOrphanTokens": typeof migrations_oauthOrphanTokens;
   "migrations/offloadNoteBody": typeof migrations_offloadNoteBody;
   "migrations/parkBacklogTodos": typeof migrations_parkBacklogTodos;
   "migrations/reindexMemoriesByPeriod": typeof migrations_reindexMemoriesByPeriod;

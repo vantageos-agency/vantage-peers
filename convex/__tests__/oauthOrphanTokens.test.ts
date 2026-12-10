@@ -13,10 +13,10 @@
  *   NO SECRET     clientIds and counts only
  */
 import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { internal } from "../_generated/api";
 import { clientResolves } from "../migrations/oauthOrphanTokens";
 import schema from "../schema";
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -86,7 +86,10 @@ describe("oauthOrphanTokens:inventory", () => {
 		await client(t, "known");
 		await access(t, "HASH-A", "known");
 		await access(t, "HASH-B", "ghost");
-		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {});
+		const r = await t.query(
+			internal.migrations.oauthOrphanTokens.inventory,
+			{},
+		);
 		expect(r.state).toBe("orphans-found");
 		expect(r.oauth_access_tokens.orphans).toEqual([
 			{ clientId: "ghost", count: 1, expired: 0, revoked: 0 },
@@ -103,7 +106,10 @@ describe("oauthOrphanTokens:inventory", () => {
 			return clientResolves(ctx.db, row?.clientId ?? "");
 		});
 		expect(joined).toBe(true);
-		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {});
+		const r = await t.query(
+			internal.migrations.oauthOrphanTokens.inventory,
+			{},
+		);
 		expect(r.oauth_access_tokens.resolved).toBe(1);
 		expect(r.oauth_access_tokens.orphans).toEqual([]);
 		expect(r.state).toBe("clean");
@@ -116,7 +122,10 @@ describe("oauthOrphanTokens:inventory", () => {
 		await access(t, "H1", "ghost", { expiresAt: 1 });
 		await access(t, "H2", "ghost", { revokedAt: 5 });
 		await access(t, "H3", "ghost");
-		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {});
+		const r = await t.query(
+			internal.migrations.oauthOrphanTokens.inventory,
+			{},
+		);
 		expect(r.oauth_access_tokens.orphans).toEqual([
 			{ clientId: "ghost", count: 3, expired: 1, revoked: 1 },
 		]);
@@ -127,7 +136,10 @@ describe("oauthOrphanTokens:inventory", () => {
 		await client(t, "known");
 		await refresh(t, "R-A", "known");
 		await refresh(t, "R-B", "ghost");
-		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {});
+		const r = await t.query(
+			internal.migrations.oauthOrphanTokens.inventory,
+			{},
+		);
 		expect(r.state).toBe("orphans-found");
 		expect(r.oauth_refresh_tokens.resolved).toBe(1);
 		expect(r.oauth_refresh_tokens.orphans).toEqual([
@@ -142,12 +154,17 @@ describe("oauthOrphanTokens:inventory", () => {
 		await access(t, "H1", "known");
 		await access(t, "H2", "known");
 		await access(t, "H3", "known");
-		const cut = await t.query(internal.migrations.oauthOrphanTokens.inventory, { cap: 2 });
+		const cut = await t.query(internal.migrations.oauthOrphanTokens.inventory, {
+			cap: 2,
+		});
 		expect(cut.state).toBe("could-not-measure");
 		expect(cut.oauth_access_tokens.truncated).toBe(true);
 		expect(cut.oauth_access_tokens.scanned).toBe(2);
 		expect(cut.state).not.toBe("clean");
-		const full = await t.query(internal.migrations.oauthOrphanTokens.inventory, { cap: 100 });
+		const full = await t.query(
+			internal.migrations.oauthOrphanTokens.inventory,
+			{ cap: 100 },
+		);
 		expect(full.state).toBe("clean");
 		expect(full.oauth_access_tokens.truncated).toBe(false);
 		expect(full.oauth_access_tokens.scanned).toBe(3);
@@ -158,7 +175,9 @@ describe("oauthOrphanTokens:inventory", () => {
 		await access(t, "H1", "ghost");
 		await access(t, "H2", "ghost");
 		await access(t, "H3", "ghost");
-		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, { cap: 2 });
+		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {
+			cap: 2,
+		});
 		expect(r.state).toBe("orphans-found");
 		expect(r.oauth_access_tokens.truncated).toBe(true);
 	});
@@ -168,7 +187,10 @@ describe("oauthOrphanTokens:inventory", () => {
 		await client(t, "known");
 		await access(t, "HASH-LEAK-CANARY", "ghost");
 		await refresh(t, "REFRESH-LEAK-CANARY", "ghost");
-		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {});
+		const r = await t.query(
+			internal.migrations.oauthOrphanTokens.inventory,
+			{},
+		);
 		const json = JSON.stringify(r);
 		expect(json).not.toMatch(/tokenHash|token"|secret|Secret/);
 		expect(json).not.toContain("LEAK-CANARY");
@@ -178,7 +200,9 @@ describe("oauthOrphanTokens:inventory", () => {
 	test("a cap above the explicit maximum is refused", async () => {
 		const t = createT();
 		await expect(
-			t.query(internal.migrations.oauthOrphanTokens.inventory, { cap: 1_000_000 }),
+			t.query(internal.migrations.oauthOrphanTokens.inventory, {
+				cap: 1_000_000,
+			}),
 		).rejects.toThrow();
 	});
 });
