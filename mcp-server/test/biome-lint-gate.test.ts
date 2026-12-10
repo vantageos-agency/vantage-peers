@@ -320,7 +320,9 @@ describe("biome lint gate (mcp-server)", () => {
 			`git ls-files failed, so the expected lint set cannot be derived: ${git.stderr}`,
 		).toBe(0);
 		const tree = git.stdout.split("\n").filter((f) => f.length > 0);
-		expect(tree.length, "git lists no file under mcp-server/").toBeGreaterThan(0);
+		expect(tree.length, "git lists no file under mcp-server/").toBeGreaterThan(
+			0,
+		);
 		const expected = new Set(
 			tree.filter(
 				(f) => LINTED.test(f) && !generated(f) && existsSync(join(repoRoot, f)),
