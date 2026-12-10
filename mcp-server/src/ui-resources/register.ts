@@ -4,7 +4,7 @@
  *
  * Extracted from server-http.ts so the resources/read callback can be driven
  * through the real SDK in a test (in-memory transport) with a mock Convex
- * client and an arbitrary verified caller (task k17d6s1fsfy9fg7p339gq3rqnx8hc4qh).
+ * client and an arbitrary verified caller.
  */
 
 import {
@@ -37,8 +37,7 @@ import {
 export type UiResourceConvexClient = Pick<BackendClient, "query">;
 
 /**
- * Fail-closed admission for resources/read of ui://vp/v1/* (task
- * k17d6s1fsfy9fg7p339gq3rqnx8hc4qh). The primitives apply no tenant gate of
+ * Fail-closed admission for resources/read of ui://vp/v1/*. The primitives apply no tenant gate of
  * their own, so the read is admitted only when Convex itself scopes it:
  *
  *   (a) a Clerk-JWT caller (`clerkJwt` set, auth.ts case 2.5): its OWN verified
@@ -58,8 +57,7 @@ export function isUiResourceReadAdmitted(
 	if (oauthCtx === undefined) return false;
 	if (oauthCtx.clerkJwt) return true;
 	if (isMasterScope(oauthCtx)) return true;
-	// (c) a non-master bearer whose organisation RESOLVED (task
-	//     k179y0wpsd6fv7055f4p2w6b358hdrxe): its client is the service account
+	// (c) a non-master bearer whose organisation RESOLVED: its client is the service account
 	//     acting for that org (selectConvexClientForRequest, `__actingOrg` on
 	//     every call), which Convex answers as an ordinary member of it, so the
 	//     primitives' reads are tenant-scoped in Convex. Same predicate as the
@@ -76,7 +74,7 @@ export function uiResourceReadRefusal(
 	uri: string,
 	reason = "ui-resource-not-tenant-scoped",
 ): ProtocolError {
-	// allow-local-identity: cloud-identity exports no producer that judges an MCP caller context (master or Clerk-JWT only); security fail-closed gate, producer tracked in task k1705dcbg3eysk3ymwv8xg2wxd8hd528
+	// allow-local-identity: cloud-identity exports no producer that judges an MCP caller context (master or Clerk-JWT only); security fail-closed gate, producer not yet available upstream
 	const primitive = new URL(uri).pathname.replace(/^\/v1\//, "");
 	const door = `resources/read ui://vp/v1/${primitive}`;
 	return new ProtocolError(

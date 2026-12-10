@@ -206,8 +206,14 @@ import { resolveStateTokens, StateTokenError } from "./state-tokens.js";
 import { registerExportOkfBundle } from "./tools/exportOkfBundle.js";
 import { registerImportOkfBundle } from "./tools/importOkfBundle.js";
 import { registerKbIngestTools } from "./tools/kbIngest.js";
-import { repoMappingAgentIdArgs, repoMappingAgentIdShape } from "./tools/repoMappingAgentIds.js";
-import { repoMappingOutOfScopeShape, repoMappingRouteConflict } from "./tools/repoMappingOutOfScope.js";
+import {
+	repoMappingAgentIdArgs,
+	repoMappingAgentIdShape,
+} from "./tools/repoMappingAgentIds.js";
+import {
+	repoMappingOutOfScopeShape,
+	repoMappingRouteConflict,
+} from "./tools/repoMappingOutOfScope.js";
 import { registerValidateOkfBundle } from "./tools/validateOkfBundle.js";
 import { registerUiAppResources, withUiAppLink } from "./ui-resources/apps.js";
 import type { VpToolResult } from "./ui-resources/schemas.js";
@@ -275,6 +281,37 @@ const DENIED_SCOPE_CTX: OAuthContext = {
 export function mayReadMasterOnlyDoor(ctx: OAuthContext | undefined): boolean {
 	return ctx !== undefined && isMasterScope(ctx);
 }
+
+/** The row a list-kind UI marker renders, read from that marker's own schema. */
+type MarkerItems<K extends VpToolResult["kind"]> =
+	Extract<VpToolResult, { kind: K }> extends { items: Array<infer Row> }
+		? Row
+		: never;
+
+/** The row a single-item UI marker renders, read from that marker's own schema. */
+type MarkerItem<K extends VpToolResult["kind"]> =
+	Extract<VpToolResult, { kind: K }> extends { item: infer Row } ? Row : never;
+
+/** A profiles row (convex/schema.ts `profiles`), as list_peers reads it. */
+type PeerProfileRow = Record<string, unknown> & {
+	_id: string;
+	_creationTime: number;
+	orchestratorId: string;
+	instanceId?: string;
+	name: string;
+	static: { role: string; workspace: string };
+	dynamic: { currentTask?: string; lastSeen: number; sessionCount: number };
+};
+
+/** A diary row (convex/schema.ts `diary`), as get_diary reads it. */
+type DiaryEntryRow = MarkerItem<"diary-entry"> & { createdBy?: string };
+
+/** One page of a paginated Convex read, as the backend answers it. */
+type ConvexPage<Row> = {
+	value?: Row[];
+	continueCursor?: string | null;
+	isDone?: boolean;
+};
 
 /**
  * Append a stream marker to a text response when UI markers are enabled.
@@ -372,8 +409,8 @@ export function capListResponseBytes(
 }
 
 /**
- * The byte cap of a paged list that also answers structuredContent (task
- * k17592gg5t2tencwxks3kysghx8htqg8, Eta REVISE on #1714): the rows travel
+ * The byte cap of a paged list that also answers structuredContent (review of
+ * #1714): the rows travel
  * twice, in the text and in structuredContent, so the cap is measured on the
  * WHOLE serialized result ({ content: [text], structuredContent }), never on
  * the text alone.
@@ -423,7 +460,7 @@ export function capPage(
 
 /**
  * capPage for a tool whose text is exactly JSON.stringify(structuredContent)
- * (task k17e90s1n85hjappy26vs2kww18hxjp1, the Manufact 2250 experiment:
+ * (the Manufact 2250 experiment:
  * get_owner_tool_usage, list_diaries). The same rows are kept and cut the same
  * way; the text is the structured object itself, envelope included, so a cut
  * is said by `truncated: true` in both channels, and the whole result is
@@ -550,8 +587,7 @@ function capPageWith(
 
 /**
  * capPage's measurement for an answer that is an OBJECT holding one list in a
- * field (debate_get_room: { room, turns }), task
- * k17d1q04zkfqnwxnjf6rjdbtqh8htnd0. The whole serialized result (text +
+ * field (debate_get_room: { room, turns }). The whole serialized result (text +
  * structuredContent, the same object) is bounded by `maxBytes`. Under it the
  * text is the object's JSON, unchanged, and structuredContent the object.
  * Over it the list is halved until the whole result fits (one entry at
@@ -581,8 +617,11 @@ export function capPageField(
 		return uncut;
 	}
 	let n = rows.length;
-	let cut: { text: string; structured: Record<string, unknown>; truncated: boolean } =
-		uncut;
+	let cut: {
+		text: string;
+		structured: Record<string, unknown>;
+		truncated: boolean;
+	} = uncut;
 	while (n > 1) {
 		n = Math.max(1, Math.floor(n / 2));
 		const shown = rows.slice(0, n);
@@ -596,7 +635,11 @@ export function capPageField(
 			_advice: `Response exceeded ${maxBytes} bytes. Showing the first ${shown.length}/${rows.length} of ${listKey}.`,
 		};
 		cut = {
-			text: JSON.stringify({ _meta: meta, ...payload, [listKey]: shown }, null, 2),
+			text: JSON.stringify(
+				{ _meta: meta, ...payload, [listKey]: shown },
+				null,
+				2,
+			),
 			structured: { ...payload, [listKey]: shown, truncated: true },
 			truncated: true,
 		};
@@ -607,7 +650,7 @@ export function capPageField(
 
 /**
  * capListResponseBytes, also saying whether it cut and which rows the text it
- * returns shows (task k17592gg5t2tencwxks3kysghx8htqg8): the structuredContent
+ * returns shows: the structuredContent
  * of a list is built from these, so it can never disagree with the text.
  * Uncut, `shown` is `items` when it is an array (else empty) and the text is
  * `rawText` unchanged.
@@ -735,12 +778,16 @@ const deliverableSchema = z
 			.string()
 			.min(1)
 			.max(214)
-			.describe("Which npm package the task is meant to publish, e.g. '@vantageos/widget': the backend watches the npm registry for it to tell when the work has in fact shipped."),
+			.describe(
+				"Which npm package the task is meant to publish, e.g. '@vantageos/widget': the backend watches the npm registry for it to tell when the work has in fact shipped.",
+			),
 		export: z
 			.string()
 			.min(1)
 			.max(200)
-			.describe("The name the published package must export, e.g. 'WidgetPanel': once a published version exports it while the task is still open, get_task reports deliverableDivergence='delivered-but-open', the cue that the task is in fact done."),
+			.describe(
+				"The name the published package must export, e.g. 'WidgetPanel': once a published version exports it while the task is still open, get_task reports deliverableDivergence='delivered-but-open', the cue that the task is in fact done.",
+			),
 	})
 	.strict()
 	.optional()
@@ -786,8 +833,7 @@ export const listRepoMappingsArgsSchema = z.object({
 // list_tasks — exported description + args schema (PR-E excludeAutoGenerated)
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const LIST_TASKS_TOOL_DESCRIPTION =
-	`List tasks with optional filters by assignee, status, project, or creator, newest first. \
+export const LIST_TASKS_TOOL_DESCRIPTION = `List tasks with optional filters by assignee, status, project, or creator, newest first. \
 ${listContract("list_tasks")} \
 WHEN: use to check the backlog, review in-progress items, or audit a specific project's tasks. \
 EXAMPLE: list_tasks assignedTo='gamma' status=['in_progress'] project='vantage-peers' limit=20. \
@@ -800,7 +846,12 @@ A caller other than the fleet master may name in assignedTo (or, without it, cre
 sort='queue' orders the rows by the assignee's explicit queue (reorder_queue): ranked tasks first by rank (1 = next), then unranked ones by priority and age; it returns one page with no nextCursor, so name assignedTo and a limit large enough for the queue. Omit sort for the default newest-first order.`;
 
 export const listTasksArgsSchema = z.object({
-	assignedTo: z.string().optional().describe("Keep only tasks assigned to this orchestrator, e.g. 'gamma'. Omit for every assignee."),
+	assignedTo: z
+		.string()
+		.optional()
+		.describe(
+			"Keep only tasks assigned to this orchestrator, e.g. 'gamma'. Omit for every assignee.",
+		),
 	assignedToInstance: z
 		.string()
 		.optional()
@@ -813,8 +864,15 @@ export const listTasksArgsSchema = z.object({
 		["open", "active", "all"],
 	)
 		.optional()
-		.describe("Keep tasks in any of the states in this list, or in the set one shorthand names (the tool description lists the shorthands). Without it, every state."),
-	project: z.string().optional().describe("Keep only tasks of this project, e.g. 'vantage-peers'. Omit for every project."),
+		.describe(
+			"Keep tasks in any of the states in this list, or in the set one shorthand names (the tool description lists the shorthands). Without it, every state.",
+		),
+	project: z
+		.string()
+		.optional()
+		.describe(
+			"Keep only tasks of this project, e.g. 'vantage-peers'. Omit for every project.",
+		),
 	limit: z
 		.number()
 		.int()
@@ -822,16 +880,22 @@ export const listTasksArgsSchema = z.object({
 		.max(200)
 		.optional()
 		.meta({ default: 20 })
-		.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+		.describe(
+			"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+		),
 	fields: z
 		.enum(["lite", "full"])
 		.optional()
 		.meta({ default: "lite" })
-		.describe("How much of each row comes back: lite is each task's ID, creation time, title, status, priority, assignee and mission (plus deliverableDivergence when set), enough to pick a row for fewer tokens; full is every stored field."),
+		.describe(
+			"How much of each row comes back: lite is each task's ID, creation time, title, status, priority, assignee and mission (plus deliverableDivergence when set), enough to pick a row for fewer tokens; full is every stored field.",
+		),
 	createdBy: z
 		.string()
 		.optional()
-		.describe("Keep only tasks created by this orchestrator, e.g. 'pi'. Omit for every creator."),
+		.describe(
+			"Keep only tasks created by this orchestrator, e.g. 'pi'. Omit for every creator.",
+		),
 	updatedSince: z
 		.number()
 		.int()
@@ -870,38 +934,72 @@ export const BULK_COMPLETE_TASKS_TOOL_NAME = "bulk_complete_tasks";
 
 export const BULK_COMPLETE_TASKS_TOOL_DESCRIPTION =
 	"Bulk-close the open tasks matching a filter, in one atomic mutation. " +
-		"SAFETY: a call without dryRun only previews the matching tasks; dryRun=false commits. " +
-		"The filter must narrow (autoGeneratedOnly, assignedTo or status); an empty filter throws BULK_FILTER_TOO_BROAD. " +
-		"A live run needs callerOrchestrator (BULK_CALLER_REQUIRED). " +
-		"At most 500 tasks close per call: when more match, the live call closes 500, returns remaining: true + cappedAt: 500, and the rest drains in the background under the same filter and checks; poll get_bulk_complete_run with the bulkRunId. " +
-		"Re-calling with the same filter is safe: closed tasks leave the scan. " +
-		"Returns {count, sampleIds, bulkRunId, executedAt?, cappedAt?, remaining?}: bulkRunId is the evidence token; cappedAt + remaining appear together when more than 500 matched, otherwise count is exact. " +
-		"WHEN: cron-spam cleanup of auto-generated check-messages polling tasks. " +
-		"EXAMPLE (preview): bulk_complete_tasks filter={autoGeneratedOnly:true} callerOrchestrator='system'. " +
-		"EXAMPLE (commit): bulk_complete_tasks filter={status:'todo'} dryRun=false callerOrchestrator='system'.";
+	"SAFETY: a call without dryRun only previews the matching tasks; dryRun=false commits. " +
+	"The filter must narrow (autoGeneratedOnly, assignedTo or status); an empty filter throws BULK_FILTER_TOO_BROAD. " +
+	"A live run needs callerOrchestrator (BULK_CALLER_REQUIRED). " +
+	"At most 500 tasks close per call: when more match, the live call closes 500, returns remaining: true + cappedAt: 500, and the rest drains in the background under the same filter and checks; poll get_bulk_complete_run with the bulkRunId. " +
+	"Re-calling with the same filter is safe: closed tasks leave the scan. " +
+	"Returns {count, sampleIds, bulkRunId, executedAt?, cappedAt?, remaining?}: bulkRunId is the evidence token; cappedAt + remaining appear together when more than 500 matched, otherwise count is exact. " +
+	"WHEN: cron-spam cleanup of auto-generated check-messages polling tasks. " +
+	"EXAMPLE (preview): bulk_complete_tasks filter={autoGeneratedOnly:true} callerOrchestrator='system'. " +
+	"EXAMPLE (commit): bulk_complete_tasks filter={status:'todo'} dryRun=false callerOrchestrator='system'.";
 
 export const bulkCompleteTasksArgsSchema = z.object({
-	filter: z.object({
-		autoGeneratedOnly: z.boolean().optional().describe("Set true to close only scheduler-made tasks: a creator starting with 'cron-' (the dash is required) or a title that is exactly the check-messages polling title. " +
-			"Omit to not filter on origin."),
-		assignedTo: z.string().optional().describe("Close only tasks assigned to this orchestrator, e.g. 'beta'. Omit for every assignee."),
-		// Day 163 (k171rbm2txe42jxzddyqakbg7n8ch7zr) — mirrors the Convex
-		// `bulkComplete` filter.status contract EXACTLY: the same four-value
-		// open-status set the scan iterates over (todo/in_progress/review/
-		// blocked — "done"/"cancelled" are terminal and never in-scope for a
-		// close operation). Without this field the nested `filter` object
-		// (not itself `.strict()` — only the TOP-LEVEL args object is, via
-		// registerTool's buildStrictInputSchema) SILENTLY STRIPS an unknown
-		// `status` key before the Convex mutation ever sees it.
-		status: z.enum(["todo", "in_progress", "review", "blocked"]).optional().describe("Close only the open tasks currently in this state, for example those waiting on a reviewer; without it, open tasks in any state."),
-	}).describe("Which open tasks to close. Set at least one key; several keys narrow together."),
-	dryRun: z.boolean().default(true).describe("Whether this call only previews: true lists what would close and writes nothing; false closes the matched tasks for real."),
-	completionNoteTemplate: z.string().optional().describe("The completion note written on every closed task; {{day}}, {{bulkRunId}} and {{executedAt}} are filled in. " +
-		"Omit for 'bulk-cleanup: cron-spam day {{day}} runId={{bulkRunId}} executedAt={{executedAt}}'."),
+	filter: z
+		.object({
+			autoGeneratedOnly: z
+				.boolean()
+				.optional()
+				.describe(
+					"Set true to close only scheduler-made tasks: a creator starting with 'cron-' (the dash is required) or a title that is exactly the check-messages polling title. " +
+						"Omit to not filter on origin.",
+				),
+			assignedTo: z
+				.string()
+				.optional()
+				.describe(
+					"Close only tasks assigned to this orchestrator, e.g. 'beta'. Omit for every assignee.",
+				),
+			// Mirrors the Convex
+			// `bulkComplete` filter.status contract EXACTLY: the same four-value
+			// open-status set the scan iterates over (todo/in_progress/review/
+			// blocked — "done"/"cancelled" are terminal and never in-scope for a
+			// close operation). Without this field the nested `filter` object
+			// (not itself `.strict()` — only the TOP-LEVEL args object is, via
+			// registerTool's buildStrictInputSchema) SILENTLY STRIPS an unknown
+			// `status` key before the Convex mutation ever sees it.
+			status: z
+				.enum(["todo", "in_progress", "review", "blocked"])
+				.optional()
+				.describe(
+					"Close only the open tasks currently in this state, for example those waiting on a reviewer; without it, open tasks in any state.",
+				),
+		})
+		.describe(
+			"Which open tasks to close. Set at least one key; several keys narrow together.",
+		),
+	dryRun: z
+		.boolean()
+		.default(true)
+		.describe(
+			"Whether this call only previews: true lists what would close and writes nothing; false closes the matched tasks for real.",
+		),
+	completionNoteTemplate: z
+		.string()
+		.optional()
+		.describe(
+			"The completion note written on every closed task; {{day}}, {{bulkRunId}} and {{executedAt}} are filled in. " +
+				"Omit for 'bulk-cleanup: cron-spam day {{day}} runId={{bulkRunId}} executedAt={{executedAt}}'.",
+		),
 	// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
-	callerOrchestrator: z.string().optional().describe("The agent closing the tasks; every matched task must name it as creator or assignee, unless the fleet master acts as 'system'. " +
-		"Omit it when your credential resolves one agent: it is then that agent. " +
-		"A live run (dryRun=false) without one is refused."),
+	callerOrchestrator: z
+		.string()
+		.optional()
+		.describe(
+			"The agent closing the tasks; every matched task must name it as creator or assignee, unless the fleet master acts as 'system'. " +
+				"Omit it when your credential resolves one agent: it is then that agent. " +
+				"A live run (dryRun=false) without one is refused.",
+		),
 });
 
 // get_bulk_complete_run — status of one live bulk_complete_tasks run (R-31)
@@ -911,21 +1009,23 @@ export const GET_BULK_COMPLETE_RUN_TOOL_NAME = "get_bulk_complete_run";
 
 export const GET_BULK_COMPLETE_RUN_TOOL_DESCRIPTION =
 	"Read the status of one live bulk_complete_tasks run by the `bulkRunId` its first call returned. " +
-		"WHEN: a bulk_complete_tasks call reported `remaining: true` — the rest drains in the background, and this is where you see how it went. " +
-		"Returns {bulkRunId, status, closed, remaining, failureReason?, createdBy, orgId?, startedAt, updatedAt}: status `running` (batches still draining), `complete` (the pile is gone; `closed` is the total) or `failed` (a later batch was refused — RBAC or the closure gate — `failureReason` says why, `closed` is what was closed before it, the rest stay open; re-calling bulk_complete_tasks with the same filter meets the same refusal). " +
-		"Readable by the run's own organisation and by its creator only; any other id, org or caller gets 'not found'. " +
-		"EXAMPLE: get_bulk_complete_run bulkRunId='bulk-1760000000000-ab12cd34'.";
+	"WHEN: a bulk_complete_tasks call reported `remaining: true` — the rest drains in the background, and this is where you see how it went. " +
+	"Returns {bulkRunId, status, closed, remaining, failureReason?, createdBy, orgId?, startedAt, updatedAt}: status `running` (batches still draining), `complete` (the pile is gone; `closed` is the total) or `failed` (a later batch was refused — RBAC or the closure gate — `failureReason` says why, `closed` is what was closed before it, the rest stay open; re-calling bulk_complete_tasks with the same filter meets the same refusal). " +
+	"Readable by the run's own organisation and by its creator only; any other id, org or caller gets 'not found'. " +
+	"EXAMPLE: get_bulk_complete_run bulkRunId='bulk-1760000000000-ab12cd34'.";
 
 export const getBulkCompleteRunArgsSchema = z.object({
 	bulkRunId: z
 		.string()
 		.min(1)
 		.max(100)
-		.describe("The run to read: the bulkRunId the first live bulk_complete_tasks call returned."),
+		.describe(
+			"The run to read: the bulkRunId the first live bulk_complete_tasks call returned.",
+		),
 });
 
-// billing_summary_by_project — Day 130 (k17dhcmzqafve1ayzvh833kf558ae019)
-// closure-gate mission, deliverable #6: refacturation base. Backed by
+// billing_summary_by_project — closure-gate deliverable #6: refacturation
+// base. Backed by
 // Convex `tasks:billingSummaryByProject`.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -934,14 +1034,14 @@ export const BILLING_SUMMARY_BY_PROJECT_TOOL_NAME =
 
 export const BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION =
 	"Billing/refacturation base — sums MACHINE-derived actualMinutes (startedAt→completedAt, never a hand-typed time line) grouped by project for tasks completed within [from, to]. " +
-		"WHEN: use to build the refacturation base for a client or period, or to audit billed time before invoicing. " +
-		"project is optional — omit to get every project, or pass one to filter the returned rows to a single project. " +
-		"from/to bound the completion moment of the tasks counted — omit both to count every completed task up to now. " +
-		"NEVER hides truncation: if the underlying scan hit its cap, `truncated: true` is returned — treat that as a signal to narrow the period and re-query, not as a complete total. " +
-		"EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149. " +
-		"unattributedTaskCount is split into noProjectCount (done task with no project, whatever its duration) and noDurationCount (a project but no measured duration); a task with neither counts in noProjectCount only. " +
-		"Pass listNoDuration=true to also get noDurationTasks [{taskId, assignedTo, project, completedAt}] (at most 200; noDurationTasksTruncated says when it is cut). " +
-		"A duration is never estimated. Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{ taskId, assignedTo, project, completedAt }], noDurationTasksTruncated?, invalidDurationTaskCount, truncated }: legacyMinutes is the part of totalMinutes timed from start to close rather than by work segments, invalidDurationTaskCount the done tasks left out for a negative duration.";
+	"WHEN: use to build the refacturation base for a client or period, or to audit billed time before invoicing. " +
+	"project is optional — omit to get every project, or pass one to filter the returned rows to a single project. " +
+	"from/to bound the completion moment of the tasks counted — omit both to count every completed task up to now. " +
+	"NEVER hides truncation: if the underlying scan hit its cap, `truncated: true` is returned — treat that as a signal to narrow the period and re-query, not as a complete total. " +
+	"EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149. " +
+	"unattributedTaskCount is split into noProjectCount (done task with no project, whatever its duration) and noDurationCount (a project but no measured duration); a task with neither counts in noProjectCount only. " +
+	"Pass listNoDuration=true to also get noDurationTasks [{taskId, assignedTo, project, completedAt}] (at most 200; noDurationTasksTruncated says when it is cut). " +
+	"A duration is never estimated. Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{ taskId, assignedTo, project, completedAt }], noDurationTasksTruncated?, invalidDurationTaskCount, truncated }: legacyMinutes is the part of totalMinutes timed from start to close rather than by work segments, invalidDurationTaskCount the done tasks left out for a negative duration.";
 
 export const billingSummaryByProjectArgsSchema = z.object({
 	project: z
@@ -954,12 +1054,16 @@ export const billingSummaryByProjectArgsSchema = z.object({
 		.number()
 		.int()
 		.optional()
-		.describe("The moment the billed period starts, as a millisecond timestamp like the one Date.now() gives: tasks completed at or after it count. Omit to count from the first completed task."),
+		.describe(
+			"The moment the billed period starts, as a millisecond timestamp like the one Date.now() gives: tasks completed at or after it count. Omit to count from the first completed task.",
+		),
 	to: z
 		.number()
 		.int()
 		.optional()
-		.describe("The moment the billed period ends, as a millisecond timestamp like the one Date.now() gives: tasks completed at or before it count. Omit to count until now."),
+		.describe(
+			"The moment the billed period ends, as a millisecond timestamp like the one Date.now() gives: tasks completed at or before it count. Omit to count until now.",
+		),
 	listNoDuration: z
 		.boolean()
 		.optional()
@@ -979,33 +1083,32 @@ export const billingSummaryByProjectArgsSchema = z.object({
 
 export const RECALL_TOOL_DESCRIPTION =
 	"Semantic vector search over VantagePeers memories, ranked by cosine similarity. " +
-		"Returns { items[{ memoryId, score, namespace, type, content }], truncated? }, best match first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
-		"WHEN: looking up past decisions, rules or facts by meaning rather than by exact words (text_search matches exact terms). " +
-		"EXAMPLE: recall query='Pi feedback rules' namespace='global' type='feedback' limit=20.";
+	"Returns { items[{ memoryId, score, namespace, type, content }], truncated? }, best match first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
+	"WHEN: looking up past decisions, rules or facts by meaning rather than by exact words (text_search matches exact terms). " +
+	"EXAMPLE: recall query='Pi feedback rules' namespace='global' type='feedback' limit=20.";
 
 export const HYBRID_SEARCH_TOOL_DESCRIPTION =
 	"Combined vector + BM25 search via Reciprocal Rank Fusion for best semantic and keyword coverage. " +
-		"Returns { items[{ memoryId, rrfScore, namespace, type, content }], truncated? }, highest fused score first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
-		"WHEN: a query needs both meaning and exact terms to match; it fuses the two rankings recall and text_search compute alone. " +
-		"EXAMPLE: hybrid_search query='onboarding customer flow' namespace='project/vantage-peers' limit=20.";
+	"Returns { items[{ memoryId, rrfScore, namespace, type, content }], truncated? }, highest fused score first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
+	"WHEN: a query needs both meaning and exact terms to match; it fuses the two rankings recall and text_search compute alone. " +
+	"EXAMPLE: hybrid_search query='onboarding customer flow' namespace='project/vantage-peers' limit=20.";
 
 export const TEXT_SEARCH_TOOL_DESCRIPTION =
 	"BM25 full-text keyword search over VantagePeers memories for exact term matching. " +
-		"Returns { items[{ memoryId, namespace, type, content }], truncated? }, best match first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
-		"WHEN: the words or ID to find are known exactly (recall ranks by meaning instead). " +
-		"EXAMPLE: text_search query='Day 92 C3 descriptions' namespace='project/vantage-peers' limit=10.";
+	"Returns { items[{ memoryId, namespace, type, content }], truncated? }, best match first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
+	"WHEN: the words or ID to find are known exactly (recall ranks by meaning instead). " +
+	"EXAMPLE: text_search query='cursor pagination decision' namespace='project/vantage-peers' limit=10.";
 
-export const LIST_BRIEFING_NOTES_TOOL_DESCRIPTION =
-	`List briefing notes filtered by topic, newest first, with cursor paging support. \
+export const LIST_BRIEFING_NOTES_TOOL_DESCRIPTION = `List briefing notes filtered by topic, newest first, with cursor paging support. \
 ${listContract("list_briefing_notes")} \
 WHEN: use to review recent discussions on a topic or audit the full briefing history. \
 EXAMPLE: list_briefing_notes topic='architecture' limit=10 fields='lite'.`;
 
 export const SEARCH_BRIEFING_NOTES_BY_KEYWORD_TOOL_DESCRIPTION =
 	"BM25 full-text keyword search over briefing note content, ranked by relevance. " +
-		"Returns { items[{ _id, title, topic, participants, createdBy, createdAt }], truncated? }: the matching notes, best match first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
-		"WHEN: use to recall briefings about a topic/decision when list_briefing_notes filters are too coarse — e.g. " +
-		"'find briefings about migration plan'. EXAMPLE: search_briefing_notes_by_keyword query='migration plan' topic='daily' limit=10.";
+	"Returns { items[{ _id, title, topic, participants, createdBy, createdAt }], truncated? }: the matching notes, best match first; the text is the same items as a bare JSON array; over the 60 KB response cap both are cut and say so (truncated: true, and _meta in the text). " +
+	"WHEN: use to recall briefings about a topic/decision when list_briefing_notes filters are too coarse — e.g. " +
+	"'find briefings about migration plan'. EXAMPLE: search_briefing_notes_by_keyword query='migration plan' topic='daily' limit=10.";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // improvisation_digest — Zod schema + description (PR-I T-GREEN)
@@ -1015,17 +1118,16 @@ export const SEARCH_BRIEFING_NOTES_BY_KEYWORD_TOOL_DESCRIPTION =
 // decisive verb) but NO source citation line — Eta heuristic proxy for
 // "claimed fleet state without recall upstream".
 //
-// Pi-approved Option C (msg jn779tfjpg68v01db67b4ht20c189c8yw-class).
-// Mission k571gcctka8mq5jbkgpj0a0b2n892ctg — Bloc A PR-I.
+// Design option C, Bloc A PR-I.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const IMPROVISATION_DIGEST_TOOL_NAME = "improvisation_digest";
 
 export const IMPROVISATION_DIGEST_TOOL_DESCRIPTION =
 	"Audit a rolling window of recent closed-task notes, messages and memories for claims about fleet state (a commit SHA, a PR number, a VantagePeers ID, or a decisive verb such as merged, deployed or approved) that carry no source citation line (a 'recall(\"<query>\")→[ids]' or 'none-needed: <reason>' marker). Served to the fleet master only; advisory, it changes and blocks nothing. " +
-		"Returns { countsByOrch, countsByCategory, samples[{ orchestrator, day, category, snippet, artifactId }] }: countsByOrch maps each orchestrator to its number of flagged artifacts; countsByCategory counts them by the tool that wrote them (complete_task notes, send_message messages, store_memory memories); samples lists up to 50 flagged artifacts, newest first, each { orchestrator, day (YYYY-MM-DD), category, snippet (first 200 characters), artifactId }. At most 2000 rows of each kind are read per call. " +
-		"WHEN: auditing a sprint window or one orchestrator's citation rate. " +
-		"EXAMPLE: improvisation_digest windowDays=7 orchestrators=['sigma','pi'].";
+	"Returns { countsByOrch, countsByCategory, samples[{ orchestrator, day, category, snippet, artifactId }] }: countsByOrch maps each orchestrator to its number of flagged artifacts; countsByCategory counts them by the tool that wrote them (complete_task notes, send_message messages, store_memory memories); samples lists up to 50 flagged artifacts, newest first, each { orchestrator, day (YYYY-MM-DD), category, snippet (first 200 characters), artifactId }. At most 2000 rows of each kind are read per call. " +
+	"WHEN: auditing a sprint window or one orchestrator's citation rate. " +
+	"EXAMPLE: improvisation_digest windowDays=7 orchestrators=['sigma','pi'].";
 
 /**
  * scanWindow keys `countsByOrch` by the percent-encoded orchestrator name (a
@@ -1056,7 +1158,9 @@ export const improvisationDigestArgsSchema = z.object({
 	windowDays: z
 		.number()
 		.default(7)
-		.describe("The length of the scanned window, in days ending now: artifacts created before it are not read."),
+		.describe(
+			"The length of the scanned window, in days ending now: artifacts created before it are not read.",
+		),
 	orchestrators: z
 		.array(z.string())
 		.optional()
@@ -1071,14 +1175,14 @@ export const improvisationDigestArgsSchema = z.object({
 // Mirrors `api.briefingNotes.update` Convex mutation. `noteId` is a permissive
 // `z.string()` because Convex `v.id("briefingNotes")` enforces the real shape
 // server-side (same pattern as `update_task`). `callerOrchestrator` is REQUIRED
-// (deny-by-default RBAC per memory j573cwcs3znp0xsvtg34x435jh84b0eg). Arrays
+// (deny-by-default RBAC). Arrays
 // are FULL REPLACE — to clear, pass an empty array; to keep, omit entirely.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const updateBriefingNoteDescription =
 	"Update an existing briefing note; only provided fields are patched (arrays are FULL REPLACE). " +
-		"Returns { noteId, updated: true }. WHEN: use to add decisions, fix content, or relink memories — RBAC: caller must be createdBy or system. " +
-		"EXAMPLE: update_briefing_note noteId='j57aaaaa...' callerOrchestrator='alpha' decisions=['Use hybrid_search first'].";
+	"Returns { noteId, updated: true }. WHEN: use to add decisions, fix content, or relink memories — RBAC: caller must be createdBy or system. " +
+	"EXAMPLE: update_briefing_note noteId='j57aaaaa...' callerOrchestrator='alpha' decisions=['Use hybrid_search first'].";
 
 export const updateBriefingNoteSchema = z.object({
 	noteId: noteIdSchema.describe(
@@ -1089,12 +1193,22 @@ export const updateBriefingNoteSchema = z.object({
 		"The agent updating; it must be the note's author (or 'system'). " +
 			"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused.",
 	),
-	title: z.string().optional().describe("A new title, replacing the current one. Omit to keep it."),
-	topic: z.string().optional().describe("The category the note is filed under, compared exactly by the topic filter of list_briefing_notes and search_briefing_notes_by_keyword: after the change the note is listed under the new topic, no longer under the old one. Omit to keep it."),
+	title: z
+		.string()
+		.optional()
+		.describe("A new title, replacing the current one. Omit to keep it."),
+	topic: z
+		.string()
+		.optional()
+		.describe(
+			"The category the note is filed under, compared exactly by the topic filter of list_briefing_notes and search_briefing_notes_by_keyword: after the change the note is listed under the new topic, no longer under the old one. Omit to keep it.",
+		),
 	participants: z
 		.array(z.string())
 		.optional()
-		.describe("The complete new participant list, replacing the current one (never appended). Omit to keep it."),
+		.describe(
+			"The complete new participant list, replacing the current one (never appended). Omit to keep it.",
+		),
 	content: z
 		.string()
 		.optional()
@@ -1102,7 +1216,9 @@ export const updateBriefingNoteSchema = z.object({
 	decisions: z
 		.array(z.string())
 		.optional()
-		.describe("The complete new decision list, replacing the current one (never appended). Omit to keep it."),
+		.describe(
+			"The complete new decision list, replacing the current one (never appended). Omit to keep it.",
+		),
 	linkedMemoryIds: z
 		.array(memoryIdSchema)
 		.optional()
@@ -1140,7 +1256,7 @@ export const taskStatusSchema = z
 	.enum(taskStatusValues)
 	.describe("Task status");
 
-// Day 159 — update_task must not advertise "blocked" as a settable status:
+// update_task must not advertise "blocked" as a settable status:
 // the server (convex/tasks.ts `update`) refuses status="blocked" through this
 // verb (BLOCK_VIA_UPDATE_REFUSED) and redirects to block_task, which carries
 // the anti-anonymous-block gate (a cited blockedOnTaskId or an explicit
@@ -1254,10 +1370,9 @@ const coreTeamSchema = z
 // ─────────────────────────────────────────────────────────────────────────────
 // A.7 — project day number derivation
 //
-// VantagePeers uses a sequential "Day N" numbering convention where Day 1 =
-// 2026-03-06 UTC. This is the confirmed epoch: Day 88 = 2026-06-01 (87 days
-// after Day 1), verified from Pi VP task k178tqgzhbhzg1h4vbgn4kwdm987vntn
-// Day 88 brief (2026-06-01).
+// VantagePeers numbers session days sequentially from an epoch: session
+// day 1 is 2026-03-06 UTC, so 2026-06-01 is session day 88 (87 days after
+// the epoch).
 //
 // No Convex-side day-counter table exists. The value is purely clock-based:
 //   dayNumber = floor((nowUTC_midnight - epoch_midnight) / MS_PER_DAY) + 1
@@ -1265,7 +1380,7 @@ const coreTeamSchema = z
 // Callers who pass explicit sessionDay always override this derivation.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** UTC midnight of Day 1 (2026-03-06). All arithmetic is in whole UTC days. */
+/** UTC midnight of session day 1 (2026-03-06). All arithmetic is in whole UTC days. */
 const VP_DAY1_EPOCH_UTC_MS = Date.UTC(2026, 2, 6); // month is 0-indexed: 2 = March
 
 /**
@@ -1403,7 +1518,9 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
  * breaks the door's `returns:` contract is never read as an empty list.
  */
 function asRows(reply: unknown): Array<Record<string, unknown>> | null {
-	return Array.isArray(reply) ? (reply as Array<Record<string, unknown>>) : null;
+	return Array.isArray(reply)
+		? (reply as Array<Record<string, unknown>>)
+		: null;
 }
 
 /**
@@ -1414,7 +1531,11 @@ function asRows(reply: unknown): Array<Record<string, unknown>> | null {
 function requireItems(reply: unknown, tool: string, door: string): unknown[] {
 	if (Array.isArray(reply)) return reply;
 	if (isPlainObject(reply) && Array.isArray(reply.items)) return reply.items;
-	throw new BackendShapeMismatchError(tool, door, "an array, or { items: array, ... }");
+	throw new BackendShapeMismatchError(
+		tool,
+		door,
+		"an array, or { items: array, ... }",
+	);
 }
 
 /** Thrown by `requireRows`; every tool's catch turns it into the named refusal. */
@@ -1561,7 +1682,7 @@ export function mcpConvexError(error: unknown): {
 	if (error instanceof DoorClaimRefusal) {
 		return mcpError(error.message);
 	}
-	// Empirical probe (Day 127, 2026-07-10 — Sigma): Convex redacts
+	// Empirical probe (2026-07-10): Convex redacts
 	// `error.message` to a bare "[Request ID: ...] Server Error" string for
 	// ConvexError throws, but the ACTUAL actionable payload passed to
 	// `throw new ConvexError(...)` server-side survives on `error.data`
@@ -1615,7 +1736,7 @@ export function mcpConvexError(error: unknown): {
 
 // Open to added fields (z.looseObject): a client validates against the schema
 // it read at connect time, so a closed object breaks every older connection on
-// any additive change (task k17e9sx6e8wd951b47wvm0p5qn8hampb).
+// any additive change.
 export const whoamiOutputSchema = z.looseObject({
 	scope_profile_name: z
 		.string()
@@ -1720,6 +1841,18 @@ export const whoamiOutputSchema = z.looseObject({
 		.describe(
 			"Why agent_id is null (e.g. person-designates-no-agent: the signed-in person has no designated agent); null when an agent ID is returned.",
 		),
+	session_day: z
+		.number()
+		.optional()
+		.describe(
+			"The VantagePeers day number, derived from the server clock (Day 1 = 2026-03-06 UTC). Read it instead of typing a day.",
+		),
+	session_date: z
+		.string()
+		.optional()
+		.describe(
+			"The UTC date (YYYY-MM-DD) that session_day belongs to, from the same clock read.",
+		),
 	caller_id: z
 		.string()
 		.nullable()
@@ -1805,11 +1938,19 @@ export const eraseRowOutputSchema = z.object({
 
 // erase_fix_pattern
 export const eraseFixPatternOutputSchema = z.object({
-	patternId: z.string().describe("The fix pattern that was erased: the patternId you sent."),
-	erased: z.boolean().describe("Always true: the pattern is gone; a refusal is an error result, not this shape."),
+	patternId: z
+		.string()
+		.describe("The fix pattern that was erased: the patternId you sent."),
+	erased: z
+		.boolean()
+		.describe(
+			"Always true: the pattern is gone; a refusal is an error result, not this shape.",
+		),
 	cascaded: z
 		.record(z.string(), z.number())
-		.describe("How many dependent rows went with it: fixAttempts (its attempts) and searchEntry (its search entry)."),
+		.describe(
+			"How many dependent rows went with it: fixAttempts (its attempts) and searchEntry (its search entry).",
+		),
 });
 
 // get_memory
@@ -2462,7 +2603,7 @@ export const getErrorOutputSchema = z
 	.record(z.string(), z.unknown())
 	.nullable();
 
-// validate_task_payload (F1 — Day 92)
+// validate_task_payload (F1)
 export const validateTaskPayloadOutputSchema = z.object({
 	valid: z.boolean(),
 	errors: z.array(z.string()),
@@ -2556,8 +2697,7 @@ function rosterClaimArgs(ctx: OAuthContext | undefined): {
 }
 
 /**
- * Day 165 fix (task k175ga65p654z200ydj7s8qv5s8cnxfc) — briefingNotes
- * defense-in-depth participant check.
+ * briefingNotes defense-in-depth participant check.
  *
  * The authoritative fix lives in the Convex query itself
  * (convex/briefingNotes.ts get/list/searchBriefingNotesByKeyword): visibility
@@ -2569,7 +2709,7 @@ function rosterClaimArgs(ctx: OAuthContext | undefined): {
  * `createdBy`/`namespace` — they have no notion of `participants`, and they
  * are the ONLY tenant-isolation enforcement some of these tools have when
  * routed through the MCP server's fixed service-account Convex identity
- * (Day 141 fix note: `ctx.auth` resolves the MCP service account, not the
+ * (note: `ctx.auth` resolves the MCP service account, not the
  * real caller, so Convex's own org-scope check does not apply here — the
  * real caller identity only exists as `oauthCtx` at this layer).
  *
@@ -2693,8 +2833,7 @@ async function listPeersFromOrgRoster(
 	// org (`__actingOrg`, authenticatedConvexClient.ts) or carries their own
 	// Clerk session, so Convex resolves an ordinary member and the door answers
 	// `{ refused: true, items: [] }` every time. Reading it turned the whole
-	// listing into a refusal for every client seat (task
-	// k177e8dyrnykk3c56yf2b0pgfs8hhz06). The status fields are null because they
+	// listing into a refusal for every client seat. The status fields are null because they
 	// were not read, never because a profile row is known to be absent.
 	const orgPeers = directory.map(({ name, agentId }) => ({
 		id: name,
@@ -2807,9 +2946,8 @@ export function registerTools(
 	// the roster). The one `filtered` tool that takes an acting name,
 	// bulk_complete_tasks, applies the roster itself (see there).
 	// THE one resolver of the scope a door call carries (doorScope.ts, through
-	// doorCall.ts claimFor, task
-	// k176y0q5jcz3m8m673bf61kva98h49js): verifiedPerson (a PERSON acting in its
-	// own name, k176ch9tamzab3dnhye94kga1d8fkbhm), verifiedOrg (the bearer's
+	// doorCall.ts claimFor): verifiedPerson (a PERSON acting in its own name),
+	// verifiedOrg (the bearer's
 	// verified org) and seatOrgSlug (a seat's org for a recipient-scoped door),
 	// each forwarded exactly when the DOOR accepts it. Every tool goes through
 	// it, write and read alike, so a write can never carry less scope than its
@@ -2848,7 +2986,10 @@ export function registerTools(
 	// own identity and is judged by the door as itself, so it is not refused here
 	// when `sessionIsOwnIdentity` is set. Typed, BEFORE the call, like
 	// unresolvedOrgDenial.
-	const unverifiedActorDenial = (door: string, sessionIsOwnIdentity = false) => {
+	const unverifiedActorDenial = (
+		door: string,
+		sessionIsOwnIdentity = false,
+	) => {
 		const denial = identityDenial(
 			identityFacts(),
 			door,
@@ -2870,19 +3011,15 @@ export function registerTools(
 			assignedTo,
 			async () => {
 				if (oauthCtx?.clerkJwt) {
-					return convex.query(
-						"orgRoster:getMyOrgRoster",
-						{ ...doorClaim("orgRoster:getMyOrgRoster", undefined) },
-					) as Promise<string[]>;
+					return convex.query("orgRoster:getMyOrgRoster", {
+						...doorClaim("orgRoster:getMyOrgRoster", undefined),
+					}) as Promise<string[]>;
 				}
 				if (oauthCtx?.accessTokenHash) {
-					return convex.query(
-						"orgRoster:getForAccessToken",
-						{
-							tokenHash: oauthCtx.accessTokenHash,
-							...doorClaim("orgRoster:getForAccessToken", undefined),
-						},
-					) as Promise<string[]>;
+					return convex.query("orgRoster:getForAccessToken", {
+						tokenHash: oauthCtx.accessTokenHash,
+						...doorClaim("orgRoster:getForAccessToken", undefined),
+					}) as Promise<string[]>;
 				}
 				return [];
 			},
@@ -2894,7 +3031,7 @@ export function registerTools(
 	// fulfilledBy, a BU's new lead), as opposed to the ACTING name a credential
 	// binds (callerOrchestrator / the scope's fromArg, see registerTool.ts
 	// actingNameKeys). An assignee is not an identity claim, so it is never
-	// refused as AGENT_IDENTITY_MISMATCH (task k1748jbt7yfgrv747p8gky1f358fk1r5).
+	// refused as AGENT_IDENTITY_MISMATCH.
 	// The caller naming ITSELF passes: a name its credential binds
 	// (decideActingClaim) AND its roster lists (@vantageos/cloud-identity
 	// passesScopeFilter), the same two gates an acting name passes. Any other
@@ -3015,15 +3152,21 @@ export function registerTools(
 						"Omit it to write in your own space (a signed-in person: 'team/<org>'; a seat: 'orchestrator/<its own agent ID>'; whoami returns it as default_write_namespace). " +
 						"A client seat may write only 'team/<org ID>', 'project/<org slug>' and 'orchestrator/<its own agent ID>' (the permanent ID, never the agent name); a refused write names the namespaces your session may write.",
 				),
-			type: memoryTypeSchema.describe("What kind of knowledge the memory holds. Written here with the kind list_episodes and get_episode read, the memory holds only this content: none of the context, goal, action, outcome, insight and severity fields, which only store_episode records."),
+			type: memoryTypeSchema.describe(
+				"What kind of knowledge the memory holds. Written here with the kind list_episodes and get_episode read, the memory holds only this content: none of the context, goal, action, outcome, insight and severity fields, which only store_episode records.",
+			),
 			content: z
 				.string()
-				.describe("The memory itself, written so it reads on its own in a later session."),
-			createdBy: creatorSchema.optional().describe(
-				"The agent this call writes as, recorded as the memory's author (e.g. 'sigma'). " +
-					"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
-					"Otherwise omitting it is refused.",
-			),
+				.describe(
+					"The memory itself, written so it reads on its own in a later session.",
+				),
+			createdBy: creatorSchema
+				.optional()
+				.describe(
+					"The agent this call writes as, recorded as the memory's author (e.g. 'sigma'). " +
+						"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
+						"Otherwise omitting it is refused.",
+				),
 			relatesTo: z
 				.object({
 					targetId: memoryIdSchema.describe(
@@ -3036,13 +3179,17 @@ export function registerTools(
 						),
 				})
 				.optional()
-				.describe("Links this memory to an earlier one. Omit for a standalone memory. " +
-					"With type 'updates' the earlier memory stops being the latest version."),
+				.describe(
+					"Links this memory to an earlier one. Omit for a standalone memory. " +
+						"With type 'updates' the earlier memory stops being the latest version.",
+				),
 			ttl: z
 				.string()
 				.optional()
-				.describe("When the memory expires, as an ISO 8601 timestamp, e.g. '2026-06-01T00:00:00Z'. " +
-					"Omit it and the memory never expires."),
+				.describe(
+					"When the memory expires, as an ISO 8601 timestamp, e.g. '2026-06-01T00:00:00Z'. " +
+						"Omit it and the memory never expires.",
+				),
 		},
 		{
 			outputSchema: storeMemoryServedOutputSchema,
@@ -3075,14 +3222,22 @@ export function registerTools(
 					(createdBy === undefined ? personActorOf(oauthCtx) : undefined);
 				const author = selfAuthor ?? createdBy;
 				if (author === undefined) return mcpError(CREATED_BY_REQUIRED);
-				const target = resolveWriteNamespace(requestedNamespace, "store_memory");
+				const target = resolveWriteNamespace(
+					requestedNamespace,
+					"store_memory",
+				);
 				if ("denied" in target) return target.denied;
 				const namespace = target.namespace;
 				const nsDenied = guardWrite(namespace);
 				if (nsDenied) return nsDenied;
 
 				const relations = relatesTo
-					? [{ targetId: relatesTo.targetId as Id<"memories">, type: relatesTo.type }]
+					? [
+							{
+								targetId: relatesTo.targetId as Id<"memories">,
+								type: relatesTo.type,
+							},
+						]
 					: [];
 
 				const forwardedAuthor = selfAuthor === undefined ? author : undefined;
@@ -3090,7 +3245,9 @@ export function registerTools(
 					namespace,
 					type,
 					content,
-					...(forwardedAuthor !== undefined ? { createdBy: forwardedAuthor } : {}),
+					...(forwardedAuthor !== undefined
+						? { createdBy: forwardedAuthor }
+						: {}),
 					// verifiedPerson for a person acting in its own name (doorScope).
 					...doorClaim("memories:storeMemory", forwardedAuthor),
 					relations,
@@ -3098,11 +3255,20 @@ export function registerTools(
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { memoryId, namespace, type, content, createdBy: author };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					memoryId,
+					namespace,
+					type,
+					content,
+					createdBy: author,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -3113,7 +3279,8 @@ export function registerTools(
 					namespace: requestedNamespace ?? null,
 					type,
 					createdBy: createdBy ?? null,
-					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
+					errorMessage:
+						(error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError's message is redacted to "[Request ID] Server Error"; its
 					// code lives on .data. Log it so a typed refusal reads as one.
 					errorData: (error as { data?: unknown } | null)?.data ?? null,
@@ -3132,7 +3299,7 @@ export function registerTools(
 		"soft_delete_memory",
 		"Soft-delete a memory so it stops appearing in recall results while remaining in the audit log. " +
 			"Returns { deleted: true, memoryId }. WHEN: use to retire an outdated fact or superseded rule without permanent data loss. " +
-			"EXAMPLE: soft_delete_memory memoryId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: soft_delete_memory memoryId='j57fakefakefakefakefakefakefakef'.",
 		{
 			memoryId: memoryIdSchema.describe(
 				"The memory to retire: its memoryId as returned by store_memory, recall or list_memories.",
@@ -3157,11 +3324,14 @@ export function registerTools(
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { deleted: true, memoryId };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -3186,7 +3356,7 @@ export function registerTools(
 			"Returns { memoryId, replacements, contentHashChanged }; a find text that occurs nowhere is refused (REDACT_NO_MATCH), never a silent no-op. " +
 			"WHEN: a credential was pasted into a memory and must not stay retrievable. " +
 			"Allowed for an organisation admin (any memory of the org), for the person who authored the memory, or for the agent (seat) whose verified ID authored it; anyone else is refused with RBAC_DENIED. " +
-			"EXAMPLE: erase_memory memoryId='j57dy3049btafda9m2f5d2ggk987ph3f' redactions=[{find:'sk-live-abc', replaceWith:'[REDACTED]'}].",
+			"EXAMPLE: erase_memory memoryId='j57fakefakefakefakefakefakefakef' redactions=[{find:'sk-live-abc', replaceWith:'[REDACTED]'}].",
 		{
 			memoryId: memoryIdSchema.describe(
 				"The memory holding the secret: its memoryId as returned by recall, list_memories or get_memory.",
@@ -3194,15 +3364,22 @@ export function registerTools(
 			redactions: z
 				.array(
 					z.object({
-						find: z.string().min(1).describe("The exact text to erase, e.g. the leaked token."),
+						find: z
+							.string()
+							.min(1)
+							.describe("The exact text to erase, e.g. the leaked token."),
 						replaceWith: z
 							.string()
-							.describe("What replaces it, e.g. '[REDACTED]'. An empty string removes the text."),
+							.describe(
+								"What replaces it, e.g. '[REDACTED]'. An empty string removes the text.",
+							),
 					}),
 				)
 				.min(1)
 				.max(50)
-				.describe("The find/replace pairs to apply to the memory body (and to every earlier version of it)."),
+				.describe(
+					"The find/replace pairs to apply to the memory body (and to every earlier version of it).",
+				),
 		},
 		{
 			outputSchema: eraseMemoryServedOutputSchema,
@@ -3217,14 +3394,11 @@ export function registerTools(
 				// A Clerk-JWT bearer reaches Convex as itself (its own session JWT is
 				// forwarded by the client): the session door judges role and org.
 				if (authCtx.oauthCtx?.clerkJwt !== undefined) {
-					const result = await convex.mutation(
-						"memories:redactMemoryContent",
-						{
-							memoryId,
-							redactions,
-							...doorClaim("memories:redactMemoryContent", undefined),
-						},
-					);
+					const result = await convex.mutation("memories:redactMemoryContent", {
+						memoryId,
+						redactions,
+						...doorClaim("memories:redactMemoryContent", undefined),
+					});
 					return {
 						content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
 						structuredContent: result,
@@ -3252,7 +3426,9 @@ export function registerTools(
 							},
 						);
 						return {
-							content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
+							content: [
+								{ type: "text", text: JSON.stringify(result, null, 2) },
+							],
 							structuredContent: result,
 						};
 					}
@@ -3291,17 +3467,21 @@ export function registerTools(
 			"WHEN: authored content must be gone for good. " +
 			"Allowed for an organisation admin (any row of the org), for the person who wrote the row, or for the agent (seat) whose verified ID wrote it; a row without a stored author ID (legacy, or written by an unverified seat) is erasable by an admin only; anyone else, and any other organisation, is refused with RBAC_DENIED and the row is unchanged. " +
 			"For a secret inside a memory that must otherwise stay, use erase_memory. " +
-			"EXAMPLE: erase_row table='tasks' rowId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: erase_row table='tasks' rowId='j57fakefakefakefakefakefakefakef'.",
 		{
 			table: z
 				.enum(ERASE_ROW_TABLES)
-				.describe("The table the row lives in; the tool that returned the row tells you which."),
+				.describe(
+					"The table the row lives in; the tool that returned the row tells you which.",
+				),
 			rowId: z
 				.string()
 				.min(1)
 				.max(64)
-				.describe("The row to erase: its ID as returned by the tool that listed it (e.g. " +
-					"list_tasks, list_memories, list_messages)."),
+				.describe(
+					"The row to erase: its ID as returned by the tool that listed it (e.g. " +
+						"list_tasks, list_memories, list_messages).",
+				),
 		},
 		{
 			outputSchema: eraseRowServedOutputSchema,
@@ -3346,9 +3526,11 @@ export function registerTools(
 			"Returns { patternId, erased: true, cascaded }, where cascaded counts the dependent rows deleted with it (fixAttempts, searchEntry). " +
 			"WHEN: a fix pattern was recorded in error, or carries content that must be gone for good. " +
 			"Allowed for an admin of the operator organisation only (a fix pattern carries no author, as an issue row carries none); an agent that is not an admin, any client organisation, and a fleet-master call without a proof are refused with RBAC_DENIED and the pattern is unchanged. " +
-			"EXAMPLE: erase_fix_pattern patternId='m9748paffd0emrbwyskj868e1x88kvhj'.",
+			"EXAMPLE: erase_fix_pattern patternId='m97fakefakefakefakefakefakefakef'.",
 		{
-			patternId: patternIdSchema.describe("The fix pattern to erase: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it."),
+			patternId: patternIdSchema.describe(
+				"The fix pattern to erase: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it.",
+			),
 		},
 		{
 			readOnlyHint: false,
@@ -3388,9 +3570,11 @@ export function registerTools(
 		"Fetch a single memory by its memoryId, including relations and episode metadata. " +
 			"Returns { _id, _creationTime, namespace, type, content, createdBy, createdById?, instanceId?, relations[{ targetId, type }], isLatest, ttl?, createdAt, updatedAt, contentHash?, clerkOrgId?, episode? { context, goal, action, outcome, insight, severity } }, the memory row: createdBy is the author, episode is present on an episode only. A memory you may not read, or that does not exist, is an error result ('Memory not found'). " +
 			"WHEN: use when you have a specific memoryId from a prior recall/store and need the full record. " +
-			"EXAMPLE: get_memory memoryId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_memory memoryId='j57fakefakefakefakefakefakefakef'.",
 		{
-			memoryId: memoryIdSchema.describe("The memory to fetch: its memoryId as returned by recall, text_search, list_memories or store_memory."),
+			memoryId: memoryIdSchema.describe(
+				"The memory to fetch: its memoryId as returned by recall, text_search, list_memories or store_memory.",
+			),
 		},
 		{
 			outputSchema: getMemoryServedOutputSchema,
@@ -3414,11 +3598,14 @@ export function registerTools(
 					return mcpError(`Memory not found: ${memoryId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -3442,16 +3629,22 @@ export function registerTools(
 		{
 			query: z
 				.string()
-				.describe("What you are looking for, in natural language; results are ranked by meaning, not exact words."),
+				.describe(
+					"What you are looking for, in natural language; results are ranked by meaning, not exact words.",
+				),
 			namespace: z
 				.string()
 				.optional()
-				.describe("The namespace to read memories from, e.g. " +
-					"'project/vantage-peers' or 'orchestrator/sigma'; whoami lists the namespaces your session may read. " +
-					"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace."),
+				.describe(
+					"The namespace to read memories from, e.g. " +
+						"'project/vantage-peers' or 'orchestrator/sigma'; whoami lists the namespaces your session may read. " +
+						"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace.",
+				),
 			type: memoryTypeSchema
 				.optional()
-				.describe("The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept."),
+				.describe(
+					"The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -3459,12 +3652,16 @@ export function registerTools(
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ deprecated: true })
-				.describe("Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out."),
+				.describe(
+					"Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out.",
+				),
 		},
 		{
 			outputSchema: recallServedOutputSchema,
@@ -3517,14 +3714,24 @@ export function registerTools(
 		"text_search",
 		TEXT_SEARCH_TOOL_DESCRIPTION,
 		{
-			query: z.string().describe("The words to match; results are ranked by keyword relevance, so exact terms and IDs work best."),
+			query: z
+				.string()
+				.describe(
+					"The words to match; results are ranked by keyword relevance, so exact terms and IDs work best.",
+				),
 			namespace: z
 				.string()
 				.optional()
-				.describe("The namespace to read memories from, e.g. " +
-					"'project/vantage-peers' or 'orchestrator/sigma'; whoami lists the namespaces your session may read. " +
-					"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace."),
-			type: memoryTypeSchema.optional().describe("The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept."),
+				.describe(
+					"The namespace to read memories from, e.g. " +
+						"'project/vantage-peers' or 'orchestrator/sigma'; whoami lists the namespaces your session may read. " +
+						"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace.",
+				),
+			type: memoryTypeSchema
+				.optional()
+				.describe(
+					"The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -3532,12 +3739,16 @@ export function registerTools(
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ deprecated: true })
-				.describe("Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out."),
+				.describe(
+					"Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out.",
+				),
 		},
 		{
 			outputSchema: textSearchServedOutputSchema,
@@ -3584,11 +3795,24 @@ export function registerTools(
 		"hybrid_search",
 		HYBRID_SEARCH_TOOL_DESCRIPTION,
 		{
-			query: z.string().describe("What you are looking for; matched both by meaning and by keywords."),
-			namespace: z.string().optional().describe("The namespace to read memories from, e.g. " +
-				"'project/vantage-peers' or 'orchestrator/sigma'; whoami lists the namespaces your session may read. " +
-				"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace."),
-			type: memoryTypeSchema.optional().describe("The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept."),
+			query: z
+				.string()
+				.describe(
+					"What you are looking for; matched both by meaning and by keywords.",
+				),
+			namespace: z
+				.string()
+				.optional()
+				.describe(
+					"The namespace to read memories from, e.g. " +
+						"'project/vantage-peers' or 'orchestrator/sigma'; whoami lists the namespaces your session may read. " +
+						"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace.",
+				),
+			type: memoryTypeSchema
+				.optional()
+				.describe(
+					"The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -3596,26 +3820,34 @@ export function registerTools(
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ deprecated: true })
-				.describe("Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out."),
+				.describe(
+					"Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out.",
+				),
 			vectorWeight: z
 				.number()
 				.min(0)
 				.max(1)
 				.optional()
 				.meta({ default: 1 })
-				.describe("How much the meaning-based ranking counts in the fusion, relative to textWeight; raise it for intent-style queries."),
+				.describe(
+					"How much the meaning-based ranking counts in the fusion, relative to textWeight; raise it for intent-style queries.",
+				),
 			textWeight: z
 				.number()
 				.min(0)
 				.max(1)
 				.optional()
 				.meta({ default: 1 })
-				.describe("How much the keyword ranking counts in the fusion, relative to vectorWeight; raise it for exact terms or IDs."),
+				.describe(
+					"How much the keyword ranking counts in the fusion, relative to vectorWeight; raise it for exact terms or IDs.",
+				),
 		},
 		{
 			outputSchema: hybridSearchServedOutputSchema,
@@ -3664,8 +3896,8 @@ export function registerTools(
 
 	// oracle-justified: verb: an episode is only ever CREATED (the tool forwards no relations), where
 	//   store_memory UPSERTS (an "updates" relation patches the superseded memory); the two share a table
-	//   group only because both doors now read the person's token row (verifiedPerson, task
-	//   k177e8dyrnykk3c56yf2b0pgfs8hhz06). Pinned on both poles by
+	//   group only because both doors now read the person's token row (verifiedPerson).
+	//   Pinned on both poles by
 	//   convex/__tests__/storeEpisodeNeverSupersedes.test.ts:35 (storeMemory flips the target's isLatest)
 	//   and :54 (storeEpisode with the same relation leaves it latest).
 	defineTool(
@@ -3686,23 +3918,29 @@ export function registerTools(
 					"Where the episode is stored, e.g. 'orchestrator/pi'. " +
 						"Omit it to write in your own space (a signed-in person: 'team/<org>'; a seat: 'orchestrator/<its own agent ID>'); a refused write names the namespaces your session may write.",
 				),
-			createdBy: creatorSchema.optional().describe(
-				"The agent this call writes as, recorded as the episode's author (e.g. 'sigma'). " +
-					"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
-					"Otherwise omitting it is refused.",
-			),
+			createdBy: creatorSchema
+				.optional()
+				.describe(
+					"The agent this call writes as, recorded as the episode's author (e.g. 'sigma'). " +
+						"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
+						"Otherwise omitting it is refused.",
+				),
 			context: z
 				.string()
-				.describe("The situation that triggered the episode: what the setup was."),
+				.describe(
+					"The situation that triggered the episode: what the setup was.",
+				),
 			goal: z.string().describe("What was being attempted."),
 			action: z.string().describe("What was actually done."),
-			outcome: z.string().describe("What happened as a result, success or failure."),
+			outcome: z
+				.string()
+				.describe("What happened as a result, success or failure."),
 			insight: z
 				.string()
-				.describe(
-					"The lesson to keep: what to do (or avoid) next time.",
-				),
-			severity: severitySchema.describe("How far the lesson reaches: critical (every orchestrator should learn it), major (changes how this work is done), minor (a local note)."),
+				.describe("The lesson to keep: what to do (or avoid) next time."),
+			severity: severitySchema.describe(
+				"How far the lesson reaches: critical (every orchestrator should learn it), major (changes how this work is done), minor (a local note).",
+			),
 		},
 		{
 			outputSchema: storeEpisodeServedOutputSchema,
@@ -3732,7 +3970,10 @@ export function registerTools(
 					(createdBy === undefined ? personActorOf(oauthCtx) : undefined);
 				const author = selfAuthor ?? createdBy;
 				if (author === undefined) return mcpError(CREATED_BY_REQUIRED);
-				const target = resolveWriteNamespace(requestedNamespace, "store_episode");
+				const target = resolveWriteNamespace(
+					requestedNamespace,
+					"store_episode",
+				);
 				if ("denied" in target) return target.denied;
 				const namespace = target.namespace;
 				const nsDenied = guardWrite(namespace);
@@ -3741,7 +3982,9 @@ export function registerTools(
 				const forwardedAuthor = selfAuthor === undefined ? author : undefined;
 				const memoryId = await convex.mutation("episodes:storeEpisode", {
 					namespace,
-					...(forwardedAuthor !== undefined ? { createdBy: forwardedAuthor } : {}),
+					...(forwardedAuthor !== undefined
+						? { createdBy: forwardedAuthor }
+						: {}),
 					...doorClaim("episodes:storeEpisode", forwardedAuthor),
 					context,
 					goal,
@@ -3752,11 +3995,20 @@ export function registerTools(
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { memoryId, type: "episode", severity, namespace, createdBy: author };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					memoryId,
+					type: "episode",
+					severity,
+					namespace,
+					createdBy: author,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -3767,7 +4019,7 @@ export function registerTools(
 	);
 
 	// ── get_episode ────────────────────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper: episodes are stored as memories with type='episode'
 	// (no separate table — see hotfix 7f958d0). This calls memories:getMemory
 	// and asserts type='episode' so callers get a non-leaky 404 on wrong-type IDs.
@@ -3785,9 +4037,11 @@ export function registerTools(
 			"Episodes are memories with type='episode' carrying context/goal/action/outcome/insight + severity. " +
 			"Returns { _id, _creationTime, namespace, type, content, createdBy, createdById?, instanceId?, relations[{ targetId, type }], isLatest, ttl?, createdAt, updatedAt, contentHash?, clerkOrgId?, episode? { context, goal, action, outcome, insight, severity } }, the episode's memory row: the structured fields are under episode, the author is createdBy. An ID that is not an episode, or that you may not read, is an error result ('Episode not found'). " +
 			"WHEN: use when you have an episodeId from store_episode or a prior search and need the full record. " +
-			"EXAMPLE: get_episode episodeId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_episode episodeId='j57fakefakefakefakefakefakefakef'.",
 		{
-			episodeId: episodeIdSchema.describe("The episode to fetch: the memoryId returned by store_episode, list_episodes or search_episodes_by_semantic."),
+			episodeId: episodeIdSchema.describe(
+				"The episode to fetch: the memoryId returned by store_episode, list_episodes or search_episodes_by_semantic.",
+			),
 		},
 		{
 			outputSchema: getEpisodeServedOutputSchema,
@@ -3804,23 +4058,29 @@ export function registerTools(
 				// never reaches this process.
 				const orgDenied = unresolvedOrgDenial("get_episode");
 				if (orgDenied !== null) return orgDenied;
-				const memory = await convex.query("memories:getMemory", {
-					memoryId: episodeId,
-					...doorClaim("memories:getMemory", undefined),
-				});
+				const memory: Record<string, unknown> | null = await convex.query(
+					"memories:getMemory",
+					{
+						memoryId: episodeId,
+						...doorClaim("memories:getMemory", undefined),
+					},
+				);
 				const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);
 				if (filtered === null) {
 					return mcpError(`Episode not found: ${episodeId}`);
 				}
-				if ((filtered as any)?.type !== "episode") {
+				if (filtered.type !== "episode") {
 					return mcpError(`Episode not found: ${episodeId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -3831,7 +4091,7 @@ export function registerTools(
 	);
 
 	// ── list_episodes ──────────────────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper on memories:listMemories with type='episode' forced.
 
 	defineTool(
@@ -3847,13 +4107,17 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 			namespace: z
 				.string()
 				.optional()
-				.describe("The namespace to read episodes from, e.g. " +
-					"'orchestrator/sigma' or 'orchestrator/pi'; whoami lists the namespaces your session may read. " +
-					"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace."),
+				.describe(
+					"The namespace to read episodes from, e.g. " +
+						"'orchestrator/sigma' or 'orchestrator/pi'; whoami lists the namespaces your session may read. " +
+						"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace.",
+				),
 			createdBy: z
 				.string()
 				.optional()
-				.describe("Keep only episodes written by this agent, e.g. 'sigma'. Omit to include every author."),
+				.describe(
+					"Keep only episodes written by this agent, e.g. 'sigma'. Omit to include every author.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -3861,7 +4125,9 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -3917,24 +4183,22 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 					cursor: backendCursor ?? null,
 				};
 
-				const memories = await convex.query(
-					"memories:listMemories",
-					{
+				const memories: ConvexPage<MarkerItems<"memory-quote">> | null =
+					await convex.query("memories:listMemories", {
 						...queryArgs,
 						...doorClaim("memories:listMemories", undefined),
-					},
-				);
+					});
 
 				// S3.3 B8 — extract from Convex paginationOpts shape {value, continueCursor, isDone}
 				// Pre-fix bug: handler read memories?.page (undefined) → rawList = [] always.
-				if (!Array.isArray((memories as any)?.value)) {
+				const rawList = memories?.value;
+				if (!Array.isArray(rawList)) {
 					return mcpBackendShapeMismatch(
 						"list_episodes",
 						"memories:listMemories",
 						"a page { value: array, continueCursor, isDone }",
 					);
 				}
-				const rawList = (memories as any).value;
 
 				// Kept after #1821: the door narrows by org only; this still narrows a namespace admitted as the org's team or the caller's own (not a read prefix) to rows whose createdBy is on the bearer's roster.
 				const filteredList = scopeFilterList(
@@ -3943,8 +4207,8 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				);
 
 				// Encode continueCursor → opaque nextCursor token for the MCP caller.
-				const backendNextCursor = (memories as any)?.continueCursor ?? null;
-				const isDone = (memories as any)?.isDone ?? true;
+				const backendNextCursor = memories?.continueCursor ?? null;
+				const isDone = memories?.isDone ?? true;
 				const nextCursor =
 					!isDone && backendNextCursor !== null
 						? encodeCursor({ backendCursor: backendNextCursor })
@@ -3968,7 +4232,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 	);
 
 	// ── search_episodes_by_keyword ─────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper on search:textSearch with type='episode' forced.
 
 	defineTool(
@@ -3981,13 +4245,19 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 			"WHEN: use when search_episodes_by_semantic returns too-broad results and you need an exact phrase or ID inside an episode field. " +
 			"EXAMPLE: search_episodes_by_keyword query='convex deploy schema' namespace='orchestrator/sigma' limit=10.",
 		{
-			query: z.string().describe("The words to match; results are ranked by keyword relevance, so exact terms and IDs work best."),
+			query: z
+				.string()
+				.describe(
+					"The words to match; results are ranked by keyword relevance, so exact terms and IDs work best.",
+				),
 			namespace: z
 				.string()
 				.optional()
-				.describe("The namespace to read episodes from, e.g. " +
-					"'orchestrator/sigma' or 'orchestrator/pi'; whoami lists the namespaces your session may read. " +
-					"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace."),
+				.describe(
+					"The namespace to read episodes from, e.g. " +
+						"'orchestrator/sigma' or 'orchestrator/pi'; whoami lists the namespaces your session may read. " +
+						"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -3995,12 +4265,16 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ deprecated: true })
-				.describe("Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out."),
+				.describe(
+					"Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out.",
+				),
 		},
 		{
 			outputSchema: searchEpisodesByKeywordServedOutputSchema,
@@ -4039,7 +4313,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 	);
 
 	// ── search_episodes_by_semantic ────────────────────────────────────────────
-	// Day 102 v2.9.0 — episode entity 5-op surface (PR-B).
+	// v2.9.0 — episode entity 5-op surface (PR-B).
 	// Thin wrapper on search:recall with type='episode' forced.
 
 	defineTool(
@@ -4054,13 +4328,17 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 		{
 			query: z
 				.string()
-				.describe("What you are looking for, in natural language; results are ranked by meaning, not exact words."),
+				.describe(
+					"What you are looking for, in natural language; results are ranked by meaning, not exact words.",
+				),
 			namespace: z
 				.string()
 				.optional()
-				.describe("The namespace to read episodes from, e.g. " +
-					"'orchestrator/sigma' or 'orchestrator/pi'; whoami lists the namespaces your session may read. " +
-					"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace."),
+				.describe(
+					"The namespace to read episodes from, e.g. " +
+						"'orchestrator/sigma' or 'orchestrator/pi'; whoami lists the namespaces your session may read. " +
+						"Omit it to read your own space (the same one whoami returns as default_write_namespace); the fleet master may omit it to read every namespace.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -4068,12 +4346,16 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ deprecated: true })
-				.describe("Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out."),
+				.describe(
+					"Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out.",
+				),
 		},
 		{
 			outputSchema: searchEpisodesBySemanticServedOutputSchema,
@@ -4137,7 +4419,11 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 			"WHEN: use to check peer status, capabilities, or current task before assigning work. " +
 			"EXAMPLE: get_profile orchestratorId='gamma'.",
 		{
-			orchestratorId: z.string().describe("The orchestrator whose profile to read, e.g. 'gamma', as list_peers shows it."),
+			orchestratorId: z
+				.string()
+				.describe(
+					"The orchestrator whose profile to read, e.g. 'gamma', as list_peers shows it.",
+				),
 		},
 		{
 			outputSchema: getProfileServedOutputSchema,
@@ -4176,7 +4462,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 				// Kept after #1821: the door checks the org's roster (and none for a bearer with no org); this still requires the orchestrator on the bearer's own, possibly narrower, roster.
 				const scoped = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					profileWithCreatedBy as any,
+					profileWithCreatedBy,
 				);
 				const filteredProfile =
 					scoped == null
@@ -4189,7 +4475,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 								return rest;
 							})();
 				// The text is the structuredContent as JSON, { found: false, id }
-				// included (task k17e90s1n85hjappy26vs2kww18hxjp1).
+				// included.
 				const structured = foundStructured(filteredProfile, orchestratorId);
 				return {
 					content: [{ type: "text", text: JSON.stringify(structured) }],
@@ -4216,32 +4502,60 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 			"WHEN: call on each session start to update lastSeen/sessionCount, or when role/capabilities change. " +
 			"EXAMPLE: update_profile orchestratorId='alpha' dynamic={lastSeen: Date.now(), sessionCount: 5}.",
 		{
-			orchestratorId: z.string().describe("The orchestrator whose profile is written, as list_peers shows it. " +
-				"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused."),
-			name: z.string().optional().describe("The display name shown to peers. Omit to keep the stored one ('Unknown' on a new profile)."),
+			orchestratorId: z
+				.string()
+				.describe(
+					"The orchestrator whose profile is written, as list_peers shows it. " +
+						"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused.",
+				),
+			name: z
+				.string()
+				.optional()
+				.describe(
+					"The display name shown to peers. Omit to keep the stored one ('Unknown' on a new profile).",
+				),
 			static: z
 				.object({
-					role: z.string().describe("What this orchestrator is for, in a few words."),
-					workspace: z.string().describe("Where this orchestrator works, as you write it, e.g. '/root/coding/vantage-peers': stored as given and never derived; peers read it as workspace in list_peers and in get_profile's static. A profile created without it holds an empty string."),
+					role: z
+						.string()
+						.describe("What this orchestrator is for, in a few words."),
+					workspace: z
+						.string()
+						.describe(
+							"Where this orchestrator works, as you write it, e.g. '/srv/projects/vantage-peers': stored as given and never derived; peers read it as workspace in list_peers and in get_profile's static. A profile created without it holds an empty string.",
+						),
 					capabilities: z
 						.array(z.string())
-						.describe("Keywords for what this orchestrator can do, e.g. ['convex', 'mcp']."),
+						.describe(
+							"Keywords for what this orchestrator can do, e.g. ['convex', 'mcp'].",
+						),
 				})
 				.optional()
-				.describe("Identity facts that rarely change. Omit to keep the stored ones; given, the whole object is replaced."),
+				.describe(
+					"Identity facts that rarely change. Omit to keep the stored ones; given, the whole object is replaced.",
+				),
 			dynamic: z
 				.object({
 					currentTask: z
 						.string()
 						.optional()
-						.describe("The task or goal in progress. Omit to clear it in the replaced state."),
+						.describe(
+							"The task or goal in progress. Omit to clear it in the replaced state.",
+						),
 					lastSeen: z
 						.number()
-						.describe("The moment this session started (a millisecond timestamp, as Date.now() gives)."),
-					sessionCount: z.number().int().describe("How many sessions this orchestrator has run so far."),
+						.describe(
+							"The moment this session started (a millisecond timestamp, as Date.now() gives).",
+						),
+					sessionCount: z
+						.number()
+						.int()
+						.describe("How many sessions this orchestrator has run so far."),
 				})
 				.optional()
-				.describe("Session state. Omit to keep the stored state; given, the whole object is replaced."),
+				.describe(
+					"Session state. Omit to keep the stored state; given, the whole object is replaced.",
+				),
 		},
 		{
 			outputSchema: updateProfileServedOutputSchema,
@@ -4253,23 +4567,27 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 		},
 		async ({ orchestratorId, name, static: staticFields, dynamic }) => {
 			try {
-				const profileId = await convex.mutation(
-					"profiles:upsertProfile",
-					{
-						orchestratorId,
-						name,
-						static: staticFields,
-						dynamic,
-						...doorClaim("profiles:upsertProfile"),
-					},
-				);
+				const profileId = await convex.mutation("profiles:upsertProfile", {
+					orchestratorId,
+					name,
+					static: staticFields,
+					dynamic,
+					...doorClaim("profiles:upsertProfile"),
+				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { profileId, orchestratorId, name };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					profileId,
+					orchestratorId,
+					name,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -4298,7 +4616,9 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				),
 			type: memoryTypeSchema
 				.optional()
-				.describe("The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept."),
+				.describe(
+					"The kind of memory to keep, as store_memory or store_episode recorded it; without it, every kind is kept.",
+				),
 			createdBy: assigneeSchema
 				.optional()
 				.describe(
@@ -4311,7 +4631,9 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -4368,24 +4690,22 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					cursor: backendCursor ?? null,
 				};
 
-				const memories = await convex.query(
-					"memories:listMemories",
-					{
+				const memories: ConvexPage<MarkerItems<"memory-quote">> | null =
+					await convex.query("memories:listMemories", {
 						...queryArgs,
 						...doorClaim("memories:listMemories", undefined),
-					},
-				);
+					});
 
 				// S3.3 B8 — extract from Convex paginationOpts shape {value, continueCursor, isDone}
 				// Pre-fix bug: handler read memories?.page (undefined) → rawList = [] always.
-				if (!Array.isArray((memories as any)?.value)) {
+				const rawList = memories?.value;
+				if (!Array.isArray(rawList)) {
 					return mcpBackendShapeMismatch(
 						"list_memories",
 						"memories:listMemories",
 						"a page { value: array, continueCursor, isDone }",
 					);
 				}
-				const rawList = (memories as any).value;
 
 				// S3.1.A Wave A — row-level scope filter on the post-query list.
 				// Master + legacy bearer pass through unchanged. Non-master clients
@@ -4398,8 +4718,8 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				);
 
 				// Encode continueCursor → opaque nextCursor token for the MCP caller.
-				const backendNextCursor = (memories as any)?.continueCursor ?? null;
-				const isDone = (memories as any)?.isDone ?? true;
+				const backendNextCursor = memories?.continueCursor ?? null;
+				const isDone = memories?.isDone ?? true;
 				const nextCursor =
 					!isDone && backendNextCursor !== null
 						? encodeCursor({ backendCursor: backendNextCursor })
@@ -4413,7 +4733,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const capped = capPage(filteredEnvelope, "list_memories");
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "memory-quote",
-					items: filteredList.map((m: any) => ({
+					items: filteredList.map((m) => ({
 						_id: m._id,
 						namespace: m.namespace,
 						type: m.type,
@@ -4465,8 +4785,10 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			fromInstanceId: z
 				.string()
 				.optional()
-				.describe("The sending instance, e.g. 'pi-chromebook', as set_summary and list_peers name it. " +
-					"Omit when you run as a single instance."),
+				.describe(
+					"The sending instance, e.g. 'pi-chromebook', as set_summary and list_peers name it. " +
+						"Omit when you run as a single instance.",
+				),
 			channel: z
 				.string()
 				.optional()
@@ -4483,7 +4805,9 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					"Recipients by agent ID: the agentId values list_peers returns for your organisation. " +
 						"A name here is refused, never matched. Omit it when channel is given.",
 				),
-			content: z.string().describe("The message text the recipients will read."),
+			content: z
+				.string()
+				.describe("The message text the recipients will read."),
 			sessionDay: z
 				.number()
 				.int()
@@ -4495,9 +4819,11 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			tenantId: z
 				.string()
 				.optional()
-				.describe("The organisation the message belongs to, by slug (whoami returns yours as org_slug). " +
-					"Omit it: it is derived from your credential. " +
-					"A slug other than your own organisation's is refused unless you are the fleet master."),
+				.describe(
+					"The organisation the message belongs to, by slug (whoami returns yours as org_slug). " +
+						"Omit it: it is derived from your credential. " +
+						"A slug other than your own organisation's is refused unless you are the fleet master.",
+				),
 		},
 		{
 			outputSchema: sendMessageServedOutputSchema,
@@ -4559,8 +4885,8 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					senderInstance = instanceCheck.instance;
 				}
 
-				// State tokens (Day 128 brief, k... — "un état tapé à la main
-				// est un mensonge en sursis"): {{pr:owner/repo#N}} /
+				// State tokens (a hand-typed state is a lie on borrowed
+				// time): {{pr:owner/repo#N}} /
 				// {{npm:pkg[@tag]}} / {{task:taskId}} are resolved against the
 				// LIVE source right now, at send time — never from a value the
 				// author typed earlier in the compose session. Resolution
@@ -4588,7 +4914,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					throw tokenError;
 				}
 
-				// Layer 2 (Day 128 brief, defence-in-depth over Layer 1 above):
+				// Layer 2 (defence-in-depth over Layer 1 above):
 				// catch a hand-typed living-artifact state claim in the
 				// `evidence:` field of the message that was typed INSTEAD of
 				// using a `{{pr:...}}` / `{{npm:...}}` / `{{task:...}}` token.
@@ -4637,7 +4963,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				contentBytes = assertContentSize(resolvedContent, "send_message");
 
 				// A.7: auto-derive sessionDay from project epoch when caller omits it.
-				// Day 1 = 2026-03-06 UTC (Day 88 confirmed as 2026-06-01).
+				// Session day 1 is 2026-03-06 UTC (see VP_DAY1_EPOCH_UTC_MS).
 				// Explicit args.sessionDay always wins (backward-compat).
 				const derivedSessionDay: number =
 					sessionDay !== undefined ? sessionDay : deriveSessionDay();
@@ -4678,26 +5004,30 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const sender = from ?? personActorOf(oauthCtx);
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = unverified.length > 0
-					? {
-							messageId,
-							from: sender,
-							...(recipientAgentIds !== undefined
-								? { recipientAgentIds }
-								: { channel }),
-							stateUnverified: unverified,
-						}
-					: {
-							messageId,
-							from: sender,
-							...(recipientAgentIds !== undefined
-								? { recipientAgentIds }
-								: { channel }),
-						};
+				// outputSchema validates.
+				const structured: Record<string, unknown> =
+					unverified.length > 0
+						? {
+								messageId,
+								from: sender,
+								...(recipientAgentIds !== undefined
+									? { recipientAgentIds }
+									: { channel }),
+								stateUnverified: unverified,
+							}
+						: {
+								messageId,
+								from: sender,
+								...(recipientAgentIds !== undefined
+									? { recipientAgentIds }
+									: { channel }),
+							};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -4708,7 +5038,8 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					from,
 					channel,
 					recipientAgentIds,
-					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
+					errorMessage:
+						(error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError's message is redacted to "[Request ID] Server Error"; its
 					// code lives on .data. Log it so a typed refusal reads as one.
 					errorData: (error as { data?: unknown } | null)?.data ?? null,
@@ -4747,8 +5078,10 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			tenantId: z
 				.string()
 				.optional()
-				.describe("Keep only messages of this organisation, by slug (whoami returns yours as org_slug). " +
-					"Omit for every organisation your session may read."),
+				.describe(
+					"Keep only messages of this organisation, by slug (whoami returns yours as org_slug). " +
+						"Omit for every organisation your session may read.",
+				),
 			since: z
 				.number()
 				.int()
@@ -4788,7 +5121,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				// userId equality is preserved as a fallback when fromAllowList
 				// is empty (e.g. minted token without explicit allow list).
 				if (oauthCtx && !isMasterScope(oauthCtx)) {
-					// C2 (Day 92): NFC + case-insensitive comparison per B2 §6+§7.
+					// C2: NFC + case-insensitive comparison per B2 §6+§7.
 					// Raw .includes() was exact-match only, rejecting "ELAN" when
 					// fromAllowList contained "Elan". Now both sides are normalized.
 					const normRecipient = normalizeOrchestratorId(recipient);
@@ -4951,8 +5284,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 	// oracle-justified: identity-gated by its Convex door tasks:listBlockedOnMe (verifiedActor agent ID), not
 	//   in-handler org filtering like list_tasks; bounded opt-in read with no cursor; isolation at the
 	//   convex-door, boundary key agentId(verifiedActor). The instrument has no category for a door guarded
-	//   in Convex: task k1735h1xs805q1dwh3xd3vhzw98gygdy. Ruled by Pi 2026-10-28 (msg receipt
-	//   k978emevw7gpnz3vy01s3p0ntd8h5sch).
+	//   in Convex. Ruled by review 2026-10-28.
 	defineTool(
 		server,
 		authCtx,
@@ -4979,8 +5311,10 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			tenantId: z
 				.string()
 				.optional()
-				.describe("Keep only waiters of this organisation, by slug (whoami returns yours as org_slug). " +
-					"Omit for every organisation your session may read."),
+				.describe(
+					"Keep only waiters of this organisation, by slug (whoami returns yours as org_slug). " +
+						"Omit for every organisation your session may read.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -5016,13 +5350,10 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				// claimless-service-account): the caller gate of this identity-bound read
 				// lives in the door (scope-guard-coverage.test.ts). A verifiedOrg would not
 				// serve it: the door then needs a named recipient.
-				const result = await convex.query(
-					"tasks:listBlockedOnMe",
-					{
-						...(tenantId !== undefined ? { tenantId } : {}),
-						...doorClaim("tasks:listBlockedOnMe"),
-					},
-				);
+				const result = await convex.query("tasks:listBlockedOnMe", {
+					...(tenantId !== undefined ? { tenantId } : {}),
+					...doorClaim("tasks:listBlockedOnMe"),
+				});
 				if (!isPlainObject(result) || !Array.isArray(result.entries)) {
 					return mcpBackendShapeMismatch(
 						"list_blocked_on_me",
@@ -5039,16 +5370,19 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				const entries = waiters.entries;
 				const shown = entries.slice(0, limit ?? 50);
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
-						entries: shown,
-						total: waiters.total ?? entries.length,
-						truncated: waiters.truncated ?? false,
-						oldestAge: waiters.oldestAge ?? 0,
-					};
+					entries: shown,
+					total: waiters.total ?? entries.length,
+					truncated: waiters.truncated ?? false,
+					oldestAge: waiters.oldestAge ?? 0,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -5107,11 +5441,14 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { markedAsRead: count };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -5135,7 +5472,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 		"Delete a message and all its receipts; only the original sender or system may delete. " +
 			"Returns { deleted: true, receiptsDeleted }. " +
 			"WHEN: use to retract a mistaken broadcast or sensitive content before recipients read it. " +
-			"EXAMPLE: delete_message messageId='j57dy3049btafda9m2f5d2ggk987ph3f' callerOrchestrator='alpha'.",
+			"EXAMPLE: delete_message messageId='j57fakefakefakefakefakefakefakef' callerOrchestrator='alpha'.",
 		{
 			messageId: messageIdSchema.describe(
 				"The message to delete: its messageId as returned by send_message, list_messages or get_message.",
@@ -5143,9 +5480,11 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent deleting; it must be the message's sender (or 'system'). " +
-					"Omit it when your credential resolves one agent: it is then that agent. " +
-					"A signed-in organisation admin may also omit it; anyone else omitting it is refused."),
+				.describe(
+					"The agent deleting; it must be the message's sender (or 'system'). " +
+						"Omit it when your credential resolves one agent: it is then that agent. " +
+						"A signed-in organisation admin may also omit it; anyone else omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: deleteMessageServedOutputSchema,
@@ -5166,11 +5505,14 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -5194,14 +5536,24 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 			"WHEN: use at the start of a session and after a major change of focus, so peers see what you are doing. " +
 			"EXAMPLE: set_summary orchestratorId='alpha' instanceId='alpha-vps' summary='Standardizing 86 tool descriptions for B2'.",
 		{
-			orchestratorId: z.string().describe("The orchestrator whose summary this is, e.g. 'alpha', as list_peers shows it. " +
-				"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused."),
+			orchestratorId: z
+				.string()
+				.describe(
+					"The orchestrator whose summary this is, e.g. 'alpha', as list_peers shows it. " +
+						"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused.",
+				),
 			instanceId: z
 				.string()
 				.optional()
-				.describe("Which running instance this is, e.g. 'pi-vps'; list_peers shows one row per instance. " +
-					"Omit for the orchestrator's role-level profile."),
-			summary: z.string().describe("One or two sentences on what you are working on now, shown to peers by list_peers."),
+				.describe(
+					"Which running instance this is, e.g. 'pi-vps'; list_peers shows one row per instance. " +
+						"Omit for the orchestrator's role-level profile.",
+				),
+			summary: z
+				.string()
+				.describe(
+					"One or two sentences on what you are working on now, shown to peers by list_peers.",
+				),
 			endOfDayIndex: z
 				.string()
 				.optional()
@@ -5230,11 +5582,18 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { orchestratorId, instanceId, summary };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					orchestratorId,
+					instanceId,
+					summary,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -5273,7 +5632,9 @@ EXAMPLE: list_peers limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -5349,18 +5710,21 @@ EXAMPLE: list_peers limit=20.`,
 				// remap orchestratorId->createdBy before scopeFilterList, then
 				// strip the synthetic field back out (the output projection below
 				// never reads `createdBy`, so no explicit strip is needed).
-				const profileRows = requireRows(profiles, "list_peers", "profiles:listProfiles", "an array of profiles");
+				const profileRows = requireRows(
+					profiles,
+					"list_peers",
+					"profiles:listProfiles",
+					"an array of profiles",
+				) as PeerProfileRow[];
 				const filteredProfiles = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					profileRows.map(
-						(p: Record<string, unknown>) => ({
-							...p,
-							createdBy: p.orchestratorId as string | undefined,
-						}),
-					),
+					profileRows.map((p) => ({
+						...p,
+						createdBy: p.orchestratorId,
+					})),
 				);
 
-				const peers = filteredProfiles.map((p: any) => ({
+				const peers = filteredProfiles.map((p) => ({
 					_id: p._id,
 					_creationTime: p._creationTime,
 					id: p.orchestratorId,
@@ -5422,9 +5786,15 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.number()
 				.int()
 				.optional()
-				.describe("Keep only messages of this session day (Day 1 = 2026-03-06 UTC), as send_message stamps it. " +
-					"Omit for every day."),
-			from: creatorSchema.optional().describe("Keep only messages from this sender, e.g. 'alpha'. Omit for every sender."),
+				.describe(
+					"Keep only messages of this session day (Day 1 = 2026-03-06 UTC), as send_message stamps it. " +
+						"Omit for every day.",
+				),
+			from: creatorSchema
+				.optional()
+				.describe(
+					"Keep only messages from this sender, e.g. 'alpha'. Omit for every sender.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -5432,7 +5802,9 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -5491,22 +5863,25 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					...doorClaim("messages:listMessages", undefined),
 				});
 
-				// k1780azk7n8fdb7bpnx5n91sx18b5vjf — refus-total fix. Message rows
+				// Total-refusal fix. Message rows
 				// carry `from` (schema.ts:149, creatorValidator), NOT `createdBy`
 				// and NOT `namespace`. Passing rows through unmapped finds no
 				// field to discriminate on and refuses EVERY non-master caller,
 				// sender included. Same remedy as search_messages_by_keyword
 				// (tools.ts ~3399-3423): remap `from`->`createdBy` before
 				// scopeFilterList, then strip the synthetic field back out.
-				const messageRows = requireRows(messages, "list_messages", "messages:listMessages", "an array of messages");
+				const messageRows = requireRows(
+					messages,
+					"list_messages",
+					"messages:listMessages",
+					"an array of messages",
+				);
 				const filteredMessages = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					messageRows.map(
-						(m: Record<string, unknown>) => ({
-							...m,
-							createdBy: m.from as string | undefined,
-						}),
-					),
+					messageRows.map((m: Record<string, unknown>) => ({
+						...m,
+						createdBy: m.from as string | undefined,
+					})),
 				).map(({ createdBy: _createdBy, ...rest }) => rest);
 
 				// S3.3 B8 follow-up — emit nextCursor when the SCOPED READ's page is
@@ -5548,13 +5923,15 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				);
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "messages-feed",
-					items: filteredMessages.map((m: any) => ({
-						_id: m._id,
-						from: m.from,
-						channel: m.channel,
-						content: m.content,
-						createdAt: m.createdAt,
-					})),
+					items: (filteredMessages as MarkerItems<"messages-feed">[]).map(
+						(m) => ({
+							_id: m._id,
+							from: m.from,
+							channel: m.channel,
+							content: m.content,
+							createdAt: m.createdAt,
+						}),
+					),
 				}));
 
 				return {
@@ -5568,7 +5945,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── search_messages_by_keyword ─────────────────────────────────────────────
-	// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r).
+	// v2.11.0 — CRUD baseline PR-C-bis option B.
 	// BM25 keyword search over message content. Backed by Convex
 	// `messages:searchMessagesByKeyword` using the `search_content` searchIndex.
 
@@ -5592,20 +5969,36 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			query: z
 				.string()
-				.describe("The words to match; results are ranked by keyword relevance, so exact terms and IDs work best."),
-			from: z.string().optional().describe("Keep only messages from this sender, e.g. 'pi'. Omit for every sender."),
+				.describe(
+					"The words to match; results are ranked by keyword relevance, so exact terms and IDs work best.",
+				),
+			from: z
+				.string()
+				.optional()
+				.describe(
+					"Keep only messages from this sender, e.g. 'pi'. Omit for every sender.",
+				),
 			channel: z
 				.string()
 				.optional()
-				.describe("Keep only messages sent on this channel, e.g. 'sigma' or 'broadcast'. Omit for every channel."),
+				.describe(
+					"Keep only messages sent on this channel, e.g. 'sigma' or 'broadcast'. Omit for every channel.",
+				),
 			sessionDay: z
 				.number()
 				.int()
 				.optional()
-				.describe("Keep only messages of this session day (Day 1 = 2026-03-06 UTC), as send_message stamps it. " +
-					"Omit for every day."),
-			tenantId: z.string().optional().describe("Keep only messages of this organisation, by slug (whoami returns yours as org_slug). " +
-				"Omit for every organisation your session may read."),
+				.describe(
+					"Keep only messages of this session day (Day 1 = 2026-03-06 UTC), as send_message stamps it. " +
+						"Omit for every day.",
+				),
+			tenantId: z
+				.string()
+				.optional()
+				.describe(
+					"Keep only messages of this organisation, by slug (whoami returns yours as org_slug). " +
+						"Omit for every organisation your session may read.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -5613,12 +6006,16 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ default: "lite" })
-				.describe("How much of each match comes back: lite is the message's ID, sender, channel, text, session day and creation time; full is every stored field."),
+				.describe(
+					"How much of each match comes back: lite is the message's ID, sender, channel, text, session day and creation time; full is every stored field.",
+				),
 		},
 		{
 			outputSchema: searchMessagesByKeywordServedOutputSchema,
@@ -5636,20 +6033,17 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// Tenant applied INSIDE the Convex read (`verifiedOrg`), see list_messages.
 				const orgDenied = unresolvedOrgDenial("search_messages_by_keyword");
 				if (orgDenied !== null) return orgDenied;
-				const results = await convex.query(
-					"messages:searchMessagesByKeyword",
-					{
-						query,
-						from,
-						channel,
-						sessionDay,
-						tenantId,
-						limit: limit ?? 20,
-						fields: fields ?? "lite",
-						...doorClaim("messages:searchMessagesByKeyword", undefined),
-					},
-				);
-				// k175j2jems5deccegp4p0fy4x98b4ypn — cross-tenant content leak fix.
+				const results = await convex.query("messages:searchMessagesByKeyword", {
+					query,
+					from,
+					channel,
+					sessionDay,
+					tenantId,
+					limit: limit ?? 20,
+					fields: fields ?? "lite",
+					...doorClaim("messages:searchMessagesByKeyword", undefined),
+				});
+				// Cross-tenant content leak fix.
 				// Convex's searchMessagesByKeyword is reached through the MCP
 				// server's fixed service-account identity for legacy bearer
 				// callers, so scope isolation must be enforced at this boundary.
@@ -5662,16 +6056,26 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// which established the sanctioned remedy: remap the tool's real
 				// ownership field onto `createdBy` BEFORE calling scopeFilterList,
 				// then strip the synthetic field back out of the response.
-				const resultRows = requireRows(results, "search_messages_by_keyword", "messages:searchMessagesByKeyword", "an array of messages");
+				const resultRows = requireRows(
+					results,
+					"search_messages_by_keyword",
+					"messages:searchMessagesByKeyword",
+					"an array of messages",
+				);
 				const filteredResults = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					resultRows.map((m) => ({ ...m, createdBy: m.from as string | undefined })),
+					resultRows.map((m) => ({
+						...m,
+						createdBy: m.from as string | undefined,
+					})),
 				).map(({ createdBy: _createdBy, ...rest }) => rest);
-				const capped = capPage(filteredResults, "search_messages_by_keyword", "array");
+				const capped = capPage(
+					filteredResults,
+					"search_messages_by_keyword",
+					"array",
+				);
 				return {
-					content: [
-						{ type: "text", text: capped.text },
-					],
+					content: [{ type: "text", text: capped.text }],
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
@@ -5718,7 +6122,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"Show read/unread receipt status for a broadcast message by messageId. " +
 			"Returns { messageId, from, channel, createdAt, receipts: [{ recipient, recipientInstanceId, read, readAt }], truncated, scopeFiltered? }. " +
 			"WHEN: use after send_message to confirm all recipients acknowledged a critical announcement. " +
-			"EXAMPLE: list_broadcast_status messageId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: list_broadcast_status messageId='j57fakefakefakefakefakefakefakef'.",
 		{
 			messageId: messageIdSchema.describe(
 				"The broadcast to inspect: the messageId send_message returned.",
@@ -5730,12 +6134,16 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many receipts this answer holds; truncated is true when more exist."),
+				.describe(
+					"How many receipts this answer holds; truncated is true when more exist.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ deprecated: true })
-				.describe("Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out."),
+				.describe(
+					"Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out.",
+				),
 		},
 		{
 			outputSchema: listBroadcastStatusServedOutputSchema,
@@ -5756,20 +6164,17 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const orgDenied = unresolvedOrgDenial("list_broadcast_status");
 				if (orgDenied !== null) return orgDenied;
 				// S3.1.C1 — scope-aware filter replaces guardMasterOnly.
-				const status = await convex.query(
-					"messages:listBroadcastStatus",
-					{
-						messageId,
-						// The caller's `limit` is applied HERE, after the scope filter
-						// (below). The door is asked for the tool's cap so that the page
-						// it cuts is not narrowed afterwards by the allow-list: a cut made
-						// before the filter would be reported as "N of M" about a
-						// population the caller cannot see.
-						limit: BROADCAST_STATUS_FETCH_CAP,
-						fields: fields ?? "lite",
-						...doorClaim("messages:listBroadcastStatus", undefined),
-					},
-				);
+				const status = await convex.query("messages:listBroadcastStatus", {
+					messageId,
+					// The caller's `limit` is applied HERE, after the scope filter
+					// (below). The door is asked for the tool's cap so that the page
+					// it cuts is not narrowed afterwards by the allow-list: a cut made
+					// before the filter would be reported as "N of M" about a
+					// population the caller cannot see.
+					limit: BROADCAST_STATUS_FETCH_CAP,
+					fields: fields ?? "lite",
+					...doorClaim("messages:listBroadcastStatus", undefined),
+				});
 
 				const envelope = status as {
 					messageId: string;
@@ -5809,10 +6214,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const scopeFiltered =
 					oauthCtx?.clerkOrgSlug === undefined
 						? 0
-						: Math.max(
-								0,
-								envelope.receipts.length - filteredReceipts.length,
-							);
+						: Math.max(0, envelope.receipts.length - filteredReceipts.length);
 				const responsePayload = {
 					...envelope,
 					receipts: filteredReceipts.slice(0, callerLimit),
@@ -5830,11 +6232,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// plus `truncated` already give the caller an explicit, honest
 				// truncation signal without changing the response shape.
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = responsePayload;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -5857,8 +6262,15 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"`project` is required: a task with no project is refused, because billing groups done tasks by project. " +
 			"EXAMPLE: create_task title='Standardize tool descriptions' project='vantage-peers' assignedTo='beta' priority='high' createdBy='alpha'.",
 		{
-			title: z.string().describe("A short statement of the work, shown in every task list."),
-			description: z.string().optional().describe("The brief: what to do, the context, and how completion will be verified. Omit for a title-only task."),
+			title: z
+				.string()
+				.describe("A short statement of the work, shown in every task list."),
+			description: z
+				.string()
+				.optional()
+				.describe(
+					"The brief: what to do, the context, and how completion will be verified. Omit for a title-only task.",
+				),
 			project: z
 				.string()
 				.trim()
@@ -5866,8 +6278,12 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.describe(
 					"The billing line the work belongs to, e.g. 'vantage-starter': billing_summary_by_project groups done tasks by this exact name (surrounding spaces trimmed), so spell it the same way on every task of a project.",
 				),
-			tags: flexArrayOptional.describe("Free labels for grouping and search, e.g. ['backend', 'p1']. Omit for none."),
-			assignedTo: assigneeSchema.describe("The orchestrator who will do the work, by name, e.g. 'beta' or a client role; list_peers shows who exists."),
+			tags: flexArrayOptional.describe(
+				"Free labels for grouping and search, e.g. ['backend', 'p1']. Omit for none.",
+			),
+			assignedTo: assigneeSchema.describe(
+				"The orchestrator who will do the work, by name, e.g. 'beta' or a client role; list_peers shows who exists.",
+			),
 			assignedToAgentId: z
 				.string()
 				.min(1)
@@ -5883,42 +6299,71 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					"A specific instance of the assignee, e.g. 'pi-vps', as list_peers shows it. " +
 						"Omit to let any instance of that orchestrator pick it up.",
 				),
-			priority: prioritySchema.describe("How urgent the work is relative to the assignee's other tasks: urgent jumps the queue, low waits."),
-			status: taskStatusSchema.default("todo").describe("The state the task starts in; set another one only when importing work already under way."),
+			priority: prioritySchema.describe(
+				"How urgent the work is relative to the assignee's other tasks: urgent jumps the queue, low waits.",
+			),
+			status: taskStatusSchema
+				.default("todo")
+				.describe(
+					"The state the task starts in; set another one only when importing work already under way.",
+				),
 			dependsOn: z
 				.array(taskIdSchema)
 				.optional()
-				.describe("Tasks that must be done before this one can start: their taskIds as returned by create_task or list_tasks. " +
-					"Omit for none."),
+				.describe(
+					"Tasks that must be done before this one can start: their taskIds as returned by create_task or list_tasks. " +
+						"Omit for none.",
+				),
 			missionId: missionIdSchema
 				.optional()
-				.describe("The mission this task belongs to: its missionId as returned by create_mission or list_missions. " +
-					"Omit for a standalone task."),
+				.describe(
+					"The mission this task belongs to: its missionId as returned by create_mission or list_missions. " +
+						"Omit for a standalone task.",
+				),
 			estimatedMinutes: z
 				.number()
 				.optional()
-				.describe("Your estimate of the work, in minutes. Omit when unknown; billing never uses it."),
+				.describe(
+					"Your estimate of the work, in minutes. Omit when unknown; billing never uses it.",
+				),
 			dueDate: z
 				.number()
 				.optional()
-				.describe("The moment the work is due (a millisecond timestamp, as Date.now() gives). Omit for no due date."),
+				.describe(
+					"The moment the work is due (a millisecond timestamp, as Date.now() gives). Omit for no due date.",
+				),
 			createdBy: creatorSchema
 				.optional()
-				.describe("The agent this call writes as, recorded as the task's author (e.g. 'sigma'). " +
-					"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
-					"Otherwise omitting it is refused."),
-			deliverable: deliverableSchema.describe("The artifact the task delivers (today an npm export). " +
-				"The backend checks the npm registry and get_task reports deliverableDivergence='delivered-but-open' when it is published while the task is still open. " +
-				"Omit when the task ships no package."),
+				.describe(
+					"The agent this call writes as, recorded as the task's author (e.g. 'sigma'). " +
+						"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
+						"Otherwise omitting it is refused.",
+				),
+			deliverable: deliverableSchema.describe(
+				"The artifact the task delivers (today an npm export). " +
+					"The backend checks the npm registry and get_task reports deliverableDivergence='delivered-but-open' when it is published while the task is still open. " +
+					"Omit when the task ships no package.",
+			),
 			repo: z
 				.string()
 				.trim()
 				.min(1)
 				.optional()
-				.describe("The repository this task is about, as 'owner/name', e.g. 'acme-hr/payroll'. " +
-					"Omit it when the task concerns no repository. If your organisation declared a route for its repositories (add_repo_mapping), " +
-					"the task must go to that repository's owner (a review task, to its reviewer) and a repository you have not declared is refused: declare it first with add_repo_mapping. " +
-					"It is checked, not stored."),
+				.describe(
+					"The repository this task is about, as 'owner/name', e.g. 'acme-hr/payroll'. " +
+						"It is now STORED on the task (get_task returns it). Required for code work: a task whose description carries a PR reference (PR #N or a github pull URL), a branch, or a TESTS block with RED:/GREEN: lines, and any [REVIEW] task, is refused without it. " +
+						"Omit it only for a task that concerns no repository. If your organisation declared a route for its repositories (add_repo_mapping), " +
+						"the task must go to that repository's owner (a review task, to its reviewer) and a repository you have not declared is refused: declare the repo first (add_repo_mapping).",
+				),
+			routeOverrideReason: z
+				.string()
+				.trim()
+				.min(10)
+				.optional()
+				.describe(
+					"Only to assign the task against its repository's route (to a station other than the route's owner or reviewer). " +
+						"Say why, in a sentence; it is recorded on the task. It never excuses a repository you have not declared. Omit it for a task that follows the route.",
+				),
 		},
 		{
 			outputSchema: createTaskServedOutputSchema,
@@ -5946,6 +6391,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			createdBy,
 			deliverable,
 			repo,
+			routeOverrideReason,
 		}) => {
 			try {
 				const assigneeDenied = await guardDelegation(assignedTo);
@@ -5972,15 +6418,25 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 							: normalizeOrchestratorId(createdBy),
 					...(deliverable !== undefined ? { deliverable } : {}),
 					...(repo !== undefined ? { repo } : {}),
+					...(routeOverrideReason !== undefined ? { routeOverrideReason } : {}),
 					...doorClaim("tasks:create", createdBy),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { taskId, title, assignedTo, priority, status };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					taskId,
+					title,
+					assignedTo,
+					priority,
+					status,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -5998,7 +6454,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "filtered",
 			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...) against createdBy (with assignedTo as an extra per-row grant): cross-scope task rows are removed AFTER the Convex read and BEFORE return. listTasksGate still validates the caller-supplied assignedTo/createdBy filter against fromAllowList, but scopeFilterList — not the gate — is what restricts the returned rows (k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8)",
+				"result set scoped in-handler via scopeFilterList(oauthCtx,...) against createdBy (with assignedTo as an extra per-row grant): cross-scope task rows are removed AFTER the Convex read and BEFORE return. listTasksGate still validates the caller-supplied assignedTo/createdBy filter against fromAllowList, but scopeFilterList — not the gate — is what restricts the returned rows",
 		},
 		"list_tasks",
 		LIST_TASKS_TOOL_DESCRIPTION,
@@ -6059,7 +6515,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const effectiveLimit =
 					limit === undefined ? undefined : clampLimit(limit);
 
-				// k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8 — cross-scope row leak fix.
+				// Cross-scope row leak fix.
 				// Mirrors search_tasks_by_keyword (tools.ts ~4348): the "lite"
 				// projection strips `createdBy`, the ONLY field scopeFilterList can
 				// discriminate on, so a lite row would refuse every non-master
@@ -6096,7 +6552,12 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// assignee must still see their own task in the list.
 				// TENANT GATE, collection surface — applied BEFORE the roster/owner
 				// filter, with the same predicate get_task applies to its one row.
-				const taskRows = requireRows(rawTasks, "list_tasks", "tasks:list", "an array of tasks");
+				const taskRows = requireRows(
+					rawTasks,
+					"list_tasks",
+					"tasks:list",
+					"an array of tasks",
+				);
 				const scopedTasks = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
 					filterRowsToActorTenant(oauthCtx, taskRows),
@@ -6126,7 +6587,10 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// then dropped still has more behind it.
 				const requestedLimit = effectiveLimit ?? 20;
 				const tasksArr = tasks;
-				const tasksPage = taskRows as Array<{ _creationTime?: number; updatedAt?: number }>;
+				const tasksPage = taskRows as Array<{
+					_creationTime?: number;
+					updatedAt?: number;
+				}>;
 				let nextCursor: string | null = null;
 				// A queue-ordered page is not in creation order: a createdBefore cursor
 				// would skip rows, so none is minted.
@@ -6154,7 +6618,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "tasks-table",
 					items: Array.isArray(tasks)
-						? tasks.map((t: any) => ({
+						? (tasks as MarkerItems<"tasks-table">[]).map((t) => ({
 								_id: t._id,
 								title: t.title,
 								status: t.status,
@@ -6204,7 +6668,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("bulk_complete_tasks");
 				if (orgDenied) return orgDenied;
-				// k179nrp3apj700pm0h1ckewm2h8b3nz7 — the "filtered" declaration above
+				// The "filtered" declaration above
 				// claimed enforcement lives in tasks:bulkComplete, but that Convex
 				// handler only checks ownership of MATCHED TASKS against a
 				// client-SUPPLIED callerOrchestrator — it never verifies the caller
@@ -6301,11 +6765,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					return mcpError(`Bulk run not found: ${bulkRunId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -6316,7 +6783,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── search_tasks_by_keyword ────────────────────────────────────────────────
-	// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r).
+	// v2.11.0 — CRUD baseline PR-C-bis option B.
 	// BM25 keyword search over task titles. Backed by Convex `tasks:searchTasksByKeyword`
 	// which uses the `search_title` searchIndex. Filter axes: assignedTo, status,
 	// project, missionId — all pushed into the index for sub-linear scan.
@@ -6336,16 +6803,30 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"'find tasks about hook' across all assignees. " +
 			"EXAMPLE: search_tasks_by_keyword query='hook PostToolUse' status='todo' limit=10.",
 		{
-			query: z.string().describe("The words to match against task titles; exact terms work best."),
-			assignedTo: z.string().optional().describe("Keep only tasks assigned to this orchestrator. Omit for every assignee."),
+			query: z
+				.string()
+				.describe(
+					"The words to match against task titles; exact terms work best.",
+				),
+			assignedTo: z
+				.string()
+				.optional()
+				.describe(
+					"Keep only tasks assigned to this orchestrator. Omit for every assignee.",
+				),
 			status: z
 				.enum(["todo", "in_progress", "review", "blocked", "done"])
 				.optional()
 				.describe("Keep only tasks in this state. Omit for every state."),
-			project: z.string().optional().describe("Keep only tasks of this project. Omit for every project."),
+			project: z
+				.string()
+				.optional()
+				.describe("Keep only tasks of this project. Omit for every project."),
 			missionId: missionIdSchema
 				.optional()
-				.describe("The mission whose tasks to search, by the missionId list_missions returns; without it, every mission."),
+				.describe(
+					"The mission whose tasks to search, by the missionId list_missions returns; without it, every mission.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -6353,12 +6834,16 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ default: "lite" })
-				.describe("How much of each match comes back: lite is each task's ID, title, status, priority, assignee and mission; full is every stored field."),
+				.describe(
+					"How much of each match comes back: lite is each task's ID, title, status, priority, assignee and mission; full is every stored field.",
+				),
 		},
 		{
 			outputSchema: searchTasksByKeywordServedOutputSchema,
@@ -6381,7 +6866,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			fields,
 		}) => {
 			try {
-				// k175j2jems5deccegp4p0fy4x98b4ypn — cross-tenant content leak fix.
+				// Cross-tenant content leak fix.
 				// Task rows DO carry `createdBy` (schema.ts:258) and the FULL
 				// branch of tasks:searchTasksByKeyword renders it — but this
 				// tool's default requested mode is "lite", and the lite
@@ -6409,25 +6894,27 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// list_tasks.
 				const orgDenied = unresolvedOrgDenial("search_tasks_by_keyword");
 				if (orgDenied !== null) return orgDenied;
-				const results = await convex.query(
-					"tasks:searchTasksByKeyword",
-					{
-						query,
-						assignedTo,
-						status,
-						project,
-						missionId,
-						limit: limit ?? 20,
-						fields: "full",
-						...doorClaim("tasks:searchTasksByKeyword", undefined),
-					},
-				);
-				// k174y9ra7pp8zed3bcczk6xaed8cpynp — mirror get_task/list_tasks:
+				const results = await convex.query("tasks:searchTasksByKeyword", {
+					query,
+					assignedTo,
+					status,
+					project,
+					missionId,
+					limit: limit ?? 20,
+					fields: "full",
+					...doorClaim("tasks:searchTasksByKeyword", undefined),
+				});
+				// Mirror get_task/list_tasks:
 				// `assignedTo` is a per-row grant (convex/tasks.ts L88-89 ORs
 				// createdBy===caller || assignedTo===caller), so a non-creator
 				// assignee must still see their own task in search results.
 				// TENANT GATE, collection surface (same predicate as get_task).
-				const resultRows = requireRows(results, "search_tasks_by_keyword", "tasks:searchTasksByKeyword", "an array of tasks");
+				const resultRows = requireRows(
+					results,
+					"search_tasks_by_keyword",
+					"tasks:searchTasksByKeyword",
+					"an array of tasks",
+				);
 				const filteredFull = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
 					filterRowsToActorTenant(oauthCtx, resultRows),
@@ -6456,7 +6943,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── billing_summary_by_project ─────────────────────────────────────────────
-	// Day 130 (k17dhcmzqafve1ayzvh833kf558ae019) — refacturation base. Backed by
+	// Refacturation base. Backed by
 	// Convex `tasks:billingSummaryByProject`; sums machine-derived actualMinutes
 	// grouped by project. `project` is passed straight through to the Convex
 	// query args (Day-131 fix): the query itself pushes it into an
@@ -6486,7 +6973,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		},
 		async ({ project, from, to, listNoDuration }) => {
 			try {
-				const result: any = await convex.query(
+				const result: Record<string, unknown> = await convex.query(
 					"tasks:billingSummaryByProject",
 					{
 						startDate: from ?? 0,
@@ -6497,24 +6984,27 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					},
 				);
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
-						byProject: result.byProject,
-						unattributedTaskCount: result.unattributedTaskCount,
-						noProjectCount: result.noProjectCount,
-						noDurationCount: result.noDurationCount,
-						...(result.noDurationTasks !== undefined
-							? {
-									noDurationTasks: result.noDurationTasks,
-									noDurationTasksTruncated: result.noDurationTasksTruncated,
-								}
-							: {}),
-						invalidDurationTaskCount: result.invalidDurationTaskCount,
-						truncated: result.truncated,
-					};
+					byProject: result.byProject,
+					unattributedTaskCount: result.unattributedTaskCount,
+					noProjectCount: result.noProjectCount,
+					noDurationCount: result.noDurationCount,
+					...(result.noDurationTasks !== undefined
+						? {
+								noDurationTasks: result.noDurationTasks,
+								noDurationTasksTruncated: result.noDurationTasksTruncated,
+							}
+						: {}),
+					invalidDurationTaskCount: result.invalidDurationTaskCount,
+					truncated: result.truncated,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -6525,7 +7015,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 	);
 
 	// ── update_task ─────────────────────────────────────────────────────────────
-	// Reviewer-reclaim (task k17e1ar4s7pspb0rs74ms25hmd8dhv01, convex/schema.ts
+	// Reviewer-reclaim (convex/schema.ts
 	// `lastAssignedTo`): whenever this call CHANGES `assignedTo`, the backend
 	// records the OLD assignee into `lastAssignedTo` (read-only, not an
 	// update_task arg). On a `[REVIEW]`-titled or "review"-tagged task, the
@@ -6546,13 +7036,32 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"EXAMPLE: update_task taskId='k178d3ns...' status='review' callerOrchestrator='alpha'. " +
 			"NOTE: on a [REVIEW] task, the orchestrator that most recently reassigned it away (lastAssignedTo) may reclaim it by setting assignedTo back to itself.",
 		{
-			taskId: taskIdSchema.describe("The task to update: its taskId as returned by create_task, list_tasks or get_task."),
-			title: z.string().optional().describe("A new title. Omit to keep the current one."),
-			description: z.string().optional().describe("A new brief, replacing the current one. Omit to keep it."),
-			project: z.string().optional().describe("The billing line the task moves to: the same project name create_task took (surrounding spaces trimmed, an empty one refused), which billing_summary_by_project groups done tasks by. Omit to keep the current one."),
-			tags: flexArrayOptional.describe("New tags, replacing the whole list. Omit to keep the current tags."),
-			assignedTo: assigneeSchema.optional().describe("Reassign to this orchestrator by name. Omit to keep the assignee. " +
-				"The previous assignee is remembered so a reviewer can reclaim a [REVIEW] task."),
+			taskId: taskIdSchema.describe(
+				"The task to update: its taskId as returned by create_task, list_tasks or get_task.",
+			),
+			title: z
+				.string()
+				.optional()
+				.describe("A new title. Omit to keep the current one."),
+			description: z
+				.string()
+				.optional()
+				.describe("A new brief, replacing the current one. Omit to keep it."),
+			project: z
+				.string()
+				.optional()
+				.describe(
+					"The billing line the task moves to: the same project name create_task took (surrounding spaces trimmed, an empty one refused), which billing_summary_by_project groups done tasks by. Omit to keep the current one.",
+				),
+			tags: flexArrayOptional.describe(
+				"New tags, replacing the whole list. Omit to keep the current tags.",
+			),
+			assignedTo: assigneeSchema
+				.optional()
+				.describe(
+					"Reassign to this orchestrator by name. Omit to keep the assignee. " +
+						"The previous assignee is remembered so a reviewer can reclaim a [REVIEW] task.",
+				),
 			assignedToAgentId: z
 				.string()
 				.min(1)
@@ -6561,8 +7070,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					"The agent who does the work from now on, named by agent ID (the agentId list_peers returns); the previous assignee is remembered. " +
 						"Given, the ID alone decides, and an ID that is not an active agent of the task's organisation is refused. Omit to resolve from assignedTo, or to keep the assignee.",
 				),
-			priority: prioritySchema.optional().describe("A new priority. Omit to keep the current one."),
-			status: updateTaskStatusSchema.optional().describe("A new state. Omit to keep it. Blocking goes through block_task and failing through fail_task, each with its own evidence gate; setting done re-stamps completedAt."),
+			priority: prioritySchema
+				.optional()
+				.describe("A new priority. Omit to keep the current one."),
+			status: updateTaskStatusSchema
+				.optional()
+				.describe(
+					"A new state. Omit to keep it. Blocking goes through block_task and failing through fail_task, each with its own evidence gate; setting done re-stamps completedAt.",
+				),
 			dependsOn: z
 				.array(taskIdSchema)
 				.optional()
@@ -6572,7 +7087,9 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				),
 			missionId: missionIdSchema
 				.optional()
-				.describe("Link the task to this mission: its missionId from list_missions. Omit to keep the current link."),
+				.describe(
+					"Link the task to this mission: its missionId from list_missions. Omit to keep the current link.",
+				),
 			estimatedMinutes: z
 				.number()
 				.optional()
@@ -6580,19 +7097,35 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			actualMinutes: z
 				.number()
 				.optional()
-				.describe("Recorded actual duration, in minutes. Omit to keep it; on done it is otherwise derived from the work segments."),
-			startedAt: z.number().optional().describe("The moment work started (a millisecond timestamp, as Date.now() gives). Omit to keep it."),
+				.describe(
+					"Recorded actual duration, in minutes. Omit to keep it; on done it is otherwise derived from the work segments.",
+				),
+			startedAt: z
+				.number()
+				.optional()
+				.describe(
+					"The moment work started (a millisecond timestamp, as Date.now() gives). Omit to keep it.",
+				),
 			completedAt: z
 				.number()
 				.optional()
-				.describe("The moment work completed (a millisecond timestamp, as Date.now() gives); billing counts the task in the period holding it. Omit to keep it (on done it is set to now)."),
-			dueDate: z.number().optional().describe("The new moment the work is due (a millisecond timestamp, as Date.now() gives). Omit to keep it."),
+				.describe(
+					"The moment work completed (a millisecond timestamp, as Date.now() gives); billing counts the task in the period holding it. Omit to keep it (on done it is set to now).",
+				),
+			dueDate: z
+				.number()
+				.optional()
+				.describe(
+					"The new moment the work is due (a millisecond timestamp, as Date.now() gives). Omit to keep it.",
+				),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused.",
+				),
 			cancelReason: z
 				.string()
 				.optional()
@@ -6600,8 +7133,19 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					"Why the task is cancelled; required when status is cancelled, and only the task's creator (or 'system') may cancel. " +
 						"Omit for any other change.",
 				),
-			deliverable: deliverableSchema.describe("The artifact the task delivers (today an npm export); setting it re-checks the npm registry. " +
-				"Omit to keep the current one."),
+			deliverable: deliverableSchema.describe(
+				"The artifact the task delivers (today an npm export); setting it re-checks the npm registry. " +
+					"Omit to keep the current one.",
+			),
+			routeOverrideReason: z
+				.string()
+				.trim()
+				.min(10)
+				.optional()
+				.describe(
+					"Only when reassigning (assignedTo) a task that has a stored repository to a station other than that repository's route allows (its owner, or for a review task its reviewer or fallback). " +
+						"Say why, in a sentence; it is recorded on the task. Without it such a reassignment is refused. Omit it otherwise.",
+				),
 		},
 		{
 			outputSchema: taskUpdatedServedOutputSchema,
@@ -6632,6 +7176,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			callerOrchestrator,
 			cancelReason,
 			deliverable,
+			routeOverrideReason,
 		}) => {
 			try {
 				const orgDenied = unresolvedOrgDenial("update_task");
@@ -6668,15 +7213,19 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					callerOrchestrator,
 					cancelReason,
 					...(deliverable !== undefined ? { deliverable } : {}),
+					...(routeOverrideReason !== undefined ? { routeOverrideReason } : {}),
 					...doorClaim("tasks:update", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, updated: true };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -6702,13 +7251,17 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			),
 			completionNote: z
 				.string()
-				.describe("What was actually done, with a verifiable proof (a PR, a commit SHA, a test count)."),
+				.describe(
+					"What was actually done, with a verifiable proof (a PR, a commit SHA, a test count).",
+				),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused. A signed-in person may omit it and acts in its own name."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused. A signed-in person may omit it and acts in its own name.",
+				),
 		},
 		{
 			outputSchema: taskClosedServedOutputSchema,
@@ -6731,11 +7284,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, status: "done" };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -6762,16 +7318,22 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"A task already done/cancelled cannot be re-terminated as failed. " +
 			"EXAMPLE: fail_task taskId='k178d3ns...' failureNote='Migration errored on row 4102, rolled back cleanly' callerOrchestrator='beta'.",
 		{
-			taskId: taskIdSchema.describe("The task to fail: its taskId as returned by create_task, list_tasks or get_task."),
+			taskId: taskIdSchema.describe(
+				"The task to fail: its taskId as returned by create_task, list_tasks or get_task.",
+			),
 			failureNote: z
 				.string()
-				.describe("How the work ended in failure: what was attempted and why it did not succeed."),
+				.describe(
+					"How the work ended in failure: what was attempted and why it did not succeed.",
+				),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: taskClosedServedOutputSchema,
@@ -6793,11 +7355,17 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { taskId, status: "failed" };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					taskId,
+					status: "failed",
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -6816,16 +7384,29 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"start_task",
 		"Set a task to in_progress and record the startedAt timestamp for duration tracking. " +
 			"Returns { taskId, status: 'in_progress' }. " +
+			"When the assignee has an ordered queue, only the task next_task would hand out may start; any other is refused QUEUE_ORDER_VIOLATION naming the task to take instead. " +
 			"WHEN: call as the first action when picking up a task to signal activity and enable metrics. " +
 			"EXAMPLE: start_task taskId='k178d3ns...' callerOrchestrator='gamma'.",
 		{
-			taskId: taskIdSchema.describe("The task to start: its taskId as returned by create_task, list_tasks or get_task."),
+			taskId: taskIdSchema.describe(
+				"The task to start: its taskId as returned by create_task, list_tasks or get_task.",
+			),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused. A signed-in person may omit it and acts in its own name."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused. A signed-in person may omit it and acts in its own name.",
+				),
+			outOfOrderReason: z
+				.string()
+				.min(10)
+				.optional()
+				.describe(
+					"Only a queue coordinator or org admin: why this task starts ahead of the assignee's queue order. " +
+						"Stored on the task. Anyone else passing it is refused RBAC_DENIED; omit it for an in-order start.",
+				),
 		},
 		{
 			outputSchema: taskStatusServedOutputSchema,
@@ -6836,22 +7417,29 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			title: "Start task",
 			personDoor: true,
 		},
-		async ({ taskId, callerOrchestrator }) => {
+		async ({ taskId, callerOrchestrator, outOfOrderReason }) => {
 			try {
 				const orgDenied = unresolvedOrgDenial("start_task");
 				if (orgDenied) return orgDenied;
 				await convex.mutation("tasks:start", {
 					taskId: taskId as Id<"tasks">,
 					callerOrchestrator,
+					...(outOfOrderReason !== undefined ? { outOfOrderReason } : {}),
 					...doorClaim("tasks:start", callerOrchestrator),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { taskId, status: "in_progress" };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					taskId,
+					status: "in_progress",
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -6871,15 +7459,19 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"Close the task's open work segment and stop the duration clock, without ending the task. " +
 			"Paused is not blocked: the task remains claimable work, just off the clock until resumed. " +
 			"Returns { taskId, status: 'todo' }. WHEN: call before stepping away from an in_progress task so its billed duration doesn't keep accruing while idle. " +
-			"EXAMPLE: pause_task taskId='b2v9k4x7p1m6q0z3w8n5r2t4y7c1u9df' callerOrchestrator='gamma'.",
+			"EXAMPLE: pause_task taskId='b2vfakefakefakefakefakefakefakef' callerOrchestrator='gamma'.",
 		{
-			taskId: taskIdSchema.describe("The task to pause: its taskId as returned by create_task, list_tasks or get_task."),
+			taskId: taskIdSchema.describe(
+				"The task to pause: its taskId as returned by create_task, list_tasks or get_task.",
+			),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: taskStatusServedOutputSchema,
@@ -6900,11 +7492,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, status: "todo" };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -6923,15 +7518,19 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		"resume_task",
 		"Open a new work segment on a paused task and set it back to in_progress. " +
 			"Returns { taskId, status: 'in_progress' }. WHEN: call after pause_task to resume the clock on the same task. " +
-			"EXAMPLE: resume_task taskId='b2v9k4x7p1m6q0z3w8n5r2t4y7c1u9df' callerOrchestrator='gamma'.",
+			"EXAMPLE: resume_task taskId='b2vfakefakefakefakefakefakefakef' callerOrchestrator='gamma'.",
 		{
-			taskId: taskIdSchema.describe("The task to resume: its taskId as returned by create_task, list_tasks or get_task."),
+			taskId: taskIdSchema.describe(
+				"The task to resume: its taskId as returned by create_task, list_tasks or get_task.",
+			),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: taskStatusServedOutputSchema,
@@ -6952,11 +7551,17 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { taskId, status: "in_progress" };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					taskId,
+					status: "in_progress",
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7005,7 +7610,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.string()
 				// The door's own rule (tasks:correctSegment, convex/tasks.ts): at least
 				// 12 characters once whitespace is removed. Held by the schema, so the
-				// description does not restate it (task k1708xy6dwrb8xx36ztkxfd9d58hwf0t).
+				// description does not restate it.
 				.regex(
 					/^\s*(?:\S\s*){12}/,
 					"reason needs at least 12 characters other than spaces",
@@ -7016,9 +7621,11 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused. It is recorded as who corrected the segment."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused. It is recorded as who corrected the segment.",
+				),
 		},
 		{
 			outputSchema: correctTaskSegmentServedOutputSchema,
@@ -7050,11 +7657,18 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { taskId, segmentIndex, corrected: true };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					taskId,
+					segmentIndex,
+					corrected: true,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7076,7 +7690,9 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"WHEN: use before start_task in multi-orchestrator queues to ensure exclusive ownership. " +
 			"EXAMPLE: checkout_task taskId='k178d3ns...' callerOrchestrator='alpha' callerInstance='alpha-vps'.",
 		{
-			taskId: taskIdSchema.describe("The task to claim: its taskId as returned by create_task, list_tasks or get_task."),
+			taskId: taskIdSchema.describe(
+				"The task to claim: its taskId as returned by create_task, list_tasks or get_task.",
+			),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema.describe(
 				"The agent claiming the task. Omit it when your credential resolves one agent: the claim is then checked as that agent. " +
@@ -7085,7 +7701,9 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			callerInstance: z
 				.string()
 				.optional()
-				.describe("Your instance, e.g. 'sigma-vps', recorded as the claiming instance. Omit when you run as a single instance."),
+				.describe(
+					"Your instance, e.g. 'sigma-vps', recorded as the claiming instance. Omit when you run as a single instance.",
+				),
 		},
 		{
 			outputSchema: checkoutTaskServedOutputSchema,
@@ -7107,11 +7725,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7136,13 +7757,17 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"WHEN: use to remove erroneously created tasks or test artifacts — prefer complete_task for real work. " +
 			"EXAMPLE: delete_task taskId='k178d3ns...' callerOrchestrator='alpha'.",
 		{
-			taskId: taskIdSchema.describe("The task to delete: its taskId as returned by create_task, list_tasks or get_task."),
+			taskId: taskIdSchema.describe(
+				"The task to delete: its taskId as returned by create_task, list_tasks or get_task.",
+			),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent deleting; it must be the task's creator (or 'system'). " +
-					"Omit it when your credential resolves one agent: it is then that agent. " +
-					"A signed-in organisation admin may also omit it; anyone else omitting it is refused."),
+				.describe(
+					"The agent deleting; it must be the task's creator (or 'system'). " +
+						"Omit it when your credential resolves one agent: it is then that agent. " +
+						"A signed-in organisation admin may also omit it; anyone else omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: deletedServedOutputSchema,
@@ -7163,11 +7788,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7191,8 +7819,15 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"Pass blockedCause to say WHAT you are waiting on ('human' — an operator decision/answer; 'authorisation' — a merge/publish/approval gate; 'peer_task' — a plain upstream dependency; 'other' if none apply) so waiting-on state is derivable, never a free-text guess. " +
 			"EXAMPLE: block_task taskId='k178d3ns...' blockedOnTaskId='k17bbbbb...' blockedCause='authorisation' reason='Waiting for B2 PR#667 merge' callerOrchestrator='beta'.",
 		{
-			taskId: taskIdSchema.describe("The task to block: its taskId as returned by create_task, list_tasks or get_task."),
-			reason: z.string().optional().describe("Why the task is blocked. Omit it only when blockedOnTaskId is given; without a blocker it must carry the marker '# blocked-on-nobody: <reason>'."),
+			taskId: taskIdSchema.describe(
+				"The task to block: its taskId as returned by create_task, list_tasks or get_task.",
+			),
+			reason: z
+				.string()
+				.optional()
+				.describe(
+					"Why the task is blocked. Omit it only when blockedOnTaskId is given; without a blocker it must carry the marker '# blocked-on-nobody: <reason>'.",
+				),
 			blockedBy: z
 				.array(taskIdSchema)
 				.optional()
@@ -7206,15 +7841,19 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					"The live task, owned by someone else, that this one waits on: its taskId from list_tasks. " +
 						"Omit it only when reason carries the '# blocked-on-nobody:' marker.",
 				),
-			blockedCause: blockedCauseSchema.meta({ default: "other" }).describe(
-				"What is being waited on: peer_task (an upstream task), human (an operator decision), authorisation (a merge, publish or approval gate), or other.",
-			),
+			blockedCause: blockedCauseSchema
+				.meta({ default: "other" })
+				.describe(
+					"What is being waited on: peer_task (an upstream task), human (an operator decision), authorisation (a merge, publish or approval gate), or other.",
+				),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: blockTaskServedOutputSchema,
@@ -7266,18 +7905,21 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				}
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
-						taskId,
-						status: "blocked",
-						reason,
-						blockedOnTaskId,
-						blockedCause: blockedCause ?? "other",
-						...(resultingDependsOn ? { dependsOn: resultingDependsOn } : {}),
-					};
+					taskId,
+					status: "blocked",
+					reason,
+					blockedOnTaskId,
+					blockedCause: blockedCause ?? "other",
+					...(resultingDependsOn ? { dependsOn: resultingDependsOn } : {}),
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7307,13 +7949,17 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			),
 			dependsOn: z
 				.array(taskIdSchema)
-				.describe("The prerequisite tasks to add: their taskIds as returned by create_task or list_tasks."),
+				.describe(
+					"The prerequisite tasks to add: their taskIds as returned by create_task or list_tasks.",
+				),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
-				.describe("The agent acting on this task; it must be the task's creator or assignee. " +
-					"Omit it when your credential resolves one agent: the call then acts as that agent. " +
-					"Without a resolved agent, omitting it is refused."),
+				.describe(
+					"The agent acting on this task; it must be the task's creator or assignee. " +
+						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
+						"Without a resolved agent, omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: addTaskDependencyServedOutputSchema,
@@ -7346,11 +7992,18 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				const resulting = row?.dependsOn ?? [];
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { taskId, dependsOn: resulting, updated: true };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					taskId,
+					dependsOn: resulting,
+					updated: true,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7368,7 +8021,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:reorderQueue on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the assignee agent itself and a listed queue coordinator, in the assignee's own organisation; a person bearer carries no verifiedActor over MCP (the call path forwards no verifiedActor when no agent ID resolves), so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged (tasks k176p84j83gac7reyycweacyb58jvtxg, k17c5xftwzvtts05ban1dhxazs8jv4h6)",
+				"unresolvedOrgDenial() refuses a bearer whose organisation cannot be resolved before any call; the caller gate itself is decided by its Convex door tasks:reorderQueue on the verified principal (a seat's verifiedActor, forwarded by the wrapped client): over MCP the callers that succeed are the assignee agent itself and a listed queue coordinator, in the assignee's own organisation; a person bearer carries no verifiedActor over MCP (the call path forwards no verifiedActor when no agent ID resolves), so the door resolves the service-account session and refuses it, and an organisation admin acts from a signed-in session, not through this tool; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"reorder_queue",
 		"Set the explicit work queue of one agent: the listed tasks get ranks 1..N in the order given (1 = next), and every other open task of that agent loses its rank. " +
@@ -7377,7 +8030,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"Who may call over MCP: the agent itself (the assignee), or a queue coordinator its organisation lists; anyone else is refused, including a person bearer (a person sets a queue from a signed-in session, not through this tool). " +
 			"Returns { ranked, cleared }: how many tasks now hold a rank and how many others lost theirs. A refusal (QUEUE_TASK_NOT_ASSIGNED, QUEUE_TASK_NOT_OPEN, QUEUE_TASK_DUPLICATE, QUEUE_TOO_LONG, RBAC_DENIED) is an error naming its cause, never a partial write. " +
 			"WHEN: to put an agent's backlog in the order it must be worked, or to clear that order. " +
-			"EXAMPLE: reorder_queue assignedToAgentId='r57bexrjnt2229qzchhj5bs3yh8j5ta1' taskIds=['k178d3ns...', 'k17bbbbb...']. " +
+			"EXAMPLE: reorder_queue assignedToAgentId='r57fakefakefakefakefakefakefakef' taskIds=['k17fakefakefakefakefakefakefake1', 'k17fakefakefakefakefakefakefake2']. " +
 			"Read the order back with list_tasks sort='queue', or take the next task with next_task.",
 		{
 			assignedToAgentId: z
@@ -7407,14 +8060,11 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				if (orgDenied) return orgDenied;
 				// verifiedActor is added by the wrapped client (VERIFIED_ACTOR_DOORS);
 				// the door judges the caller, the tool names no one.
-				const result = (await convex.mutation(
-					"tasks:reorderQueue",
-					{
-						assignedToAgentId,
-						taskIds: taskIds.map((id: string) => id as Id<"tasks">),
-						...doorClaim("tasks:reorderQueue"),
-					},
-				)) as unknown;
+				const result = (await convex.mutation("tasks:reorderQueue", {
+					assignedToAgentId,
+					taskIds: taskIds.map((id: string) => id as Id<"tasks">),
+					...doorClaim("tasks:reorderQueue"),
+				})) as unknown;
 				// The door's `returns:` is { ranked: number, cleared: number }: a reply
 				// that is not that is refused, never completed with a default.
 				if (
@@ -7434,7 +8084,10 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7452,7 +8105,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door tasks:nextForAssignee, which refuses an unresolved caller (requireResolvedCaller) and applies the tenant INSIDE the read: doorClaim() forwards verifiedOrg on every call to tasks:nextForAssignee for a bearer that resolves an organisation, and unresolvedOrgDenial() refuses a non-master bearer with none; the fleet master, which resolves no organisation, is admitted by its verified agent ID instead: the wrapped client forwards verifiedActor (MASTER_ACTOR_CLAIM_DOORS) only for a master scope and only when no verifiedOrg rides the call, so the door judges it as an operator-organisation agent, and a master with no agent ID forwards no claim and is refused by the door (claimless-service-account); a client-organisation seat is never sent an actor; the door resolves the assignee in the claimed organisation only and serves the caller's visible tasks (tasks k176p84j83gac7reyycweacyb58jvtxg, k178q6x954qeh4mxh0b4x6sss98jtarn)",
+				"decided by its Convex door tasks:nextForAssignee, which refuses an unresolved caller (requireResolvedCaller) and applies the tenant INSIDE the read: doorClaim() forwards verifiedOrg on every call to tasks:nextForAssignee for a bearer that resolves an organisation, and unresolvedOrgDenial() refuses a non-master bearer with none; the fleet master, which resolves no organisation, is admitted by its verified agent ID instead: the wrapped client forwards verifiedActor (MASTER_ACTOR_CLAIM_DOORS) only for a master scope and only when no verifiedOrg rides the call, so the door judges it as an operator-organisation agent, and a master with no agent ID forwards no claim and is refused by the door (claimless-service-account); a client-organisation seat is never sent an actor; the door resolves the assignee in the claimed organisation only and serves the caller's visible tasks",
 		},
 		"next_task",
 		"Get the one task an agent should take next: among its todo tasks you may see, the first in queue order (ranked tasks by rank, then unranked by priority and age) whose dependencies are all done. " +
@@ -7460,7 +8113,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"Returns { found, task?{ _id, _creationTime, title, description?, status, priority, assignedTo, missionId?, queueRank? }, message? }: found is true with the task, or false with a message saying no task is pickable (an empty answer is stated, never silent). " +
 			"It only reads: start_task is what takes the task. " +
 			"WHEN: at the start of a work cycle, to know what to do next without scanning the whole backlog. " +
-			"EXAMPLE: next_task assignedToAgentId='r57bexrjnt2229qzchhj5bs3yh8j5ta1'.",
+			"EXAMPLE: next_task assignedToAgentId='r57fakefakefakefakefakefakefakef'.",
 		{
 			assignedTo: z
 				.string()
@@ -7499,14 +8152,11 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				// (the call path's actor rule, MASTER_ACTOR_CLAIM_DOORS), never by a verifiedOrg.
 				const orgDenied = unresolvedOrgDenial("next_task");
 				if (orgDenied) return orgDenied;
-				const result = (await convex.query(
-					"tasks:nextForAssignee",
-					{
-						...(assignedTo !== undefined ? { assignedTo } : {}),
-						...(assignedToAgentId !== undefined ? { assignedToAgentId } : {}),
-						...doorClaim("tasks:nextForAssignee", undefined),
-					},
-				)) as unknown;
+				const result = (await convex.query("tasks:nextForAssignee", {
+					...(assignedTo !== undefined ? { assignedTo } : {}),
+					...(assignedToAgentId !== undefined ? { assignedToAgentId } : {}),
+					...doorClaim("tasks:nextForAssignee", undefined),
+				})) as unknown;
 				// The door answers { found: true, task } or { found: false }; anything
 				// else is a contract break, not an empty queue.
 				if (
@@ -7530,7 +8180,10 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 							};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7557,10 +8210,14 @@ WHEN: use to review mission progress or find blocked/open tasks within a specifi
 status shorthands: open is todo, in_progress, review and blocked; active is todo and in_progress; all applies no filter. A shorthand stands alone in the status list: ['open'], never ['open', 'done']. \
 EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] limit=20.`,
 		{
-			missionId: missionIdSchema.describe("The mission to list: its missionId as returned by create_mission or list_missions."),
+			missionId: missionIdSchema.describe(
+				"The mission to list: its missionId as returned by create_mission or list_missions.",
+			),
 			status: taskStatusFilterSchema
 				.optional()
-				.describe("Keep tasks in any of the states in this list, or in the set one shorthand names (the tool description lists the shorthands). Without it, every state."),
+				.describe(
+					"Keep tasks in any of the states in this list, or in the set one shorthand names (the tool description lists the shorthands). Without it, every state.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -7568,13 +8225,25 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			fields: fieldsSchema
 				.optional()
 				.meta({ default: "lite" })
-				.describe("How much of each row comes back: lite is each task's ID, creation time, title, status, priority, assignee and mission, enough to pick a row for fewer tokens; full is every stored field."),
-			createdBy: assigneeSchema.optional().describe("Keep only tasks created by this author, as a task records it in createdBy: an agent's name, as list_peers lists it (your own is whoami's agent_name), or 'user:<subject>' for a task a person created. Omit for every creator."),
-			updatedSince: updatedSinceSchema.optional().describe("The moment from which changes count: keep only tasks last updated at or after it (a millisecond timestamp, as Date.now() gives; Date.now() minus 86400000 for the last day). Omit for no time window."),
+				.describe(
+					"How much of each row comes back: lite is each task's ID, creation time, title, status, priority, assignee and mission, enough to pick a row for fewer tokens; full is every stored field.",
+				),
+			createdBy: assigneeSchema
+				.optional()
+				.describe(
+					"Keep only tasks created by this author, as a task records it in createdBy: an agent's name, as list_peers lists it (your own is whoami's agent_name), or 'user:<subject>' for a task a person created. Omit for every creator.",
+				),
+			updatedSince: updatedSinceSchema
+				.optional()
+				.describe(
+					"The moment from which changes count: keep only tasks last updated at or after it (a millisecond timestamp, as Date.now() gives; Date.now() minus 86400000 for the last day). Omit for no time window.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -7633,13 +8302,18 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 					...doorClaim("tasks:listByMission", undefined),
 				});
 
-				// k174y9ra7pp8zed3bcczk6xaed8cpynp — mirror get_task: `assignedTo`
+				// Mirror get_task: `assignedTo`
 				// is a per-row grant (convex/tasks.ts L88-89 ORs createdBy||assignedTo).
 				// TENANT GATE, collection surface (same predicate as get_task).
 				// `tenantRows` is the page after the tenant gate: only these rows are
 				// attributable to the caller's own organisation, so only their
 				// removals by the allow-list below are counted as `scopeFiltered`.
-				const missionTaskRows = requireRows(tasks, "list_tasks_by_mission", "tasks:listByMission", "an array of tasks");
+				const missionTaskRows = requireRows(
+					tasks,
+					"list_tasks_by_mission",
+					"tasks:listByMission",
+					"an array of tasks",
+				);
 				const tenantRows = filterRowsToActorTenant(oauthCtx, missionTaskRows);
 				const scopedRows = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
@@ -7709,29 +8383,61 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 		"Create a mission grouping related tasks under a project with a pilot orchestrator and agent list. " +
 			"Returns { missionId, name, project, pilot, status }; pass missionId to create_task or instantiate_template_into_mission. " +
 			"WHEN: use when starting a multi-task initiative that needs lifecycle tracking and progress reporting. " +
-			"EXAMPLE: create_mission name='Day 92 C3' project='vantage-peers' pilot='alpha' agents=['beta','gamma'] priority='high' createdBy='alpha'.",
+			"EXAMPLE: create_mission name='Q3 onboarding' project='vantage-peers' pilot='alpha' agents=['beta','gamma'] priority='high' createdBy='alpha'.",
 		{
-			name: z.string().describe("A short name for the initiative, shown in mission lists."),
-			description: z.string().optional().describe("What the mission is about. Omit for a name-only mission."),
+			name: z
+				.string()
+				.describe("A short name for the initiative, shown in mission lists."),
+			description: z
+				.string()
+				.optional()
+				.describe("What the mission is about. Omit for a name-only mission."),
 			project: z
 				.string()
 				.describe("The project the mission belongs to, e.g. 'vantage-peers'."),
-			status: missionStatusSchema.default("brainstorm").describe("Where in its lifecycle the new mission begins."),
-			priority: prioritySchema.describe("How urgent the mission is, a label list_missions and get_mission show; its tasks keep their own priority."),
-			pilot: creatorSchema.describe("The orchestrator leading the mission, by name, e.g. 'alpha'; list_peers shows who exists."),
-			agents: flexArray.describe("The orchestrators taking part, by name, e.g. ['beta', 'gamma']."),
-			brief: z.string().optional().describe("The mission brief: goals, constraints, definition of done. Omit to add it later (a template can supply it)."),
-			startDate: z.number().optional().describe("The moment work on the mission is planned to start (a millisecond timestamp, as Date.now() gives). Omit when not planned."),
+			status: missionStatusSchema
+				.default("brainstorm")
+				.describe("Where in its lifecycle the new mission begins."),
+			priority: prioritySchema.describe(
+				"How urgent the mission is, a label list_missions and get_mission show; its tasks keep their own priority.",
+			),
+			pilot: creatorSchema.describe(
+				"The orchestrator leading the mission, by name, e.g. 'alpha'; list_peers shows who exists.",
+			),
+			agents: flexArray.describe(
+				"The orchestrators taking part, by name, e.g. ['beta', 'gamma'].",
+			),
+			brief: z
+				.string()
+				.optional()
+				.describe(
+					"The mission brief: goals, constraints, definition of done. Omit to add it later (a template can supply it).",
+				),
+			startDate: z
+				.number()
+				.optional()
+				.describe(
+					"The moment work on the mission is planned to start (a millisecond timestamp, as Date.now() gives). Omit when not planned.",
+				),
 			targetDate: z
 				.number()
 				.optional()
-				.describe("The moment the mission is meant to be finished by (a millisecond timestamp, as Date.now() gives). Omit for no target."),
-			progress: z.number().optional().describe("How far the mission is, as a percentage. Omit to start at none."),
+				.describe(
+					"The moment the mission is meant to be finished by (a millisecond timestamp, as Date.now() gives). Omit for no target.",
+				),
+			progress: z
+				.number()
+				.optional()
+				.describe(
+					"How far the mission is, as a percentage. Omit to start at none.",
+				),
 			createdBy: creatorSchema
 				.optional()
-				.describe("The agent this call writes as, recorded as the mission's author (e.g. 'sigma'). " +
-					"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
-					"Otherwise omitting it is refused."),
+				.describe(
+					"The agent this call writes as, recorded as the mission's author (e.g. 'sigma'). " +
+						"Omit it when your credential resolves one agent: it is then that agent; a signed-in person omits it and is recorded under its own verified account. " +
+						"Otherwise omitting it is refused.",
+				),
 		},
 		{
 			outputSchema: createMissionServedOutputSchema,
@@ -7777,11 +8483,20 @@ EXAMPLE: list_tasks_by_mission missionId='k57a36y8...' status=['in_progress'] li
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { missionId, name, project, pilot, status };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					missionId,
+					name,
+					project,
+					pilot,
+					status,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -7808,11 +8523,22 @@ status shorthands: open is brainstorm, plan, execute and validate; active is pla
 A caller other than the fleet master must pass pilot equal to its own user ID, and is refused otherwise; only the fleet master lists every pilot. \
 EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' limit=20.`,
 		{
-			project: z.string().optional().describe("Keep only missions of this project. Omit for every project."),
-			pilot: creatorSchema.optional().describe("Keep only missions led by this orchestrator. Omit for every pilot."),
+			project: z
+				.string()
+				.optional()
+				.describe(
+					"Keep only missions of this project. Omit for every project.",
+				),
+			pilot: creatorSchema
+				.optional()
+				.describe(
+					"Keep only missions led by this orchestrator. Omit for every pilot.",
+				),
 			status: missionStatusFilterSchema
 				.optional()
-				.describe("Keep missions at any of the stages in this list, or in the set one shorthand names (the tool description lists the shorthands). Without it, every stage."),
+				.describe(
+					"Keep missions at any of the stages in this list, or in the set one shorthand names (the tool description lists the shorthands). Without it, every stage.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -7820,12 +8546,20 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			fields: fieldsSchema
 				.optional()
 				.meta({ default: "lite" })
-				.describe("How much of each row comes back: the short form is each mission's ID, creation time, name, status, pilot, priority and project; the other is every stored field."),
-			updatedSince: updatedSinceSchema.optional().describe("The moment from which changes count: keep only missions last updated at or after it (a millisecond timestamp, as Date.now() gives; Date.now() minus 86400000 for the last day). Omit for no time window."),
+				.describe(
+					"How much of each row comes back: the short form is each mission's ID, creation time, name, status, pilot, priority and project; the other is every stored field.",
+				),
+			updatedSince: updatedSinceSchema
+				.optional()
+				.describe(
+					"The moment from which changes count: keep only missions last updated at or after it (a millisecond timestamp, as Date.now() gives; Date.now() minus 86400000 for the last day). Omit for no time window.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -7885,7 +8619,12 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 
 				// S3.3 B8 follow-up — emit nextCursor when page is full.
 				const requestedLimit = effectiveLimit ?? 20;
-				const missionsArr = requireRows(missions, "list_missions", "missions:list", "an array of missions");
+				const missionsArr = requireRows(
+					missions,
+					"list_missions",
+					"missions:list",
+					"an array of missions",
+				);
 
 				let nextCursor: string | null = null;
 				if (missionsArr.length >= requestedLimit && missionsArr.length > 0) {
@@ -7903,7 +8642,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				const text = appendMarkerIfEnabled(capped.text, () => ({
 					kind: "mission-timeline",
 					items: Array.isArray(missions)
-						? missions.map((m: any) => ({
+						? missions.map((m: MarkerItems<"mission-timeline">) => ({
 								_id: m._id,
 								name: m.name,
 								project: m.project,
@@ -7939,9 +8678,11 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 		"Fetch a single mission by its ID with full details: status, pilot, agents, progress, start and target dates. " +
 			"Returns { found, item?, id? }: item is the mission when found is true, id the missionId asked for when found is false; the text is the mission as JSON, or null when it does not exist or is not visible to you. " +
 			"WHEN: use before assigning tasks or reporting to get the canonical mission state. " +
-			"EXAMPLE: get_mission missionId='k57a36y8w5t085bqr23dsmvb2d882506'.",
+			"EXAMPLE: get_mission missionId='k57fakefakefakefakefakefakefakef'.",
 		{
-			missionId: missionIdSchema.describe("The mission to fetch: its missionId as returned by create_mission or list_missions."),
+			missionId: missionIdSchema.describe(
+				"The mission to fetch: its missionId as returned by create_mission or list_missions.",
+			),
 		},
 		{
 			outputSchema: getMissionServedOutputSchema,
@@ -7958,14 +8699,17 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// caller named as `pilot` or inside `agents` is a per-row grant
 				// the filter now consults directly via grantFields, instead of the
 				// caller being structurally invisible to createdBy/namespace-only
-				// matching (k174y9ra7pp8zed3bcczk6xaed8cpynp).
-				const mission = await convex.query("missions:get", {
-					missionId: missionId as Id<"missions">,
-					...doorClaim("missions:get", undefined),
-				});
+				// matching.
+				const mission: Record<string, unknown> | null = await convex.query(
+					"missions:get",
+					{
+						missionId,
+						...doorClaim("missions:get", undefined),
+					},
+				);
 				const filteredMission = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					mission as any,
+					mission,
 					["pilot", "agents"],
 				);
 
@@ -8002,17 +8746,60 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 			missionId: missionIdSchema.describe(
 				"The mission to update: its missionId as returned by create_mission or list_missions.",
 			),
-			name: z.string().optional().describe("The label list_missions and get_mission show; the mission keeps its missionId, so tasks and links to it are unaffected. Omit to keep it."),
-			description: z.string().optional().describe("A new description, replacing the current one. Omit to keep it."),
-			project: z.string().optional().describe("The project the mission files under: the same name create_mission took, which list_missions' project filter compares exactly; usually the billing line its tasks carry (billing reads each task's own project, not the mission's). Omit to keep it."),
-			status: missionStatusSchema.optional().describe("Where the mission stands in its life, from first idea to closed; list_missions' status filter and its open and active shorthands read it. Moving it to cancelled needs callerOrchestrator and cancelReason. Omit to keep it."),
-			priority: prioritySchema.optional().describe("How urgent the mission is, a label list_missions and get_mission show; nothing filters or orders by it and its tasks keep their own priority. Omit to keep it."),
-			pilot: creatorSchema.optional().describe("A new lead orchestrator, by name. Omit to keep it."),
-			agents: flexArrayOptional.describe("The complete new list of participating orchestrators, replacing the current one. Omit to keep it."),
-			brief: z.string().optional().describe("A new brief, replacing the current one. Omit to keep it."),
-			startDate: z.number().optional().describe("The new moment work on the mission is planned to start (a millisecond timestamp, as Date.now() gives). Omit to keep it."),
-			targetDate: z.number().optional().describe("The new moment the mission is meant to be finished by (a millisecond timestamp, as Date.now() gives). Omit to keep it."),
-			progress: z.number().optional().describe("The new progress percentage. Omit to keep it."),
+			name: z
+				.string()
+				.optional()
+				.describe(
+					"The label list_missions and get_mission show; the mission keeps its missionId, so tasks and links to it are unaffected. Omit to keep it.",
+				),
+			description: z
+				.string()
+				.optional()
+				.describe(
+					"A new description, replacing the current one. Omit to keep it.",
+				),
+			project: z
+				.string()
+				.optional()
+				.describe(
+					"The project the mission files under: the same name create_mission took, which list_missions' project filter compares exactly; usually the billing line its tasks carry (billing reads each task's own project, not the mission's). Omit to keep it.",
+				),
+			status: missionStatusSchema
+				.optional()
+				.describe(
+					"Where the mission stands in its life, from first idea to closed; list_missions' status filter and its open and active shorthands read it. Moving it to cancelled needs callerOrchestrator and cancelReason. Omit to keep it.",
+				),
+			priority: prioritySchema
+				.optional()
+				.describe(
+					"How urgent the mission is, a label list_missions and get_mission show; nothing filters or orders by it and its tasks keep their own priority. Omit to keep it.",
+				),
+			pilot: creatorSchema
+				.optional()
+				.describe("A new lead orchestrator, by name. Omit to keep it."),
+			agents: flexArrayOptional.describe(
+				"The complete new list of participating orchestrators, replacing the current one. Omit to keep it.",
+			),
+			brief: z
+				.string()
+				.optional()
+				.describe("A new brief, replacing the current one. Omit to keep it."),
+			startDate: z
+				.number()
+				.optional()
+				.describe(
+					"The new moment work on the mission is planned to start (a millisecond timestamp, as Date.now() gives). Omit to keep it.",
+				),
+			targetDate: z
+				.number()
+				.optional()
+				.describe(
+					"The new moment the mission is meant to be finished by (a millisecond timestamp, as Date.now() gives). Omit to keep it.",
+				),
+			progress: z
+				.number()
+				.optional()
+				.describe("The new progress percentage. Omit to keep it."),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
@@ -8076,11 +8863,17 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { missionId, updated: true };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					missionId,
+					updated: true,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -8101,8 +8894,12 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 			"Returns { missionId, status }. WHEN: only the status changes; update_mission changes the other fields and records a cancelReason. " +
 			"EXAMPLE: update_mission_status missionId='k57a36y8...' status='complete'.",
 		{
-			missionId: missionIdSchema.describe("The mission to move: its missionId as returned by create_mission or list_missions."),
-			status: missionStatusSchema.describe("The stage the mission moves to, read by list_missions' status filter. Every stage is accepted here, cancelled included, and no cancel reason is recorded; a reopened (no longer cancelled) mission is accepted too."),
+			missionId: missionIdSchema.describe(
+				"The mission to move: its missionId as returned by create_mission or list_missions.",
+			),
+			status: missionStatusSchema.describe(
+				"The stage the mission moves to, read by list_missions' status filter. Every stage is accepted here, cancelled included, and no cancel reason is recorded; a reopened (no longer cancelled) mission is accepted too.",
+			),
 		},
 		{
 			outputSchema: missionStatusServedOutputSchema,
@@ -8125,11 +8922,14 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { missionId, status };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -8154,12 +8954,24 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 			"WHEN: call at end of session to record what was accomplished, learned, and what blocked progress. " +
 			"EXAMPLE: write_diary date='2026-06-06' orchestrator='gamma' content='Standardized 86 descriptions...'.",
 		{
-			date: z.string().describe("The day the entry covers, as an ISO date, e.g. '2026-03-25'."),
-			orchestrator: creatorSchema.describe("Whose diary this is, e.g. 'gamma'. Omit it when your credential resolves one agent: it is then that agent. " +
-				"Otherwise omitting it is refused."),
-			content: z.string().describe("The entry: what was done, learned and decided that day."),
-			highlights: flexArrayOptional.describe("The day's key points, one per item. Omit for none (an existing entry's list is cleared)."),
-			blockers: flexArrayOptional.describe("What blocked progress, one per item. Omit for none (an existing entry's list is cleared)."),
+			date: z
+				.string()
+				.describe(
+					"The day the entry covers, as an ISO date, e.g. '2026-03-25'.",
+				),
+			orchestrator: creatorSchema.describe(
+				"Whose diary this is, e.g. 'gamma'. Omit it when your credential resolves one agent: it is then that agent. " +
+					"Otherwise omitting it is refused.",
+			),
+			content: z
+				.string()
+				.describe("The entry: what was done, learned and decided that day."),
+			highlights: flexArrayOptional.describe(
+				"The day's key points, one per item. Omit for none (an existing entry's list is cleared).",
+			),
+			blockers: flexArrayOptional.describe(
+				"What blocked progress, one per item. Omit for none (an existing entry's list is cleared).",
+			),
 		},
 		{
 			outputSchema: writeDiaryServedOutputSchema,
@@ -8198,11 +9010,18 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { diaryId, date, orchestrator };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					diaryId,
+					date,
+					orchestrator,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -8212,7 +9031,8 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					contentBytes,
 					date,
 					orchestrator,
-					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
+					errorMessage:
+						(error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError message is redacted to "[Request ID] Server Error"; its code is on .data.
 					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
@@ -8237,7 +9057,9 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 			"WHEN: use to review what an orchestrator did on a given day for recap or handoff briefing. " +
 			"EXAMPLE: get_diary date='2026-06-06' orchestrator='alpha'.",
 		{
-			date: z.string().describe("The day to read, as an ISO date, e.g. '2026-03-25'."),
+			date: z
+				.string()
+				.describe("The day to read, as an ISO date, e.g. '2026-03-25'."),
 			orchestrator: creatorSchema.describe(
 				"Whose diary to read, e.g. 'alpha'.",
 			),
@@ -8258,14 +9080,14 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 				// names, which collide across organisations, so it cannot do this.
 				const orgDenied = unresolvedOrgDenial("get_diary");
 				if (orgDenied !== null) return orgDenied;
-				const entry = await convex.query("diary:get", {
+				const entry: DiaryEntryRow | null = await convex.query("diary:get", {
 					date,
 					orchestrator,
 					...doorClaim("diary:get", undefined),
 				});
 				const filteredEntry = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					entry as any,
+					entry,
 				);
 
 				const baseText = JSON.stringify(filteredEntry, null, 2);
@@ -8274,12 +9096,12 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 					return {
 						kind: "diary-entry",
 						item: {
-							_id: (filteredEntry as any)._id,
-							date: (filteredEntry as any).date,
-							orchestrator: (filteredEntry as any).orchestrator,
-							content: (filteredEntry as any).content,
-							highlights: (filteredEntry as any).highlights,
-							blockers: (filteredEntry as any).blockers,
+							_id: filteredEntry._id,
+							date: filteredEntry.date,
+							orchestrator: filteredEntry.orchestrator,
+							content: filteredEntry.content,
+							highlights: filteredEntry.highlights,
+							blockers: filteredEntry.blockers,
 						},
 					};
 				});
@@ -8305,7 +9127,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 	//   (diary.ts:138), while diary:list drains many rows, bounded per rostered orchestrator through
 	//   by_orchestrator_date (`.take(fetchCap)`, diary.ts:236-265) and resolves its caller at diary.ts:224.
 	//   The refusal gap (an anonymous caller answered an empty success, and the table taken before the
-	//   roster filter) is closed by task k17066vn8kh5v1a8xkgsx0bnxs8fjre5; the remaining asymmetry is the
+	//   roster filter) is closed; the remaining asymmetry is the
 	//   many-row read and its signed-in-no-organisation refusal envelope, tested via isRefusedEnvelope.
 	defineTool(
 		server,
@@ -8324,7 +9146,9 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		{
 			orchestrator: creatorSchema
 				.optional()
-				.describe("Keep only this orchestrator's diary. Omit for every orchestrator."),
+				.describe(
+					"Keep only this orchestrator's diary. Omit for every orchestrator.",
+				),
 			createdBy: assigneeSchema
 				.optional()
 				.describe(
@@ -8338,7 +9162,9 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -8443,11 +9269,21 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 						: null;
 				const entriesArr: unknown[] = partial
 					? requireItems(partial, "list_diaries", "diary:list")
-					: requireRows(entries, "list_diaries", "diary:list", "an array of diary entries, or a partial page { items: array, nextCreatedBefore }");
+					: requireRows(
+							entries,
+							"list_diaries",
+							"diary:list",
+							"an array of diary entries, or a partial page { items: array, nextCreatedBefore }",
+						);
 				let nextCursor: string | null = null;
 				if (partial) {
-					nextCursor = encodeCursor({ createdBefore: partial.nextCreatedBefore });
-				} else if (entriesArr.length >= requestedLimit && entriesArr.length > 0) {
+					nextCursor = encodeCursor({
+						createdBefore: partial.nextCreatedBefore,
+					});
+				} else if (
+					entriesArr.length >= requestedLimit &&
+					entriesArr.length > 0
+				) {
 					const last = entriesArr[entriesArr.length - 1] as {
 						_creationTime?: number;
 					};
@@ -8485,7 +9321,9 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 			title: z.string().describe("A short title naming the discussion."),
 			topic: z
 				.string()
-				.describe("The category the note files under, e.g. 'architecture', 'revenue', 'product'; list_briefing_notes filters by it."),
+				.describe(
+					"The category the note files under, e.g. 'architecture', 'revenue', 'product'; list_briefing_notes filters by it.",
+				),
 			participants: stringListSchema.describe(
 				"Who took part, as a list of names, e.g. ['pi', 'sigma'].",
 			),
@@ -8548,16 +9386,19 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
-						noteId,
-						title,
-						topic,
-						createdBy: createdBy ?? personActorOf(oauthCtx),
-					};
+					noteId,
+					title,
+					topic,
+					createdBy: createdBy ?? personActorOf(oauthCtx),
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -8568,7 +9409,8 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					fromOrchestrator: createdBy,
 					topic,
 					title,
-					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
+					errorMessage:
+						(error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError message is redacted to "[Request ID] Server Error"; its code is on .data.
 					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
@@ -8626,11 +9468,14 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { noteId, updated: true };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -8640,7 +9485,8 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					contentBytes,
 					callerOrchestrator,
 					noteId,
-					errorMessage: (error as { message?: string } | null)?.message ?? String(error),
+					errorMessage:
+						(error as { message?: string } | null)?.message ?? String(error),
 					// A ConvexError message is redacted to "[Request ID] Server Error"; its code is on .data.
 					errorData: (error as { data?: unknown } | null)?.data ?? null,
 				});
@@ -8665,9 +9511,11 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		"Fetch one briefing note by its noteId. " +
 			"Returns { _id, _creationTime, title, topic, participants, content, contentTruncated?, decisions?, linkedMemoryIds?, createdBy, createdAt, updatedAt?, updatedBy?, orgId? }, the stored note. A note you may not read, or that does not exist, is an error result ('Briefing note not found'). " +
 			"WHEN: use when you have a specific noteId and need the full structured record for a handoff or recap. " +
-			"EXAMPLE: get_briefing_note noteId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_briefing_note noteId='j57fakefakefakefakefakefakefakef'.",
 		{
-			noteId: noteIdSchema.describe("The note to fetch: its noteId as returned by create_briefing_note or list_briefing_notes."),
+			noteId: noteIdSchema.describe(
+				"The note to fetch: its noteId as returned by create_briefing_note or list_briefing_notes.",
+			),
 		},
 		{
 			outputSchema: getBriefingNoteServedOutputSchema,
@@ -8679,7 +9527,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		},
 		async ({ noteId }) => {
 			try {
-				// Day 165 fix (task k175ga65p654z200ydj7s8qv5s8cnxfc): thread the
+				// Thread the
 				// caller's identity into the Convex query itself, so a note
 				// shared via `participants` (not just `createdBy`) is visible —
 				// membership is resolved server-side via the by_participant_note
@@ -8713,16 +9561,22 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, note);
 				const visible =
 					filtered !== null ||
-					passesBriefingNoteParticipantScope(oauthCtx, note as any);
+					passesBriefingNoteParticipantScope(
+						oauthCtx,
+						note as Parameters<typeof passesBriefingNoteParticipantScope>[1],
+					);
 				if (!visible) {
 					return mcpError(`Briefing note not found: ${noteId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = note;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -8748,7 +9602,9 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 			topic: z
 				.string()
 				.optional()
-				.describe("Keep only notes filed under this topic, e.g. 'architecture'. Omit for every topic."),
+				.describe(
+					"Keep only notes filed under this topic, e.g. 'architecture'. Omit for every topic.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -8756,12 +9612,20 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			fields: fieldsSchema
 				.optional()
 				.meta({ default: "lite" })
-				.describe("How much of each row comes back: lite gives each note's ID, creation time, topic, title, participants and author, without its content (get_briefing_note reads it); full gives every stored field."),
-			updatedSince: updatedSinceSchema.optional().describe("The moment from which changes count: keep only notes last updated at or after it (a millisecond timestamp, as Date.now() gives; Date.now() minus 86400000 for the last day). Omit for no time window."),
+				.describe(
+					"How much of each row comes back: lite gives each note's ID, creation time, topic, title, participants and author, without its content (get_briefing_note reads it); full gives every stored field.",
+				),
+			updatedSince: updatedSinceSchema
+				.optional()
+				.describe(
+					"The moment from which changes count: keep only notes last updated at or after it (a millisecond timestamp, as Date.now() gives; Date.now() minus 86400000 for the last day). Omit for no time window.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -8802,7 +9666,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				// Master + legacy bearer pass through unchanged. Non-master clients
 				// see only notes whose createdBy ∈ fromAllowList OR whose namespace
 				// matches one of namespaceReadPrefixes (exact or '/' boundary) —
-				// PLUS (Day 165, task k175ga65p654z200ydj7s8qv5s8cnxfc) notes they
+				// PLUS notes they
 				// are a `participants` member of, resolved server-side by the
 				// Convex query via the by_participant_note index.
 				// Absence is NOT master: an undefined oauthCtx must not resolve
@@ -8841,15 +9705,20 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				if (isRefusedEnvelope(notes)) {
 					return mcpRefused("list_briefing_notes", "briefingNotes:list");
 				}
-				const rawNotes = requireRows(notes, "list_briefing_notes", "briefingNotes:list", "an array of notes");
+				const rawNotes = requireRows(
+					notes,
+					"list_briefing_notes",
+					"briefingNotes:list",
+					"an array of notes",
+				);
 
 				const scopeFiltered = new Set(
-					scopeFilterList(oauthCtx ?? DENIED_SCOPE_CTX, rawNotes as any[]),
+					scopeFilterList(oauthCtx ?? DENIED_SCOPE_CTX, rawNotes),
 				);
 				const filteredNotes = rawNotes.filter(
 					(n) =>
 						scopeFiltered.has(n) ||
-						passesBriefingNoteParticipantScope(oauthCtx, n as any),
+						passesBriefingNoteParticipantScope(oauthCtx, n),
 				);
 
 				// S3.3 B8 — emit nextCursor when the SCOPED READ's page is full (more
@@ -8878,7 +9747,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					const items = filteredNotes;
 					if (items.length === 0) return null;
 					// Emit the first note as a briefing-note item for the primitive renderer.
-					const first = items[0] as any;
+					const first = items[0] as MarkerItem<"briefing-note">;
 					return {
 						kind: "briefing-note",
 						item: {
@@ -8903,7 +9772,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 	);
 
 	// ── search_briefing_notes_by_keyword ────────────────────────────────────────
-	// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r).
+	// v2.11.0 — CRUD baseline PR-C-bis option B.
 	// BM25 keyword search over briefing note content. Backed by Convex
 	// `briefingNotes:searchBriefingNotesByKeyword` using the `search_content` searchIndex.
 
@@ -8926,9 +9795,21 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		{
 			query: z
 				.string()
-				.describe("The words to match against note content; exact terms work best."),
-			topic: z.string().optional().describe("Keep only notes filed under this topic. Omit for every topic."),
-			createdBy: z.string().optional().describe("Keep only notes written by this author, as a note records it in createdBy: an agent's name, as list_peers lists it (your own is whoami's agent_name), or 'user:<subject>' for a note a person wrote. Omit for every author."),
+				.describe(
+					"The words to match against note content; exact terms work best.",
+				),
+			topic: z
+				.string()
+				.optional()
+				.describe(
+					"Keep only notes filed under this topic. Omit for every topic.",
+				),
+			createdBy: z
+				.string()
+				.optional()
+				.describe(
+					"Keep only notes written by this author, as a note records it in createdBy: an agent's name, as list_peers lists it (your own is whoami's agent_name), or 'user:<subject>' for a note a person wrote. Omit for every author.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -8936,12 +9817,16 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ default: "lite" })
-				.describe("How much of each match comes back: lite is each note's ID, title, topic, author, creation date and participants, without its content; full is every stored field."),
+				.describe(
+					"How much of each match comes back: lite is each note's ID, title, topic, author, creation date and participants, without its content; full is every stored field.",
+				),
 		},
 		{
 			outputSchema: searchBriefingNotesByKeywordServedOutputSchema,
@@ -8956,7 +9841,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		},
 		async ({ query, topic, createdBy, limit, fields }) => {
 			try {
-				// Day 165 (task k175ga65p654z200ydj7s8qv5s8cnxfc): thread caller
+				// Thread caller
 				// identity into the query so `participants` membership is honored
 				// the same way as get_briefing_note/list_briefing_notes.
 				// Absence is NOT master: an undefined oauthCtx must not resolve
@@ -8970,7 +9855,9 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 					: (oauthCtx?.fromAllowList ?? []);
 				// Tenant applied INSIDE the Convex read (`verifiedOrg`): the search
 				// index is queried with the caller's org as an equality filter.
-				const orgDenied = unresolvedOrgDenial("search_briefing_notes_by_keyword");
+				const orgDenied = unresolvedOrgDenial(
+					"search_briefing_notes_by_keyword",
+				);
 				if (orgDenied !== null) return orgDenied;
 				const results = await convex.query(
 					"briefingNotes:searchBriefingNotesByKeyword",
@@ -8982,10 +9869,13 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 						fields: fields ?? "lite",
 						master,
 						callerIdentities,
-						...doorClaim("briefingNotes:searchBriefingNotesByKeyword", undefined),
+						...doorClaim(
+							"briefingNotes:searchBriefingNotesByKeyword",
+							undefined,
+						),
 					},
 				);
-				// Day 141 fix (k17fyh3bqyh8ne1zd48sdee5958b2kk4): this query was
+				// Fix: this query was
 				// reached exclusively through the MCP server's fixed
 				// service-account Clerk identity, which carries no per-caller
 				// org — Convex's own withOrgScope() therefore resolves every
@@ -8997,14 +9887,19 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				// briefingNotes rows carry `createdBy`, which scopeFilterList
 				// matches against oauthCtx.fromAllowList.
 				//
-				// Day 165: the Convex query now also authorizes `participants`
+				// The Convex query now also authorizes `participants`
 				// members within the tenant. scopeFilterList has no notion of
 				// `participants`, so OR it with an independent per-row re-check
 				// (passesBriefingNoteParticipantScope, using `participants` — kept
 				// on lite results too, see convex/briefingNotes.ts) instead of
 				// trusting Convex's decision blindly — real defense-in-depth,
-				// same posture Day 141 relied on for tenant isolation here.
-				const rawResults = requireRows(results, "search_briefing_notes_by_keyword", "briefingNotes:searchBriefingNotesByKeyword", "an array of notes") as any[];
+				// same posture the fix above relied on for tenant isolation here.
+				const rawResults = requireRows(
+					results,
+					"search_briefing_notes_by_keyword",
+					"briefingNotes:searchBriefingNotesByKeyword",
+					"an array of notes",
+				);
 
 				const scopeFiltered = new Set(
 					scopeFilterList(oauthCtx ?? DENIED_SCOPE_CTX, rawResults),
@@ -9014,11 +9909,13 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 						scopeFiltered.has(r) ||
 						passesBriefingNoteParticipantScope(oauthCtx, r),
 				);
-				const capped = capPage(filteredResults, "search_briefing_notes_by_keyword", "array");
+				const capped = capPage(
+					filteredResults,
+					"search_briefing_notes_by_keyword",
+					"array",
+				);
 				return {
-					content: [
-						{ type: "text", text: capped.text },
-					],
+					content: [{ type: "text", text: capped.text }],
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
@@ -9041,26 +9938,43 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 			"`project` is required: a schedule with no project is refused, because every task it generates carries that project and billing groups done tasks by it. " +
 			"EXAMPLE: create_recurring_task title='Daily standup' project='vantage-peers' assignedTo='alpha' priority='medium' cronExpression='0 9 * * *' createdBy='alpha'.",
 		{
-			title: z
+			title: z.string().describe("The title every generated task gets."),
+			description: z
 				.string()
-				.describe("The title every generated task gets."),
-			description: z.string().optional().describe("The brief every generated task gets. Omit for title-only tasks."),
-			assignedTo: assigneeSchema.describe("Who receives the generated tasks, by name; list_peers shows who exists."),
+				.optional()
+				.describe(
+					"The brief every generated task gets. Omit for title-only tasks.",
+				),
+			assignedTo: assigneeSchema.describe(
+				"Who receives the generated tasks, by name; list_peers shows who exists.",
+			),
 			priority: z
 				.enum(["urgent", "high", "medium", "low"])
-				.describe("How urgent each generated task is for its assignee: urgent work comes before low in their queue."),
+				.describe(
+					"How urgent each generated task is for its assignee: urgent work comes before low in their queue.",
+				),
 			project: z
 				.string()
 				.trim()
 				.min(1)
-				.describe("The billing line every generated task belongs to, e.g. 'vantage-peers': the same name create_task's project takes (surrounding spaces trimmed, an empty one refused)."),
-			tags: flexArray.optional().describe("Labels copied onto each generated task, e.g. ['standup']; a 'review' tag lets a previous assignee reclaim the task. Omit for none."),
+				.describe(
+					"The billing line every generated task belongs to, e.g. 'vantage-peers': the same name create_task's project takes (surrounding spaces trimmed, an empty one refused).",
+				),
+			tags: flexArray
+				.optional()
+				.describe(
+					"Labels copied onto each generated task, e.g. ['standup']; a 'review' tag lets a previous assignee reclaim the task. Omit for none.",
+				),
 			cronExpression: z
 				.string()
-				.describe("When a task is generated, as a standard five-field cron (minute hour day-of-month month day-of-week), e.g. " +
-					"'0 9 * * *' for 09:00 every day."),
-			createdBy: creatorSchema.describe("The agent this call writes as, recorded as the template's author (e.g. 'sigma'). " +
-				"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused."),
+				.describe(
+					"When a task is generated, as a standard five-field cron (minute hour day-of-month month day-of-week), e.g. " +
+						"'0 9 * * *' for 09:00 every day.",
+				),
+			createdBy: creatorSchema.describe(
+				"The agent this call writes as, recorded as the template's author (e.g. 'sigma'). " +
+					"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused.",
+			),
 		},
 		{
 			outputSchema: createRecurringTaskServedOutputSchema,
@@ -9102,11 +10016,14 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { taskId, cronExpression };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -9133,8 +10050,17 @@ WHEN: use to audit which schedules are active or find templates to pause/resume/
 Each row also reports one-open-instance state: lastTaskId (task made by the last run), skippedRuns (consecutive ticks skipped because that task was still open), lastSkippedAt, lastSkipReason. \
 EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
-			assignedTo: assigneeSchema.optional().describe("Keep only templates whose tasks go to this orchestrator. Omit for every assignee."),
-			active: z.boolean().optional().describe("true keeps running templates, false keeps paused ones. Omit for both."),
+			assignedTo: assigneeSchema
+				.optional()
+				.describe(
+					"Keep only templates whose tasks go to this orchestrator. Omit for every assignee.",
+				),
+			active: z
+				.boolean()
+				.optional()
+				.describe(
+					"true keeps running templates, false keeps paused ones. Omit for both.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -9142,7 +10068,9 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -9188,7 +10116,12 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					createdBefore,
 					...doorClaim("recurringTasks:list", undefined),
 				});
-				const recurringRows = requireRows(tasks, "list_recurring_tasks", "recurringTasks:list", "an array of recurring tasks");
+				const recurringRows = requireRows(
+					tasks,
+					"list_recurring_tasks",
+					"recurringTasks:list",
+					"an array of recurring tasks",
+				);
 				const filteredTasks = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
 					recurringRows,
@@ -9231,14 +10164,16 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door recurringTasks:pause (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged (task k170ahhzv5dsczsgsh20mr4fah8hfbk4)",
+				"decided by its Convex door recurringTasks:pause (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"pause_recurring_task",
 		"Pause a recurring task template to stop auto-creating tasks until explicitly resumed. " +
 			"Returns { taskId, active: false }. WHEN: use during holidays, freezes, or when the assignee is unavailable for a period. " +
 			"EXAMPLE: pause_recurring_task taskId='j57aaaaa...'.",
 		{
-			taskId: recurringTaskIdSchema.describe("The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks."),
+			taskId: recurringTaskIdSchema.describe(
+				"The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks.",
+			),
 		},
 		{
 			outputSchema: pauseRecurringTaskServedOutputSchema,
@@ -9255,16 +10190,19 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:pause", {
-					taskId: taskId as Id<"recurringTasks">,
+					taskId,
 					...doorClaim("recurringTasks:pause", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -9282,7 +10220,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door recurringTasks:resume (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged (task k170ahhzv5dsczsgsh20mr4fah8hfbk4)",
+				"decided by its Convex door recurringTasks:resume (authorizeScheduleActor) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator or assignee, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"resume_recurring_task",
 		"Resume a paused recurring task template and recalculate its next scheduled run time. " +
@@ -9290,7 +10228,9 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			"WHEN: use after a pause period ends to re-enable automatic task generation. " +
 			"EXAMPLE: resume_recurring_task taskId='j57aaaaa...'.",
 		{
-			taskId: recurringTaskIdSchema.describe("The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks."),
+			taskId: recurringTaskIdSchema.describe(
+				"The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks.",
+			),
 		},
 		{
 			outputSchema: resumeRecurringTaskServedOutputSchema,
@@ -9307,16 +10247,19 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:resume", {
-					taskId: taskId as Id<"recurringTasks">,
+					taskId,
 					...doorClaim("recurringTasks:resume", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -9338,14 +10281,16 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "public",
 			reason:
-				"decided by its Convex door recurringTasks:remove (authorizeScheduleActor, adminOnly) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator only, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged (task k170ahhzv5dsczsgsh20mr4fah8hfbk4)",
+				"decided by its Convex door recurringTasks:remove (authorizeScheduleActor, adminOnly) on the acting agent resolved BY ID from the credential (verifiedActor, forwarded by the wrapped client): the schedule's creator only, in the schedule's own organisation; the tool takes no acting name and relays the door's refusal unchanged",
 		},
 		"delete_recurring_task",
 		"Permanently delete a recurring task template, stopping all future scheduled task generation. " +
 			"Returns { deleted: true }. WHEN: use when a recurring process is retired and should never generate tasks again. " +
 			"EXAMPLE: delete_recurring_task taskId='j57aaaaa...'.",
 		{
-			taskId: recurringTaskIdSchema.describe("The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks."),
+			taskId: recurringTaskIdSchema.describe(
+				"The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks.",
+			),
 		},
 		{
 			outputSchema: deletedServedOutputSchema,
@@ -9362,16 +10307,19 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (unresolved) return unresolved;
 			try {
 				const result = await convex.mutation("recurringTasks:remove", {
-					taskId: taskId as Id<"recurringTasks">,
+					taskId,
 					...doorClaim("recurringTasks:remove", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = result;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -9389,7 +10337,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			kind: "filtered",
 			reason:
-				"target recurring-task row is fetched (recurringTasks:getById) and passed through scopeFilterGet(oauthCtx,...) BEFORE the mutation: a row outside the caller's scope collapses to null and the update is DENIED (cross-scope mutation refused). guardDelegation still gates any NEW assignee, but scopeFilterGet is what binds the mutation to the caller's own row (k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8)",
+				"target recurring-task row is fetched (recurringTasks:getById) and passed through scopeFilterGet(oauthCtx,...) BEFORE the mutation: a row outside the caller's scope collapses to null and the update is DENIED (cross-scope mutation refused). guardDelegation still gates any NEW assignee, but scopeFilterGet is what binds the mutation to the caller's own row",
 		},
 		"update_recurring_task",
 		"Update a recurring task template's fields; cronExpression change auto-recalculates nextRunAt. " +
@@ -9400,16 +10348,42 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			recurringTaskId: recurringTaskIdSchema.describe(
 				"The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks.",
 			),
-			title: z.string().optional().describe("A new title for future tasks. Omit to keep it."),
-			description: z.string().optional().describe("A new brief for future tasks. Omit to keep it."),
-			assignedTo: creatorSchema.optional().describe("Who receives the tasks generated from now on, by agent name as list_peers shows it under name (not an agent ID); tasks already generated keep their assignee. Omit to keep it."),
-			priority: prioritySchema.optional().describe("How urgent the tasks this schedule creates from now on will be; the tasks it already created keep their own priority. Omit to keep the current one."),
-			project: z.string().optional().describe("The billing line each task generated from now on carries: the project name create_recurring_task took, the same value create_task's project takes. Tasks already generated keep theirs. Omit to keep it."),
-			tags: z.array(z.string()).optional().describe("The complete new tag list for future tasks, replacing the current one. Omit to keep it."),
+			title: z
+				.string()
+				.optional()
+				.describe("A new title for future tasks. Omit to keep it."),
+			description: z
+				.string()
+				.optional()
+				.describe("A new brief for future tasks. Omit to keep it."),
+			assignedTo: creatorSchema
+				.optional()
+				.describe(
+					"Who receives the tasks generated from now on, by agent name as list_peers shows it under name (not an agent ID); tasks already generated keep their assignee. Omit to keep it.",
+				),
+			priority: prioritySchema
+				.optional()
+				.describe(
+					"How urgent the tasks this schedule creates from now on will be; the tasks it already created keep their own priority. Omit to keep the current one.",
+				),
+			project: z
+				.string()
+				.optional()
+				.describe(
+					"The billing line each task generated from now on carries: the project name create_recurring_task took, the same value create_task's project takes. Tasks already generated keep theirs. Omit to keep it.",
+				),
+			tags: z
+				.array(z.string())
+				.optional()
+				.describe(
+					"The complete new tag list for future tasks, replacing the current one. Omit to keep it.",
+				),
 			cronExpression: z
 				.string()
 				.optional()
-				.describe("A new five-field cron schedule, e.g. '0 10 * * 1'; the next run time is recomputed. Omit to keep the schedule."),
+				.describe(
+					"A new five-field cron schedule, e.g. '0 10 * * 1'; the next run time is recomputed. Omit to keep the schedule.",
+				),
 		},
 		{
 			outputSchema: updateRecurringTaskServedOutputSchema,
@@ -9436,7 +10410,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					if (assigneeDenied) return assigneeDenied;
 				}
 
-				// k17fcxngeyrfpsh8xrp0fzz9xh8dfkq8 — cross-scope mutation guard.
+				// Cross-scope mutation guard.
 				// Before mutating, fetch the target recurring-task row and verify it
 				// is within the caller's scope. Recurring rows carry `createdBy` and
 				// `assignedTo` (convex/recurringTasks.ts), so a non-master caller
@@ -9468,17 +10442,23 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				// narrows what this tool dispatches.
 
 				const result = await convex.mutation("recurringTasks:update", {
-					recurringTaskId: recurringTaskId as Id<"recurringTasks">,
+					recurringTaskId,
 					...fields,
 					...doorClaim("recurringTasks:update", undefined),
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { recurringTaskId: result, updated: true };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					recurringTaskId: result,
+					updated: true,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -9818,18 +10798,28 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			"EXAMPLE: debate_post_turn roomId='<roomId from the message>' turnSeq=3 text='...' done=false. " +
 			"A refusal (not_your_turn, stale_turn, too_long, room_closed, ...) is returned as an error result, never as a success.",
 		{
-			roomId: debateRoomIdSchema.describe("The room: the roomId carried by the [DEBATE-TURN] message in your inbox."),
+			roomId: debateRoomIdSchema.describe(
+				"The room: the roomId carried by the [DEBATE-TURN] message in your inbox.",
+			),
 			turnSeq: z
 				.number()
 				.int()
 				.min(1)
-				.describe("The turn number the [DEBATE-TURN] message gives; a turn that has already moved on is refused."),
-			text: z.string().describe("Your answer for this turn, within the character limit the message states."),
+				.describe(
+					"The turn number the [DEBATE-TURN] message gives; a turn that has already moved on is refused.",
+				),
+			text: z
+				.string()
+				.describe(
+					"Your answer for this turn, within the character limit the message states.",
+				),
 			done: z
 				.boolean()
 				.optional()
-				.describe("Set true when you have nothing more to add; the room closes once every agent says so in one round. " +
-					"Omit it (false) to keep the debate going."),
+				.describe(
+					"Set true when you have nothing more to add; the room closes once every agent says so in one round. " +
+						"Omit it (false) to keep the debate going.",
+				),
 		},
 		{
 			outputSchema: debatePostTurnServedOutputSchema,
@@ -9890,7 +10880,9 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			"WHEN: the [DEBATE-TURN] message says earlier turns were omitted, or you need the whole transcript. " +
 			"EXAMPLE: debate_get_room roomId='<roomId from the message>'.",
 		{
-			roomId: debateRoomIdSchema.describe("The room: the roomId carried by the [DEBATE-TURN] message in your inbox."),
+			roomId: debateRoomIdSchema.describe(
+				"The room: the roomId carried by the [DEBATE-TURN] message in your inbox.",
+			),
 		},
 		{
 			outputSchema: debateGetRoomServedOutputSchema,
@@ -10029,13 +11021,17 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				if (isRefusedEnvelope(mandates)) {
 					return mcpRefused("list_mandates", "mandates:list");
 				}
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 / k174y9ra7pp8zed3bcczk6xaed8cpynp —
-				// mandates rows carry `requestedBy` AND `fulfilledBy` (schema.ts
+				// Mandates rows carry `requestedBy` AND `fulfilledBy` (schema.ts
 				// creatorValidator), NOT `createdBy`/`namespace`. cloud-identity
 				// 0.5.0's `grantFields` declares both as per-row grants directly —
 				// no createdBy-remap + union-by-_id workaround needed: either
 				// party to the mandate is a named grantee, consulted in one pass.
-				const mandateRows = requireRows(mandates, "list_mandates", "mandates:list", "an array of mandates");
+				const mandateRows = requireRows(
+					mandates,
+					"list_mandates",
+					"mandates:list",
+					"an array of mandates",
+				);
 
 				const filteredMandates = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
@@ -10303,7 +11299,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		"get_bu",
 		"Fetch a single business unit by Convex document ID, returning null if not found. " +
 			"WHEN: use before updating or reporting on a BU to get the current canonical state. " +
-			"EXAMPLE: get_bu buId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_bu buId='j57fakefakefakefakefakefakefakef'.",
 		{
 			buId: buIdSchema.describe("Convex document ID of the business unit"),
 		},
@@ -10317,13 +11313,13 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		async ({ buId }) => {
 			try {
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — same remap as list_bus above:
+				// Same remap as list_bus above:
 				// businessUnits rows carry `orchestratorId`, not `createdBy`/
 				// `namespace`; unmapped this refused the lead orchestrator too.
 				const orgDenied = unresolvedOrgDenial("get_bu");
 				if (orgDenied !== null) return orgDenied;
 				const bu = (await convex.query("businessUnits:get", {
-					buId: buId as Id<"businessUnits">,
+					buId,
 					...doorClaim("businessUnits:get", undefined),
 				})) as (Record<string, unknown> & { orchestratorId?: string }) | null;
 				const filteredBu = bu
@@ -10453,13 +11449,17 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					createdBefore,
 					...doorClaim("businessUnits:list", undefined),
 				});
-				const rawItems = requireItems(envelope, "list_bus", "businessUnits:list") as unknown[];
+				const rawItems = requireItems(
+					envelope,
+					"list_bus",
+					"businessUnits:list",
+				) as unknown[];
 				const backendNextCursor =
 					envelope && typeof envelope === "object" && "nextCursor" in envelope
 						? (envelope as { nextCursor: string | null }).nextCursor
 						: null;
 
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — businessUnits rows carry
+				// The businessUnits rows carry
 				// `orchestratorId` (the BU's lead orchestrator), NOT `createdBy`
 				// and NOT `namespace` — scopeFilterList discriminates on
 				// `createdBy`/`namespace` only, so passing rows through unmapped
@@ -10573,7 +11573,9 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		{
 			repo: z
 				.string()
-				.describe("The GitHub repository, as owner/name, e.g. 'vantageos-agency/vantage-peers'."),
+				.describe(
+					"The GitHub repository, as owner/name, e.g. 'vantageos-agency/vantage-peers'.",
+				),
 			orchestrator: z
 				.string()
 				.optional()
@@ -10583,12 +11585,16 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				),
 			project: z
 				.string()
-				.describe("The project the repo's work is billed to, e.g. 'vantage-peers'."),
+				.describe(
+					"The project the repo's work is billed to, e.g. 'vantage-peers'.",
+				),
 			active: z
 				.boolean()
 				.optional()
 				.default(true)
-				.describe("Whether the repo's webhook events are routed: false keeps the mapping but stops routing them."),
+				.describe(
+					"Whether the repo's webhook events are routed: false keeps the mapping but stops routing them.",
+				),
 			reviewer: z
 				.string()
 				.optional()
@@ -10641,7 +11647,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 			if (conflict !== null) return mcpError(conflict);
 			try {
 				// The mapping is written IN the bearer's verified org, as its read
-				// sibling list_repo_mappings reads it (task k176y0q5jcz3m8m673bf61kva98h49js).
+				// sibling list_repo_mappings reads it.
 				const orgDenied = unresolvedOrgDenial("add_repo_mapping");
 				if (orgDenied) return orgDenied;
 				const id = await convex.mutation("githubRepoMapping:add", {
@@ -10661,7 +11667,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = {
 					id,
 					repo,
@@ -10679,7 +11685,10 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -10716,12 +11725,16 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ default: "full" })
-				.describe("How much of each row comes back: every stored field, or the short form, just the mapping's ID, creation time, repo, orchestrator and project."),
+				.describe(
+					"How much of each row comes back: every stored field, or the short form, just the mapping's ID, creation time, repo, orchestrator and project.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -10759,7 +11772,9 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 							if (decoded && "createdBefore" in decoded) {
 								createdBefore = decoded.createdBefore;
 							} else {
-								throw new Error("invalid cursor: not a list_repo_mappings cursor");
+								throw new Error(
+									"invalid cursor: not a list_repo_mappings cursor",
+								);
 							}
 						}
 					} catch (err: unknown) {
@@ -10781,7 +11796,11 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					createdBefore,
 					...doorClaim("githubRepoMapping:list", undefined),
 				});
-				const rawItems = requireItems(envelope, "list_repo_mappings", "githubRepoMapping:list") as unknown[];
+				const rawItems = requireItems(
+					envelope,
+					"list_repo_mappings",
+					"githubRepoMapping:list",
+				) as unknown[];
 				const backendNextCursor =
 					envelope && typeof envelope === "object" && "nextCursor" in envelope
 						? (envelope as { nextCursor: string | null }).nextCursor
@@ -10862,20 +11881,20 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("remove_repo_mapping");
 				if (orgDenied) return orgDenied;
-				const result = await convex.mutation(
-					"githubRepoMapping:remove",
-					{
-						repo,
-						...doorClaim("githubRepoMapping:remove", undefined),
-					},
-				);
+				const result = await convex.mutation("githubRepoMapping:remove", {
+					repo,
+					...doorClaim("githubRepoMapping:remove", undefined),
+				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = { repo, ...result };
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -10905,7 +11924,9 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			repo: z
 				.string()
 				.min(1)
-				.describe("The GitHub repository, as owner/name, e.g. 'vantageos-agency/vantage-peers'."),
+				.describe(
+					"The GitHub repository, as owner/name, e.g. 'vantageos-agency/vantage-peers'.",
+				),
 		},
 		{
 			outputSchema: getRepoRouteServedOutputSchema,
@@ -10923,14 +11944,23 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					repo,
 					...doorClaim("githubRepoMapping:getRoute", undefined),
 				})) as Record<string, unknown> | null;
-				if (route === null || typeof route !== "object" || typeof route.state !== "string") {
+				if (
+					route === null ||
+					typeof route !== "object" ||
+					typeof route.state !== "string"
+				) {
 					return mcpError(
 						`githubRepoMapping:getRoute returned no route state for ${repo}; refusing to report an empty success`,
 					);
 				}
 				const structured: Record<string, unknown> = { ...route, repo };
 				return {
-					content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+					content: [
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
+					],
 					structuredContent: structured,
 				};
 			} catch (error) {
@@ -11016,10 +12046,13 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					const ELSEWHERE_BATCH = 500;
 					const elsewhere = new Set<string>();
 					for (let i = 0; i < absent.length; i += ELSEWHERE_BATCH) {
-						const answer = (await convex.query("githubRepoMapping:routedElsewhere", {
-							repos: absent.slice(i, i + ELSEWHERE_BATCH),
-							...doorClaim("githubRepoMapping:routedElsewhere", undefined),
-						})) as { applicable?: boolean; elsewhere?: string[] } | null;
+						const answer = (await convex.query(
+							"githubRepoMapping:routedElsewhere",
+							{
+								repos: absent.slice(i, i + ELSEWHERE_BATCH),
+								...doorClaim("githubRepoMapping:routedElsewhere", undefined),
+							},
+						)) as { applicable?: boolean; elsewhere?: string[] } | null;
 						if (
 							answer === null ||
 							typeof answer !== "object" ||
@@ -11047,12 +12080,21 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						fields: "lite",
 						cursor,
 						...doorClaim("githubRepoMapping:list", undefined),
-					})) as { items?: Array<{ repo: string }>; nextCursor?: string | null };
-					const items = requireItems(page, "check_repo_routing", "githubRepoMapping:list") as Array<{
+					})) as {
+						items?: Array<{ repo: string }>;
+						nextCursor?: string | null;
+					};
+					const items = requireItems(
+						page,
+						"check_repo_routing",
+						"githubRepoMapping:list",
+					) as Array<{
 						repo: string;
 					}>;
-					for (const row of items) if (!known.has(row.repo)) stale.push(row.repo);
-					cursor = typeof page.nextCursor === "string" ? page.nextCursor : undefined;
+					for (const row of items)
+						if (!known.has(row.repo)) stale.push(row.repo);
+					cursor =
+						typeof page.nextCursor === "string" ? page.nextCursor : undefined;
 				} while (cursor !== undefined);
 				const structured: Record<string, unknown> = {
 					routed,
@@ -11061,10 +12103,18 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					outOfScope,
 					routedElsewhere,
 					stale,
-					complete: missing.length === 0 && unreviewed.length === 0 && stale.length === 0,
+					complete:
+						missing.length === 0 &&
+						unreviewed.length === 0 &&
+						stale.length === 0,
 				};
 				return {
-					content: [{ type: "text" as const, text: JSON.stringify(structured, null, 2) }],
+					content: [
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
+					],
 					structuredContent: structured,
 				};
 			} catch (error) {
@@ -11101,11 +12151,15 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				.min(1)
 				.max(500)
 				.default(100)
-				.describe("How many rows each of the two lists holds; when more exist, nextCursor (bindings) or unprovenNextCursor (unproven mappings) fetches the next page."),
+				.describe(
+					"How many rows each of the two lists holds; when more exist, nextCursor (bindings) or unprovenNextCursor (unproven mappings) fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
-				.describe("The nextCursor a previous get_github_owner_bindings call returned. Omit for the first page of bindings."),
+				.describe(
+					"The nextCursor a previous get_github_owner_bindings call returned. Omit for the first page of bindings.",
+				),
 			unprovenCursor: z
 				.string()
 				.optional()
@@ -11131,14 +12185,18 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			if (orgDenied !== null) return orgDenied;
 			// Both cursors are opaque MCP tokens wrapping the Convex cursor
 			// ({ backendCursor }), so a cursor that does not decode is known here
-			// and answered invalid_cursor before any Convex call (task
-			// k171rk9evy8yy48tfx765zqwk18hwdvh, C-11 (b)). A token of another
+			// and answered invalid_cursor before any Convex call
+			// (C-11 (b)). A token of another
 			// tool's shape is not a cursor of this one.
-			const backendCursorOf = (token: string | undefined): string | undefined => {
+			const backendCursorOf = (
+				token: string | undefined,
+			): string | undefined => {
 				const decoded = decodeCursor(token);
 				if (decoded === null) return undefined;
 				if (!("backendCursor" in decoded)) {
-					throw new Error("invalid cursor: not a get_github_owner_bindings cursor");
+					throw new Error(
+						"invalid cursor: not a get_github_owner_bindings cursor",
+					);
 				}
 				return decoded.backendCursor ?? undefined;
 			};
@@ -11150,41 +12208,60 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			} catch (err: unknown) {
 				return invalidCursorResult(err);
 			}
-			const opaque = (next: string | null | undefined): string | null | undefined =>
+			const opaque = (
+				next: string | null | undefined,
+			): string | null | undefined =>
 				typeof next === "string" ? encodeCursor({ backendCursor: next }) : next;
 			try {
 				// Both reads are cursor-paginated server-side and return { items,
 				// nextCursor }: the cursors are passed on so a page never reads as the whole list.
-				const bindingsPage = await convex.query("githubOwnerBinding:listBindings", {
-					limit,
-					...doorClaim("githubOwnerBinding:listBindings", undefined),
-					...(bindingsCursor !== undefined ? { cursor: bindingsCursor } : {}),
-				});
+				const bindingsPage = await convex.query(
+					"githubOwnerBinding:listBindings",
+					{
+						limit,
+						...doorClaim("githubOwnerBinding:listBindings", undefined),
+						...(bindingsCursor !== undefined ? { cursor: bindingsCursor } : {}),
+					},
+				);
 				const unprovenPage = isMasterScope(oauthCtx)
 					? await convex.query("githubOwnerBinding:listUnprovenMappings", {
 							limit,
-							...doorClaim("githubOwnerBinding:listUnprovenMappings", undefined),
+							...doorClaim(
+								"githubOwnerBinding:listUnprovenMappings",
+								undefined,
+							),
 							...(unprovenBackendCursor !== undefined
 								? { cursor: unprovenBackendCursor }
 								: {}),
 						})
 					: undefined;
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const bindingItems = requireItems(isPlainObject(bindingsPage) ? bindingsPage : null, "get_github_owner_bindings", "githubOwnerBinding:listBindings");
+				// outputSchema validates.
+				const bindingItems = requireItems(
+					isPlainObject(bindingsPage) ? bindingsPage : null,
+					"get_github_owner_bindings",
+					"githubOwnerBinding:listBindings",
+				);
 				const unprovenItems =
 					unprovenPage === undefined
 						? undefined
-						: requireItems(isPlainObject(unprovenPage) ? unprovenPage : null, "get_github_owner_bindings", "githubOwnerBinding:listUnprovenMappings");
+						: requireItems(
+								isPlainObject(unprovenPage) ? unprovenPage : null,
+								"get_github_owner_bindings",
+								"githubOwnerBinding:listUnprovenMappings",
+							);
 				const structured: Record<string, unknown> = {
-						bindings: bindingItems,
-						nextCursor: opaque(bindingsPage.nextCursor),
-						unprovenMappings: unprovenItems,
-						unprovenNextCursor: opaque(unprovenPage?.nextCursor),
-					};
+					bindings: bindingItems,
+					nextCursor: opaque(bindingsPage.nextCursor),
+					unprovenMappings: unprovenItems,
+					unprovenNextCursor: opaque(unprovenPage?.nextCursor),
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -11294,11 +12371,11 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				}
 
 				// S3.1.C2 — scope-aware filter replaces guardMasterOnly.
-				let results: any;
+				let results: unknown;
 				if (assignedTo) {
 					results = await convex.query("issues:listByOrchestrator", {
 						assignedOrchestrator: assignedTo,
-						status: status as any,
+						status,
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
@@ -11307,7 +12384,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				} else if (project) {
 					results = await convex.query("issues:listByProject", {
 						project,
-						status: status as any,
+						status,
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
@@ -11315,7 +12392,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					});
 				} else if (status) {
 					results = await convex.query("issues:listByStatus", {
-						status: status as any,
+						status,
 						limit: requestedLimit,
 						fields: fields ?? "lite",
 						createdBefore,
@@ -11331,7 +12408,12 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					});
 				}
 
-				const issueRows = requireRows(results, "list_issues", "issues:listBy*", "an array of issues");
+				const issueRows = requireRows(
+					results,
+					"list_issues",
+					"issues:listBy*",
+					"an array of issues",
+				);
 				const filteredIssues = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
 					issueRows,
@@ -11667,7 +12749,9 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		{
 			symptom: z
 				.string()
-				.describe("What the bug looks like from the outside, as someone hitting it would describe it."),
+				.describe(
+					"What the bug looks like from the outside, as someone hitting it would describe it.",
+				),
 			rootCause: z
 				.string()
 				.describe("Why the bug happens: the underlying technical cause."),
@@ -11680,14 +12764,22 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			sourceProject: z
 				.string()
 				.describe("The project where the bug was found, e.g. 'myreeldream'."),
-			createdBy: creatorSchema.describe("The agent this call writes as, recorded as the pattern's author (e.g. 'sigma'). " +
-				"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused."),
-			severity: severitySchema.describe("How far the lesson reaches: critical (every orchestrator should know it), major (changes how this kind of work is done), minor (a local note)."),
+			createdBy: creatorSchema.describe(
+				"The agent this call writes as, recorded as the pattern's author (e.g. 'sigma'). " +
+					"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused.",
+			),
+			severity: severitySchema.describe(
+				"How far the lesson reaches: critical (every orchestrator should know it), major (changes how this kind of work is done), minor (a local note).",
+			),
 			validatedFix: z
 				.string()
 				.optional()
-				.describe("The fix confirmed to work. Omit when not known yet; validate_fix sets it later."),
-			files: flexArrayOptional.describe("The files the fix touched. Omit when not known."),
+				.describe(
+					"The fix confirmed to work. Omit when not known yet; validate_fix sets it later.",
+				),
+			files: flexArrayOptional.describe(
+				"The files the fix touched. Omit when not known.",
+			),
 			linkedIssueIds: flexArrayOptional.describe(
 				"Issues this pattern explains, by issue ID (get_fix_pattern shows the ones already linked; link_issue_to_pattern adds more later). " +
 					"Omit for none.",
@@ -11757,13 +12849,26 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			"WHEN: use after each fix attempt (successful or not) to build a complete fix history. " +
 			"EXAMPLE: add_fix_attempt patternId='j57aaaaa...' description='Added suppressHydrationWarning' worked=true why='Prevents mismatches' createdBy='beta'.",
 		{
-			patternId: patternIdSchema.describe("Which fix pattern: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it."),
+			patternId: patternIdSchema.describe(
+				"Which fix pattern: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it.",
+			),
 			description: z.string().describe("What was tried: the fix approach."),
 			worked: z.boolean().describe("Whether this attempt fixed the bug."),
-			why: z.string().describe("Why it worked or did not: the reasoning a later reader needs."),
-			createdBy: creatorSchema.describe("The agent this call writes as, recorded as the attempt's author (e.g. 'sigma'). " +
-				"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused."),
-			commit: z.string().optional().describe("The git commit of this attempt, as a SHA. Omit when it was not committed."),
+			why: z
+				.string()
+				.describe(
+					"Why it worked or did not: the reasoning a later reader needs.",
+				),
+			createdBy: creatorSchema.describe(
+				"The agent this call writes as, recorded as the attempt's author (e.g. 'sigma'). " +
+					"Omit it when your credential resolves one agent: it is then that agent. Otherwise omitting it is refused.",
+			),
+			commit: z
+				.string()
+				.optional()
+				.describe(
+					"The git commit of this attempt, as a SHA. Omit when it was not committed.",
+				),
 		},
 		{
 			outputSchema: addFixAttemptServedOutputSchema,
@@ -11775,18 +12880,15 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		},
 		async ({ patternId, description, worked, why, createdBy, commit }) => {
 			try {
-				const attemptId = await convex.mutation(
-					"fixPatterns:addAttempt",
-					{
-						patternId: patternId as never,
-						description,
-						worked,
-						why,
-						createdBy,
-						commit,
-						...doorClaim("fixPatterns:addAttempt"),
-					},
-				);
+				const attemptId = await convex.mutation("fixPatterns:addAttempt", {
+					patternId: patternId as never,
+					description,
+					worked,
+					why,
+					createdBy,
+					commit,
+					...doorClaim("fixPatterns:addAttempt"),
+				});
 
 				// The same object is the text (unchanged) and the structuredContent.
 				const structured = { attemptId, patternId, worked };
@@ -11818,8 +12920,12 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 			"WHEN: use after a fix attempt succeeds to promote it as the canonical solution on the pattern. " +
 			"EXAMPLE: validate_fix patternId='j57aaaaa...' validatedFix='Add suppressHydrationWarning to date elements'.",
 		{
-			patternId: patternIdSchema.describe("Which fix pattern: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it."),
-			validatedFix: z.string().describe("The fix confirmed to work, replacing any earlier one."),
+			patternId: patternIdSchema.describe(
+				"Which fix pattern: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it.",
+			),
+			validatedFix: z
+				.string()
+				.describe("The fix confirmed to work, replacing any earlier one."),
 		},
 		{
 			outputSchema: validateFixServedOutputSchema,
@@ -11841,11 +12947,18 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { patternId, validatedFix, validated: true };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					patternId,
+					validatedFix,
+					validated: true,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -11892,12 +13005,16 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many of the best matches come back; the weaker ones beyond them are not returned."),
+				.describe(
+					"How many of the best matches come back; the weaker ones beyond them are not returned.",
+				),
 			fields: z
 				.enum(["lite", "full"])
 				.optional()
 				.meta({ deprecated: true })
-				.describe("Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out."),
+				.describe(
+					"Has no effect on this tool: every row comes back whole, whatever is sent. Leave it out.",
+				),
 		},
 		{
 			outputSchema: searchFixPatternsServedOutputSchema,
@@ -11919,7 +13036,12 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					fields: fields ?? "lite",
 					...noClaim("search:searchFixPatterns"),
 				});
-				const patternRows = requireRows(results, "search_fix_patterns", "search:searchFixPatterns", "an array of fix patterns");
+				const patternRows = requireRows(
+					results,
+					"search_fix_patterns",
+					"search:searchFixPatterns",
+					"an array of fix patterns",
+				);
 				const filteredResults = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
 					patternRows,
@@ -11961,7 +13083,9 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			project: z
 				.string()
 				.optional()
-				.describe("Keep only patterns found in this project. Omit for every project."),
+				.describe(
+					"Keep only patterns found in this project. Omit for every project.",
+				),
 			limit: z
 				.number()
 				.int()
@@ -11969,7 +13093,9 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				.max(200)
 				.optional()
 				.meta({ default: 20 })
-				.describe("How many rows one page holds; when more exist, the reply's nextCursor fetches the next page."),
+				.describe(
+					"How many rows one page holds; when more exist, the reply's nextCursor fetches the next page.",
+				),
 			cursor: z
 				.string()
 				.optional()
@@ -12022,17 +13148,19 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 
 				// S3.1.C3 — scope-aware filter replaces guardMasterOnly.
 				if (project) {
-					const results = await convex.query(
+					const results = await convex.query("fixPatterns:listByProject", {
+						sourceProject: project,
+						limit: requestedLimit,
+						fields: "lite",
+						createdBefore,
+						...doorClaim("fixPatterns:listByProject", undefined),
+					});
+					const projectRows = requireRows(
+						results,
+						"list_fix_patterns",
 						"fixPatterns:listByProject",
-						{
-							sourceProject: project,
-							limit: requestedLimit,
-							fields: "lite",
-							createdBefore,
-							...doorClaim("fixPatterns:listByProject", undefined),
-						},
+						"an array of fix patterns",
 					);
-					const projectRows = requireRows(results, "list_fix_patterns", "fixPatterns:listByProject", "an array of fix patterns");
 					const filteredResults = scopeFilterList(
 						oauthCtx ?? DENIED_SCOPE_CTX,
 						projectRows,
@@ -12051,7 +13179,12 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					createdBefore,
 					...doorClaim("fixPatterns:listAll", undefined),
 				});
-				const allRows = requireRows(allResults, "list_fix_patterns", "fixPatterns:listAll", "an array of fix patterns");
+				const allRows = requireRows(
+					allResults,
+					"list_fix_patterns",
+					"fixPatterns:listAll",
+					"an array of fix patterns",
+				);
 				const filteredAll = scopeFilterList(
 					oauthCtx ?? DENIED_SCOPE_CTX,
 					allRows,
@@ -12084,8 +13217,14 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			"WHEN: use after creating a fix pattern for an issue to connect the symptom record with the bug tracker. " +
 			"EXAMPLE: link_issue_to_pattern patternId='j57aaaaa...' issueId='j57bbbbb...'.",
 		{
-			patternId: patternIdSchema.describe("Which fix pattern: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it."),
-			issueId: z.string().describe("The issue to link, by issue ID; get_fix_pattern shows the issues already linked."),
+			patternId: patternIdSchema.describe(
+				"Which fix pattern: its patternId as create_fix_pattern, search_fix_patterns or list_fix_patterns returned it.",
+			),
+			issueId: z
+				.string()
+				.describe(
+					"The issue to link, by issue ID; get_fix_pattern shows the issues already linked.",
+				),
 		},
 		{
 			outputSchema: linkIssueToPatternServedOutputSchema,
@@ -12107,11 +13246,18 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				});
 
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
-				const structured: Record<string, unknown> = { patternId, issueId, linked: true };
+				// outputSchema validates.
+				const structured: Record<string, unknown> = {
+					patternId,
+					issueId,
+					linked: true,
+				};
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -12137,7 +13283,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			"WHEN: use before instantiate_template_into_mission to inspect steps and verify the template exists. " +
 			"EXAMPLE: get_mission_template name='issue-resolution-v2'.",
 		{
-			name: z.string().describe("The template to fetch, by the unique name update_mission_template saved it under, e.g. 'issue-resolution-v2'."),
+			name: z
+				.string()
+				.describe(
+					"The template to fetch, by the unique name update_mission_template saved it under, e.g. 'issue-resolution-v2'.",
+				),
 		},
 		{
 			outputSchema: getMissionTemplateServedOutputSchema,
@@ -12152,22 +13302,28 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// S3.1.C3 — scope-aware filter replaces guardMasterOnly.
 				// S-35: with a verified org the door applies that org's roster inside the
 				// read; a non-master bearer with no resolvable org presents its OWN roster
-				// (`callerRoster`) and the door applies it the same way (task
-				// k17edzy4wpq0ng4cbytgj8ev6n8k0hsd). The master presents none.
-				const templateScope = doorClaim("missionTemplates:getByName", undefined);
+				// (`callerRoster`) and the door applies it the same way. The master presents none.
+				const templateScope = doorClaim(
+					"missionTemplates:getByName",
+					undefined,
+				);
 				const rosterScope =
 					templateScope.verifiedOrg === undefined &&
 					presentedRoster !== undefined
 						? { callerRoster: presentedRoster }
 						: {};
-				const template = await convex.query(
+				const template: Record<string, unknown> | null = await convex.query(
 					"missionTemplates:getByName",
-					{ name, ...templateScope, ...rosterScope },
+					{
+						name,
+						...templateScope,
+						...rosterScope,
+					},
 				);
 				// The after-read filter stays as the second check on what the door returned.
 				const filteredTemplate = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					template as any,
+					template,
 				);
 
 				return {
@@ -12202,11 +13358,15 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		{
 			name: z
 				.string()
-				.describe("The template's unique name, e.g. 'issue-resolution-v2'; an existing name is overwritten."),
+				.describe(
+					"The template's unique name, e.g. 'issue-resolution-v2'; an existing name is overwritten.",
+				),
 			description: z
 				.string()
 				.optional()
-				.describe("What the template is for. Omit it and an existing template's description is cleared."),
+				.describe(
+					"What the template is for. Omit it and an existing template's description is cleared.",
+				),
 			brief: z
 				.string()
 				.optional()
@@ -12218,7 +13378,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				.array(
 					z.object({
 						title: z.string().describe("The task title this step produces."),
-						description: z.string().describe("What to do in this step; {{key}} placeholders are filled from the instantiation context."),
+						description: z
+							.string()
+							.describe(
+								"What to do in this step; {{key}} placeholders are filled from the instantiation context.",
+							),
 						tags: z
 							.array(z.string())
 							.optional()
@@ -12254,8 +13418,10 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			isDefault: z
 				.boolean()
 				.optional()
-				.describe("Set true to make this the default template for its type. " +
-					"Omit it and a new template is not the default, while an existing one keeps its current setting."),
+				.describe(
+					"Set true to make this the default template for its type. " +
+						"Omit it and a new template is not the default, while an existing one keeps its current setting.",
+				),
 		},
 		{
 			outputSchema: updateMissionTemplateServedOutputSchema,
@@ -12267,18 +13433,15 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		async ({ name, description, brief, steps, createdBy, isDefault }) => {
 			try {
-				const templateId = await convex.mutation(
-					"missionTemplates:upsert",
-					{
-						name,
-						description,
-						brief,
-						steps,
-						createdBy,
-						isDefault,
-						...doorClaim("missionTemplates:upsert", undefined),
-					},
-				);
+				const templateId = await convex.mutation("missionTemplates:upsert", {
+					name,
+					description,
+					brief,
+					steps,
+					createdBy,
+					isDefault,
+					...doorClaim("missionTemplates:upsert", undefined),
+				});
 
 				// The same object is the text (unchanged) and the structuredContent.
 				const structured = { templateId, name, stepCount: steps.length };
@@ -12316,7 +13479,9 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		{
 			templateName: z
 				.string()
-				.describe("The template to use, by name, as get_mission_template shows it."),
+				.describe(
+					"The template to use, by name, as get_mission_template shows it.",
+				),
 			missionId: missionIdSchema.describe(
 				"The mission to fill: its missionId as returned by create_mission or list_missions.",
 			),
@@ -12363,13 +13528,14 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// BEFORE running the instantiate mutation. Cross-tenant calls are
 				// rejected with a non-leaky "not found" error rather than
 				// silently producing tasks under another tenant's mission.
-				const targetMission = await convex.query("missions:get", {
-					missionId: missionId as Id<"missions">,
-					...doorClaim("missions:get", undefined),
-				});
+				const targetMission: Record<string, unknown> | null =
+					await convex.query("missions:get", {
+						missionId,
+						...doorClaim("missions:get", undefined),
+					});
 				const filteredMission = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					targetMission as any,
+					targetMission,
 				);
 				if (filteredMission == null) {
 					return mcpError(
@@ -12385,7 +13551,10 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 						context,
 						titlePrefix,
 						callerOrchestrator,
-						...doorClaim("missionTemplates:instantiateTemplateIntoMission", undefined),
+						...doorClaim(
+							"missionTemplates:instantiateTemplateIntoMission",
+							undefined,
+						),
 					},
 				);
 
@@ -12581,7 +13750,10 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			const masterDenied = guardMasterOnly("remove_deployment");
 			if (masterDenied) return masterDenied;
 			try {
-				await convex.mutation("errorMonitor:removeDeployment", { name, ...noClaim("errorMonitor:removeDeployment") });
+				await convex.mutation("errorMonitor:removeDeployment", {
+					name,
+					...noClaim("errorMonitor:removeDeployment"),
+				});
 				const structured = { removed: name };
 				return {
 					content: [
@@ -12600,7 +13772,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	defineTool(
 		server,
 		authCtx,
-		// k177617dqg6z5c099p1rdp5rqn8b2rp0 — errorLogs rows (schema.ts) carry
+		// The errorLogs rows (schema.ts) carry
 		// NEITHER a client-owner field (no `createdBy`-equivalent, no per-tenant
 		// namespace) NOR any conceivable client owner: they are fleet-operations
 		// monitoring data (deployment/functionName/stackTrace across ALL
@@ -12659,7 +13831,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			paginationMax: 200,
 		},
 		async ({ deployment, limit, fields, cursor }) => {
-			// k177617dqg6z5c099p1rdp5rqn8b2rp0 — errorLogs has no client-owner
+			// The errorLogs table has no client-owner
 			// field; the defineTool wrapper enforces master for oauthCtx callers,
 			// this redundant in-handler check covers the legacy-bearer path the
 			// same way delete_bu/guardMasterOnly already does elsewhere.
@@ -12681,7 +13853,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				const effectiveLimit =
 					limit === undefined ? undefined : clampLimit(limit);
 
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
+				// Master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
 				const errors = await convex.query("errorMonitor:listErrors", {
 					deployment,
@@ -12690,8 +13862,12 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					createdBefore,
 					...doorClaim("errorMonitor:listErrors", undefined),
 				});
-				const filteredErrors = requireRows(errors, "list_errors", "errorMonitor:listErrors", "an array of errors");
-
+				const filteredErrors = requireRows(
+					errors,
+					"list_errors",
+					"errorMonitor:listErrors",
+					"an array of errors",
+				);
 
 				// S3.3 B8 follow-up — emit nextCursor when page is full.
 				const requestedLimit = effectiveLimit ?? 20;
@@ -12745,13 +13921,13 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	defineTool(
 		server,
 		authCtx,
-		// k177617dqg6z5c099p1rdp5rqn8b2rp0 — see list_errors above: errorLogs
+		// See list_errors above: errorLogs
 		// has no client-owner field; master-only, same class fix.
 		{ kind: "master" },
 		"get_error",
 		"Fetch a single error log entry by Convex document ID, including full stack trace and issue linkage. " +
 			"WHEN: use after list_errors to retrieve the full stack trace for a specific error entry. " +
-			"EXAMPLE: get_error errorId='j57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_error errorId='j57fakefakefakefakefakefakefakef'.",
 		{
 			errorId: errorIdSchema.describe(
 				"Convex document ID of the errorLogs entry",
@@ -12765,15 +13941,15 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			outputSchema: getErrorServedOutputSchema,
 		},
 		async ({ errorId }) => {
-			// k177617dqg6z5c099p1rdp5rqn8b2rp0 — redundant legacy-bearer guard,
+			// Redundant legacy-bearer guard,
 			// same pattern as list_errors above.
 			const masterDenied = guardMasterOnly("get_error");
 			if (masterDenied) return masterDenied;
 			try {
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 — master-only tool now; no
+				// Master-only tool now; no
 				// per-row scope filter needed (errorLogs has no owner field).
 				const error = await convex.query("errorMonitor:getError", {
-					errorId: errorId as Id<"errorLogs">,
+					errorId,
 					...doorClaim("errorMonitor:getError", undefined),
 				});
 				const filteredError = error;
@@ -12799,7 +13975,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// ── get_tool_usage ──────────────────────────────────────────────────────────
 	//
 	// Which MCP tools a caller has called in its organisation: {tool, firstAt,
-	// lastAt, count}[] (task k17cbr6y6da096t5e1k869kgb18hd0ht). The Convex door
+	// lastAt, count}[]. The Convex door
 	// (toolUsage:getToolUsage) decides who may read whom: the caller's own rows, any
 	// caller of its organisation for an org admin or the fleet, a refusal otherwise.
 	defineTool(
@@ -12848,14 +14024,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					orgSlug,
 				);
 				if ("denied" in usageReader) return mcpError(usageReader.denied);
-				const rows = await convex.query(
-					"toolUsage:getToolUsage",
-					{
-						...(caller !== undefined ? { caller } : {}),
-						...usageReader.args,
-						...masterSelfReadKey(oauthCtx, caller, orgSlug),
-					},
-				);
+				const rows = await convex.query("toolUsage:getToolUsage", {
+					...(caller !== undefined ? { caller } : {}),
+					...usageReader.args,
+					...masterSelfReadKey(oauthCtx, caller, orgSlug),
+				});
 				if (!Array.isArray(rows)) {
 					return mcpBackendShapeMismatch(
 						"get_tool_usage",
@@ -12865,9 +14038,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				}
 				const capped = capPage(rows, "get_tool_usage", "array");
 				return {
-					content: [
-						{ type: "text", text: capped.text },
-					],
+					content: [{ type: "text", text: capped.text }],
 					// The bare array, or the declared cut (capPage).
 					structuredContent: capped.structured,
 				};
@@ -12899,8 +14070,10 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		{
 			ownerUserId: z
 				.string()
-				.describe("The person, by Clerk user ID (user_...): the same subject get_tool_usage takes after 'user:'. " +
-					"Reading another member needs an organisation admin role."),
+				.describe(
+					"The person, by Clerk user ID (user_...): the same subject get_tool_usage takes after 'user:'. " +
+						"Reading another member needs an organisation admin role.",
+				),
 			orgSlug: z
 				.string()
 				.optional()
@@ -12923,11 +14096,12 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					doorClaim("toolUsage:usageByOwner", undefined),
 					orgSlug,
 				);
-				if ("denied" in ownerUsageReader) return mcpError(ownerUsageReader.denied);
-				const rows = await convex.query(
-					"toolUsage:usageByOwner",
-					{ ownerUserId, ...ownerUsageReader.args },
-				);
+				if ("denied" in ownerUsageReader)
+					return mcpError(ownerUsageReader.denied);
+				const rows = await convex.query("toolUsage:usageByOwner", {
+					ownerUserId,
+					...ownerUsageReader.args,
+				});
 				if (!Array.isArray(rows)) {
 					return mcpBackendShapeMismatch(
 						"get_owner_tool_usage",
@@ -12935,11 +14109,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 						"an array of usage rows",
 					);
 				}
-				const capped = capPageMirrored(
-					rows,
-					"get_owner_tool_usage",
-					"array",
-				);
+				const capped = capPageMirrored(rows, "get_owner_tool_usage", "array");
 				return {
 					// The text is the structuredContent as JSON (capPageMirrored).
 					content: [{ type: "text", text: capped.text }],
@@ -12959,9 +14129,9 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// connector calls whoami first, then uses suggested_orchestrator_id as `from`
 	// on all subsequent send_message / create_task calls.
 	//
-	// Customer friction closed: Nadia Day 92 Acme RH skill had to ask the user
-	// for orchestrator_id because no programmatic discovery path existed from
-	// the bearer scope context. Mission k57a36y8w5t085bqr23dsmvb2d882506 A3.
+	// Customer friction closed: a client skill had to ask the user for
+	// orchestrator_id because no programmatic discovery path existed from the
+	// bearer scope context.
 	//
 	// suggested_orchestrator_id derivation rule:
 	//   - master scope → "master"
@@ -12979,7 +14149,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		"whoami",
 		"Report who this connection acts as and what it may read and write, read from its own credential only. " +
-			"Returns { agent_id, agent_name, agent_status, org_slug, role, suggested_orchestrator_id, acting_name, default_write_namespace, writableNamespaces, namespaceReadPrefixes, namespaceWritePrefixes, fromAllowList, scope_profile_name, actor, caller_id, agent_unresolved_reason }: agent_id is the permanent ID tools take as an agent ID, suggested_orchestrator_id the name to pass where a tool asks which orchestrator acts, default_write_namespace where a write lands when no namespace is given. " +
+			"Returns { agent_id, agent_name, agent_status, org_slug, role, suggested_orchestrator_id, acting_name, default_write_namespace, writableNamespaces, namespaceReadPrefixes, namespaceWritePrefixes, fromAllowList, scope_profile_name, actor, caller_id, agent_unresolved_reason, session_day, session_date }: agent_id is the permanent ID tools take as an agent ID, suggested_orchestrator_id the name to pass where a tool asks which orchestrator acts, default_write_namespace where a write lands when no namespace is given, session_day the VantagePeers day number and session_date the UTC date (YYYY-MM-DD) it belongs to, both derived from the server clock (Day 1 = 2026-03-06 UTC): read them instead of typing a day. " +
 			"WHEN: use when a call needs your agent ID, orchestrator name or namespaces, instead of asking the user. " +
 			"EXAMPLE: whoami (no arguments).",
 		{},
@@ -13031,7 +14201,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 
 			const identity = resolveWhoamiIdentity(oauthCtx, process.env);
 			const acting = resolveActingAgent(oauthCtx, verifiedActor);
+			// One clock read feeds both fields, so the day and its date agree.
+			const nowMs = Date.now();
 			const result = {
+				session_day: deriveSessionDay(nowMs),
+				session_date: new Date(nowMs).toISOString().slice(0, 10),
 				scope_profile_name: scopeProfileName,
 				fromAllowList,
 				namespaceReadPrefixes,
@@ -13077,8 +14251,8 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// LECTURE — pure lint, no DB write. Runs all VP write-path validation axes
 	// at once and returns ALL failures in a single response. Orchestrators call
 	// this before the real create_task / update_task / complete_task /
-	// send_message to avoid the 2-3 sequential hook-rejection loops that
-	// Laurent Day 92 diagnosed ("tu échoue 2 ou 3 fois à chaque fois").
+	// send_message to avoid the 2-3 sequential hook-rejection loops a caller
+	// otherwise went through.
 	//
 	// Axes covered (replaces 5 retired PreToolUse hooks):
 	//   1. VERIFICATION: + TESTS: presence  → auto-inject-warn
@@ -13091,8 +14265,6 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	// Retired hooks: enforce-task-quality.py, enforce-task-delegation.py,
 	//   enforce-no-task-in-message.py, enforce-evidence-bound-completion.py,
 	//   enforce-friction-field.py
-	//
-	// Day 92 F1 — mission k57a36y8w5t085bqr23dsmvb2d882506
 
 	defineTool(
 		server,
@@ -13150,7 +14322,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_task ────────────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix (task k172735brsw6bc3j2dkkkfxqrx88kkjq).
+	// Phase 1 get_by_id surface fix.
 	// Pi reported get_<entity>_by_id surface incomplete. Convex tasks:getById exists.
 	defineTool(
 		server,
@@ -13162,11 +14334,13 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		"get_task",
 		"Fetch one task by its taskId. " +
-			"Returns { _id, _creationTime, title, description?, assignedTo, assignedToId?, priority, status, project?, tags?, dependsOn?, missionId?, completionNote?, completionOutcome?, workSegments?[{ start }], estimatedMinutes?, actualMinutes?, startedAt?, completedAt?, dueDate?, blockedOnTaskId?, blockedCause?, deliverableState? { state, checkedAt }, deliverableDivergence?, queueRank?, createdBy?, createdAt?, updatedAt?, orgId? }, the stored task; queueRank is its place in its assignee's queue (1 = next) and is present when the task is ranked; deliverableDivergence is present when a published deliverable is still open. A task you may not read, or that does not exist, is an error result ('Task not found'). " +
+			"Returns { _id, _creationTime, title, description?, assignedTo, assignedToId?, priority, status, project?, tags?, dependsOn?, missionId?, completionNote?, completionOutcome?, workSegments?[{ start }], estimatedMinutes?, actualMinutes?, startedAt?, completedAt?, dueDate?, blockedOnTaskId?, blockedCause?, deliverableState? { state, checkedAt }, deliverableDivergence?, queueRank?, repo?, routeOverrideReason?, createdBy?, createdAt?, updatedAt?, orgId? }, the stored task; repo is the repository ('owner/name') the task is about, as stored at create_task; queueRank is its place in its assignee's queue (1 = next) and is present when the task is ranked; deliverableDivergence is present when a published deliverable is still open. A task you may not read, or that does not exist, is an error result ('Task not found'). " +
 			"WHEN: use when you hold a taskId and need the full record: the brief in description, its work segments and its completion note. " +
-			"EXAMPLE: get_task taskId='k172735brsw6bc3j2dkkkfxqrx88kkjq'.",
+			"EXAMPLE: get_task taskId='k17fakefakefakefakefakefakefakef'.",
 		{
-			taskId: taskIdSchema.describe("The task to fetch: its taskId as returned by create_task, list_tasks or search_tasks_by_keyword."),
+			taskId: taskIdSchema.describe(
+				"The task to fetch: its taskId as returned by create_task, list_tasks or search_tasks_by_keyword.",
+			),
 		},
 		{
 			outputSchema: getTaskServedOutputSchema,
@@ -13189,7 +14363,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				if (!rowVisibleToActorTenant(oauthCtx, row)) {
 					return mcpError(`Task not found: ${taskId}`);
 				}
-				// k174y9ra7pp8zed3bcczk6xaed8cpynp — tasks carry `assignedTo` as a
+				// Tasks carry `assignedTo` as a
 				// per-row grant distinct from `createdBy` (convex/tasks.ts L88-89
 				// ORs createdBy===caller || assignedTo===caller for task-scoped
 				// mutations); mirror that OR here so a non-creator assignee can see
@@ -13202,11 +14376,14 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					return mcpError(`Task not found: ${taskId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -13217,7 +14394,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_fix_pattern ─────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix. Convex fixPatterns:get exists.
+	// Phase 1 get_by_id surface fix. Convex fixPatterns:get exists.
 	// oracle-justified: crud is `?` because fixPatterns:get loads one pattern by id and then lists its attempts
 	//   (ctx.db.get plus an indexed take(100)), a get+list composite the closed verb set has no single
 	//   value for; search_fix_patterns is a pure SEARCH.
@@ -13233,9 +14410,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		"Fetch a single fix pattern by its patternId, with up to 100 of its fix attempts. " +
 			"Returns { _id, _creationTime, symptom, rootCause, validatedFix?, files?, tags, stack, sourceProject, linkedIssueIds?, createdBy, severity, createdAt, updatedAt, attempts[{ _id, description, commit?, worked, why, createdBy, createdAt }] }. A pattern you may not read is refused with RBAC_DENIED, and one that does not exist is an error result ('Fix pattern not found'). " +
 			"WHEN: use when you have a patternId from list_fix_patterns/search_fix_patterns and need the full record with attempts history. " +
-			"EXAMPLE: get_fix_pattern patternId='m9748paffd0emrbwyskj868e1x88kvhj'.",
+			"EXAMPLE: get_fix_pattern patternId='m97fakefakefakefakefakefakefakef'.",
 		{
-			patternId: patternIdSchema.describe("The fix pattern to fetch, by the patternId create_fix_pattern, search_fix_patterns or list_fix_patterns returns."),
+			patternId: patternIdSchema.describe(
+				"The fix pattern to fetch, by the patternId create_fix_pattern, search_fix_patterns or list_fix_patterns returns.",
+			),
 		},
 		{
 			outputSchema: getFixPatternServedOutputSchema,
@@ -13253,8 +14432,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 				// attempts are read. Master forwards none.
 				// The wrapped client forwards the acting agent's verifiedActor for a
 				// non-master bearer only (verifiedActor.ts MASTER_UNNARROWED_DOORS): a
-				// fleet-master seat lists every pattern, so it reads every pattern
-				// (task k17a388w6d0cxmyw8gfk5tryp18hvw2k).
+				// fleet-master seat lists every pattern, so it reads every pattern.
 				const row = await convex.query("fixPatterns:get", {
 					patternId,
 					...rosterClaimArgs(oauthCtx),
@@ -13275,11 +14453,14 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -13290,7 +14471,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_mandate ─────────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix. Convex mandates:get exists.
+	// Phase 1 get_by_id surface fix. Convex mandates:get exists.
 	defineTool(
 		server,
 		authCtx,
@@ -13302,7 +14483,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		"get_mandate",
 		"Fetch a single spending mandate by its Convex document ID with limits, current spend, and approver chain. " +
 			"WHEN: use when you have a mandateId from list_mandates and need the full record before validateSpending/settleMandate. " +
-			"EXAMPLE: get_mandate mandateId='k57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_mandate mandateId='k57fakefakefakefakefakefakefakef'.",
 		{
 			mandateId: mandateIdSchema.describe("Mandate document ID"),
 		},
@@ -13315,8 +14496,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		},
 		async ({ mandateId }) => {
 			try {
-				// k177617dqg6z5c099p1rdp5rqn8b2rp0 / k174y9ra7pp8zed3bcczk6xaed8cpynp —
-				// same carrier as list_mandates above: mandates rows carry
+				// Same carrier as list_mandates above: mandates rows carry
 				// `requestedBy` AND `fulfilledBy`, not `createdBy`/`namespace`.
 				// cloud-identity 0.5.0's `grantFields` consults both directly —
 				// no createdBy-remap workaround needed.
@@ -13349,7 +14529,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_repo_mapping ────────────────────────────────────────────────────────
-	// Day 100 — Phase 1 get_by_id surface fix. Convex githubRepoMapping:getByRepo exists.
+	// Phase 1 get_by_id surface fix. Convex githubRepoMapping:getByRepo exists.
 	// Lookup key is `repo` (string e.g. "vantageos-agency/vantage-peers-plugin"), not a doc ID.
 
 	// oracle-justified: a single-row lookup by repo key, so its verb (READ-GET) differs from
@@ -13407,7 +14587,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 							};
 				const scoped = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					rowWithCreatedBy as any,
+					rowWithCreatedBy,
 				);
 				const filtered =
 					scoped == null
@@ -13433,7 +14613,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_message ─────────────────────────────────────────────────────────────
-	// Day 100 — Phase 2b get_by_id surface fix (task k172735brsw6bc3j2dkkkfxqrx88kkjq).
+	// Phase 2b get_by_id surface fix.
 	// Convex messages:getById landed in Phase 2a (PR #735, commit 2ebdaba).
 	// Note: episodes were dropped from Phase 2b scope — episodes are stored as
 	// memories with episode metadata (no separate table), use get_memory instead.
@@ -13450,9 +14630,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			"Returns { _id, _creationTime, from, fromId?, fromInstanceId?, channel, content, sessionDay?, tenantId?, tenantOrgId?, createdAt }: from is the sender, tenantId the organisation it was sent in. A message you may not read, or that does not exist, is an error result ('Message not found'). " +
 			"WHEN: use when you have a messageId from list_messages/check_messages and need the raw row (e.g. " +
 			"for read-receipt audit, delete confirmation, or referencing in a fix pattern). " +
-			"EXAMPLE: get_message messageId='jn7eg21wdaxzdcpdxwkvhaxqnh88jqg2'.",
+			"EXAMPLE: get_message messageId='jn7fakefakefakefakefakefakefakef'.",
 		{
-			messageId: messageIdSchema.describe("The message: its messageId as returned by send_message, list_messages or search_messages_by_keyword."),
+			messageId: messageIdSchema.describe(
+				"The message: its messageId as returned by send_message, list_messages or search_messages_by_keyword.",
+			),
 		},
 		{
 			outputSchema: getMessageServedOutputSchema,
@@ -13492,7 +14674,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 							};
 				const scoped = scopeFilterGet(
 					oauthCtx ?? DENIED_SCOPE_CTX,
-					rowWithCreatedBy as any,
+					rowWithCreatedBy,
 				);
 				const filtered =
 					scoped == null
@@ -13508,11 +14690,14 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					return mcpError(`Message not found: ${messageId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -13523,7 +14708,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 	);
 
 	// ── get_recurring_task ──────────────────────────────────────────────────────
-	// Day 100 — Phase 2b get_by_id surface fix. Convex recurringTasks:getById
+	// Phase 2b get_by_id surface fix. Convex recurringTasks:getById
 	// landed in Phase 2a (PR #735, commit 2ebdaba).
 	defineTool(
 		server,
@@ -13538,7 +14723,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 			"Returns { _id, _creationTime, title, description?, assignedTo, assignedToId?, priority, project?, tags?, cronExpression, nextRunAt, lastCreatedAt?, lastTaskId?, skippedRuns?, lastSkippedAt?, lastSkipReason?, active, createdBy, orgId? }, the stored template; a template you may not read, or that does not exist, is an error result ('Recurring task not found'). " +
 			"lastTaskId is the last task the schedule created; skippedRuns counts the consecutive runs that created nothing because that task was still open, and resets when a task is created. " +
 			"WHEN: use when you hold a recurringTaskId and need its schedule, assignee and last run. " +
-			"EXAMPLE: get_recurring_task recurringTaskId='k57dy3049btafda9m2f5d2ggk987ph3f'.",
+			"EXAMPLE: get_recurring_task recurringTaskId='k57fakefakefakefakefakefakefakef'.",
 		{
 			recurringTaskId: recurringTaskIdSchema.describe(
 				"The recurring template: its ID as returned by create_recurring_task or list_recurring_tasks.",
@@ -13563,11 +14748,14 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					return mcpError(`Recurring task not found: ${recurringTaskId}`);
 				}
 				// The same object is the text (unchanged) and the structuredContent the
-				// outputSchema validates (task k1793xkjhzh1xm23gmmwjgwfyx8htbv0).
+				// outputSchema validates.
 				const structured: Record<string, unknown> = filtered;
 				return {
 					content: [
-						{ type: "text" as const, text: JSON.stringify(structured, null, 2) },
+						{
+							type: "text" as const,
+							text: JSON.stringify(structured, null, 2),
+						},
 					],
 					structuredContent: structured,
 				};
@@ -13584,27 +14772,23 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 
 	// ── validate_okf_bundle (B1 — OKF Phase 2-A) ──────────────────────────────
 	// Thin proxy to convex action `okfBundleNode:validateOkfBundle`. Read-only;
-	// validates bundle conformance per RFC §3.5 without importing it. Mission
-	// k5779qbxhwrfjmj02t31yvehns8911jp, task k1796g7g7y03gn9rd6z7psenk98910vt.
+	// validates bundle conformance per RFC §3.5 without importing it.
 	registerValidateOkfBundle(server, convex);
 
 	// ── import_okf_bundle (B2 — OKF Phase 2-B) ────────────────────────────────
 	// Thin proxy to convex action `okfBundleNode:importOkfBundle`. Mutation;
 	// imports memories+briefings+tasks into target namespace with dedup-by-content.
-	// Mission k5779qbxhwrfjmj02t31yvehns8911jp, task k17fja9v7pgnf25yvzkwrj5ch5891bb3.
 	registerImportOkfBundle(server, convex, oauthCtx);
 
 	// ── store_document_chunked + soft_delete_document (B5 — KB ingest) ─────────
 	// Thin proxies to convex actions `kb:storeDocumentChunked` and
 	// `kb:softDeleteDocument`. Ingest pipeline: upload binary → text extract →
 	// chunk → store at namespace team/<orgId>/<docId>. Requires Clerk JWT org_id.
-	// Mission k5779qbxhwrfjmj02t31yvehns8911jp, task k17bdmhr2hffhz2t96p65j70nh891wcp.
 	registerKbIngestTools(server, convex, oauthCtx);
 
 	// ── improvisation_digest (PR-I — Bloc A T-GREEN) ──────────────────────────
 	// Advisory scan of VP tasks+messages+memories for fleet/state claims without
-	// source citation line (Eta heuristic, Pi-approved Option C).
-	// Mission k571gcctka8mq5jbkgpj0a0b2n892ctg.
+	// source citation line (Eta heuristic, design option C).
 	defineTool(
 		server,
 		authCtx,
@@ -13633,10 +14817,11 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 					true,
 				);
 				if (actorDenied) return actorDenied;
-				const result = await convex.query(
-					"improvisationDigest:scanWindow",
-					{ windowDays, orchestrators, ...doorClaim("improvisationDigest:scanWindow") },
-				);
+				const result = await convex.query("improvisationDigest:scanWindow", {
+					windowDays,
+					orchestrators,
+					...doorClaim("improvisationDigest:scanWindow"),
+				});
 				const served = withRealOrchestratorNames(result);
 				return {
 					content: [{ type: "text", text: JSON.stringify(served, null, 2) }],

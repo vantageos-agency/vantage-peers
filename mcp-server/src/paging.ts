@@ -167,7 +167,7 @@ export function decodeCursor(
  * `btoa(JSON.stringify({ time, id }))`, standard base64. That token is opaque to
  * the MCP layer and is forwarded to the door VERBATIM; decodeCursor does not
  * model it, so a tool that forwards such a cursor tests this FIRST. This is the
- * one place that knows the shape (task k17egc72db260vvsg39qvvcnd18jx3w3).
+ * one place that knows the shape.
  */
 export function isBackendTimeIdCursor(
 	token: string | null | undefined,
@@ -191,8 +191,8 @@ export function isBackendTimeIdCursor(
 }
 
 /**
- * The tool result for a cursor ARGUMENT that does not decode (task
- * k171rk9evy8yy48tfx765zqwk18hwdvh; resources/references/mcp-standard.md
+ * The tool result for a cursor ARGUMENT that does not decode
+ * (resources/references/mcp-standard.md
  * C-11 (b), after SEP-1303): `isError: true`, and a `structuredContent` that
  * carries ONLY `{ error: { code: "invalid_cursor", message } }`, so a caller
  * branches on a stable machine code rather than on the text. The text is the
@@ -279,7 +279,7 @@ export function buildPageResult<T>(input: {
  * is measured on that RAW page and the cursor is anchored on the raw page's
  * last row. Measuring it on the surviving rows reports a narrowed page as a
  * short one, which reads as "the end" and drops the continuation while more
- * pages exist (task k179f1mq0sp896p0jp183b5yks8b12qj).
+ * pages exist.
  *
  * The cursor is the opaque base64url of the raw last row's `_creationTime`.
  * That row may be one the caller cannot see; its creation time is the only

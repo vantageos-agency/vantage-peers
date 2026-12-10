@@ -54,10 +54,13 @@ import { computeBlockedOnMe } from "./lib/blockedOnMe";
 import { rbacDenied, resolveInboxReader } from "./lib/inboxReader";
 import { agentLinkAdmits } from "./lib/agentLinks";
 import { mappingIsProven, ownerOfRepo } from "./githubOwnerBinding";
+import { isCodeWorkTask, isReviewTitleOrTags } from "./lib/codeWorkTask";
 import {
+	prNumberOfReviewTask,
 	repoOfReviewTask,
 	requireReviewOverrideRouted,
 	requireTaskRoutedAsDeclared,
+	validRouteOverride,
 } from "./lib/taskRouting";
 import {
 	afterDeliveryWork,
@@ -86,6 +89,7 @@ import {
 } from "./lib/verifiedOrg";
 import type { VerifiedOrg } from "./lib/verifiedOrg";
 import {
+	ADMIN_ROLE,
 	assertMemberIsAdmin,
 	assertTaskVisibleToCaller,
 	resolveHumanActor,
@@ -101,6 +105,7 @@ import { isFleetSystemCaller } from "./lib/systemCaller";
 import {
 	assigneeIdFromAgentIdForRead,
 	compareQueueOrder,
+	firstReadyInQueue,
 	loadTaskOfPrincipalOrg,
 	OPEN_QUEUE_STATUSES,
 	QUEUE_MAX_TASKS,
@@ -127,6 +132,8 @@ import {
 	requireAssigneeId,
 } from "./lib/taskActors";
 import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
+import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
 	refuseClaimlessServiceAccount,
 	requireClaimedCaller,
@@ -431,9 +438,7 @@ export async function requireAuthenticatedCaller(
 // the assignee could stamp review-ness onto any task it holds, hand it away, and keep
 // the authority it should have lost at handoff (derive-never-type: authorization must
 // not be decided by a caller-supplied, post-create-mutable value).
-function computeIsReviewTask(title: string, tags?: string[]): boolean {
-	return /^\[review\]/i.test(title) || (tags?.includes("review") ?? false);
-}
+const computeIsReviewTask = isReviewTitleOrTags; // convex/lib/codeWorkTask.ts
 
 // isReviewTask — the authorization predicate gating the reviewer-reclaim branch
 // (task k17e1ar4s7pspb0rs74ms25hmd8dhv01). Reads ONLY the immutable `isReviewTask`
@@ -622,6 +627,11 @@ const taskFullValidator = v.object({
 	assignedToId: v.optional(v.string()),
 	// Position in the assignee's work queue (see convex/schema.ts queueRank).
 	queueRank: v.optional(v.number()),
+	// Why a queue coordinator started this task out of queue order (tasks:start).
+	outOfOrderReason: v.optional(v.string()),
+	// The repository this task is about, and why it was assigned against its route (schema.ts).
+	repo: v.optional(v.string()),
+	routeOverrideReason: v.optional(v.string()),
 	lastActedBy: v.optional(v.string()), // human actor "user:<subject>" (memberActorOf)
 	isReviewTask: v.optional(v.boolean()), // create-time review-ness, immutable (Eta REVISE #1254)
 	// R-18 import idempotency key; only OKF-imported rows carry it.
@@ -737,13 +747,18 @@ const createTaskArgsValidatorWithCredential = {
 	// reading of that artifact (convex/taskDeliverable.ts). Public door only: the
 	// webhook mirror does not accept it.
 	deliverable: v.optional(deliverableValidator),
-	// The repository ("owner/name") this task is about. A check parameter only: it
-	// is never stored. For an organisation that adopted explicit review routing the
-	// assignment must follow the route that org declared for it (lib/taskRouting.ts).
+	// The repository ("owner/name") this task is about. STORED on the task. For an
+	// organisation that adopted explicit routing the assignment must follow the route
+	// that org declared for it, and code work with no repo is refused (lib/taskRouting.ts).
 	repo: v.optional(v.string()),
+	// Why this task is assigned against the repo's route (10+ chars). Excuses the
+	// assignee comparison only, and is RECORDED on the task.
+	routeOverrideReason: v.optional(v.string()),
 };
 
 interface CreateTaskArgs {
+	repo?: string;
+	routeOverrideReason?: string;
 	title: string;
 	description?: string;
 	project?: string;
@@ -759,6 +774,9 @@ interface CreateTaskArgs {
 	createdBy: string;
 	lastActedBy?: string;
 	deliverable?: { pkg: string; export: string };
+	// The by_review_pr key, stamped by `create` for a review task whose PR its title names.
+	reviewPrRepoFullName?: string;
+	reviewPrNumber?: number;
 }
 
 // Shared insert body for `create` (public, identity-gated) and
@@ -923,6 +941,7 @@ export const create = mutation({
 			assignedTo: assignedToName,
 			assignedToAgentId,
 			repo,
+			routeOverrideReason,
 			...taskArgs
 		} = args;
 		// SECURITY REMEDIATION (task k1712yrxjr570m6ks81rnhjh5n8cryf0) — this
@@ -1009,6 +1028,18 @@ export const create = mutation({
 			}
 		}
 		const rowOrgId = forOrg?.orgSlug ?? orgIdForWrite(scope, "tasks:create");
+		// The fleet's own work orders are written in English (task
+		// k176hj04wwnpv5shn5x61dw93s8cepdh). Judged on the FINAL scope, after a stamped
+		// create has become an ordinary member of its org: a client organisation writes
+		// in its own language and is never refused here. Judged after the caller is
+		// verified, so a refused caller learns nothing of the rule.
+		if (scope.isMaster) {
+			requireEnglishWorkOrder(
+				{ title: taskArgs.title, description: taskArgs.description },
+				"tasks:create",
+				await fleetRosterNameWords(ctx.db),
+			);
+		}
 		// M7: the assignee BY ID, in the org the row will live in. A label with no
 		// active agent there (unknown, or registered only in another org) is
 		// refused before anything is written.
@@ -1064,6 +1095,11 @@ export const create = mutation({
 		// The route is judged on the STORED task (its assignedToId), after the insert, inside
 		// the same transaction: a refusal rolls the insert back.
 		const routedRepo = isReview ? repoOfReviewTask(taskArgs.title, repo) : repo;
+		const override = validRouteOverride(routeOverrideReason, "tasks:create");
+		const routeFields = {
+			...(routedRepo !== undefined ? { repo: routedRepo } : {}),
+			...(override !== undefined ? { routeOverrideReason: override } : {}),
+		};
 		const judgeRoute = async (taskId: Id<"tasks">): Promise<Id<"tasks">> => {
 			await requireTaskRoutedAsDeclared(ctx, {
 				door: "tasks:create",
@@ -1072,9 +1108,29 @@ export const create = mutation({
 				isReview,
 				tenant: rowOrgId,
 				clerkOrgId: scope.orgClerkId,
+				codeWork: isCodeWorkTask(taskArgs),
+				overridden: override !== undefined,
 			});
 			return taskId;
 		};
+		// ONE open review task per PR, decided by the by_review_pr key in this same
+		// mutation (serializable: the check and the insert cannot interleave with another
+		// create or the webhook). Only rows of the tenant the new row will live in are
+		// judged, so a refusal never names another organisation's task.
+		const reviewPrNumber = isReview ? prNumberOfReviewTask(taskArgs.title) : undefined;
+		const reviewKey =
+			routedRepo !== undefined && reviewPrNumber !== undefined
+				? { reviewPrRepoFullName: routedRepo, reviewPrNumber }
+				: {};
+		if (routedRepo !== undefined && reviewPrNumber !== undefined) {
+			const tenant = linkedAssignee?.orgSlug ?? rowOrgId;
+			const open = await findOpenReviewTasksInOrg(ctx, tenant, routedRepo, reviewPrNumber);
+			if (open.length > 0) {
+				throw new ConvexError(
+					`REVIEW_TASK_EXISTS: ${routedRepo} PR #${reviewPrNumber} already has an open review task ${open[0]._id}; reuse it (update or comment on it) instead of creating another — ${JSON.stringify({ code: "REVIEW_TASK_EXISTS", taskId: open[0]._id, repo: routedRepo, prNumber: reviewPrNumber, door: "tasks:create" })}`,
+				);
+			}
+		}
 		// A fleet-master row (no organisation slug) carries the operator organisation's
 		// permanent ID, so the erase rule can place it.
 		const fleetClerkOrgId =
@@ -1092,7 +1148,7 @@ export const create = mutation({
 			return await judgeRoute(
 				await insertTask(
 					ctx,
-					{ ...taskArgs, assignedTo, createdBy: actor, lastActedBy: actor },
+					{ ...taskArgs, ...routeFields, ...reviewKey, assignedTo, createdBy: actor, lastActedBy: actor },
 					linkedAssignee?.orgSlug ?? rowOrgId,
 					undefined,
 					{ createdById: actor, assignedToId },
@@ -1111,7 +1167,13 @@ export const create = mutation({
 		return await judgeRoute(
 			await insertTask(
 				ctx,
-				{ ...taskArgs, assignedTo, createdBy: scope.callerLabel ?? taskArgs.createdBy },
+				{
+					...taskArgs,
+					...routeFields,
+					...reviewKey,
+					assignedTo,
+					createdBy: scope.callerLabel ?? taskArgs.createdBy,
+				},
 				linkedAssignee?.orgSlug ?? rowOrgId,
 				undefined,
 				{ ...(createdById !== undefined ? { createdById } : {}), assignedToId },
@@ -1223,6 +1285,9 @@ export const get = query({
 			createdById: v.optional(v.string()),
 			assignedToId: v.optional(v.string()),
 			queueRank: v.optional(v.number()), // position in the assignee's queue (schema.ts)
+			outOfOrderReason: v.optional(v.string()), // coordinator's reason for an out-of-order start (schema.ts)
+			repo: v.optional(v.string()), // the repository this task is about (schema.ts)
+			routeOverrideReason: v.optional(v.string()), // why it was assigned against the route (schema.ts)
 			lastActedBy: v.optional(v.string()), // human actor "user:<subject>" (memberActorOf)
 			isReviewTask: v.optional(v.boolean()), // create-time review-ness, immutable (Eta REVISE #1254)
 			// R-18 import idempotency key; only OKF-imported rows carry it.
@@ -1358,6 +1423,9 @@ export const getById = query({
 			createdById: v.optional(v.string()),
 			assignedToId: v.optional(v.string()),
 			queueRank: v.optional(v.number()), // position in the assignee's queue (schema.ts)
+			outOfOrderReason: v.optional(v.string()), // coordinator's reason for an out-of-order start (schema.ts)
+			repo: v.optional(v.string()), // the repository this task is about (schema.ts)
+			routeOverrideReason: v.optional(v.string()), // why it was assigned against the route (schema.ts)
 			lastActedBy: v.optional(v.string()), // human actor "user:<subject>" (memberActorOf)
 			isReviewTask: v.optional(v.boolean()), // create-time review-ness, immutable (Eta REVISE #1254)
 			// R-18 import idempotency key; only OKF-imported rows carry it.
@@ -2554,6 +2622,9 @@ export const update = mutation({
 		// authorisation as every other field of this update; a change clears the
 		// stale `deliverableState` and schedules a fresh reading.
 		deliverable: v.optional(deliverableValidator),
+		// Why a reassignment goes against the route of the task's stored repo (10+
+		// chars). Excuses the assignee comparison only; recorded on the task.
+		routeOverrideReason: v.optional(v.string()),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
@@ -2689,6 +2760,9 @@ export const update = mutation({
 		if (fields.project !== undefined) {
 			fields.project = requireProject(fields.project, "tasks:update");
 		}
+		// The route override, validated and trimmed before it can be recorded.
+		const routeOverride = validRouteOverride(fields.routeOverrideReason, "tasks:update");
+		if (routeOverride !== undefined) fields.routeOverrideReason = routeOverride;
 
 		// Build patch object with only provided fields
 		const patch: Record<string, any> = { updatedAt: Date.now() };
@@ -2892,6 +2966,26 @@ export const update = mutation({
 		}
 
 		await ctx.db.patch(taskId, patch);
+		// A reassignment is judged against the route of the task's STORED repo, in the
+		// same transaction: a refusal rolls the patch back. A task with no stored repo
+		// (a row from before it was stored) is not judged; an org that did not adopt
+		// routing is not read (lib/taskRouting.ts).
+		if (
+			task.repo !== undefined &&
+			patch.assignedTo !== undefined &&
+			patch.assignedTo !== task.assignedTo
+		) {
+			await requireTaskRoutedAsDeclared(ctx, {
+				door: "tasks:update",
+				repo: task.repo,
+				taskId,
+				isReview: task.isReviewTask === true,
+				tenant: task.orgId,
+				clerkOrgId: task.clerkOrgId,
+				overridden: routeOverride !== undefined,
+				reassignment: true,
+			});
+		}
 
 		if (resolveDeliverable !== undefined) {
 			await ctx.scheduler.runAfter(0, internal.taskDeliverable.resolveTaskDeliverable, {
@@ -3144,17 +3238,8 @@ export const nextForAssignee = query({
 			);
 		}
 		const visible = rows.filter((row) => isRowVisibleToScope(scope, row));
-		visible.sort(compareQueueOrder);
-		for (const row of visible) {
-			let ready = true;
-			for (const depId of row.dependsOn ?? []) {
-				const dep = await ctx.db.get(depId);
-				if (dep === null || dep.status !== "done") {
-					ready = false;
-					break;
-				}
-			}
-			if (!ready) continue;
+		const row = await firstReadyInQueue(ctx, visible);
+		if (row !== undefined) {
 			return {
 				found: true,
 				task: {
@@ -4257,6 +4342,102 @@ async function assertNoConcurrentInProgress(
 	}
 }
 
+/** Shortest reason a queue coordinator may give for starting a task out of order. */
+const OUT_OF_ORDER_REASON_MIN = 10;
+
+// assertStartRespectsQueue - the order gate of tasks:start (task k178zmwzqvcd7famznxc37shns8kq8wm).
+//
+// A task may be started only when it is the one `tasks:nextForAssignee` would hand
+// out (the same `firstReadyInQueue` rule) - but only for an assignee that has at
+// least one READY ranked task: an unranked queue, or one whose ranked tasks are all
+// blocked on unfinished dependencies, keeps today's behaviour. A task blocked on
+// dependencies is never the expected one, so it never makes ANOTHER task wait. The
+// requested task itself, when its dependencies are unfinished, is refused
+// DEPENDENCY_NOT_DONE by the check before this call; a dependency that no longer
+// exists is not caught there (it ignores a missing row), so such a task is not ready
+// here either and the refusal is QUEUE_ORDER_VIOLATION naming the task to take.
+// An assignee holding more than TASK_LIST_SCAN_CAP todo tasks: when none of the
+// scanned rows is ranked the gate is skipped (an unranked queue is unchanged, D2);
+// when a ranked row is seen the full queue cannot be judged and the start is refused
+// QUEUE_TOO_LARGE, as `nextForAssignee` refuses. Applies to every agent of every org:
+// no name is read here.
+//
+// WHO may start out of order, with an explicit reason: a queue coordinator of the
+// task's organisation, read live from `queue_coordinators` by the caller's VERIFIED
+// agent ID (callerActorId) and the task's permanent organisation ID, or the signed-in
+// org:admin person of that organisation (resolveHumanActor already proved tenant and
+// membership). Never the fleet service account's master flag: on the MCP path every
+// agent resolves as master, so it names nobody.
+//
+// Returns the reason to store on the task, or undefined for an in-order start.
+async function assertStartRespectsQueue(
+	ctx: MutationCtx,
+	task: Doc<"tasks">,
+	callerScope: CallerScope,
+	memberActor: string | undefined,
+	outOfOrderReason: string | undefined,
+): Promise<string | undefined> {
+	const door = "tasks:start";
+	if (task.status !== "todo" || task.assignedToId === undefined) return undefined;
+	const assigneeId = task.assignedToId;
+	const rows = await ctx.db
+		.query("tasks")
+		.withIndex("by_assigneeId_status", (q) =>
+			q.eq("assignedToId", assigneeId).eq("status", "todo"),
+		)
+		.take(TASK_LIST_SCAN_CAP + 1);
+	if (rows.length > TASK_LIST_SCAN_CAP) {
+		if (!rows.some((row) => row.queueRank !== undefined)) return undefined;
+		throw queueRefusal(
+			"QUEUE_TOO_LARGE",
+			task._id,
+			`this assignee holds more than ${TASK_LIST_SCAN_CAP} todo tasks; narrow the queue before starting one`,
+		);
+	}
+	// The queue is the assignee's tasks of THIS task's organisation.
+	const queue = rows.filter((row) => row.clerkOrgId === task.clerkOrgId);
+	const expected = await firstReadyInQueue(ctx, queue);
+	if (expected === undefined || expected.queueRank === undefined) return undefined;
+	if (expected._id === task._id) return undefined;
+
+	const instead = `take ${expected._id} ("${expected.title}") instead`;
+	if (outOfOrderReason === undefined) {
+		throw queueRefusal(
+			"QUEUE_ORDER_VIOLATION",
+			task._id,
+			`task ${task._id} is not first in the assignee's queue - ${instead}; a queue coordinator may pass outOfOrderReason (10+ characters) to start out of order [takeInstead=${expected._id}]`,
+		);
+	}
+	const reason = outOfOrderReason.trim();
+	if (reason.length < OUT_OF_ORDER_REASON_MIN) {
+		throw queueRefusal(
+			"QUEUE_ORDER_REASON_TOO_SHORT",
+			task._id,
+			`outOfOrderReason must be at least ${OUT_OF_ORDER_REASON_MIN} characters`,
+		);
+	}
+	let coordinator = false;
+	if (memberActor !== undefined) {
+		coordinator = callerScope.orgRole === ADMIN_ROLE;
+	} else if (callerScope.callerActorId !== undefined && task.clerkOrgId !== undefined) {
+		const callerAgentId = callerScope.callerActorId as Id<"agents">;
+		const taskOrgId = task.clerkOrgId;
+		const entries = await ctx.db
+			.query("queue_coordinators")
+			.withIndex("by_agent", (q) => q.eq("agentId", callerAgentId))
+			.take(8);
+		coordinator = entries.some((row) => sameOrg({ id: row.clerkOrgId }, { id: taskOrgId }));
+	}
+	if (!coordinator) {
+		throw rbacDenied(
+			door,
+			"queue-order-not-coordinator",
+			`task ${task._id} is not first in the assignee's queue (${instead}); only a queue coordinator or an org admin may start out of order`,
+		);
+	}
+	return reason;
+}
+
 // Resumes when the task already carries a segment, keeping the original
 // startedAt; otherwise sets startedAt and opens the first segment.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4276,6 +4457,10 @@ export const start = mutation({
 		// call is refused with no row changed (convex/lib/verifiedOrg.ts).
 		verifiedOrg: v.optional(verifiedOrgValidator),
 		verifiedPerson: v.optional(verifiedPersonValidator),
+		// A queue coordinator (or org admin) starting this task out of queue order
+		// states why: at least 10 characters, stored on the task. Not stored when the
+		// start is in order.
+		outOfOrderReason: v.optional(v.string()),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
@@ -4313,6 +4498,16 @@ export const start = mutation({
 			}
 		}
 
+		// The assignee's explicit queue: only the task `next_task` would hand out may
+		// start, unless a queue coordinator states a reason.
+		const outOfOrderReason = await assertStartRespectsQueue(
+			ctx,
+			task,
+			callerScope,
+			memberActor,
+			args.outOfOrderReason,
+		);
+
 		// Block if caller has a different unclosed in_progress task IN THE SAME
 		// One in_progress task per orchestrator per project; an undefined
 		// project is one shared stream.
@@ -4340,6 +4535,7 @@ export const start = mutation({
 			pausedAt: undefined,
 		};
 		if (memberActor !== undefined) patch.lastActedBy = memberActor;
+		if (outOfOrderReason !== undefined) patch.outOfOrderReason = outOfOrderReason;
 		if (hasSegments) {
 			// Resume — original startedAt is never overwritten, just a new
 			// segment opened on top of the existing history.
@@ -6889,7 +7085,7 @@ export const REVIEW_OPEN_STATUSES = ["todo", "in_progress", "review", "blocked"]
  * own `taskId` (a direct `ctx.db.get`, not a scan) rather than relying on
  * this function to find them.
  */
-async function findOpenReviewTasks(
+export async function findOpenReviewTasks(
 	ctx: MutationCtx,
 	repoFullName: string,
 	prNumber: number,
@@ -6900,6 +7096,36 @@ async function findOpenReviewTasks(
 			.query("tasks")
 			.withIndex("by_review_pr", (q) =>
 				q
+					.eq("reviewPrRepoFullName", repoFullName)
+					.eq("reviewPrNumber", prNumber)
+					.eq("status", status),
+			)
+			.collect();
+		matches.push(...batch);
+	}
+	return matches;
+}
+
+/**
+ * findOpenReviewTasksInOrg — the tenant-scoped twin of findOpenReviewTasks, for the
+ * tasks:create duplicate check. The tenant is the FIRST index-range field
+ * (`by_org_review_pr`), so rows of another organisation are never read, not read and
+ * dropped. `tenant === undefined` is a fleet-master row: `.eq("orgId", undefined)`
+ * matches only rows that carry no orgId.
+ */
+export async function findOpenReviewTasksInOrg(
+	ctx: MutationCtx,
+	tenant: string | undefined,
+	repoFullName: string,
+	prNumber: number,
+): Promise<Doc<"tasks">[]> {
+	const matches: Doc<"tasks">[] = [];
+	for (const status of REVIEW_OPEN_STATUSES) {
+		const batch = await ctx.db
+			.query("tasks")
+			.withIndex("by_org_review_pr", (q) =>
+				q
+					.eq("orgId", tenant)
 					.eq("reviewPrRepoFullName", repoFullName)
 					.eq("reviewPrNumber", prNumber)
 					.eq("status", status),
@@ -6948,6 +7174,10 @@ export const createOrUpdateReviewTask = internalMutation({
 		);
 
 		if (existing.length > 0) {
+			// A task a station wrote (create_task) is the authority for this PR: its
+			// human brief is never overwritten by the webhook boilerplate.
+			const stationWritten = existing.find((row) => row.origin !== "automation");
+			if (stationWritten !== undefined) return stationWritten._id;
 			// Update the most-recently-created open review task in place.
 			const target = existing.reduce((a, b) =>
 				a.createdAt > b.createdAt ? a : b,

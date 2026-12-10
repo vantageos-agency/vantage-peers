@@ -2,8 +2,7 @@ import { isMasterScope, type OAuthContext, seatAgentOf } from "./auth.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // verifiedActor - the agent's unique ID, forwarded to the Convex doors that take
-// an actor (Pi ruling k174d95s5qqy8t2r5rdrz3pr3d8fqv82: the MCP forwards IDs
-// only).
+// an actor (the MCP forwards IDs only).
 //
 // The ID comes from exactly two places, both resolved by Convex and read here
 // off the verified context, never from a tool argument:
@@ -50,7 +49,7 @@ export const VERIFIED_ACTOR_DOORS: ReadonlySet<string> = new Set([
 	// caller's agent ID with `createdById`, and a created mission stores it.
 	"missions:create",
 	"missions:update",
-	// The inbox doors (task k17c5q842gm1gbh0j2qjtc80g18fx5kb): an agent's inbox is
+	// The inbox doors: an agent's inbox is
 	// read, marked and its sent mail deleted BY ITS ID, never by the recipient or
 	// acting-name argument that another org's same-named agent also carries.
 	"messages:checkNewMessages",
@@ -98,12 +97,12 @@ export const VERIFIED_ACTOR_DOORS: ReadonlySet<string> = new Set([
 	// so Convex serves it only with the acting agent's verified ID and refuses the
 	// claimless call (RBAC_DENIED verified-actor-required).
 	"improvisationDigest:scanWindow",
-	// The memory doors the MCP calls (task k1701vj2gxbacdjqr1avpxx7en8hdw2q; listEpisodes declares it too and has no tool): a seat acting for its
+	// The memory doors the MCP calls (listEpisodes declares it too and has no tool): a seat acting for its
 	// org owns `orchestrator/<its own agent ID>`, the ID taken from this verified proof.
 	"memories:storeMemory",
 	"memories:listMemories",
 	"episodes:storeEpisode",
-	// The erase doors (task k170t9bg650dyw6hxjj627p9fx8hhpeq): a seat erases the rows its
+	// The erase doors: a seat erases the rows its
 	// verified agent ID authored, and a diary entry stores that ID as its author.
 	"erase:eraseRow",
 	"memories:redactMemoryContentAsAgent",
@@ -112,11 +111,17 @@ export const VERIFIED_ACTOR_DOORS: ReadonlySet<string> = new Set([
 	// matched against the room's own participant list, never a name in an argument.
 	"debate:postTurn",
 	"debate:getRoom",
-	// The search actions (task k17bcp6jshmj30fqjm3p3nf4qx8hyy94): a seat searching the
+	// The search actions: a seat searching the
 	// `orchestrator/<own agent ID>` it wrote is admitted by that same verified proof.
 	"search:recall",
 	"search:textSearch",
 	"search:hybridSearch",
+	// The MCP Events doors: a seat subscribes
+	// as the agent it verified, by agents-row ID; without it Convex refuses
+	// (principal-required) rather than serve the organisation as one principal.
+	"mcpEvents:subscribe",
+	"mcpEvents:unsubscribe",
+	"mcpEvents:poll",
 ]);
 
 /**
@@ -125,7 +130,7 @@ export const VERIFIED_ACTOR_DOORS: ReadonlySet<string> = new Set([
  * table (fixPatterns:listAll), so it reads every row. The wrapper forwards no
  * actor to these doors for a master bearer, exactly as `rosterClaimArgs` forwards
  * no roster. A non-master bearer is narrowed, and refused (RBAC_DENIED) outside
- * its own rows (task k17a388w6d0cxmyw8gfk5tryp18hvw2k).
+ * its own rows.
  */
 export const MASTER_UNNARROWED_DOORS: ReadonlySet<string> = new Set([
 	"fixPatterns:get",

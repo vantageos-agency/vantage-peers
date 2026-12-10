@@ -15,10 +15,6 @@ import { describe, expect, it } from "vitest";
  * exit code 0. Any unformatted file turns it red and the failure message
  * carries Biome's own output, which names the files.
  *
- * Declared exclusion: mcp-server/src/tools.ts is excluded by an override in
- * biome.json (source-scanning tests read it by line position), so it is not
- * checked here either.
- *
  * Fail-closed: if the Biome binary cannot be found or cannot be spawned, the
  * test FAILS. A gate that cannot run is red, never green.
  *

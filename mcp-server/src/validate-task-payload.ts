@@ -3,9 +3,8 @@
  *
  * Multi-axis payload validator for VantagePeers write-path tools.
  * Replaces 5 sequential PreToolUse hooks with a single lint pass that
- * surfaces ALL failures at once — eliminating the 2-3 retry loops that
- * Laurent Day 92 diagnosed ("tu échoue 2 ou 3 fois à chaque fois avant
- * de pouvoir créer une simple tache!").
+ * surfaces ALL failures at once — eliminating the 2-3 retry loops a caller
+ * otherwise went through before a simple task could be created.
  *
  * Retired hooks this consolidates:
  *   1. enforce-task-quality.py       — VERIFICATION: + TESTS: check
@@ -22,7 +21,7 @@
  *   AUTO-INJECT-WARN: injects placeholder text into modified_payload, returns
  *     valid=true with warnings — tool call proceeds with enriched payload.
  *
- * VantageOS — Day 92 F1
+ * VantageOS — F1
  */
 
 import * as re from "./validate-task-payload-re.js";
@@ -264,7 +263,7 @@ function checkFriction(note: string, acc: Acc): void {
 	acc.auto_inject.push("friction_observed");
 	acc.warnings.push(
 		"AUTO-INJECT: friction_observed missing — added 'friction_observed: none' placeholder. " +
-			"RULE #15 Auto-Amelioration (Day 89): every complete_task must declare observed friction. " +
+			"RULE #15 Auto-Amelioration: every complete_task must declare observed friction. " +
 			"Replace 'none' with what you actually hit, or keep 'none' if truly frictionless.\n" +
 			"FIX: append the following line to completionNote:\n" +
 			"  friction_observed: none",

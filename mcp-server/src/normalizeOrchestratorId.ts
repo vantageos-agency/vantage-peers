@@ -29,7 +29,7 @@
  * than a strict comparison. Uniqueness is enforced first; any widening only
  * after.
  *
- * Reference: PR #667, mission k57a36y8w5t085bqr23dsmvb2d882506.
+ * Reference: PR #667.
  */
 
 /**

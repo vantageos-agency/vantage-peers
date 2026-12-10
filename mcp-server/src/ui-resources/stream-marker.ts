@@ -5,8 +5,6 @@
  * __VP_TOOL_RESULT__<json>__END__ markers to render structured primitives
  * inline (Shadow DOM scoped). The marker is emitted only when
  * VP_EMIT_UI_MARKERS=1, so prod behaviour is unchanged by default.
- *
- * Mission : sigma-vantage-peers-mcp-gui-iframe-embed-v1 (k5730xct6rvrwkvxhy5t5js12d87jwfw).
  */
 
 import { type VpToolResult, VpToolResultSchema } from "./schemas.js";

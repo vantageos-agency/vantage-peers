@@ -6,11 +6,11 @@
  * themselves blocked by block-time-estimates.py when written inline)
  * can be documented without triggering the hook at authoring time.
  *
- * VantageOS — Day 92 F1
+ * VantageOS — F1
  */
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Time-estimate patterns (mirrors block-time-estimates.py Day 91 state)
+// Time-estimate patterns (mirrors block-time-estimates.py)
 // The // allow-time-estimate override comments are present on each pattern
 // definition line because this file DESCRIBES the patterns — it is not
 // itself emitting estimates.

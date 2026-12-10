@@ -1,7 +1,7 @@
 /**
  * A cursor on a whole-list protocol method is refused with -32602 Invalid
- * params. VantagePeers Cloud (HTTP /mcp) and the stdio entry. Task
- * k171rk9evy8yy48tfx765zqwk18hwdvh (mcp-doctor C11).
+ * params. VantagePeers Cloud (HTTP /mcp) and the stdio entry (mcp-doctor
+ * C11).
  *
  * MCP 2025-06-18, utilities/pagination, "Error Handling": "Invalid cursors
  * SHOULD result in an error with code -32602 (Invalid params)."

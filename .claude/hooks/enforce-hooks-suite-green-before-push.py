@@ -218,8 +218,9 @@ def _run_pytest(repo: str) -> tuple[int, list[str], str]:
 
 BOAT_HOST_COMMAND = "/usr/local/bin/boat-test-run"
 BOAT_COULD_NOT_JUDGE = 3
-# Below the 180 s the wiring gives this hook, so a slow run is reported, never killed.
-BOAT_TIMEOUT_SECONDS = 170
+# The window sits at least 30 s below the 600 s wiring timeout in .claude/settings.json,
+# so a slow run is reported as could-not-judge, never killed by the wiring.
+BOAT_TIMEOUT_SECONDS = 540
 
 
 def _on_fleet_host() -> bool:

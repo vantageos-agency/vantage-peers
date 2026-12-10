@@ -1,0 +1,14 @@
+k176k1p4jmp7gzfdepck77vp1x8g5x6d	#525 — la colonne « Copropriété » affiche une seule forme…
+k17drdwe3dgpvbg0wvj19ft87n88w7n5	Thémis — Fetch Légifrance LEGIARTI textes critiques litige décennale
+k17dmjvpsbvzvqhc5f981v0yms8cb2y5	T-PREFLIGHT — transférer l'extraction Gonzalez sur la station de Thémis
+k170davrzpbq9bxbwzspaa6kth88wqce	[DOCTRINE-FIX] Corriger LEGIARTI art. 1792 dans CLAUDE.md Thémis §B
+k17209kp5g6j5evjq5sw5p9ech88wrfj	Thémis — Strategy litige 3 axes + calendrier validation Laurent
+k170zndqg3ynnz6tgtz3msvwax8dj3sp	[META] Extraire mail GMB Iris + dispatcher Thémis mail+AR
+k17djze1znkfq06rb5a3m10yjx8aaj2q	[SEC-PURGE] Purge du repo PUBLIC vantage-peers — REDÉCOUPÉE en 3 volets : texte pur / migration namespace client / renommages. « grep=0 » n'est PLUS le critère global.
+k177s4k501682y61m4jvqe69f58cdw20	Un blocage doit nommer la tâche qui porte la demande, sinon il n'existe que pour celui qui attend
+k176j4s7b88b0qcsg6gew7cz258c929j	La tache de revue est creee en double — deux causes distinctes, pas une
+k17e78re56hk0ps2x3z9w33hz18cc0gw	Tirer du catalogue la règle des noms de variables suffixés
+k170dbr1n1zycpwxthmq941p3h8ccjmq	Confirmer que le contrat que le client corpus respecte est bien celui qui tourne — la version relue vient d'un clone qui ne se met plus à jour
+k17brgnnk1shwfcxkhd523jt358b8t1r	Garde de démarrage anti-dérive : alerter bruyamment si une session d'orchestration démarre sur vantage-peers stdio-local au lieu du HTTP client
+k1792jtztahe2763fhy0ex2rfd8an59j	Installer les 4 skills design dans le workspace sigma + confirmation listing
+k1770awc8jq7bqa6w78jbz5gqx8cdvxj	Bug VantagePeers — une routine quotidienne empile une tâche par jour sans jamais regarder si la précédente est encore ouverte

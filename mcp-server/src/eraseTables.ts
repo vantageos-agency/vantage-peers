@@ -1,5 +1,5 @@
 // The tables the erase_row tool names: the COVERED list of the one erase mechanism in the
-// backend (convex/lib/eraseRow.ts `ERASE_TABLES`). Task k170t9bg650dyw6hxjj627p9fx8hhpeq.
+// backend (convex/lib/eraseRow.ts `ERASE_TABLES`).
 //
 // The MCP server is a separate package and cannot import the backend source, so the list is
 // carried here and PINNED to the backend's by test/erase-row-tables.test.ts, which parses

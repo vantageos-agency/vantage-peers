@@ -4,7 +4,7 @@ import { internalClient, type OAuthContext } from "./auth.js";
 // ─────────────────────────────────────────────────────────────────────────────
 // actorFromAgentId - when the bearer resolves an agent ID, the actor IS that ID.
 //
-// VantagePeers Cloud (multi-tenant). Task k1728rrwzwtzc7hvc42d62t6558ha92a.
+// VantagePeers Cloud (multi-tenant).
 // Operator order 2026-10-31: identity is the agent ID; a name never selects or
 // authorises.
 //

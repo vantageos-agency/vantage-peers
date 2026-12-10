@@ -68,6 +68,7 @@ import {
 } from "./src/auth.js";
 import { selectConvexClientForRequest } from "./src/authenticatedConvexClient.js";
 import { createDoorClient, verifiedCallerOf } from "./src/doorCall.js";
+import { registerEventsWire } from "./src/events/adapter.js";
 import {
 	type AuthorizeRuntime,
 	buildAuthorizeRuntime,
@@ -123,7 +124,7 @@ try {
 // Constants
 // ─────────────────────────────────────────────────────────────────────────────
 
-// Day 107 Cédric BLOCKER root cause: previously hardcoded a fallback to the
+// Root cause of a Self-host BLOCKER: previously hardcoded a fallback to the
 // VantagePeers Cloud production URL, which meant Self-host deploys forgetting
 // PUBLIC_BASE_URL silently advertised Sigma's URL in OAuth metadata and broke
 // every Self-host customer's DCR chain with `invalid_client`. Fix: env-only
@@ -238,7 +239,7 @@ async function loadScopeProfile(
 // the inbound `redirect_uri` against the URIs registered for the client and
 // reject anything that does not match. The default match is byte-exact.
 //
-// Some MCP clients (notably ChatGPT's custom connector flow as of Day 92,
+// Some MCP clients (notably ChatGPT's custom connector flow as of
 // 2026-06-04) issue per-session callbacks under a stable path prefix with a
 // dynamic trailing segment, e.g. `https://chatgpt.com/connector/oauth/<id>`
 // where `<id>` rotates per connector instance. A pure exact-match policy
@@ -1331,7 +1332,7 @@ app.post("/token", async (c) => {
 			scopeProfile: PERSON_TOKEN_SCOPE_PROFILE,
 			fromAllowList: mapping.allowedOrchestrators,
 			// A person READS the organisation's shared agent memory
-			// (project/<orgKey>, Pi ruling k175syk4m5a54ra8k36rxdcha58frsnw) but
+			// (project/<orgKey>) but
 			// WRITES only team/<orgKey>: the agents' namespace is not a person's
 			// to write unless separately ruled. orgKey is the verified org key.
 			namespaceReadPrefixes: [`team/${orgKey}`, `project/${orgKey}`],
@@ -1550,7 +1551,7 @@ app.post("/token", async (c) => {
 		// ROTATION (module M3): ONE Convex mutation spends the presented refresh
 		// token and mints its replacement pair, after the client has authenticated
 		// (someone who merely knows a token cannot burn it). Each refresh mints a NEW
-		// refresh token (SEAT_TOKEN_RENEWAL, k1784cq353qpmw9fmn8me551qs8ev2z9), so a
+		// refresh token (SEAT_TOKEN_RENEWAL), so a
 		// renewing client never dies at the first token's 30-day mark. A
 		// presentation of an already-spent token is a REPLAY: the door revokes the
 		// whole token family, so whoever redeemed it first loses the pair he was
@@ -1585,8 +1586,7 @@ app.post("/token", async (c) => {
 				| { status: "reused" | "invalid" };
 		} catch (err: unknown) {
 			// The door RAISES `RBAC_DENIED` when the person behind the token holds no
-			// live membership of the organisation any more (task
-			// k17fxe8feeq1k2rb1ggj76e97s8h7m7k): a REFUSAL, answered as invalid_grant
+			// live membership of the organisation any more: a REFUSAL, answered as invalid_grant
 			// like every other refused refresh, never as a 500.
 			const data = (err as { data?: unknown } | null)?.data;
 			if (
@@ -1679,6 +1679,12 @@ function buildMcpServer(
 		{ master, callerIdentities },
 		iconOrigin,
 	);
+	// MCP Events wire (SEP-3415): events/list|subscribe|unsubscribe|poll and both
+	// capability forms, over the same door call path and this request's caller.
+	registerEventsWire(
+		server,
+		createDoorClient(convex, verifiedCallerOf(oauthCtx)),
+	);
 	return server;
 }
 
@@ -1727,7 +1733,7 @@ app.get("/health", (c) =>
 		status: "ok",
 		service: "vantage-peers-mcp-http",
 		version: pkg.version,
-		// Day 145: /health could not discriminate which commit was actually
+		// /health once could not discriminate which commit was actually
 		// serving traffic during the Railway silent-failure incident (10
 		// deploys failed 2026-07-14..2026-07-21 while the old container kept
 		// answering). RAILWAY_GIT_COMMIT_SHA is set by Railway's build system
@@ -1738,7 +1744,7 @@ app.get("/health", (c) =>
 		// reads the same function (mcp-doctor rule C25).
 		commit: buildCommit(),
 		// The runtime actually serving, read from the process itself rather than
-		// inferred from the build declaration (task k178pdkzk74t7c8zh9c5d502xx8h26g5).
+		// inferred from the build declaration.
 		// Railway serves this app with Bun, so `runtime` and `bun` are the
 		// authoritative fields. `node` is kept for existing readers, but under
 		// Bun it is Bun's EMULATED Node version, not a Node binary.
@@ -2400,7 +2406,7 @@ admin.post("/oauth/access-tokens", async (c) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// POST /admin/oauth/clients/:clientId/patch-scope — Day 92 LIVE
+// POST /admin/oauth/clients/:clientId/patch-scope
 //
 // Wraps Convex mutation `oauth:patchClientScopeAndRefreshTokens`. Re-targets
 // the client to a new scope_profile and propagates the new
@@ -2489,7 +2495,7 @@ admin.post("/oauth/clients/:clientId/patch-scope", async (c) => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// POST /admin/oauth/clients/:clientId/revoke-access-tokens-only — Day 92 LIVE
+// POST /admin/oauth/clients/:clientId/revoke-access-tokens-only
 //
 // Wraps Convex mutation `oauth:revokeAccessTokensOnly`. Force-rotates every
 // live access token for the client by setting `revokedAt`, while leaving

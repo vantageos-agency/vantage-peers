@@ -38,6 +38,8 @@ import {
 } from "./lib/missionActors";
 import { requireId } from "./lib/ids";
 import { resolveHumanActor } from "./lib/humanActor";
+import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
+import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
 	resolveVerifiedPerson,
 	verifiedPersonValidator,
@@ -308,6 +310,17 @@ export const create = mutation({
 				});
 			}
 		}
+		// The fleet's own work orders are written in English (task
+		// k176hj04wwnpv5shn5x61dw93s8cepdh). Judged on the FINAL scope, so a create made
+		// for a client organisation is never refused here; client organisations write in
+		// their own language.
+		if (scope.isMaster) {
+			requireEnglishWorkOrder(
+				{ name: args.name, description: args.description, brief: args.brief },
+				"missions:create",
+				await fleetRosterNameWords(ctx.db),
+			);
+		}
 		if (!scope.isMaster && scope.orgSlug === null) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller may not create a mission — ${JSON.stringify({ orgSlug: null })}`,
@@ -570,7 +583,19 @@ async function runMissionsList(
 			`[missions.list] auto-clamp: limit=30 applied (fields=full, no explicit limit).`,
 		);
 	}
-	const needsWideScan = updatedSince !== undefined;
+	// The cursor anchor (task k17fyg55yee3mrxegwq13an69x8cg8em, same defect and fix
+	// pattern as k171rbm2txe42jxzddyqakbg7n8ch7zr in convex/tasks.ts): a master
+	// read whose index does not end in `_creationTime` (`by_status` ends in
+	// `createdAt`) cannot push `createdBefore` into the range, so it widens the scan
+	// and drops the rows newer than the anchor BEFORE the page is cut. Every other
+	// branch pushes the anchor into its index range and reads `limit` rows.
+	const cursorNeedsWideScan =
+		args.createdBefore !== undefined &&
+		scope.isMaster &&
+		project === undefined &&
+		pilot === undefined &&
+		statuses !== undefined;
+	const needsWideScan = updatedSince !== undefined || cursorNeedsWideScan;
 	const fetchCap = needsWideScan ? MISSION_LIST_SCAN_CAP + 1 : limit;
 
 	type MissionRow = Doc<"missions">;
@@ -685,60 +710,71 @@ async function runMissionsList(
 			"missions:list",
 		);
 	}
-	// Filter by project + single status — use compound index
-	else if (project !== undefined && statuses !== undefined && statuses.length === 1) {
-		allRows = await ctx.db
-			.query("missions")
-			.withIndex("by_project", (q) =>
-				q.eq("project", project).eq("status", statuses[0]),
-			)
-			.order("desc")
-			.take(fetchCap);
+	// MASTER reads. The cursor anchor is pushed INTO each index range whose index
+	// ends in `_creationTime` after the pinned prefix, so the page is the next
+	// `limit` rows older than the anchor (never the newest rows minus the ones
+	// newer than it, which paged to an empty result).
+	else if (project !== undefined || pilotId !== undefined) {
+		// [project|pilotId, status, _creationTime]: a range on creation time needs
+		// `status` pinned, so a read without a single status fans out over the
+		// statuses asked for (all of them when none was) and merges newest-first.
+		const before = args.createdBefore ?? Number.MAX_VALUE;
+		const statusList = (statuses ?? [...MISSION_STATUSES]) as MissionStatus[];
+		const perStatus = await Promise.all(
+			statusList.map(async (status) => {
+				if (project !== undefined) {
+					return await ctx.db
+						.query("missions")
+						.withIndex("by_project", (q) =>
+							q.eq("project", project).eq("status", status).lt("_creationTime", before),
+						)
+						.order("desc")
+						.take(fetchCap);
+				}
+				return await ctx.db
+					.query("missions")
+					.withIndex("by_pilotId_status", (q) =>
+						q.eq("pilotId", pilotId).eq("status", status).lt("_creationTime", before),
+					)
+					.order("desc")
+					.take(fetchCap);
+			}),
+		);
+		allRows = perStatus
+			.flat()
+			.sort((a, b) => b._creationTime - a._creationTime)
+			.slice(0, fetchCap);
 	}
-	// Filter by project only (or project + multi-status filtered in-memory)
-	else if (project !== undefined) {
-		const base = await ctx.db
-			.query("missions")
-			.withIndex("by_project", (q) => q.eq("project", project))
-			.order("desc")
-			.take(fetchCap);
-		allRows = applyStatusFilter(base);
-	}
-	// Filter by pilot + single status — use compound index
-	else if (pilotId !== undefined && statuses !== undefined && statuses.length === 1) {
-		allRows = await ctx.db
-			.query("missions")
-			.withIndex("by_pilotId_status", (q) =>
-				q.eq("pilotId", pilotId).eq("status", statuses[0]),
-			)
-			.order("desc")
-			.take(fetchCap);
-	}
-	// Filter by pilot only (or pilot + multi-status filtered in-memory)
-	else if (pilotId !== undefined) {
-		const base = await ctx.db
-			.query("missions")
-			.withIndex("by_pilotId_status", (q) => q.eq("pilotId", pilotId))
-			.order("desc")
-			.take(fetchCap);
-		allRows = applyStatusFilter(base);
-	}
-	// Filter by status only
+	// Filter by status only: `by_status` is [status, createdAt], which cannot carry
+	// a range on `_creationTime`, so a cursor read widens (cursorNeedsWideScan) and
+	// the anchor filter runs below, BEFORE the page is cut. One read per status
+	// asked for, merged newest-first by creation time.
 	else if (statuses !== undefined) {
-		if (statuses.length === 1) {
-			allRows = await ctx.db
-				.query("missions")
-				.withIndex("by_status", (q) => q.eq("status", statuses[0]))
-				.order("desc")
-				.take(fetchCap);
-		} else {
-			const base = await ctx.db.query("missions").order("desc").take(fetchCap);
-			allRows = applyStatusFilter(base);
-		}
+		const perStatus = await Promise.all(
+			(statuses as MissionStatus[]).map(
+				async (status) =>
+					await ctx.db
+						.query("missions")
+						.withIndex("by_status", (q) => q.eq("status", status))
+						.order("desc")
+						.take(fetchCap),
+			),
+		);
+		allRows = perStatus
+			.flat()
+			.sort((a, b) => b._creationTime - a._creationTime)
+			.slice(0, fetchCap);
 	}
 	// No filters — return all, newest first
 	else {
-		allRows = await ctx.db.query("missions").order("desc").take(fetchCap);
+		const before = args.createdBefore;
+		allRows = await ctx.db
+			.query("missions")
+			.withIndex("by_creation_time", (q) =>
+				before === undefined ? q : q.lt("_creationTime", before),
+			)
+			.order("desc")
+			.take(fetchCap);
 	}
 
 	// Refuse to return a silently-incomplete page: if the widened scan
@@ -759,14 +795,16 @@ async function runMissionsList(
 	if (updatedSince !== undefined) {
 		filtered = filtered.filter((r) => (r.updatedAt ?? 0) >= updatedSince);
 	}
-	// Re-bound to the requested page size now that the filter has run over
-	// the widened superset (no-op when a wide scan wasn't needed).
-	filtered = filtered.slice(0, limit);
-	// S3.3 B8 follow-up batch 1 — cursor paging anchor: drop rows newer-or-equal to before.
+	// S3.3 B8 follow-up batch 1 — cursor paging anchor: drop rows newer-or-equal to
+	// before. It runs BEFORE the page is cut: cutting first and dropping after is
+	// the defect that served an empty page 2 while older rows remained.
 	if (args.createdBefore !== undefined) {
 		const before = args.createdBefore;
 		filtered = filtered.filter((r) => r._creationTime < before);
 	}
+	// Re-bound to the requested page size now that every filter has run over the
+	// widened superset (no-op when a wide scan wasn't needed).
+	filtered = filtered.slice(0, limit);
 
 	if (lite) return filtered.map(projectMissionLite);
 	return filtered;

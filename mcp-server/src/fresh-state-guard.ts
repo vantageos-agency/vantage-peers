@@ -8,8 +8,7 @@
  * `send_message`, so it binds all orchestrators regardless of which machine
  * they run on).
  *
- * ROOT CAUSE (Day 128 brief): "un état tapé à la main est un mensonge en
- * sursis". Three orchestrators hand-typed a living-artifact state into a
+ * ROOT CAUSE: a hand-typed state is a lie on borrowed time. Three orchestrators hand-typed a living-artifact state into a
  * message the same day; all three claims went stale between writing and
  * reading. Layer 1 (`state-tokens.ts`, `resolveStateTokens`) fixes this for
  * anyone who explicitly used a `{{pr:...}}` / `{{npm:...}}` / `{{task:...}}`
@@ -63,7 +62,7 @@
  * the inspected text — reserved for verbatim citation of historical claims,
  * matching the existing hook convention (`enforce-full-ids.py`).
  *
- * BARE LITERAL REFUSED (Pi ruling, option b — task k17205kc0zy1qfvq20yw35rvzs8ah4jv):
+ * BARE LITERAL REFUSED (option b of the design review):
  *   A live-state literal (PR state, task status, npm dist-tag value) on an
  *   `evidence:` line is REFUSED when the SAME line carries no command, even
  *   when the literal is TRUE. A true literal with no command is a conclusion

@@ -2,7 +2,7 @@ import { type Infer, v } from "convex/values";
 import {
 	type Doc,
 	type Id,
-	internalMutation,
+	mutation,
 	internalQuery,
 	type MutationCtx,
 } from "./_generated/server";
@@ -37,7 +37,7 @@ const claimedRow = v.object({
  * instead of being sent; a suspended one owes a gap envelope to a profile that
  * takes control envelopes.
  */
-export const claim = internalMutation({
+export const claim = mutation({
 	args: { nowMs: v.number(), limit: v.number(), leaseMs: v.number() },
 	returns: v.array(claimedRow),
 	handler: async (ctx, args) => {
@@ -157,7 +157,7 @@ async function recordOutcome(
  * stored error is one of six categories, never a body (R54). A sustained
  * failure rate over the sample suspends the subscription (X15).
  */
-export const complete = internalMutation({
+export const complete = mutation({
 	args: {
 		outboxId: v.id("outbox"),
 		nowMs: v.number(),
@@ -245,7 +245,7 @@ export const complete = internalMutation({
 });
 
 /** End a subscription (revoked at delivery time, R53, R68): inactive, secret dropped, open rows cancelled. */
-export const endSubscription = internalMutation({
+export const endSubscription = mutation({
 	args: { subscriptionId: v.string(), reason: v.union(v.literal("revoked"), v.literal("gone")), nowMs: v.number() },
 	returns: v.object({ cancelled: v.number() }),
 	handler: async (ctx, args) => {
@@ -267,7 +267,7 @@ export const endSubscription = internalMutation({
 });
 
 /** The owed gap envelope was delivered. */
-export const clearGap = internalMutation({
+export const clearGap = mutation({
 	args: { subscriptionId: v.string() },
 	returns: v.null(),
 	handler: async (ctx, args) => {
@@ -300,7 +300,7 @@ export const nextRunAt = internalQuery({
 });
 
 /** After a run: plan the next one at the earliest open row's due time (single flight). */
-export const scheduleNext = internalMutation({
+export const scheduleNext = mutation({
 	args: { nowMs: v.number() },
 	returns: v.null(),
 	handler: async (ctx, args) => {

@@ -341,5 +341,94 @@ class TestBoatRunThatCannotFinishOrStart(unittest.TestCase):
         self.assertEqual(host_pytest, [], "an unrunnable Boat command fell back to a host pytest run")
 
 
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(HOOK), "..", ".."))
+# A Boat run of the full hooks suite measured 144 s of suite time, about 165 s end to end.
+SUITE_END_TO_END_SECONDS = 165
+WINDOW_MARGIN_SECONDS = 30
+
+
+def _wired_timeouts() -> list[tuple[str, int]]:
+    """Every (settings file, timeout) that wires this hook, read from the live settings
+    files of the repo: .claude/settings*.json and plugin/templates/settings*.json.
+    The qa/ tree holds a frozen snapshot with its own copy of the hook and is not live
+    wiring. A wiring entry carrying no integer timeout is an error, never skipped."""
+    found = []
+    candidates = []
+    for sub in (".claude", os.path.join("plugin", "templates")):
+        d = os.path.join(REPO_ROOT, sub)
+        if os.path.isdir(d):
+            candidates += [os.path.join(d, n) for n in sorted(os.listdir(d))
+                           if n.startswith("settings") and n.endswith(".json")]
+    for path in candidates:
+        data = json.load(open(path))
+        stack = [data]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                cmd = node.get("command")
+                if isinstance(cmd, str) and "enforce-hooks-suite-green-before-push.py" in cmd:
+                    t = node.get("timeout")
+                    if not isinstance(t, int):
+                        raise AssertionError(f"{path}: wiring entry has no integer timeout: {node}")
+                    found.append((os.path.relpath(path, REPO_ROOT), t))
+                stack.extend(node.values())
+            elif isinstance(node, list):
+                stack.extend(node)
+    return found
+
+
+class TestBoatWindowOutlastsTheSuite(unittest.TestCase):
+
+    def test_the_boat_window_exceeds_the_measured_suite_run_with_margin(self):
+        module = _load_hook_module()
+        self.assertGreaterEqual(module.BOAT_TIMEOUT_SECONDS, 480,
+                                "the Boat window must outlast the suite end to end with a wide margin")
+        self.assertGreater(module.BOAT_TIMEOUT_SECONDS, SUITE_END_TO_END_SECONDS)
+
+    def test_the_wiring_timeout_stays_above_the_boat_window_by_the_margin(self):
+        module = _load_hook_module()
+        wired = _wired_timeouts()
+        self.assertTrue(wired, "no settings file wires enforce-hooks-suite-green-before-push.py")
+        for path, timeout in wired:
+            self.assertGreaterEqual(
+                timeout - module.BOAT_TIMEOUT_SECONDS, WINDOW_MARGIN_SECONDS,
+                f"{path}: wiring timeout {timeout}s is not at least {WINDOW_MARGIN_SECONDS}s "
+                f"above the Boat window {module.BOAT_TIMEOUT_SECONDS}s")
+
+    def test_the_boat_call_is_given_the_window_constant_as_its_timeout(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        boat, _ = _fake_boat(0, "1 passed in 0.01s\nBOAT x exit=0\n")
+        real_run = subprocess.run
+        seen = []
+
+        def spy(argv, *a, **kw):
+            if isinstance(argv, (list, tuple)) and argv and argv[0] == boat:
+                seen.append(kw.get("timeout"))
+            return real_run(argv, *a, **kw)
+
+        with mock.patch.object(module.subprocess, "run", side_effect=spy):
+            rc, err = _main_on_fleet_host(module, boat, repo)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [module.BOAT_TIMEOUT_SECONDS])
+
+    def test_a_boat_run_of_200_seconds_is_judged_not_reported_as_a_timeout(self):
+        module = _load_hook_module()
+        repo = _init_temp_repo("def test_ok():\n    assert True\n")
+        boat, _ = _fake_boat(0, "1 passed in 200.00s\nBOAT x exit=0\n")
+        real_run = subprocess.run
+
+        def slow(argv, *a, **kw):
+            if isinstance(argv, (list, tuple)) and argv and argv[0] == boat:
+                # Simulated wall time: a run lasting 200 s expires any window below 200 s.
+                if kw.get("timeout") is not None and kw["timeout"] < 200:
+                    raise subprocess.TimeoutExpired(argv, kw["timeout"])
+            return real_run(argv, *a, **kw)
+
+        with mock.patch.object(module.subprocess, "run", side_effect=slow):
+            rc, err = _main_on_fleet_host(module, boat, repo)
+        self.assertEqual(rc, 0, "a 200 s Boat run was reported as a timeout: " + err)
+
+
 if __name__ == "__main__":
     unittest.main()

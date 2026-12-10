@@ -45,6 +45,25 @@ type Ref<
 
 type KeyArgs = ObjectType<typeof unsubscribeArgs>;
 
+/** Loosely typed on purpose: the sender port (`sender/port.ts`) owns these shapes. */
+type SenderMutation = FunctionReference<"mutation", "internal">;
+type SenderQuery = FunctionReference<"query", "internal">;
+
+/** Arguments and result of the host's endpoint-verification action. */
+export type VerifyEndpointArgs = {
+	principal: string;
+	tenant: string;
+	url: string;
+	secret: string;
+	previousSecret?: string;
+};
+export type VerifyEndpointRef = FunctionReference<
+	"action",
+	"internal",
+	VerifyEndpointArgs,
+	{ verified: true }
+>;
+
 /** The component's references, as a host gets them from `components.mcpEvents`. */
 export type McpEventsComponent = {
 	descriptors: {
@@ -102,6 +121,7 @@ export type McpEventsComponent = {
 				retryAfterMs: number | null;
 			} | null
 		>;
+		signingSecrets: SenderQuery;
 	};
 	emit: {
 		emit: Ref<
@@ -120,21 +140,25 @@ export type McpEventsComponent = {
 	};
 	config: {
 		registerAuthorize: Ref<"mutation", { handle: string }, null>;
+		registerSender: Ref<"mutation", { handle: string }, null>;
 		enableDelivery: Ref<"mutation", Record<string, never>, null>;
+		getAuthorizeHandle: Ref<"query", Record<string, never>, string | null>;
 	},
-	senderNode: {
-		verifyEndpoint: FunctionReference<
-			"action",
-			"internal",
-			{
-				principal: string;
-				tenant: string;
-				url: string;
-				secret: string;
-				previousSecret?: string;
-			},
-			{ verified: true }
-		>;
+	/**
+	 * What the host's Node sender calls (the component cannot run Node). These are
+	 * component functions: reachable from the parent app only, never from a client.
+	 */
+	delivery: {
+		claim: SenderMutation;
+		complete: SenderMutation;
+		endSubscription: SenderMutation;
+		clearGap: SenderMutation;
+		scheduleNext: SenderMutation;
+	},
+	verification: {
+		begin: SenderMutation;
+		complete: SenderMutation;
+		isVerified: SenderQuery;
 	},
 	poll: {
 		poll: Ref<
@@ -171,6 +195,12 @@ export type McpEventsOptions<Ctx> = {
 	/** The host's decision. Required: there is no default that allows. */
 	authorize: (ctx: Ctx, request: AuthorizeRequest) => boolean | Promise<boolean>;
 	limits?: McpEventsLimits;
+	/**
+	 * The host's endpoint-verification action (`createSender(...).verifyEndpoint`
+	 * wrapped in a host `"use node"` internal action). The component cannot run
+	 * Node, so verification is a host function; `verifyEndpoint` below calls it.
+	 */
+	verifyEndpoint?: VerifyEndpointRef;
 };
 
 type RunQuery = Pick<GenericQueryCtx<GenericDataModel>, "runQuery">;
@@ -271,21 +301,36 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 		return ctx.runMutation(this.component.config.registerAuthorize, { handle });
 	}
 
+	/**
+	 * Register the function handle of the host's Node sender action
+	 * (`createFunctionHandle(<host internal action>)`). The component's scheduler
+	 * wakes the sender through it; with none registered nothing is scheduled.
+	 */
+	registerSender(ctx: RunMutation, handle: string) {
+		return ctx.runMutation(this.component.config.registerSender, { handle });
+	}
+
 	/** Opt in to the scheduled delivery loop (emit then wakes the sender). */
 	enableDelivery(ctx: RunMutation) {
 		return ctx.runMutation(this.component.config.enableDelivery, {});
 	}
 
 	/**
-	 * Confirm the callback endpoint (R59-R63) before subscribing. Raises
-	 * CallbackEndpointError with a category reason when the endpoint fails it.
+	 * Confirm the callback endpoint (R59-R63) before subscribing, through the
+	 * host's own verification action (`options.verifyEndpoint`). Raises
+	 * CallbackEndpointError with a category reason when the endpoint fails it,
+	 * and refuses outright when the host configured no verification action.
 	 */
 	verifyEndpoint(
 		ctx: RunAction,
 		caller: Caller,
 		input: { url: string; secret: string; previousSecret?: string },
 	) {
-		return ctx.runAction(this.component.senderNode.verifyEndpoint, {
+		const verify = this.options.verifyEndpoint;
+		if (verify === undefined) {
+			throw new Error("McpEvents: no verifyEndpoint action configured on the host");
+		}
+		return ctx.runAction(verify, {
 			principal: caller.principal,
 			tenant: caller.tenant,
 			url: input.url,
@@ -317,7 +362,12 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 		});
 	}
 
-	async poll(
+	/**
+	 * The component's poll answer as stored: each event's `dataJson` is the JSON
+	 * text. A host door returns this shape (a Convex return carries no arbitrary
+	 * JSON), and the wire adapter parses it.
+	 */
+	async pollRaw(
 		ctx: Ctx,
 		caller: Caller,
 		input: {
@@ -326,6 +376,8 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 			cursor?: string | null;
 			maxEvents?: number;
 			maxAgeMs?: number;
+			/** Passed in by a query that must stay deterministic; defaults to the clock. */
+			nowMs?: number;
 		},
 	) {
 		const authorized = await this.options.authorize(ctx, {
@@ -334,7 +386,7 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 			eventName: input.eventName,
 			arguments: input.arguments,
 		});
-		const r = await ctx.runQuery(this.component.poll.poll, {
+		return await ctx.runQuery(this.component.poll.poll, {
 			principal: caller.principal,
 			tenant: caller.tenant,
 			authorized,
@@ -344,9 +396,24 @@ export class McpEvents<Ctx extends RunQuery = RunQuery> {
 			cursor: input.cursor,
 			maxEvents: input.maxEvents,
 			maxAgeMs: input.maxAgeMs,
-			nowMs: Date.now(),
+			nowMs: input.nowMs ?? Date.now(),
 			limits: this.options.limits,
 		});
+	}
+
+	async poll(
+		ctx: Ctx,
+		caller: Caller,
+		input: {
+			eventName: string;
+			arguments: JsonObject;
+			cursor?: string | null;
+			maxEvents?: number;
+			maxAgeMs?: number;
+			nowMs?: number;
+		},
+	) {
+		const r = await this.pollRaw(ctx, caller, input);
 		return {
 			...r,
 			events: r.events.map((e) => ({

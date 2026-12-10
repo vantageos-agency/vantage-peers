@@ -1,6 +1,5 @@
 /**
- * One list contract for the paged list tools (VantagePeers Cloud, task
- * k17e90s1n85hjappy26vs2kww18hxjp1).
+ * One list contract for the paged list tools (VantagePeers Cloud).
  *
  * Each paged list tool's description states its result through this one
  * generator, so two tools cannot describe the same envelope two ways:

@@ -4,7 +4,7 @@
  * The MCP server (Railway) and the Convex backend deploy independently. On
  * 2026-10-12 the MCP went out calling `oauth:rotateRefreshToken` and passing
  * new arguments while Convex prod was still an older build, and clients
- * failed for hours (task k1716jehh2mhy4xah4js2804g58g4nsc).
+ * failed for hours.
  *
  * Before serving, the MCP now asks the backend it is pointed at for its
  * contract manifest (`meta:backendContract`, convex/meta.ts) and checks that
@@ -40,7 +40,7 @@
  */
 
 /** Contract version this MCP build requires from the backend. */
-export const REQUIRED_CONTRACT_VERSION = 40;
+export const REQUIRED_CONTRACT_VERSION = 42;
 
 /** Every public Convex function this MCP build calls (`module:function`). */
 export const MCP_CALLED_FUNCTIONS: readonly string[] = [
@@ -105,6 +105,10 @@ export const MCP_CALLED_FUNCTIONS: readonly string[] = [
 	"mandates:settle",
 	"mandates:update",
 	"mandates:validateSpending",
+	"mcpEvents:listEvents",
+	"mcpEvents:poll",
+	"mcpEvents:subscribe",
+	"mcpEvents:unsubscribe",
 	"memberWriterRoles:assertPersonMayWrite",
 	"memories:getMemory",
 	"memories:listMemories",
