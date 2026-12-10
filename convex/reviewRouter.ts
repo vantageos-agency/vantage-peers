@@ -34,12 +34,14 @@ const STATE_CONCURRENCY = 5;
 
 type PrFile = { filename: string; status: string; patch?: string };
 
-// Boolean question shape mirrored from the public jev-review client
-// (NiazMorshed2007/jev-review src/evaluation/questions.ts, JevNoulQuestion):
-// { type: "noul", instructions, criteria: { true, false } }.
+// Boolean question shape measured against the live gateway (probe 2026-12-10
+// 09:18Z, POST /v4/ai/evaluation-model): type "boolean" with
+// { instructions, criteria: { true, false } } answers HTTP 200
+// { answers: { <q>: { type: "boolean", probability } } }; type "noul" is refused
+// with HTTP 400 (the public jev-review client uses a different endpoint).
 const QUESTIONS = {
 	docs_only: {
-		type: "noul",
+		type: "boolean",
 		instructions:
 			"Does this pull request change only documentation (Markdown, comments, README, changelog or other prose) and nothing that is executed, configured, built, tested or deployed? Answer yes only if every changed file is documentation.",
 		criteria: {
@@ -49,7 +51,7 @@ const QUESTIONS = {
 		},
 	},
 	touches_auth: {
-		type: "noul",
+		type: "boolean",
 		instructions:
 			"Does this pull request change authentication, authorization, sessions, tokens or credential handling (who a caller is, what a caller may do, how secrets or tokens are issued, stored, checked or rotated)?",
 		criteria: {
@@ -59,7 +61,7 @@ const QUESTIONS = {
 		},
 	},
 	adds_tests: {
-		type: "noul",
+		type: "boolean",
 		instructions:
 			"Does this pull request add or modify automated tests (unit, integration or end-to-end test files or their fixtures)?",
 		criteria: {
@@ -166,13 +168,9 @@ async function fetchPrFiles(
 }
 
 function probabilityOf(answer: unknown): number | null {
-	if (!isRecord(answer)) return null;
-	// Gateway boolean answer: `probability`. The public jev API names it `noul`.
-	const raw =
-		typeof answer.probability === "number" ? answer.probability : answer.noul;
-	return typeof raw === "number" && Number.isFinite(raw) && raw >= 0 && raw <= 1
-		? raw
-		: null;
+	if (!isRecord(answer) || typeof answer.probability !== "number") return null;
+	const p = answer.probability;
+	return Number.isFinite(p) && p >= 0 && p <= 1 ? p : null;
 }
 
 async function askJev(
@@ -208,11 +206,13 @@ async function askJev(
 	} catch {
 		throw new RouterFailure("gateway answer unparseable (not JSON)");
 	}
-	const answers =
-		isRecord(body) && isRecord(body.answers) ? body.answers : body;
+	if (!isRecord(body) || !isRecord(body.answers)) {
+		throw new RouterFailure("gateway answer unparseable (no answers object)");
+	}
+	const answers: Record<string, unknown> = body.answers;
 	const out: Partial<RouterProbabilities> = {};
 	for (const key of QUESTION_KEYS) {
-		const p = isRecord(answers) ? probabilityOf(answers[key]) : null;
+		const p = probabilityOf(answers[key]);
 		if (p === null)
 			throw new RouterFailure(
 				`gateway answer unparseable (missing or invalid probability for ${key})`,

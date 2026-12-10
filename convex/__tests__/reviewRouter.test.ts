@@ -124,6 +124,29 @@ describe("reviewRouter.shadowRoute routes", () => {
 		expect(log.probabilities.docs_only).toBe(0.97);
 	});
 
+	test("live 200 body is parsed: docs_only 0.99 -> skip", async () => {
+		const live200 = (p: number) => ({ type: "boolean", probability: p });
+		const body = {
+			answers: {
+				docs_only: live200(0.99),
+				touches_auth: live200(0),
+				adds_tests: live200(0),
+			},
+			model: "typesafe-ai/jev",
+			rounding: { probabilityDecimals: 2, scoreDecimals: 2 },
+			usage: { inputTokens: 361, outputTokens: 21 },
+			warnings: [],
+		};
+		const { log } = await run({
+			files: [
+				{ filename: "README.md", status: "modified", patch: "-teh\n+the" },
+			],
+			jev: () => new Response(JSON.stringify(body), { status: 200 }),
+		});
+		expect(log.probabilities.docs_only).toBe(0.99);
+		expect(log.route).toBe("skip");
+	});
+
 	test("auth PR (touches_auth 0.99) -> security", async () => {
 		const { log } = await run({
 			files: [{ filename: "convex/auth.ts", status: "modified", patch: "+x" }],
@@ -239,6 +262,48 @@ describe("reviewRouter.shadowRoute failures never remove a review", () => {
 		expect(log.reasons.join(" ")).toContain("403");
 	});
 
+	test("live 400 body (type noul refused) -> review naming HTTP 400, body not echoed", async () => {
+		const live400 = {
+			error: {
+				message:
+					"Invalid discriminator value. Expected 'choice' | 'score' | 'boolean' | 'box'",
+				path: ["questions", "docs_only", "type"],
+				type: "invalid_request_error",
+			},
+		};
+		const { rows, log } = await run({
+			files,
+			jev: () => new Response(JSON.stringify(live400), { status: 400 }),
+		});
+		expect(log.route).toBe("review");
+		expect(log.probabilities).toBeNull();
+		expect(log.reasons.join(" ")).toContain("HTTP 400");
+		expect(rows[0].content).not.toContain("discriminator");
+	});
+
+	test("answers without a numeric probability (noul or top-level map) are failures, not read", async () => {
+		const noul = {
+			answers: {
+				docs_only: { noul: 0.99 },
+				touches_auth: { noul: 0 },
+				adds_tests: { noul: 0 },
+			},
+		};
+		const flat = {
+			docs_only: { probability: 0.99 },
+			touches_auth: { probability: 0 },
+			adds_tests: { probability: 0 },
+		};
+		for (const body of [noul, flat]) {
+			const { log } = await run({
+				files,
+				jev: () => new Response(JSON.stringify(body), { status: 200 }),
+			});
+			expect(log.route).toBe("review");
+			expect(log.probabilities).toBeNull();
+		}
+	});
+
 	test("gateway request carries the documented headers and three boolean questions", async () => {
 		const { net } = await run({
 			files,
@@ -261,7 +326,7 @@ describe("reviewRouter.shadowRoute failures never remove a review", () => {
 			type: string;
 			criteria: { true: string; false: string };
 		}[]) {
-			expect(q.type).toBe("noul");
+			expect(q.type).toBe("boolean");
 			expect(typeof q.criteria.true).toBe("string");
 			expect(typeof q.criteria.false).toBe("string");
 		}
