@@ -25,7 +25,16 @@ import { describe, expect, it } from "vitest";
  * 4. THE LINT EXCLUSION COVERS GENERATOR OUTPUT ONLY: the paths biome.json
  *    takes out of the linter are exactly the generated files (the
  *    generate:api output and convex codegen output), each proven generated on
- *    disk, so the exclusion cannot widen silently to hand-written code.
+ *    disk.
+ * 5. BIOME LINTS EXACTLY THE TREE MINUS GENERATOR OUTPUT, read from Biome's
+ *    own "Files processed" list (--verbose), whatever route a configuration
+ *    takes to drop a file: an override in any language section, a nested
+ *    biome.json, an extends, a narrowed includes, or .gitignore. The expected
+ *    set is derived from git (tracked and untracked-not-ignored files under
+ *    mcp-server/ with an extension Biome lints) minus the generated paths of
+ *    point 4. A file missing from Biome's list is an exclusion; a file Biome
+ *    lints that the expected set lacks is named too, so the extension list
+ *    below cannot go stale in silence.
  *
  * Fail-closed: a Biome binary that cannot be found or spawned, a run that
  * prints no "Checked N file(s)" summary (it did not lint anything), or a
@@ -282,4 +291,74 @@ describe("biome lint gate (mcp-server)", () => {
 			`file(s) under ${convexGeneratedDir} lack the "AUTOMATICALLY GENERATED" header in their first 10 lines, so the lint exclusion would cover hand-written code:\n${handWritten.join("\n")}`,
 		).toEqual([]);
 	});
+	it("Biome lints exactly the tree minus generator output, whatever the configuration route [origin: minos REVISE #1888 comment 7545426083, probes P1 P3 P4]", () => {
+		// Generator output, derived as in point 4.
+		const pkg = JSON.parse(
+			readFileSync(join(repoRoot, "mcp-server", "package.json"), "utf8"),
+		) as { scripts?: Record<string, string> };
+		const outMatch = /--output-file\s+(\S+)/.exec(
+			pkg.scripts?.["generate:api"] ?? "",
+		);
+		expect(
+			outMatch,
+			"mcp-server/package.json generate:api names no --output-file",
+		).not.toBeNull();
+		const generatedApiFile = (outMatch as RegExpExecArray)[1];
+		const generated = (f: string) =>
+			f === generatedApiFile || f.startsWith("mcp-server/convex/_generated/");
+
+		// The extensions Biome 2 lints (JavaScript/TypeScript, JSON, CSS,
+		// GraphQL). A file Biome processes outside this list fails below, named.
+		const LINTED = /\.(?:[cm]?[jt]sx?|jsonc?|css|graphql|gql)$/;
+		const git = spawnSync(
+			"git",
+			["ls-files", "--cached", "--others", "--exclude-standard", "mcp-server"],
+			{ cwd: repoRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+		);
+		expect(
+			git.status,
+			`git ls-files failed, so the expected lint set cannot be derived: ${git.stderr}`,
+		).toBe(0);
+		const tree = git.stdout.split("\n").filter((f) => f.length > 0);
+		expect(tree.length, "git lists no file under mcp-server/").toBeGreaterThan(0);
+		const expected = new Set(
+			tree.filter(
+				(f) => LINTED.test(f) && !generated(f) && existsSync(join(repoRoot, f)),
+			),
+		);
+
+		const { out } = runBiome([
+			"lint",
+			"mcp-server",
+			"--max-diagnostics=0",
+			"--verbose",
+		]);
+		const block = /Files processed:\n((?:\s*- .+\n?)+)/.exec(out);
+		expect(
+			block,
+			`biome lint --verbose printed no "Files processed" list, so this gate cannot read which files were linted.\n${out.slice(0, 1500)}`,
+		).not.toBeNull();
+		const processed = new Set(
+			(block as RegExpExecArray)[1]
+				.split("\n")
+				.map((l) => l.replace(/^\s*- /, "").trim())
+				.filter((l) => l.length > 0),
+		);
+		const summary = /Checked (\d+) files?/.exec(out);
+		expect(
+			Number(summary?.[1]),
+			`Biome's "Files processed" list (${processed.size}) and its "Checked N files" summary disagree, so the list was not read whole`,
+		).toBe(processed.size);
+
+		const dropped = [...expected].filter((f) => !processed.has(f)).sort();
+		const unexpected = [...processed].filter((f) => !expected.has(f)).sort();
+		expect(
+			dropped,
+			`Biome did not lint ${dropped.length} hand-written file(s) under mcp-server/: a configuration route (an override, a nested biome.json, extends, includes, .gitignore) takes them out of the linter. Only generator output may be excluded:\n${dropped.join("\n")}`,
+		).toEqual([]);
+		expect(
+			unexpected,
+			`Biome linted ${unexpected.length} file(s) this gate did not expect (generator output, or an extension missing from LINTED):\n${unexpected.join("\n")}`,
+		).toEqual([]);
+	}, 60_000);
 });
