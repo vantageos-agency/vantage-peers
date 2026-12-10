@@ -36,6 +36,22 @@ export type RouteDecision = {
 	probabilities: RouterProbabilities | null;
 };
 
+/**
+ * Combine the answers of the per-file states into one. The aggregate depends on
+ * what the question asks of the diff: docs_only is an EVERY-file question (a
+ * README state saying yes says nothing about the code state), so it takes the
+ * MIN; touches_auth and adds_tests are ANY-file questions, so they take the MAX.
+ */
+export function aggregateProbabilities(
+	perState: ReadonlyArray<RouterProbabilities>,
+): RouterProbabilities {
+	return {
+		docs_only: Math.min(...perState.map((p) => p.docs_only)),
+		touches_auth: Math.max(...perState.map((p) => p.touches_auth)),
+		adds_tests: Math.max(...perState.map((p) => p.adds_tests)),
+	};
+}
+
 export function decideRoute(input: {
 	probabilities: RouterProbabilities | null;
 	signals: CommandSignals;
