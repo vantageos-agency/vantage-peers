@@ -34,6 +34,8 @@ export async function clientResolves(
 	return row !== null;
 }
 
+type InventoryState = "clean" | "orphans-found" | "could-not-measure";
+
 const orphanValidator = v.object({
 	clientId: v.string(),
 	count: v.number(),
@@ -141,7 +143,7 @@ export const inventory = internalQuery({
 		);
 		const orphaned = access.orphans.length + refresh.orphans.length > 0;
 		const truncated = access.truncated || refresh.truncated;
-		const state = orphaned
+		const state: InventoryState = orphaned
 			? "orphans-found"
 			: truncated
 				? "could-not-measure"
