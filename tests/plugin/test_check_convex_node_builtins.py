@@ -554,3 +554,61 @@ def test_args_equals_form_scans_the_named_tree(tmp_path):
     p = run_args(root, f"--convex-dir={other}")
     assert p.returncode == 1, _detail(p)
     assert ":1 imports Node builtin \"node:fs\"" in p.stdout
+
+
+# ─── Eta REVISE #1899 F11/F11b (review task k17cfkzmr3xgm3wj5bs3sswxqh8kvz6h) ──
+
+
+# origin: Eta REVISE #1899 F11 — isolate entry zzF11.ts imports ./zzF11node, a single-dot
+# "use node" ENTRY that imports node:fs: bundler RED at zzF11node.ts:2, guard rc 0. The
+# directive exempts a file only as an entry, never when an isolate file reaches it (same
+# class as F5); the entry set must not shadow the walk.
+def test_f11_must_block_use_node_entry_imported_by_isolate_entry(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "zzF11node.ts", '"use node";\nimport fs from "node:fs";\nexport default fs;\n')
+    _write(root, "zzF11.ts", 'import fs from "./zzF11node";\nexport const x = fs;\n')
+    p = run(root)
+    assert p.returncode == 1, _detail(p)
+    assert 'convex/zzF11node.ts:2 imports Node builtin "node:fs"' in p.stdout
+    assert "imported by convex/zzF11.ts" in p.stdout
+
+
+# origin: Eta REVISE #1899 F11 — order independence: the same tree with the entries named so
+# the "use node" entry sorts BEFORE its isolate importer.
+def test_f11_must_block_regardless_of_entry_order(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "aaNode.ts", '"use node";\nimport fs from "node:fs";\nexport default fs;\n')
+    _write(root, "zzIso.ts", 'import fs from "./aaNode";\nexport const x = fs;\n')
+    p = run(root)
+    assert p.returncode == 1, _detail(p)
+    assert 'convex/aaNode.ts:2 imports Node builtin "node:fs"' in p.stdout
+
+
+# origin: Eta REVISE #1899 F11 — a "use node" entry nobody in the isolate imports is still
+# exempt (it is routed to the node bundle): the fix must not flag it on its own.
+def test_f11_must_pass_use_node_entry_not_imported_by_isolate(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "node.ts", '"use node";\nimport fs from "node:fs";\nexport default fs;\n')
+    p = run(root)
+    assert p.returncode == 0, _detail(p)
+
+
+# origin: Eta REVISE #1899 F11b — a directive-only "use node" entry (no builtin) imported by
+# an isolate entry is harmless: no false positive from the fix.
+def test_f11b_must_pass_directive_only_use_node_entry_imported_by_isolate(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "plainNode.ts", '"use node";\nexport const v = 1;\n')
+    _write(root, "iso.ts", 'import { v } from "./plainNode";\nexport const x = v;\n')
+    p = run(root)
+    assert p.returncode == 0, _detail(p)
+
+
+# origin: Eta REVISE #1899 F11 — an isolate entry imported by another isolate entry is
+# reported once, not twice (it is scanned as an entry, never re-queued).
+def test_f11_isolate_entry_imported_by_isolate_entry_reported_once(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "bad.ts", 'import fs from "node:fs";\nexport default fs;\n')
+    _write(root, "user.ts", 'import fs from "./bad";\nexport const x = fs;\n')
+    p = run(root)
+    assert p.returncode == 1, _detail(p)
+    assert p.stdout.count("convex/bad.ts:1 imports Node builtin") == 1, _detail(p)
