@@ -431,7 +431,52 @@ http.route({
 		// --- Issue closed ---
 		if (eventType === "issues" && action === "closed") {
 			const issue = payload.issue as Record<string, unknown>;
+
+			// Chain-close refusal comes BEFORE any write: an unreadable issue number
+			// or repo must change nothing anywhere (no upsert, no cancel), and must
+			// say which field it could not read. Never a silent skip.
+			const issueNumber = (issue as Record<string, unknown> | null | undefined)?.number;
+			const unreadable: string | null =
+				typeof issue !== "object" || issue === null
+					? "payload.issue"
+					: typeof issueNumber !== "number" ||
+							!Number.isInteger(issueNumber) ||
+							issueNumber <= 0
+						? "payload.issue.number"
+						: !repoFullName.includes("/")
+							? "payload.repository.full_name"
+							: null;
+			if (unreadable !== null) {
+				const refusal = `chain-close refused: ${unreadable} unreadable`;
+				console.error(`[webhook.issues.closed] ${refusal}`);
+				return new Response(refusal, { status: 400 });
+			}
+			const closedNumber = issueNumber as number;
+
 			await ctx.runMutation(internal.issues.upsertFromGitHub, extractIssueFields(issue, "closed"));
+
+			// Cancel the automation chain this issue spawned on `opened` — anchored on
+			// the name the opened branch gave the mission (`Fix #N — ...`), inside the
+			// repo mapping's project. Only untouched automation rows are cancelled.
+			const openMissions = await ctx.runQuery(internal.missions.listForWebhook, {
+				project,
+				status: ["brainstorm", "plan", "execute", "validate"],
+				limit: 200,
+			});
+			const chainPattern = new RegExp(`^Fix #${closedNumber}\\b`);
+			const chainMissions = openMissions.filter((m) =>
+				typeof m.name === "string" ? chainPattern.test(m.name) : false,
+			);
+			if (chainMissions.length === 0) {
+				console.log(`[webhook.issues.closed] no chain for #${closedNumber}`);
+			}
+			for (const m of chainMissions) {
+				await ctx.runMutation(internal.issueChainClose.cancelUntouchedChain, {
+					missionId: m._id,
+					issueRef: `${repoFullName}#${closedNumber}`,
+					reason: "github webhook issues.closed",
+				});
+			}
 		}
 
 		// --- Issue reopened ---

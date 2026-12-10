@@ -7,7 +7,7 @@
  * whole set — and a COMPLETE pole — the continuation finishes it — plus a
  * NEGATIVE pole where another partition shares the table):
  *   kbMutations:markDocSoftDeleted
- *   issueClosedSweepDb:cascadeCloseMission
+ *   issueChainClose:cancelUntouchedChain
  *   recurringTasks:processDueTasks
  *   migrations/dedup_stale_deploy_tasks:dedupStaleDeployTasks
  *   migrations/agentIdentityRows:backfillAgentNormalizedNames (roster read)
@@ -88,7 +88,7 @@ describe("kbMutations.markDocSoftDeleted", () => {
 	});
 });
 
-// ── issueClosedSweepDb:cascadeCloseMission ──────────────────────────────────
+// ── issueChainClose:cancelUntouchedChain ──────────────────────────────────
 
 async function seedMission(t: T, name: string): Promise<Id<"missions">> {
 	return await t.run(async (ctx) => {
@@ -112,6 +112,7 @@ async function seedMissionTasks(
 	missionId: Id<"missions">,
 	n: number,
 	status: "todo" | "in_progress" | "review" | "blocked" | "done" | "cancelled" | "failed" = "todo",
+	createdBy = "sigma",
 ) {
 	await t.run(async (ctx) => {
 		const now = Date.now();
@@ -122,7 +123,7 @@ async function seedMissionTasks(
 				priority: "low",
 				status,
 				missionId,
-				createdBy: "sigma",
+				createdBy,
 				createdAt: now,
 				updatedAt: now,
 			});
@@ -130,47 +131,48 @@ async function seedMissionTasks(
 	});
 }
 
-describe("issueClosedSweepDb.cascadeCloseMission", () => {
-	test("BOUNDED + COMPLETE + NEGATIVE: the mission is marked complete only after its last task closed", async () => {
+describe("issueChainClose.cancelUntouchedChain", () => {
+	test("BOUNDED + COMPLETE + NEGATIVE: the mission turns terminal only after its last row is cancelled", async () => {
 		const t = createT();
 		const mission = await seedMission(t, "m1");
 		const other = await seedMission(t, "m2");
-		await seedMissionTasks(t, mission, 450, "todo");
-		await seedMissionTasks(t, mission, 100, "in_progress");
-		await seedMissionTasks(t, other, 3, "todo");
+		await seedMissionTasks(t, mission, 450, "todo", "system");
+		await seedMissionTasks(t, other, 3, "todo", "system");
 
-		const res = await t.mutation(internal.issueClosedSweepDb.cascadeCloseMission, {
+		const res = await t.mutation(internal.issueChainClose.cancelUntouchedChain, {
 			missionId: mission,
-			issueRef: "https://example.test/issues/1",
+			issueRef: "acme/repo#1",
+			reason: "r31",
 		});
-		expect(res.tasksCompleted).toBeGreaterThan(0);
-		expect(res.tasksCompleted).toBeLessThan(550); // BOUNDED
+		expect(res.cancelled).toBeGreaterThan(0);
+		expect(res.cancelled).toBeLessThan(450); // BOUNDED
 		const mid = await t.run((ctx) => ctx.db.get(mission));
-		expect(mid?.status).toBe("execute"); // not complete while tasks remain open
+		expect(mid?.status).toBe("execute"); // not terminal while rows remain
 
 		await t.finishAllScheduledFunctions(vi.runAllTimers);
 
 		const tasks = await t.run((ctx) => ctx.db.query("tasks").collect());
 		expect(
-			tasks.filter((x) => x.missionId === mission && x.status !== "done"),
+			tasks.filter((x) => x.missionId === mission && x.status !== "cancelled"),
 		).toHaveLength(0); // COMPLETE
 		expect(
 			tasks.filter((x) => x.missionId === other && x.status === "todo"),
 		).toHaveLength(3); // NEGATIVE
-		expect((await t.run((ctx) => ctx.db.get(mission)))?.status).toBe("complete");
+		expect((await t.run((ctx) => ctx.db.get(mission)))?.status).toBe("cancelled");
 		expect((await t.run((ctx) => ctx.db.get(other)))?.status).toBe("execute");
 	});
 
-	test("a small mission still closes in the one call and is complete at once", async () => {
+	test("a small mission is cancelled in the one call and is terminal at once", async () => {
 		const t = createT();
 		const mission = await seedMission(t, "small");
-		await seedMissionTasks(t, mission, 3, "todo");
-		const res = await t.mutation(internal.issueClosedSweepDb.cascadeCloseMission, {
+		await seedMissionTasks(t, mission, 3, "todo", "system");
+		const res = await t.mutation(internal.issueChainClose.cancelUntouchedChain, {
 			missionId: mission,
-			issueRef: "https://example.test/issues/2",
+			issueRef: "acme/repo#2",
+			reason: "r31",
 		});
-		expect(res.tasksCompleted).toBe(3);
-		expect((await t.run((ctx) => ctx.db.get(mission)))?.status).toBe("complete");
+		expect(res.cancelled).toBe(3);
+		expect((await t.run((ctx) => ctx.db.get(mission)))?.status).toBe("cancelled");
 		const scheduled = await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
 		expect(scheduled).toHaveLength(0);
 	});

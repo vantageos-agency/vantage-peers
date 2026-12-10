@@ -249,7 +249,7 @@ describe("close-segment-on-transition — one test per enumerated exit path", ()
 		expect(task?.workSegments?.[0].end).toBeDefined();
 	});
 
-	test("cascadeCloseMission closes the trailing segment", async () => {
+	test("cancelUntouchedChain leaves a started row (open segment) in progress", async () => {
 		const t = createT();
 		await seedFleetAgents(t, FILE_LABELS);
 		const now = Date.now();
@@ -266,17 +266,18 @@ describe("close-segment-on-transition — one test per enumerated exit path", ()
 				updatedAt: now,
 			});
 		});
-		const taskId = await seedInProgressWithOpenSegment(t, { missionId });
+		const taskId = await seedInProgressWithOpenSegment(t, { missionId, createdBy: "system" });
 
-		const result = await t.mutation(internal.issueClosedSweepDb.cascadeCloseMission, {
+		const result = await t.mutation(internal.issueChainClose.cancelUntouchedChain, {
 			missionId,
-			issueRef: "#502",
+			issueRef: "acme/repo#502",
+			reason: "test",
 		});
-		expect(result.tasksCompleted).toBe(1);
+		expect(result.cancelled).toBe(0);
 
 		const task = await t.query(api.tasks.get, { taskId });
-		expect(task?.status).toBe("done");
-		expect(task?.workSegments?.[0].end).toBeDefined();
+		expect(task?.status).toBe("in_progress");
+		expect(task?.workSegments?.[0].end).toBeUndefined();
 	});
 
 	test("resolveStaleIrpMission closes the trailing segment", async () => {

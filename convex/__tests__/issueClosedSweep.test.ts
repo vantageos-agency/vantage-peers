@@ -2,15 +2,15 @@
 //
 // PR C — (c1) issueClosedSweep tests.
 //
-// Tests cascadeCloseMission (internalMutation) and sweepIssueClosed (internalAction).
+// Tests cancelUntouchedChain (internalMutation) and sweepIssueClosed (internalAction).
 // sweepIssueClosed is node-runtime — we mock fetch via vi.stubGlobal.
 //
 // Scenarios:
-//   1. Mission with closed GH issue → mission + all open tasks cascade-closed.
+//   1. Mission with closed GH issue → untouched automation tasks cancelled.
 //   2. Mission with open GH issue → no change.
 //   3. Mission with no GH issue ref → skipped (no API call).
 //   4. Multiple missions, mixed states → only closed ones are affected.
-//   5. cascadeCloseMission idempotent: already-done tasks untouched.
+//   5. cancelUntouchedChain: done rows and human-created rows untouched.
 //   6. GH API error (non-200) → errors counter bumped, mission untouched.
 //   7. Mock simulates 13 child tasks (full IRP T0..T12 cascade).
 
@@ -65,6 +65,7 @@ async function insertTasksForMission(
 	missionId: Id<"missions">,
 	count: number,
 	status: "todo" | "in_progress" | "done" = "todo",
+	createdBy = "system",
 ): Promise<Array<Id<"tasks">>> {
 	const ids: Array<Id<"tasks">> = [];
 	for (let i = 0; i < count; i++) {
@@ -77,7 +78,7 @@ async function insertTasksForMission(
 				status,
 				missionId,
 				project: "vantage-memory",
-				createdBy: "sigma",
+				createdBy,
 				createdAt: now,
 				updatedAt: now,
 			});
@@ -109,11 +110,11 @@ const OPEN_ISSUE_URL =
 	"https://github.com/vantageos-agency/vantage-peers/issues/99";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// cascadeCloseMission — unit tests (no fetch mock needed)
+// cancelUntouchedChain — unit tests (no fetch mock needed)
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe("cascadeCloseMission", () => {
-	test("closes all open child tasks and marks mission complete", async () => {
+describe("cancelUntouchedChain", () => {
+	test("cancels untouched automation rows (never done) and marks the mission cancelled", async () => {
 		const t = createTestConvex();
 		const missionId = await insertMissionWithIssueRef(t, {
 			issueUrl: CLOSED_ISSUE_URL,
@@ -121,45 +122,41 @@ describe("cascadeCloseMission", () => {
 		const taskIds = await insertTasksForMission(t, missionId, 3, "todo");
 
 		const result = await t.mutation(
-			internal.issueClosedSweepDb.cascadeCloseMission,
-			{ missionId, issueRef: CLOSED_ISSUE_URL },
+			internal.issueChainClose.cancelUntouchedChain,
+			{ missionId, issueRef: "vantageos-agency/vantage-peers#42", reason: "test" },
 		);
 
-		expect(result.tasksCompleted).toBe(3);
-
-		// All tasks closed
+		expect(result.cancelled).toBe(3);
 		for (const id of taskIds) {
 			const task = await getTask(t, id);
-			expect(task?.status).toBe("done");
-			expect(task?.completionNote).toContain("issue-closed-externally");
-			expect(task?.completionNote).toContain(CLOSED_ISSUE_URL);
+			expect(task?.status).toBe("cancelled");
+			expect(task?.cancelReason).toContain("vantageos-agency/vantage-peers#42");
 		}
-
-		// Mission complete
 		const mission = await getMission(t, missionId);
-		expect(mission?.status).toBe("complete");
+		expect(mission?.status).toBe("cancelled");
 	});
 
-	test("idempotent: skips already-done tasks", async () => {
+	test("done rows stay done; a human-created todo row is left open and keeps the mission live", async () => {
 		const t = createTestConvex();
 		const missionId = await insertMissionWithIssueRef(t);
-		// 2 already-done tasks
-		await insertTasksForMission(t, missionId, 2, "done");
-		// 1 open task
-		const [openTaskId] = await insertTasksForMission(t, missionId, 1, "todo");
+		const [doneId] = await insertTasksForMission(t, missionId, 1, "done");
+		const [humanId] = await insertTasksForMission(t, missionId, 1, "todo", "sigma");
+		const [autoId] = await insertTasksForMission(t, missionId, 1, "todo");
 
 		const result = await t.mutation(
-			internal.issueClosedSweepDb.cascadeCloseMission,
-			{ missionId, issueRef: CLOSED_ISSUE_URL },
+			internal.issueChainClose.cancelUntouchedChain,
+			{ missionId, issueRef: "acme/x#1", reason: "test" },
 		);
 
-		expect(result.tasksCompleted).toBe(1);
-
-		const openTask = await getTask(t, openTaskId);
-		expect(openTask?.status).toBe("done");
+		expect(result.cancelled).toBe(1);
+		expect(result.leftOpen).toBe(1);
+		expect((await getTask(t, doneId))?.status).toBe("done");
+		expect((await getTask(t, humanId))?.status).toBe("todo");
+		expect((await getTask(t, autoId))?.status).toBe("cancelled");
+		expect((await getMission(t, missionId))?.status).toBe("execute");
 	});
 
-	test("full IRP cascade: 13 tasks (T0..T12) all closed", async () => {
+	test("full IRP cascade: 13 rows (T0..T12) all cancelled", async () => {
 		const t = createTestConvex();
 		const missionId = await insertMissionWithIssueRef(t, {
 			issueUrl: CLOSED_ISSUE_URL,
@@ -167,19 +164,18 @@ describe("cascadeCloseMission", () => {
 		await insertTasksForMission(t, missionId, 13, "todo");
 
 		const result = await t.mutation(
-			internal.issueClosedSweepDb.cascadeCloseMission,
-			{ missionId, issueRef: CLOSED_ISSUE_URL },
+			internal.issueChainClose.cancelUntouchedChain,
+			{ missionId, issueRef: "acme/x#42", reason: "test" },
 		);
 
-		expect(result.tasksCompleted).toBe(13);
-
-		const doneTasks = await t.run(async (ctx) =>
+		expect(result.cancelled).toBe(13);
+		const cancelled = await t.run(async (ctx) =>
 			ctx.db
 				.query("tasks")
-				.withIndex("by_status", (q) => q.eq("status", "done"))
+				.withIndex("by_status", (q) => q.eq("status", "cancelled"))
 				.collect(),
 		);
-		expect(doneTasks.length).toBe(13);
+		expect(cancelled.length).toBe(13);
 	});
 });
 
@@ -209,7 +205,7 @@ afterEach(() => {
 });
 
 describe("sweepIssueClosed — fetch mocked", () => {
-	test("closed externally: mission + tasks cascade-closed", async () => {
+	test("closed externally: untouched tasks cancelled, mission cancelled", async () => {
 		mockFetch({ 42: "closed" });
 		const t = createTestConvex();
 
@@ -228,15 +224,18 @@ describe("sweepIssueClosed — fetch mocked", () => {
 		expect(result.errors).toBe(0);
 
 		const mission = await getMission(t, missionId);
-		expect(mission?.status).toBe("complete");
+		expect(mission?.status).toBe("cancelled");
 
-		const doneTasks = await t.run(async (ctx) =>
+		const cancelledTasks = await t.run(async (ctx) =>
 			ctx.db
 				.query("tasks")
-				.withIndex("by_status", (q) => q.eq("status", "done"))
+				.withIndex("by_status", (q) => q.eq("status", "cancelled"))
 				.collect(),
 		);
-		expect(doneTasks.length).toBe(5);
+		expect(cancelledTasks.length).toBe(5);
+		expect(cancelledTasks[0].cancelReason).toContain(
+			"vantageos-agency/vantage-peers#42",
+		);
 	});
 
 	test("open issue: mission untouched", async () => {
@@ -304,7 +303,7 @@ describe("sweepIssueClosed — fetch mocked", () => {
 		expect(result.closed).toBe(1);
 
 		const closedM = await getMission(t, closedMission);
-		expect(closedM?.status).toBe("complete");
+		expect(closedM?.status).toBe("cancelled");
 
 		const openM = await getMission(t, openMission);
 		expect(openM?.status).toBe("execute");

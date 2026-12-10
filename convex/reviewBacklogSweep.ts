@@ -20,7 +20,7 @@
 // carry NO reliable PR link at all — no repoFullName/prNumber field, no PR
 // number embedded in the title, only a GitHub ISSUE number via missionId. A
 // PR-terminal-state sweep cannot key on a link that does not exist. Their
-// existing closer is issueClosedSweepDb.cascadeCloseMission (triggered when
+// existing closer is issueChainClose.cancelUntouchedChain (triggered when
 // the linked GH ISSUE itself closes, a DIFFERENT terminal signal). This
 // sweep counts bootstrap rows and reports them as skipped-no-pr-link; it
 // does not close them.

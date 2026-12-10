@@ -636,16 +636,19 @@ describe("D4 — the rank is cleared when the task leaves the queue", () => {
 		expect(row?.queueRank).toBeUndefined();
 	});
 
-	test("issueClosedSweepDb:cascadeCloseMission (issue-closed cascade) clears the rank", async () => {
+	test("issueChainClose:cancelUntouchedChain (issue-closed chain) clears the rank", async () => {
 		const t = await fixture();
 		const { q1, missionId } = await rankedInMission(t);
-		const r = await t.mutation(internal.issueClosedSweepDb.cascadeCloseMission, {
+		// The webhook chain is automation-authored; the ranked row stands for one.
+		await t.run((ctx) => ctx.db.patch(q1, { createdBy: "system" }));
+		const r = await t.mutation(internal.issueChainClose.cancelUntouchedChain, {
 			missionId,
-			issueRef: "#1752",
+			issueRef: "acme/repo#1752",
+			reason: "test",
 		});
-		expect(r.tasksCompleted).toBe(1);
+		expect(r.cancelled).toBe(1);
 		const row = await t.run((ctx) => ctx.db.get(q1));
-		expect(row?.status).toBe("done");
+		expect(row?.status).toBe("cancelled");
 		expect(row?.queueRank).toBeUndefined();
 	});
 });

@@ -51,6 +51,7 @@ import type * as gumroadWebhook from "../gumroadWebhook.js";
 import type * as http from "../http.js";
 import type * as iframeEmbedSessions from "../iframeEmbedSessions.js";
 import type * as improvisationDigest from "../improvisationDigest.js";
+import type * as issueChainClose from "../issueChainClose.js";
 import type * as issueClosedSweep from "../issueClosedSweep.js";
 import type * as issueClosedSweepDb from "../issueClosedSweepDb.js";
 import type * as issueStats from "../issueStats.js";
@@ -261,6 +262,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   iframeEmbedSessions: typeof iframeEmbedSessions;
   improvisationDigest: typeof improvisationDigest;
+  issueChainClose: typeof issueChainClose;
   issueClosedSweep: typeof issueClosedSweep;
   issueClosedSweepDb: typeof issueClosedSweepDb;
   issueStats: typeof issueStats;

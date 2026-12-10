@@ -7374,7 +7374,7 @@ export const closeReviewTasksForPr = internalMutation({
  *     Review" and links only to a GitHub ISSUE (via missionId), never to a
  *     PR. These rows carry NO reliable PR link at all — a PR-terminal-state
  *     sweep cannot key on a link that does not exist for them. Their actual
- *     closer is `issueClosedSweepDb.cascadeCloseMission`, triggered when the
+ *     closer is `issueChainClose.cancelUntouchedChain`, triggered when the
  *     linked GH ISSUE (not PR) closes.
  */
 export const listReviewBacklogByLineage = internalQuery({

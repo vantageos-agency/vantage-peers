@@ -8,13 +8,12 @@
 // Fix: This node-runtime action:
 //   1. Lists active missions that have a GH issue ref in their brief or name.
 //   2. For each, fetches the GH issue state via GitHub REST API.
-//   3. If state="closed", cascade-closes: updates mission status to "complete"
-//      + completes all child tasks with VOID note "issue-closed-externally".
+//   3. If state="closed", cancels the untouched automation chain rows via
+//      issueChainClose.cancelUntouchedChain (cancelled, never "done").
 //
 // Wired as a 6h cron in convex/crons.ts.
 //
-// NOTE: cascadeCloseMission + listActiveMissionsForSweep live in
-// issueClosedSweepDb.ts (no "use node" — Convex rule: node files = actions only).
+// NOTE: listActiveMissionsForSweep lives in issueClosedSweepDb.ts (no "use node" — Convex rule: node files = actions only).
 //
 
 import { v } from "convex/values";
@@ -162,9 +161,12 @@ export const sweepIssueClosed = internalAction({
 			}
 
 			try {
-				await ctx.runMutation(internal.issueClosedSweepDb.cascadeCloseMission, {
+				// Cancel (never complete) the untouched automation rows: they were not
+				// performed. Rows someone started, or a human created, stay open.
+				await ctx.runMutation(internal.issueChainClose.cancelUntouchedChain, {
 					missionId: mission._id,
-					issueRef,
+					issueRef: `${ref.owner}/${ref.repo}#${ref.issueNumber}`,
+					reason: "issueClosedSweep",
 				});
 				closed++;
 				console.log(

@@ -18,7 +18,7 @@
 //     "eta"). CONFIRMED BY INVESTIGATION: this row carries NO repoFullName /
 //     prNumber field and NO "PR #<n>" substring in its title anywhere — it
 //     links only to a GitHub ISSUE (via missionId), never to a PR. Its
-//     actual closer is issueClosedSweepDb.cascadeCloseMission, fired by the
+//     actual closer is issueChainClose.cancelUntouchedChain, fired by the
 //     issueClosedSweep cron when the linked GH ISSUE (not PR) closes — a
 //     DIFFERENT terminal signal than this suite is about.
 //
