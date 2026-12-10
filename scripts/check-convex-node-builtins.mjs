@@ -52,7 +52,8 @@
  * not followed. A file reached by import from an isolate entry is bundled into
  * the isolate whatever directive it carries (measured, Eta REVISE #1899 F5: a
  * "use node" helper importing node:fs fails the isolate bundle), so it is
- * scanned and followed like any other.
+ * scanned and followed like any other. That includes a file that is itself a
+ * "use node" entry when an isolate file imports it (F11).
  * A relative specifier that resolves to no file is listed as a NOTE and does
  * not change the exit code: the bundler reports it itself and it is not this
  * guard's class. A dynamic import whose argument is not a string literal cannot
@@ -486,22 +487,35 @@ function main() {
 			const relPath = relative(CONVEX_DIR, file);
 			return isEntryPoint(relPath, relPath.split(sep).pop());
 		});
-		// Every entry is visited by its own turn below; a helper walk reaching one
-		// must not scan it twice.
-		const visited = new Set(entries);
+		const read = (file, role) => {
+			try {
+				return scan(readFileSync(file, "utf8"));
+			} catch (err) {
+				refuse(`cannot read ${role} ${file}: ${err.message}`);
+				return null;
+			}
+		};
+		// Entries are read up front so their role is known before the walk starts.
+		const entryViews = new Map();
+		for (const file of entries) {
+			const views = read(file, "entry point");
+			if (views) entryViews.set(file, views);
+		}
+		// An isolate entry is analysed by its own turn below; the walk reaching one
+		// must not scan it twice. A "use node" ENTRY is exempt only as an entry
+		// (it is routed to the node bundle): it stays out of `visited`, so an
+		// isolate file that imports it analyses it as an imported file
+		// (Eta REVISE #1899 F11).
+		const visited = new Set(
+			[...entryViews]
+				.filter(([, views]) => !hasUseNodeDirective(views.code))
+				.map(([file]) => file),
+		);
 		const queue = [];
 
-		const analyse = (file, viaFile) => {
-			let source;
-			try {
-				source = readFileSync(file, "utf8");
-			} catch (err) {
-				refuse(
-					`cannot read ${viaFile ? "imported file" : "entry point"} ${file}: ${err.message}`,
-				);
-				return;
-			}
-			const views = scan(source);
+		const analyse = (file, viaFile, knownViews) => {
+			const views = knownViews || read(file, "imported file");
+			if (!views) return;
 			// The directive routes ENTRY points to the node bundle; a file reached
 			// by import from an isolate entry is bundled into the isolate regardless.
 			const useNode = hasUseNodeDirective(views.code);
@@ -535,7 +549,7 @@ function main() {
 
 		for (const file of entries) {
 			scanned++;
-			analyse(file, null);
+			if (entryViews.has(file)) analyse(file, null, entryViews.get(file));
 		}
 		while (queue.length > 0) {
 			const { file, from } = queue.shift();
