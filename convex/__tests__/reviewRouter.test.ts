@@ -9,7 +9,9 @@ import schema from "../schema";
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
 		([path]) =>
-			!path.includes("ragSync") && !path.includes("search") && !path.includes("backfill"),
+			!path.includes("ragSync") &&
+			!path.includes("search") &&
+			!path.includes("backfill"),
 	),
 );
 
@@ -47,7 +49,8 @@ function stubFetch({ files = [], jev }: Handlers) {
 		calls.push({ url, ...(init ? { init } : {}) });
 		if (url.startsWith("https://api.github.com/")) {
 			const page = Number(new URL(url).searchParams.get("page") ?? "1");
-			const list = typeof files === "function" ? files(page) : page === 1 ? files : [];
+			const list =
+				typeof files === "function" ? files(page) : page === 1 ? files : [];
 			return new Response(JSON.stringify(list), { status: 200 });
 		}
 		if (url === "https://ai-gateway.vercel.sh/v4/ai/evaluation-model") {
@@ -62,22 +65,30 @@ function stubFetch({ files = [], jev }: Handlers) {
 	return { calls, jevCalls: () => jevCalls };
 }
 
-const ok = (p: Probs) => new Response(JSON.stringify(jevAnswer(p)), { status: 200 });
+const ok = (p: Probs) =>
+	new Response(JSON.stringify(jevAnswer(p)), { status: 200 });
 
-const logRows = (t: ReturnType<typeof convexTest>) =>
+const makeT = () => convexTest(schema, modules);
+const logRows = (t: ReturnType<typeof makeT>) =>
 	t.run(async (ctx) => {
 		const all = await ctx.db.query("memories").collect();
 		return all.filter((m) => m.content.startsWith(TAG));
 	});
 
-const parsed = (content: string) => JSON.parse(content.slice(TAG.length).trim());
+const parsed = (content: string) =>
+	JSON.parse(content.slice(TAG.length).trim());
 
 const run = async (h: Handlers) => {
-	const t = convexTest(schema, modules);
+	const t = makeT();
 	const net = stubFetch(h);
 	await t.action(internal.reviewRouter.shadowRoute, ARGS);
 	const rows = await logRows(t);
-	return { t, net, rows, log: rows.length === 1 ? parsed(rows[0].content) : null };
+	return {
+		t,
+		net,
+		rows,
+		log: rows.length === 1 ? parsed(rows[0].content) : null,
+	};
 };
 
 beforeEach(() => {
@@ -133,7 +144,9 @@ describe("reviewRouter.shadowRoute routes", () => {
 
 	test("schema.ts changed with docs_only 0.9 -> review toConfirm (command signal beats skip)", async () => {
 		const { log } = await run({
-			files: [{ filename: "convex/schema.ts", status: "modified", patch: "+x" }],
+			files: [
+				{ filename: "convex/schema.ts", status: "modified", patch: "+x" },
+			],
 			jev: () => ok({ docs_only: 0.9, touches_auth: 0.0, adds_tests: 0.0 }),
 		});
 		expect(log.route).toBe("review");
@@ -143,7 +156,9 @@ describe("reviewRouter.shadowRoute routes", () => {
 });
 
 describe("reviewRouter.shadowRoute failures never remove a review", () => {
-	const files: FileFx[] = [{ filename: "docs/a.md", status: "modified", patch: "+x" }];
+	const files: FileFx[] = [
+		{ filename: "docs/a.md", status: "modified", patch: "+x" },
+	];
 
 	test("gateway fetch rejects -> review, reason names the failure, no key anywhere", async () => {
 		const { rows, log } = await run({
@@ -169,7 +184,10 @@ describe("reviewRouter.shadowRoute failures never remove a review", () => {
 	});
 
 	test("unparseable answer -> review", async () => {
-		const { log } = await run({ files, jev: () => new Response("not json", { status: 200 }) });
+		const { log } = await run({
+			files,
+			jev: () => new Response("not json", { status: 200 }),
+		});
 		expect(log.route).toBe("review");
 		expect(log.reasons.join(" ")).toMatch(/unparseable|invalid|missing/i);
 	});
@@ -178,9 +196,12 @@ describe("reviewRouter.shadowRoute failures never remove a review", () => {
 		const { log } = await run({
 			files,
 			jev: () =>
-				new Response(JSON.stringify({ answers: { docs_only: { probability: 0.99 } } }), {
-					status: 200,
-				}),
+				new Response(
+					JSON.stringify({ answers: { docs_only: { probability: 0.99 } } }),
+					{
+						status: 200,
+					},
+				),
 		});
 		expect(log.route).toBe("review");
 	});
@@ -195,14 +216,17 @@ describe("reviewRouter.shadowRoute failures never remove a review", () => {
 
 	test("missing AI_GATEWAY_API_KEY -> review, and the gateway is never called", async () => {
 		delete process.env.AI_GATEWAY_API_KEY;
-		const { net, log } = await run({ files, jev: () => ok({ docs_only: 1, touches_auth: 0, adds_tests: 0 }) });
+		const { net, log } = await run({
+			files,
+			jev: () => ok({ docs_only: 1, touches_auth: 0, adds_tests: 0 }),
+		});
 		expect(log.route).toBe("review");
 		expect(log.reasons.join(" ")).toContain("AI_GATEWAY_API_KEY");
 		expect(net.jevCalls()).toBe(0);
 	});
 
 	test("GitHub files fetch fails -> review, naming it", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async () => new Response("nope", { status: 403 })),
@@ -228,8 +252,15 @@ describe("reviewRouter.shadowRoute failures never remove a review", () => {
 		expect(headers["ai-evaluation-model-specification-version"]).toBe("4");
 		expect(headers.Authorization).toBe(`Bearer ${KEY}`);
 		const body = JSON.parse(String(call?.init?.body));
-		expect(Object.keys(body.questions).sort()).toEqual(["adds_tests", "docs_only", "touches_auth"]);
-		for (const q of Object.values(body.questions) as { type: string; criteria: { true: string; false: string } }[]) {
+		expect(Object.keys(body.questions).sort()).toEqual([
+			"adds_tests",
+			"docs_only",
+			"touches_auth",
+		]);
+		for (const q of Object.values(body.questions) as {
+			type: string;
+			criteria: { true: string; false: string };
+		}[]) {
 			expect(q.type).toBe("noul");
 			expect(typeof q.criteria.true).toBe("string");
 			expect(typeof q.criteria.false).toBe("string");
@@ -269,7 +300,11 @@ describe("reviewRouter.shadowRoute large diffs", () => {
 					? ok({ docs_only: 0.2, touches_auth: 0.1, adds_tests: 0.9 })
 					: ok({ docs_only: 0.9, touches_auth: 0.8, adds_tests: 0.1 }),
 		});
-		expect(log.probabilities).toEqual({ docs_only: 0.9, touches_auth: 0.8, adds_tests: 0.9 });
+		expect(log.probabilities).toEqual({
+			docs_only: 0.9,
+			touches_auth: 0.8,
+			adds_tests: 0.9,
+		});
 		expect(log.route).toBe("security");
 	});
 
@@ -281,7 +316,9 @@ describe("reviewRouter.shadowRoute large diffs", () => {
 		const { log } = await run({
 			files,
 			jev: (_s, call) =>
-				call === 1 ? ok({ docs_only: 0.99, touches_auth: 0, adds_tests: 0 }) : new Response("x", { status: 502 }),
+				call === 1
+					? ok({ docs_only: 0.99, touches_auth: 0, adds_tests: 0 })
+					: new Response("x", { status: 502 }),
 		});
 		expect(log.route).toBe("review");
 		expect(log.reasons.join(" ")).toContain("502");
@@ -293,7 +330,9 @@ describe("reviewRouter.shadowRoute large diffs", () => {
 			status: "modified",
 			patch: "+x",
 		}));
-		const page2: FileFx[] = [{ filename: "convex/schema.ts", status: "modified", patch: "+y" }];
+		const page2: FileFx[] = [
+			{ filename: "convex/schema.ts", status: "modified", patch: "+y" },
+		];
 		const { log } = await run({
 			files: (page) => (page === 1 ? page1 : page === 2 ? page2 : []),
 			jev: () => ok({ docs_only: 0.9, touches_auth: 0, adds_tests: 0 }),

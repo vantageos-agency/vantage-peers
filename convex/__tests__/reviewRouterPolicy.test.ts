@@ -1,11 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
-	CONFIDENT_THRESHOLD,
-	STATE_CHAR_CAP,
-	UNCERTAIN_THRESHOLD,
 	buildStates,
+	CONFIDENT_THRESHOLD,
 	commandSignals,
 	decideRoute,
+	STATE_CHAR_CAP,
+	UNCERTAIN_THRESHOLD,
 } from "../lib/reviewRouterPolicy";
 
 const NONE = { schemaChanged: false, testsDeleted: false };
@@ -65,30 +65,46 @@ describe("decideRoute", () => {
 	});
 
 	test("edge: 0.65 exactly counts as >= (security and skip)", () => {
-		expect(decideRoute({ probabilities: p(0, 0.65), signals: NONE }).route).toBe("security");
-		expect(decideRoute({ probabilities: p(0.65, 0), signals: NONE }).route).toBe("skip");
+		expect(
+			decideRoute({ probabilities: p(0, 0.65), signals: NONE }).route,
+		).toBe("security");
+		expect(
+			decideRoute({ probabilities: p(0.65, 0), signals: NONE }).route,
+		).toBe("skip");
 	});
 
 	test("edge: just under 0.65 docs_only is not a skip", () => {
-		expect(decideRoute({ probabilities: p(0.6499, 0), signals: NONE }).route).toBe("review");
+		expect(
+			decideRoute({ probabilities: p(0.6499, 0), signals: NONE }).route,
+		).toBe("review");
 	});
 
 	test("edge: 0.35 exactly -> toConfirm; 0.3499 -> not", () => {
 		const at = decideRoute({ probabilities: p(0.9, 0.35), signals: NONE });
 		expect(at.route).toBe("review");
 		expect(at.toConfirm).toBe(true);
-		expect(decideRoute({ probabilities: p(0.9, 0.3499), signals: NONE }).route).toBe("skip");
+		expect(
+			decideRoute({ probabilities: p(0.9, 0.3499), signals: NONE }).route,
+		).toBe("skip");
 	});
 
 	test("failure -> review and the reason names the failure", () => {
-		const d = decideRoute({ probabilities: null, signals: NONE, failure: "gateway HTTP 500" });
+		const d = decideRoute({
+			probabilities: null,
+			signals: NONE,
+			failure: "gateway HTTP 500",
+		});
 		expect(d.route).toBe("review");
 		expect(d.reasons.join(" ")).toContain("gateway HTTP 500");
 		expect(d.probabilities).toBeNull();
 	});
 
 	test("failure wins even when probabilities are present", () => {
-		const d = decideRoute({ probabilities: p(0.99, 0), signals: NONE, failure: "timeout" });
+		const d = decideRoute({
+			probabilities: p(0.99, 0),
+			signals: NONE,
+			failure: "timeout",
+		});
 		expect(d.route).toBe("review");
 	});
 
@@ -101,20 +117,52 @@ describe("decideRoute", () => {
 
 describe("commandSignals", () => {
 	test("schema.ts anywhere, and prisma/schema.prisma", () => {
-		expect(commandSignals([{ filename: "convex/schema.ts", status: "modified" }]).schemaChanged).toBe(true);
-		expect(commandSignals([{ filename: "apps/x/convex/schema.ts", status: "added" }]).schemaChanged).toBe(true);
-		expect(commandSignals([{ filename: "prisma/schema.prisma", status: "modified" }]).schemaChanged).toBe(true);
+		expect(
+			commandSignals([{ filename: "convex/schema.ts", status: "modified" }])
+				.schemaChanged,
+		).toBe(true);
+		expect(
+			commandSignals([{ filename: "apps/x/convex/schema.ts", status: "added" }])
+				.schemaChanged,
+		).toBe(true);
+		expect(
+			commandSignals([{ filename: "prisma/schema.prisma", status: "modified" }])
+				.schemaChanged,
+		).toBe(true);
 	});
 	test("lookalikes are not a schema change", () => {
-		expect(commandSignals([{ filename: "docs/myschema.ts", status: "modified" }]).schemaChanged).toBe(false);
-		expect(commandSignals([{ filename: "docs/schema.md", status: "modified" }]).schemaChanged).toBe(false);
+		expect(
+			commandSignals([{ filename: "docs/myschema.ts", status: "modified" }])
+				.schemaChanged,
+		).toBe(false);
+		expect(
+			commandSignals([{ filename: "docs/schema.md", status: "modified" }])
+				.schemaChanged,
+		).toBe(false);
 	});
 	test("testsDeleted only for a REMOVED test or spec file", () => {
-		expect(commandSignals([{ filename: "convex/__tests__/a.test.ts", status: "removed" }]).testsDeleted).toBe(true);
-		expect(commandSignals([{ filename: "src/a.spec.tsx", status: "removed" }]).testsDeleted).toBe(true);
-		expect(commandSignals([{ filename: "tests/test_a.py", status: "removed" }]).testsDeleted).toBe(true);
-		expect(commandSignals([{ filename: "convex/__tests__/a.test.ts", status: "modified" }]).testsDeleted).toBe(false);
-		expect(commandSignals([{ filename: "src/a.ts", status: "removed" }]).testsDeleted).toBe(false);
+		expect(
+			commandSignals([
+				{ filename: "convex/__tests__/a.test.ts", status: "removed" },
+			]).testsDeleted,
+		).toBe(true);
+		expect(
+			commandSignals([{ filename: "src/a.spec.tsx", status: "removed" }])
+				.testsDeleted,
+		).toBe(true);
+		expect(
+			commandSignals([{ filename: "tests/test_a.py", status: "removed" }])
+				.testsDeleted,
+		).toBe(true);
+		expect(
+			commandSignals([
+				{ filename: "convex/__tests__/a.test.ts", status: "modified" },
+			]).testsDeleted,
+		).toBe(false);
+		expect(
+			commandSignals([{ filename: "src/a.ts", status: "removed" }])
+				.testsDeleted,
+		).toBe(false);
 	});
 });
 
@@ -137,7 +185,8 @@ describe("buildStates", () => {
 		expect(s).toHaveLength(2);
 		expect(s[0]).toContain("a.ts");
 		expect(s[1]).toContain("b.ts");
-		for (const state of s) expect(state.length).toBeLessThanOrEqual(STATE_CHAR_CAP);
+		for (const state of s)
+			expect(state.length).toBeLessThanOrEqual(STATE_CHAR_CAP);
 		// the whole of each file is present: nothing was cut
 		expect(s[0]).toContain("a".repeat(29999));
 		expect(s[1]).toContain("b".repeat(29999));
@@ -157,10 +206,15 @@ describe("buildStates", () => {
 	});
 
 	test("an explicit small cap is honoured", () => {
-		const s = buildStates("T", "B", [
-			{ filename: "a.ts", patch: "a".repeat(400) },
-			{ filename: "b.ts", patch: "b".repeat(400) },
-		], 600);
+		const s = buildStates(
+			"T",
+			"B",
+			[
+				{ filename: "a.ts", patch: "a".repeat(400) },
+				{ filename: "b.ts", patch: "b".repeat(400) },
+			],
+			600,
+		);
 		expect(s).toHaveLength(2);
 		for (const state of s) expect(state.length).toBeLessThanOrEqual(600);
 	});
