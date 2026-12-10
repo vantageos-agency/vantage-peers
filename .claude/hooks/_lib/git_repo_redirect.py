@@ -143,13 +143,12 @@ def find_env_redirect(command: str, verb: str) -> Redirect | None:
             return Redirect(f"an unparseable command naming a GIT_* subject variable ({exc})")
         return None
 
-    target = None
-    for idx, words in enumerate(segs):
-        gi = _git_index(words)
-        if gi is not None and verb in words[gi + 1:]:
-            target = idx
-            break
-    if target is None:
+    # Every segment whose git call carries the verb is a subject, not only the
+    # first: `git commit -m a && GIT_DIR=<o>/.git git commit` redirects the SECOND
+    # (Eta REVISE #1902). Each is analysed; any redirect among them is reported.
+    targets = [idx for idx, words in enumerate(segs)
+               if (gi := _git_index(words)) is not None and verb in words[gi + 1:]]
+    if not targets:
         if any(v in command for v in SUBJECT_VARS):
             # The gate's own trigger fired but this parse cannot place the
             # git call: an unreadable subject is a refusal, never a pass.
@@ -157,6 +156,20 @@ def find_env_redirect(command: str, verb: str) -> Redirect | None:
                             f"{verb}` this hook cannot locate")
         return None
 
+    found = [r for r in (_analyse(segs, t, verb) for t in targets) if r is not None]
+    if not found:
+        return None
+    if len(targets) == 1:
+        return found[0]
+    # Several `git <verb>` calls in one chain: the hook judges ONE repository, so
+    # no single redirect is the whole subject. Refused, never the legal path.
+    return Redirect("; ".join(r.spelling for r in found)
+                    + f" (one of {len(targets)} `git {verb}` calls in the chain)",
+                    found[0].assignments, False)
+
+
+def _analyse(segs, target: int, verb: str) -> Redirect | None:
+    """The redirect, if any, that applies to the `git <verb>` in segs[target]."""
     reasons, assigns, legal = [], {}, True
     for words in segs[:target]:
         head = words[0]
