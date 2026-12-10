@@ -18,8 +18,9 @@ import { describe, expect, it } from "vitest";
  * the retired plugin-vr-parity workflow run no job. These tests ARE the gates: `npx vitest run`
  * at the repo root collects them and runs the same pytest targets, requiring exit code 0.
  *
- * Ported: `pytest tests/hooks/` (pytest-hooks.yml) and the two plugin files that need no secret
- * (the retired plugin-vr-parity workflow: test_source_prose_identity_guard.py, test_check_outward_contribution_verdict.py).
+ * Ported: `pytest tests/hooks/` (pytest-hooks.yml) and the plugin files that need no secret
+ * (the retired plugin-vr-parity workflow: test_source_prose_identity_guard.py, test_check_outward_contribution_verdict.py;
+ * and test_check_convex_node_builtins.py, which no workflow ever ran, task k178zzn2gef2xza19qmsapcs7h8efmk1).
  *
  * NOT ported (declared here, where the reader sees it): tests/plugin/test_leak_guard.py needs the
  * client-identity vocabulary (VANTAGE_CLIENT_IDENTITIES or VANTAGE_CLIENT_HASHES) and
@@ -99,6 +100,7 @@ describe("pytest gates (ported from pytest-hooks.yml and the retired plugin-vr-p
 		pytest([
 			"tests/plugin/test_source_prose_identity_guard.py",
 			"tests/plugin/test_check_outward_contribution_verdict.py",
+			"tests/plugin/test_check_convex_node_builtins.py",
 		]);
 	}, 300_000);
 });
