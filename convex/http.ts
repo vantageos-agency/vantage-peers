@@ -262,6 +262,9 @@ http.route({
 				assignedTo: orchestrator,
 				limit: 200,
 				fields: "full",
+				// Covering-task dedupe asks whether ANY open task already references the
+				// issue; a paused one still does.
+				includePaused: true,
 			});
 			// fields="full" guarantees Doc<"tasks"> shape at runtime; the return
 			// validator is omitted on api.tasks.list (see comment there) so we

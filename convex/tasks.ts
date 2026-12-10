@@ -1580,6 +1580,12 @@ const tasksListArgsValidator = {
 	// Accepting the field prevents ArgumentValidationError when the dashboard
 	// passes orgId from useActiveOrg().
 	orgId: v.optional(v.string()),
+	// A paused task (`tasks:pause`: status "todo" with `pausedAt` set) is not
+	// available work. A read whose status filter includes "todo" (a direct status, an
+	// array holding it, or the open/active shorthands) leaves paused rows out unless
+	// this is true. Reads with no status filter, or none that includes "todo", are
+	// untouched.
+	includePaused: v.optional(v.boolean()),
 };
 
 interface TasksListArgs {
@@ -1597,6 +1603,7 @@ interface TasksListArgs {
 	priority?: "urgent" | "high" | "medium" | "low";
 	orgId?: string;
 	sort?: "queue";
+	includePaused?: boolean;
 }
 
 // Shared handler body for tasks.list (public, org-scoped) and
@@ -1655,11 +1662,25 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 		// existed. The fleet's reach is the whole table, as before.
 		const reach = taskScopeReach(scope);
 		if (reach.reach === "none") return [];
+		const excludesPausedTodo =
+			args.includePaused !== true && statuses !== undefined && statuses.includes("todo");
 		const rowFilter: TaskRowPredicate | undefined = taskRowFilter(
 			reach,
 			...(priorityFilter === undefined
 				? []
 				: [(q: TaskFilterBuilder) => q.eq(q.field("priority"), priorityFilter)]),
+			// A paused todo row is not available work: it is left out INSIDE the read,
+			// before each bucket's `take`, so it can never shorten a page or turn a full
+			// raw page into a false end. Only a read that names "todo" is a todo read.
+			...(excludesPausedTodo
+				? [
+						(q: TaskFilterBuilder) =>
+							q.or(
+								q.neq(q.field("status"), "todo"),
+								q.eq(q.field("pausedAt"), undefined),
+							),
+					]
+				: []),
 		);
 		// The fleet with no priority narrows nothing: the query is left as it was.
 		const narrow = <Q extends OrderedQuery<NamedTableInfo<DataModel, "tasks">>>(
@@ -3184,6 +3205,7 @@ const nextTaskValidator = v.object({
  * the first in queue order (ranked by rank, then unranked by priority and age)
  * whose dependsOn are ALL done. A dependency that no longer exists is not done: the
  * task is skipped, never handed out on a prerequisite nobody can show finished.
+ * A paused task (`pausedAt` set) is not available work and is never returned.
  * Same tenant gate and scope as `tasks:list`.
  */
 export const nextForAssignee = query({

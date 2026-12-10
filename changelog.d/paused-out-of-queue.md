@@ -1,0 +1,4 @@
+---
+section: Fixed
+---
+- **A paused task is no longer offered as available work.** `tasks:pause` leaves a task at status `todo` with `pausedAt` set, and `tasks:list` and `tasks:nextForAssignee` (MCP `list_tasks`, `next_task`) still returned it, so an auto-pick cron restarted a task someone had paused. `next_task` and the `tasks:start` order gate (`firstReadyInQueue`) now skip a paused task. `tasks:list` leaves paused rows out of any read whose status filter includes `todo` (a direct status, an array holding it, `open`, `active`), inside the index read so a page is never shortened; the new optional `includePaused: true` (also on `list_tasks`) brings them back. Reads with no status filter, or none that includes `todo`, are unchanged. The GitHub webhook's covering-task dedupe passes `includePaused: true`. Backend contract version 42 to 43. Pinned by `convex/__tests__/pausedOutOfQueue.test.ts` (task k17cepbsyjqjtrt2cgyyyzgxzs8e0kd3).

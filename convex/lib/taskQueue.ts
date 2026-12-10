@@ -78,14 +78,20 @@ type Ctx = QueryCtx | MutationCtx;
  * The first task of `rows` in queue order whose dependsOn are ALL done: the ONE rule
  * behind `tasks:nextForAssignee` and the order gate of `tasks:start`, so the task a
  * queue hands out and the task a queue admits can never disagree. A dependency that no
- * longer exists is not done: the task is skipped. `rows` is not reordered.
+ * longer exists is not done: the task is skipped, as is a paused one (`pausedAt` set).
+ * `rows` is not reordered.
  */
-export async function firstReadyInQueue<R extends QueueSortable & { dependsOn?: Id<"tasks">[] }>(
+export async function firstReadyInQueue<
+	R extends QueueSortable & { dependsOn?: Id<"tasks">[]; pausedAt?: number },
+>(
 	ctx: Ctx,
 	rows: readonly R[],
 ): Promise<R | undefined> {
 	const ordered = [...rows].sort(compareQueueOrder);
 	for (const row of ordered) {
+		// A paused task (tasks:pause) is not available work: never handed out, and never
+		// the task another one must wait for.
+		if (row.pausedAt !== undefined) continue;
 		let ready = true;
 		for (const depId of row.dependsOn ?? []) {
 			const dep = await ctx.db.get(depId);
