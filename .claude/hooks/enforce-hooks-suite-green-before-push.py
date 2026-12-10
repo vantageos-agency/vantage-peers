@@ -42,6 +42,12 @@ Where the suite runs:
     to a host run.
   - Elsewhere the suite runs locally, as before.
 
+Which repository is judged: the payload `cwd`'s. `-C`, `--git-dir=`,
+`--work-tree=`, a leading `cd`, and the environment spellings (`GIT_DIR=`,
+`GIT_WORK_TREE=`, `GIT_INDEX_FILE=`, `GIT_COMMON_DIR=`, `env ...`, an
+`export` earlier in the chain) are REFUSED, naming the spelling (task
+k172yn8sxbphcj91g073a9y03s8f5s39). There is no legal env path for push.
+
 Exit codes:
   0 = allow
   2 = block (suite is red, or the repository being pushed could not be
@@ -58,6 +64,18 @@ import os
 import re
 import subprocess
 import sys
+
+# Shared parser for the ENVIRONMENT spellings of "another repository"
+# (GIT_DIR= / GIT_WORK_TREE= / `env ...` / `export ...`), task
+# k172yn8sxbphcj91g073a9y03s8f5s39. A failed import is NOT a pass: main()
+# refuses every `git {verb}` while the parser is missing.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from _lib import git_repo_redirect
+    _REDIRECT_IMPORT_ERROR = ""
+except Exception as _exc:  # noqa: BLE001 - surfaced as a refusal in main()
+    git_repo_redirect = None
+    _REDIRECT_IMPORT_ERROR = repr(_exc)
 
 # Matches a `git push` invocation ANYWHERE in the command line — never
 # anchored to the start (see sibling GIT_COMMIT_RE docstrings in
@@ -104,6 +122,24 @@ def _invokes_git_push(command: str) -> bool:
 
 
 def _names_unresolved_repo(command: str) -> bool:
+    """True when the command's git-push invocation names a repository the
+    hook did not resolve from the payload's own `cwd`: a `-C` /
+    `--git-dir=` / `--work-tree=` flag or a leading `cd` (see
+    `_names_unresolved_repo_by_flag_or_cd`), OR an environment spelling —
+    `GIT_DIR=` / `GIT_WORK_TREE=` / `GIT_INDEX_FILE=` / `GIT_COMMON_DIR=`
+    before `git`, `env VAR=...` / `env -C`, or an `export` / bare
+    assignment / `unset` of one of them earlier in the chain (see
+    `_lib/git_repo_redirect.py`). Before task k172yn8sxbphcj91g073a9y03s8f5s39
+    the environment family was invisible here: measured exit 0 on a
+    violating tree in another repository."""
+    if git_repo_redirect is None:
+        return True
+    if _names_unresolved_repo_by_flag_or_cd(command):
+        return True
+    return git_repo_redirect.find_env_redirect(command, "push") is not None
+
+
+def _names_unresolved_repo_by_flag_or_cd(command: str) -> bool:
     """True when the command's git-push invocation explicitly names a
     repository the hook did not resolve from the payload's own `cwd` —
     either via a `-C <dir>` / `--git-dir=` / `--work-tree=` flag on the git
@@ -395,6 +431,19 @@ def main() -> int:
             if top and not _repo_is_in_jurisdiction(top):
                 return 0
 
+        if git_repo_redirect is None:
+            sys.stderr.write(
+                "BLOCKED: enforce-hooks-suite-green-before-push could not load _lib/git_repo_redirect.py "
+                f"({_REDIRECT_IMPORT_ERROR}); without it an environment "
+                "spelling of another repository cannot be read, and an "
+                "unreadable subject is a refusal, never a pass.\n"
+            )
+            return 2
+        redirect = git_repo_redirect.find_env_redirect(command, "push")
+        if redirect is not None:
+            sys.stderr.write(git_repo_redirect.refusal_message(
+                "push", redirect, "", legal_path=False))
+            return 2
         if _names_unresolved_repo(command):
             sys.stderr.write(UNRESOLVED_REPO_STDERR_MSG)
             return 2

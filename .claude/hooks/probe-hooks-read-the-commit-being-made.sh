@@ -9,6 +9,10 @@
 # add` checkout, created and torn down by this script. Never touches the
 # live repo's index.
 #
+# Poles 14-22: environment spellings of another repository (GIT_DIR=,
+# GIT_WORK_TREE=, env, export) refused; Poles 23-27: the one legal worktree
+# path judged, not refused (task k172yn8sxbphcj91g073a9y03s8f5s39).
+#
 # Usage:
 #   .claude/hooks/probe-hooks-read-the-commit-being-made.sh
 #
@@ -389,6 +393,152 @@ print(json.dumps({
 PYEOF
 run_hook "$RAG_HOOK" "$P13"
 check_exit "Pole 13 (rag-deny-test, quoted mention is NOT mistaken for a real cd/second commit)" 0 "$(cat "$P13.rc")" "$P13.out"
+git -C "$WORKTREE" reset -q convex/__tests__/rag-namespace-deny.test.ts
+
+# =======================================================================
+# Poles 14-21 — "another repository" spelled through the ENVIRONMENT.
+#
+# Poles 8-11 pin the flag and `cd` spellings (`-C`, `--git-dir=`,
+# `--work-tree=`, a leading `cd`). git honours a fourth family that names no
+# flag at all: `GIT_DIR=<other>/.git git commit`, `GIT_WORK_TREE=<other>
+# GIT_DIR=<other>/.git git commit`, `env GIT_DIR=<other>/.git git commit`,
+# and `export GIT_DIR=<other>/.git; git commit`. Each moves the commit into
+# <other> while the payload `cwd` still names the session repository.
+#
+# Fixture, chosen so a silent pass is VISIBLE:
+#   - cwd = $MAIN_REPO, whose own index is CLEAN (nothing staged). Judging
+#     the cwd therefore returns exit 0 — the silent pass this set exists to
+#     catch.
+#   - $OTHER_SCHEMA: standalone repo, staged = convex/schema.ts ONLY
+#     (no mcp-server/src/tools/* staged) -> a genuine RULE #24 violation.
+#   - $OTHER_RAG: standalone repo, staged = convex/auth.ts ONLY, and no
+#     convex/__tests__/ directory at all -> a genuine rag-deny violation.
+# A bare `git commit` run IN each other repo is measured first (Poles 14a,
+# 18a) so the violation is proven real, not assumed.
+# =======================================================================
+make_payload() {
+  # make_payload <cwd> <command> > file
+  python3 - "$1" "$2" <<'PYEOF2'
+import json, sys
+print(json.dumps({"tool_name": "Bash", "tool_input": {"command": sys.argv[2]}, "cwd": sys.argv[1]}))
+PYEOF2
+}
+
+make_other_repo() {
+  # make_other_repo <dir> <file-to-stage>
+  local dir="$1" f="$2"
+  mkdir -p "$dir"
+  git -C "$dir" init -q -b main
+  git -C "$dir" config user.email "probe@example.com"
+  git -C "$dir" config user.name "Probe"
+  mkdir -p "$dir/convex" "$dir/mcp-server/src/tools"
+  echo "// seed schema" > "$dir/convex/schema.ts"
+  echo "// seed tools index" > "$dir/mcp-server/src/tools/index.ts"
+  echo "// seed auth" > "$dir/convex/auth.ts"
+  git -C "$dir" add -A
+  git -C "$dir" commit -q -m seed
+  echo "// change $(date +%s)" >> "$dir/$f"
+  git -C "$dir" add "$f"
+}
+
+OTHER_SCHEMA="$TMP_ROOT/other-schema"
+OTHER_RAG="$TMP_ROOT/other-rag"
+make_other_repo "$OTHER_SCHEMA" convex/schema.ts
+make_other_repo "$OTHER_RAG" convex/auth.ts
+echo
+echo "Fixture: cwd repo staged     = [$(git -C "$MAIN_REPO" diff --cached --name-only | tr '\n' ' ')]"
+echo "Fixture: OTHER_SCHEMA staged = [$(git -C "$OTHER_SCHEMA" diff --cached --name-only | tr '\n' ' ')]"
+echo "Fixture: OTHER_RAG staged    = [$(git -C "$OTHER_RAG" diff --cached --name-only | tr '\n' ' ')]"
+
+env_pole() {
+  # env_pole <label> <hook> <cwd> <command> <expected>
+  local label="$1" hook="$2" cwd="$3" cmd="$4" expected="$5"
+  local f="$TMP_ROOT/env-$(echo "$label" | tr -c 'A-Za-z0-9' '_').json"
+  make_payload "$cwd" "$cmd" > "$f"
+  echo
+  echo "### $label"
+  echo "    cwd=$cwd"
+  echo "    command=$cmd"
+  run_hook "$hook" "$f"
+  check_exit "$label" "$expected" "$(cat "$f.rc")" "$f.out"
+}
+
+env_pole "Pole 14a (schema-mirror, bare commit IN OTHER_SCHEMA: violation is real)" \
+  "$SCHEMA_HOOK" "$OTHER_SCHEMA" 'git commit -m x' 2
+env_pole "Pole 14b (schema-mirror, bare commit in clean cwd: judged clean)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" 'git commit -m x' 0
+env_pole "Pole 15 (schema-mirror, GIT_DIR=<other>/.git git commit)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "GIT_DIR=$OTHER_SCHEMA/.git git commit -m x" 2
+env_pole "Pole 16 (schema-mirror, GIT_WORK_TREE=<other> GIT_DIR=<other>/.git git commit)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "GIT_WORK_TREE=$OTHER_SCHEMA GIT_DIR=$OTHER_SCHEMA/.git git commit -m x" 2
+env_pole "Pole 17 (schema-mirror, env GIT_DIR=<other>/.git git commit)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "env GIT_DIR=$OTHER_SCHEMA/.git git commit -m x" 2
+env_pole "Pole 17b (schema-mirror, export GIT_DIR=<other>/.git; git commit)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "export GIT_DIR=$OTHER_SCHEMA/.git; git commit -m x" 2
+
+env_pole "Pole 18a (rag-deny-test, bare commit IN OTHER_RAG: violation is real)" \
+  "$RAG_HOOK" "$OTHER_RAG" 'git commit -m x' 2
+env_pole "Pole 18b (rag-deny-test, bare commit in clean cwd: judged clean)" \
+  "$RAG_HOOK" "$MAIN_REPO" 'git commit -m x' 0
+env_pole "Pole 19 (rag-deny-test, GIT_DIR=<other>/.git git commit)" \
+  "$RAG_HOOK" "$MAIN_REPO" "GIT_DIR=$OTHER_RAG/.git git commit -m x" 2
+env_pole "Pole 20 (rag-deny-test, GIT_WORK_TREE=<other> GIT_DIR=<other>/.git git commit)" \
+  "$RAG_HOOK" "$MAIN_REPO" "GIT_WORK_TREE=$OTHER_RAG GIT_DIR=$OTHER_RAG/.git git commit -m x" 2
+env_pole "Pole 21 (rag-deny-test, env GIT_DIR=<other>/.git git commit)" \
+  "$RAG_HOOK" "$MAIN_REPO" "env GIT_DIR=$OTHER_RAG/.git git commit -m x" 2
+env_pole "Pole 21b (rag-deny-test, export GIT_DIR=<other>/.git; git commit)" \
+  "$RAG_HOOK" "$MAIN_REPO" "export GIT_DIR=$OTHER_RAG/.git; git commit -m x" 2
+
+# False-positive guard: a commit MESSAGE that mentions GIT_DIR= is not an
+# assignment. Clean cwd -> must stay exit 0.
+env_pole "Pole 22 (schema-mirror, message MENTIONS GIT_DIR= in quotes, clean cwd)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" 'git commit -m "docs: explain GIT_DIR=/x and env GIT_WORK_TREE=/y"' 0
+
+# =======================================================================
+# Poles 23-27 — the LEGAL PATH, judged rather than refused.
+#
+# An agent whose Bash cwd resets to the session repository ($MAIN_REPO) has
+# no other accepted way to commit in its worktree: a bare commit judges (and
+# lands in) the session repo, and `cd`/`-C`/GIT_DIR alone are refused. The
+# one accepted shape is GIT_DIR=<wt>/.git GIT_WORK_TREE=<wt>, verified by git
+# to be a worktree of the session repo; the hook then judges THAT worktree.
+# Both verdicts are pinned so "accepted" can never mean "not judged", and the
+# output must name the worktree as the repo judged.
+# =======================================================================
+LEGAL="GIT_DIR=$WORKTREE/.git GIT_WORK_TREE=$WORKTREE"
+names_repo() {
+  # names_repo <label> <outfile> <path>
+  if grep -q "Repo judged: $3" "$2"; then pass "$1 names the judged repo $3"; else fail "$1 does not name the judged repo $3"; fi
+}
+echo
+echo "Fixture: WORKTREE staged (legal-path poles) = [$(git -C "$WORKTREE" diff --cached --name-only | tr '\n' ' ')]"
+env_pole "Pole 23 (schema-mirror, LEGAL pair on a VIOLATING worktree: judged, refused on RULE #24)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "$LEGAL git commit -m x" 2
+names_repo "Pole 23" "$(ls "$TMP_ROOT"/env-Pole_23_*.json.out)" "$WORKTREE"
+
+echo "// mirror tool legal $(date +%s)" >> "$WORKTREE/mcp-server/src/tools/newentity.ts"
+git -C "$WORKTREE" add mcp-server/src/tools/newentity.ts
+echo "Fixture: WORKTREE staged (Pole 24) = [$(git -C "$WORKTREE" diff --cached --name-only | tr '\n' ' ')]"
+env_pole "Pole 24 (schema-mirror, LEGAL pair on a CONFORMING worktree: judged, allowed)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "env $LEGAL git commit -m x" 0
+git -C "$WORKTREE" reset -q mcp-server/src/tools/newentity.ts
+
+env_pole "Pole 25 (schema-mirror, MISMATCHED pair: worktree index with session tree -> refused)" \
+  "$SCHEMA_HOOK" "$MAIN_REPO" "GIT_DIR=$WORKTREE/.git GIT_WORK_TREE=$MAIN_REPO git commit -m x" 2
+
+rm -f "$WORKTREE/convex/__tests__/rag-namespace-deny.test.ts"
+echo "Fixture: WORKTREE staged (Pole 26) = [$(git -C "$WORKTREE" diff --cached --name-only | tr '\n' ' ')], convex/__tests__/ on disk = [$(ls "$WORKTREE/convex/__tests__" | tr '\n' ' ')]"
+env_pole "Pole 26 (rag-deny-test, LEGAL pair on a VIOLATING worktree: judged, refused)" \
+  "$RAG_HOOK" "$MAIN_REPO" "$LEGAL git commit -m x" 2
+names_repo "Pole 26" "$(ls "$TMP_ROOT"/env-Pole_26_*.json.out)" "$WORKTREE"
+
+cat > "$WORKTREE/convex/__tests__/rag-namespace-deny.test.ts" <<'EOF'
+it("AUTH_NAMESPACE_DENIED — rejects cross-tenant deny query", async () => {});
+EOF
+git -C "$WORKTREE" add convex/__tests__/rag-namespace-deny.test.ts
+echo "Fixture: WORKTREE staged (Pole 27) = [$(git -C "$WORKTREE" diff --cached --name-only | tr '\n' ' ')]"
+env_pole "Pole 27 (rag-deny-test, LEGAL pair on a CONFORMING worktree: judged, allowed)" \
+  "$RAG_HOOK" "$MAIN_REPO" "$LEGAL git commit -m x" 0
 git -C "$WORKTREE" reset -q convex/__tests__/rag-namespace-deny.test.ts
 
 echo
