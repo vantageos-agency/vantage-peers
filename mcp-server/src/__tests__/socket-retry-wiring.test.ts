@@ -185,7 +185,7 @@ describe("createServiceAccountConvexClient — WIRING (RETRIED_METHODS), not the
 	});
 });
 
-describe("withQueryRetry — the clerkJwt client path's wiring (query wrapped, mutation left untouched)", () => {
+describe("withQueryRetry — the clerkJwt client path's wiring (query wrapped; a mutation is replayed ONLY when it is a keyed messages:sendMessage, see send-message-idempotent-retry.test.ts)", () => {
 	it("QUERY pole: socket-close makes exactly TWO underlying calls and resolves the value", async () => {
 		const originalQuery = vi
 			.fn()
@@ -207,7 +207,7 @@ describe("withQueryRetry — the clerkJwt client path's wiring (query wrapped, m
 		expect(wrapped).toBe(client); // reference-identical, per the doc comment
 	});
 
-	it("MUTATION pole: mutation() is never wrapped — exactly ONE call, error propagates untouched", async () => {
+	it("MUTATION pole: an unkeyed mutation() is never replayed — exactly ONE call, error propagates untouched", async () => {
 		const originalMutation = vi.fn().mockRejectedValueOnce(socketCloseError());
 		const client = {
 			setAuth: vi.fn(),
@@ -224,7 +224,6 @@ describe("withQueryRetry — the clerkJwt client path's wiring (query wrapped, m
 			),
 		).rejects.toThrow("socket connection was closed unexpectedly");
 		expect(originalMutation).toHaveBeenCalledTimes(1);
-		expect(wrapped.mutation).toBe(originalMutation);
 	});
 });
 
