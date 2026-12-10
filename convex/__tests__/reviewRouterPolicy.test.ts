@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+	aggregateProbabilities,
 	buildStates,
 	CONFIDENT_THRESHOLD,
 	commandSignals,
@@ -225,5 +226,25 @@ describe("buildStates", () => {
 			{ filename: "b.ts", patch: "b".repeat(30000) },
 		]);
 		for (const state of s) expect(state).toContain("UNIQUE-TITLE");
+	});
+});
+
+describe("aggregateProbabilities (per-question table)", () => {
+	const per = [
+		{ docs_only: 0.99, touches_auth: 0.1, adds_tests: 0.0 },
+		{ docs_only: 0.02, touches_auth: 0.8, adds_tests: 0.7 },
+		{ docs_only: 0.5, touches_auth: 0.3, adds_tests: 0.2 },
+	];
+	test("docs_only is an every-file question: MIN", () => {
+		expect(aggregateProbabilities(per).docs_only).toBe(0.02);
+	});
+	test("touches_auth is an any-file question: MAX", () => {
+		expect(aggregateProbabilities(per).touches_auth).toBe(0.8);
+	});
+	test("adds_tests is an any-file question: MAX", () => {
+		expect(aggregateProbabilities(per).adds_tests).toBe(0.7);
+	});
+	test("one state aggregates to itself", () => {
+		expect(aggregateProbabilities([per[0]])).toEqual(per[0]);
 	});
 });
