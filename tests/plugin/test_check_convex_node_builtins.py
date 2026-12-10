@@ -350,11 +350,39 @@ def test_c8_must_pass_use_node_entry_importing_node_helper(tmp_path):
     assert p.returncode == 0, _detail(p)
 
 
-# origin: Eta C8 brief — the walk stops at a file whose top-level directive is "use node".
-def test_c8_must_pass_walk_stops_at_use_node_helper(tmp_path):
+# origin: Eta REVISE #1899 F5 (review task k17cfkzmr3xgm3wj5bs3sswxqh8kvz6h) — replaces the
+# earlier "walk stops at a use-node helper" case, which pinned the wrong behaviour. The
+# directive routes ENTRY points to the node bundle only; a file reached by import from an
+# isolate entry is bundled into the isolate whatever its directive. Offline replay of the
+# convex 1.42.1 bundle: RED, `zzF5.helper.ts:2 Could not resolve "node:fs"`; guard was rc 0.
+def test_f5_must_block_use_node_helper_imported_by_isolate_entry(tmp_path):
     root = _make_workdir(tmp_path)
-    _write(root, "node.helper.ts", '"use node";\nimport fs from "node:fs";\nexport default fs;\n')
-    _write(root, "user.ts", 'import fs from "./node.helper";\nexport const x = fs;\n')
+    _write(root, "zzF5.helper.ts", '"use node";\nimport fs from "node:fs";\nexport default fs;\n')
+    _write(root, "zzF5entry.ts", 'import fs from "./zzF5.helper";\nexport const x = fs;\n')
+    p = run(root)
+    assert p.returncode == 1, _detail(p)
+    assert 'convex/zzF5.helper.ts:2 imports Node builtin "node:fs"' in p.stdout
+    assert "imported by convex/zzF5entry.ts" in p.stdout
+
+
+# origin: Eta REVISE #1899 F5 — the walk continues THROUGH a use-node helper: a builtin one
+# hop further is just as bundled into the isolate.
+def test_f5_must_block_builtin_behind_use_node_helper(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "mid.helper.ts", '"use node";\nexport { f } from "./leaf.helper";\n')
+    _write(root, "leaf.helper.ts", 'import { join } from "node:path";\nexport const f = join;\n')
+    _write(root, "user.ts", 'import { f } from "./mid.helper";\nexport const x = f;\n')
+    p = run(root)
+    assert p.returncode == 1, _detail(p)
+    assert 'convex/leaf.helper.ts:1 imports Node builtin "node:path"' in p.stdout
+
+
+# origin: Eta REVISE #1899 F5b — a helper carrying only the "use node" directive and no
+# builtin import is harmless in the isolate bundle: no false positive from the fix.
+def test_f5b_must_pass_use_node_helper_without_builtin_import(tmp_path):
+    root = _make_workdir(tmp_path)
+    _write(root, "plain.helper.ts", '"use node";\nexport const v = 1;\n')
+    _write(root, "user.ts", 'import { v } from "./plain.helper";\nexport const x = v;\n')
     p = run(root)
     assert p.returncode == 0, _detail(p)
 
