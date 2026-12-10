@@ -3,13 +3,18 @@
 // shadow routing job beside it (convex/http.ts pull_request opened/synchronize).
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
+import {
+	signGithubBody,
+	TEST_WEBHOOK_SECRET,
+} from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
 		([path]) =>
-			!path.includes("ragSync") && !path.includes("search") && !path.includes("backfill"),
+			!path.includes("ragSync") &&
+			!path.includes("search") &&
+			!path.includes("backfill"),
 	),
 );
 
@@ -50,7 +55,11 @@ afterEach(() => {
 	delete process.env.GITHUB_WEBHOOK_SECRET;
 });
 
-const post = (t: Awaited<ReturnType<typeof createT>>, action: string, number: number) => {
+const post = (
+	t: Awaited<ReturnType<typeof createT>>,
+	action: string,
+	number: number,
+) => {
 	const body = JSON.stringify({
 		action,
 		pull_request: {
@@ -83,7 +92,9 @@ const shadowJobs = (t: Awaited<ReturnType<typeof createT>>) =>
 
 const reviewTasks = (t: Awaited<ReturnType<typeof createT>>) =>
 	t.run(async (ctx) =>
-		(await ctx.db.query("tasks").collect()).filter((task) => task.title.startsWith("[Review] ")),
+		(await ctx.db.query("tasks").collect()).filter((task) =>
+			task.title.startsWith("[Review] "),
+		),
 	);
 
 describe("webhook -> shadow router wiring", () => {
