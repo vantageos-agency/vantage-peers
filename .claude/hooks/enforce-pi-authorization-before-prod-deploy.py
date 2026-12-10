@@ -894,27 +894,65 @@ CONTROL_NOT_REACHED = "not-reached"
 RBAC_DENIED_MARKER = "RBAC_DENIED"
 
 
-def store_is_answering(token: str) -> tuple[str, str]:
-    """Was THIS caller, with THIS credential, served by the store just now?
+# THE SAME-MODULE CONTROL (task k17308qam5xjptgxfbwj1b6wn18f9xtj).
+#
+# `missions:list` proves the CREDENTIAL works and the deployment serves. It
+# does NOT prove the token read's own module does: `tasks:get` answers a
+# malformed id, an absent id and a genuine fault inside `convex/tasks.ts` with
+# the same opaque "[Request ID: ...] Server Error". A fault confined to the
+# tasks module therefore used to read as BLOCK "token-absent" -- "the id names
+# NO task" -- while the token may be valid. So a BLOCK on that error now also
+# needs the TASKS module to serve this caller an identified read.
+#
+# `tasks:getBulkCompleteRun` is chosen against the same requirements as the
+# credential control, measured from `convex/tasks.ts`:
+#
+#  1. IT CANNOT SUCCEED WITHOUT THE CREDENTIAL. `withOrgScope(ctx,
+#     { allowNoIdentityMaster: false })` then `requireResolvedCaller(...)`
+#     (convex/tasks.ts:6596-6597), which RAISES `RBAC_DENIED` for an anonymous
+#     caller (convex/lib/auth.ts:1566). A signed-in caller with no organisation
+#     is raised at by `withOrgScope`'s default (no refuseWithoutThrow). The
+#     refusal is recognisable by content, exactly like missions:list.
+#  2. IT ANSWERS SUCCESS FOR AN IDENTIFIED CALLER WITH ZERO ROWS. The lookup is
+#     by index on a sentinel `bulkRunId` and returns `null` when nothing
+#     matches (convex/tasks.ts:6604-6608): a success, never an error.
+#  3. IT SERVES THE CALLER THIS GUARD IS. The guard is the claimless fleet
+#     service account, and this door keeps the claimless service-account read
+#     (convex/tasks.ts:6595, "S-35 expand"). The tasks list doors that call
+#     `requireClaimedCaller` refuse that caller and would make every forged id
+#     unjudgeable; `tasks:list` answers an anonymous caller with an empty
+#     success and so fails requirement 1. When S-35's contract step refuses
+#     the claimless read here too, this control answers RBAC_DENIED and the
+#     guard moves to REFUSE, never to BLOCK.
+#
+# It runs only AFTER the credential control is served, so a refusal here is
+# attributable to the tasks module, not to the credential.
+TASKS_CONTROL_PATH = os.environ.get("VP_GUARD_TASKS_CONTROL_PATH", "tasks:getBulkCompleteRun")
+TASKS_CONTROL_ARGS = {"bulkRunId": "prod-deploy-guard-control-names-no-run"}
 
-    Returns one of CONTROL_SERVED / CONTROL_NOT_IDENTIFIED / CONTROL_NOT_REACHED
-    plus a human detail. Only CONTROL_SERVED licenses reading a failed token
-    read as "the id names nothing"; both other states are REFUSE TO JUDGE.
-    """
+# An id outside this shape is not a Convex id the fleet accepts: it is the
+# pattern the MCP server enforces on every id it takes (mcp-server/src/tools.ts
+# `convexIdPattern`, /^[a-z0-9]{32}$/). Such an id cannot name a row, so a
+# failed read of it is an ABSENCE that no control could overturn.
+CONVEX_ID_SHAPE = re.compile(r"[a-z0-9]{32}")
+
+
+def _probe_control(token: str, path: str, args: dict) -> tuple[str, str]:
+    """Ask ONE control query as THIS caller; return (state, human detail)."""
     try:
         body = _post_json(
             f"{VP_CONVEX_URL}/api/query",
-            {"path": LIVENESS_PATH, "args": {}, "format": "json"},
+            {"path": path, "args": args, "format": "json"},
             {"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
         )
     except Exception as exc:
-        return CONTROL_NOT_REACHED, f"{type(exc).__name__}: {exc}"
+        return CONTROL_NOT_REACHED, f"the control {path} was not reached ({type(exc).__name__}: {exc})"
 
     if body.get("status") == "success":
-        # An identified caller may legitimately have ZERO missions, so the
+        # An identified caller may legitimately have ZERO rows, so the
         # verdict is deliberately "was I served at all", never "did I get
         # rows" -- an unidentified caller does not reach a success here, it
-        # is thrown out by requireScope.
+        # is thrown out by requireScope / requireResolvedCaller.
         return CONTROL_SERVED, ""
 
     # A ConvexError's payload reaches the wire as `errorData`. An ordinary
@@ -923,14 +961,31 @@ def store_is_answering(token: str) -> tuple[str, str]:
     payload = json.dumps(body.get("errorData"))
     if RBAC_DENIED_MARKER in payload:
         return CONTROL_NOT_IDENTIFIED, (
-            f"the control {LIVENESS_PATH} refused this caller "
-            f"({RBAC_DENIED_MARKER}) -- the credential presented was not "
-            "accepted by the deployment"
+            f"the control {path} refused this caller ({RBAC_DENIED_MARKER})"
         )
     return CONTROL_NOT_REACHED, (
-        f"the control {LIVENESS_PATH} failed without a recognisable refusal "
+        f"the control {path} failed without a recognisable refusal "
         f"({str(body.get('errorMessage'))[:120]})"
     )
+
+
+def store_is_answering(token: str) -> tuple[str, str]:
+    """Was THIS caller, with THIS credential, served by the store just now?
+
+    Returns one of CONTROL_SERVED / CONTROL_NOT_IDENTIFIED / CONTROL_NOT_REACHED
+    plus a human detail. CONTROL_SERVED proves the CREDENTIAL only; reading a
+    failed token read as "the id names nothing" also needs
+    tasks_module_is_serving(). Both other states are REFUSE TO JUDGE.
+    """
+    state, detail = _probe_control(token, LIVENESS_PATH, {})
+    if state == CONTROL_NOT_IDENTIFIED:
+        detail += " -- the credential presented was not accepted by the deployment"
+    return state, detail
+
+
+def tasks_module_is_serving(token: str) -> tuple[str, str]:
+    """Does the TASKS module itself serve this caller an identified read?"""
+    return _probe_control(token, TASKS_CONTROL_PATH, TASKS_CONTROL_ARGS)
 
 
 def read_task(task_id: str) -> tuple[str, dict | None, str]:
@@ -981,12 +1036,30 @@ def read_task(task_id: str) -> tuple[str, dict | None, str]:
         # the ID we asked about -- the token is absent or malformed, and that
         # is a BLOCK. If it cannot answer either, the read genuinely could not
         # be completed, and that is REFUSE TO JUDGE.
+        #
+        # First, no network: an id outside the Convex id shape cannot name a
+        # row, whatever the store would say. That absence is proven locally.
+        if not CONVEX_ID_SHAPE.fullmatch(task_id):
+            return ReadOutcome.READ, None, ""
         state, probe_why = store_is_answering(token)
         if state == CONTROL_SERVED:
             # The deployment served THIS caller a query that no unidentified
-            # caller can reach. So the credential works and the fault is in
-            # the ID we asked about: the token is absent or malformed. BLOCK.
-            return ReadOutcome.READ, None, ""
+            # caller can reach, so the credential works. That control lives
+            # in ANOTHER module and says nothing about convex/tasks.ts: a fault
+            # confined there is byte-identical to an absent id. Only a
+            # same-module identified read separates them.
+            tasks_state, tasks_why = tasks_module_is_serving(token)
+            if tasks_state == CONTROL_SERVED:
+                # The tasks module serves this caller too, so the fault is in
+                # the ID we asked about: the token is absent. BLOCK.
+                return ReadOutcome.READ, None, ""
+            return ReadOutcome.UNREADABLE, None, (
+                "VantagePeers errored on tasks:get. The credential was accepted "
+                f"({LIVENESS_PATH} served this caller), but the tasks module did "
+                f"not serve its own control ({tasks_why}). A fault confined to the "
+                "tasks module and an id naming no task are identical on the wire, "
+                "so nothing about the token has been judged -- it may be valid."
+            )
         if state == CONTROL_NOT_IDENTIFIED:
             return ReadOutcome.UNREADABLE, None, (
                 f"the credential was NOT accepted by the deployment ({probe_why}). "
