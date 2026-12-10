@@ -127,7 +127,7 @@ async function seedNote(
 }
 
 describe("briefingNotes.create — write-scope enforcement", () => {
-	test("an anonymous (no identity) caller is refused", async () => {
+	test("W3 refuse: an anonymous (no identity) caller is refused", async () => {
 		const t = createT();
 
 		await expect(
@@ -144,7 +144,7 @@ describe("briefingNotes.create — write-scope enforcement", () => {
 		expect(all).toHaveLength(0);
 	});
 
-	test("org-a creating a note gets orgId forced to its own org (human path, no createdBy)", async () => {
+	test("W1 derives: org-a creating a note gets orgId forced to its own org (human path, no createdBy)", async () => {
 		const t = createT();
 		await seedOrgAMapping(t);
 		await t.run((ctx) =>
@@ -243,7 +243,7 @@ describe("briefingNotes.create — write-scope enforcement", () => {
 		expect((await t.run((ctx) => ctx.db.get(noteId)))?.content).toBe("c");
 	});
 
-	test("the master/service-account identity creates a note with no orgId (legacy/internal)", async () => {
+	test("W4 master: the master/service-account identity creates a note with no orgId (legacy/internal)", async () => {
 		const t = createT();
 		const tMaster = asMaster(t);
 
@@ -277,7 +277,7 @@ describe("briefingNotes.update — write-scope enforcement", () => {
 		expect(note?.content).toBe("seed content");
 	});
 
-	test("org-a trying to update org-b's note is refused", async () => {
+	test("W2 foreign: org-a trying to update org-b's note is refused", async () => {
 		const t = createT();
 		await seedOrgAMapping(t);
 		await seedOrgBMapping(t);
