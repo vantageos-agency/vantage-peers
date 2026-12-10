@@ -45,11 +45,14 @@
  * family specifier to its `.ts` family sibling, then each extension, then a
  * directory `index`. The walk stops:
  *   - at a bare specifier (node_modules is not user code),
- *   - at a file whose top-level directive is "use node" (not isolate-bundled
- *     as a consumer of builtins: neither flagged nor followed),
  *   - at a file already visited (cycles terminate; a shared helper is reported
  *     once, naming the first importer that reached it).
- * A "use node" ENTRY is not isolate-bundled, so its imports are not followed.
+ * The "use node" directive exempts ENTRY points only: it routes an entry to the
+ * node bundle, so a "use node" entry is not isolate-bundled and its imports are
+ * not followed. A file reached by import from an isolate entry is bundled into
+ * the isolate whatever directive it carries (measured, Eta REVISE #1899 F5: a
+ * "use node" helper importing node:fs fails the isolate bundle), so it is
+ * scanned and followed like any other.
  * A relative specifier that resolves to no file is listed as a NOTE and does
  * not change the exit code: the bundler reports it itself and it is not this
  * guard's class. A dynamic import whose argument is not a string literal cannot
@@ -499,15 +502,17 @@ function main() {
 				return;
 			}
 			const views = scan(source);
-			// A "use node" file is not isolate-bundled: not flagged, not followed.
-			if (hasUseNodeDirective(views.code)) return;
+			// The directive routes ENTRY points to the node bundle; a file reached
+			// by import from an isolate entry is bundled into the isolate regardless.
+			const useNode = hasUseNodeDirective(views.code);
+			if (useNode && !viaFile) return;
 			const via = viaFile
 				? ` (imported by ${relative(REPO_ROOT, viaFile)})`
 				: "";
 			for (const { line, specifier } of specifiersOf(views)) {
 				if (isBuiltin(specifier)) {
 					VIOLATIONS.push(
-						`${relative(REPO_ROOT, file)}:${line} imports Node builtin "${specifier}" without a top-level "use node" directive${via}`,
+						`${relative(REPO_ROOT, file)}:${line} imports Node builtin "${specifier}" ${useNode ? `in a "use node" file that an isolate entry imports (the directive does not apply to an imported file)` : `without a top-level "use node" directive`}${via}`,
 					);
 				} else if (isRelative(specifier)) {
 					const target = resolveRelative(file, specifier);
