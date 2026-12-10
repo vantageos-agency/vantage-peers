@@ -112,7 +112,7 @@ async function seedMission(
 }
 
 describe("missions.create — write-scope enforcement", () => {
-	test("an anonymous (no identity) caller is refused", async () => {
+	test("W3 refuse: an anonymous (no identity) caller is refused", async () => {
 		const t = createT();
 
 		await expect(
@@ -131,7 +131,7 @@ describe("missions.create — write-scope enforcement", () => {
 		expect(all).toHaveLength(0);
 	});
 
-	test("org-a creating a mission gets orgId forced to its own org, regardless of the createdBy/pilot argument it passes", async () => {
+	test("W1 derives: org-a creating a mission gets orgId forced to its own org, regardless of the createdBy/pilot argument it passes", async () => {
 		const t = createT();
 		await seedOrgAMapping(t);
 		const tA = asOrgA(t);
@@ -154,7 +154,7 @@ describe("missions.create — write-scope enforcement", () => {
 		expect(mission?.orgId).toBe("org-a");
 	});
 
-	test("the master/service-account identity creates a mission with no orgId (legacy/internal)", async () => {
+	test("W4 master: the master/service-account identity creates a mission with no orgId (legacy/internal)", async () => {
 		const t = createT();
 		const tMaster = asMaster(t);
 
@@ -189,7 +189,7 @@ describe("missions.update — write-scope enforcement", () => {
 		expect(mission?.name).toBe("seed mission");
 	});
 
-	test("org-a trying to update org-b's mission is refused", async () => {
+	test("W2 foreign: org-a trying to update org-b's mission is refused", async () => {
 		const t = createT();
 		await seedOrgAMapping(t);
 		await seedOrgBMapping(t);
