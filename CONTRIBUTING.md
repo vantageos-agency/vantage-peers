@@ -9,16 +9,18 @@ There are two paths. Which one applies is decided by the files your pull request
 Run this on your branch:
 
 ```bash
-git diff --name-only origin/main...HEAD | awk 'BEGIN{n=0;c=0} {n++} /^(\.claude|convex)\//{c=1;next} /^docs\//{next} /(^|\/)README[^\/]*$/{next} /\.md$/{next} {c=1} END{print (n==0 ? "NO FILES" : (c ? "CODE" : "DOC"))}'
+git diff --name-only origin/main...HEAD | awk 'BEGIN{n=0;c=0} {n++} /^(\.claude|convex|plugin|\.agents)\//{c=1;next} /(^|\/)(CLAUDE|AGENTS|SKILL)\.md$/{c=1;next} /(^|\/)(rules|hooks)\/.*\.md$/{c=1;next} /^docs\//{next} /(^|\/)README[^\/]*$/{next} /\.md$/{next} {c=1} END{print (n==0 ? "NO FILES" : (c ? "CODE" : "DOC"))}'
 ```
 
 It prints `DOC` only when every changed file is one of:
 
-- a `README*` file, at any depth (not under `.claude/` or `convex/`);
+- a `README*` file, at any depth;
 - anything under `docs/`;
-- a `*.md` file outside `.claude/` and `convex/`, including `CHANGELOG.md` and `changelog.d/*.md` wording.
+- a `*.md` file, including `CHANGELOG.md` and `changelog.d/*.md` wording,
 
-Anything else prints `CODE`: source, configuration, JSON, workflows, tests, anything under `.claude/` or `convex/`, and a mix of doc and code files. A change that only edits code comments is a code change: a comment cannot be told from code by its path, so it takes the code path.
+and none of it is a file that instructs agents. Those change behaviour, so they always take the code path: `CLAUDE.md`, `AGENTS.md`, anything under `plugin/`, `.agents/`, `.claude/` or `convex/`, any `SKILL.md`, and any `*.md` under a `rules/` or `hooks/` directory.
+
+Anything else prints `CODE`: source, configuration, JSON, workflows, tests, the agent-instruction files above, and a mix of doc and code files. A change that only edits code comments is a code change: a comment cannot be told from code by its path, so it takes the code path.
 
 ## Doc path
 
