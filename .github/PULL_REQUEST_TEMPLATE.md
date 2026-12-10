@@ -1,9 +1,27 @@
 <!--
-  SELF-GATE (STEP 0) is MANDATORY on every vantage-peers PR body.
-  Eta's review STEP 0 runs `gh pr view <n> --json body | grep -ciE 'self.?gate'`
-  and REFUSES to spend review effort if it returns 0. Fill the block below in
-  the PR BODY (not a comment — Eta greps the body only). Delete this HTML comment.
+  Contributing from outside the team? Fill ONLY "What and why" below, and leave
+  the rest of this description as it is. The maintainer completes everything under
+  "Code changes" for you; you never owe the gate blocks. See CONTRIBUTING.md.
+
+  Maintainers and fleet orchestrators: SELF-GATE (STEP 0) is MANDATORY on every
+  vantage-peers PR body that changes code. Eta's review STEP 0 runs
+  `gh pr view <n> --json body | grep -ciE 'self.?gate'` and REFUSES to spend review
+  effort if it returns 0. Fill the block in the PR BODY (not a comment — Eta greps
+  the body only). For an outside contributor's PR the maintainer fills it, never the
+  contributor. Delete this HTML comment.
 -->
+
+## What and why
+
+What does this change, and why? A sentence or two is enough.
+
+Related issue (optional): #
+
+---
+
+## Code changes — the maintainer completes this for outside contributors
+
+<!-- Documentation-only PRs (README*, docs/**, *.md outside .claude/ and convex/) skip this whole part. -->
 
 ## SELF-GATE (STEP 0)
 
@@ -28,10 +46,6 @@
    <!-- Other PRs: write "n/a — no rights file touched". -->
 
 ---
-
-## Summary
-
-What does this PR do?
 
 ## Changes
 
@@ -59,6 +73,6 @@ Related: #
   Write `Closes #<n>` ONLY when the merge itself IS the activation (e.g. a docs/template PR).
 -->
 
-<!-- Every PR updates docs + CHANGELOG (RULE #25). Signature below is required by enforce-signature. -->
+<!-- Every code PR updates docs + CHANGELOG (RULE #25). Signature below is required by enforce-signature on a maintainer's gh commands; an outside contributor does not write it. -->
 
 Orchestrator: <Name> — <Team> | YYYY-MM-DD
