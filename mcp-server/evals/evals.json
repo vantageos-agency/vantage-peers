@@ -2619,6 +2619,69 @@
 			"source": "src/registerTool.ts:464"
 		},
 		{
+			"id": "unpark_task.unpark",
+			"tool": "unpark_task",
+			"op": "callTool",
+			"caller": "seat",
+			"runner": "live",
+			"prompt": "A product deliverable now needs this parked backlog line: return it to todo.",
+			"args": {
+				"taskId": "k1712121212121212121212121212121"
+			},
+			"expect": {
+				"isError": false,
+				"jsonKeys": ["taskId", "status"],
+				"textIncludes": ["\"status\": \"todo\""]
+			},
+			"expectations": [
+				"tasks:unpark is called with verifiedActor added by the wrapped client, never a typed name; only the task's creator (by agent ID) is admitted; the assignee is refused",
+				"the parked task returns to todo and records unparkedAt and unparkedBy"
+			],
+			"source": "src/tools.ts:7398"
+		},
+		{
+			"id": "unpark_task.assignee-refused",
+			"tool": "unpark_task",
+			"op": "callTool",
+			"caller": "seat",
+			"runner": "live",
+			"prompt": "Unpark a backlog line that someone else set aside and that is assigned to you.",
+			"args": {
+				"taskId": "k1712121212121212121212121212121"
+			},
+			"expect": {
+				"isError": true,
+				"textIncludes": ["RBAC_DENIED", "unpark-not-creator"]
+			},
+			"expectations": [
+				"tasks:unpark judges the verified agent ID against the task's creator; the assignee is not the creator",
+				"the backend refusal is surfaced verbatim and the task stays parked"
+			],
+			"source": "src/tools.ts:7398"
+		},
+		{
+			"id": "unpark_task.missing-task-id",
+			"tool": "unpark_task",
+			"op": "callTool",
+			"caller": "master",
+			"runner": "offline",
+			"prompt": "Unpark the task.",
+			"args": {},
+			"expect": {
+				"isError": true,
+				"textIncludes": [
+					"Input validation error: Invalid arguments for tool unpark_task",
+					"taskId"
+				]
+			},
+			"expectations": [
+				"`taskId` is required",
+				"the SDK refuses before the handler runs (validateToolInput), so no backend call is made",
+				"result is isError=true with text 'Input validation error: Invalid arguments for tool unpark_task: ...'"
+			],
+			"source": "src/registerTool.ts:464"
+		},
+		{
 			"id": "start_task.start",
 			"tool": "start_task",
 			"op": "callTool",

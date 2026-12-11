@@ -251,7 +251,7 @@ interface Door {
 const DOORS: Door[] = [];
 
 // ── single-task write doors (tasks.*) ───────────────────────────────────────
-type TaskStatus = "todo" | "in_progress" | "paused";
+type TaskStatus = "todo" | "in_progress" | "paused" | "parked";
 
 async function seedTask(org: string, status: TaskStatus): Promise<string> {
 	return await t.run(async (ctx) => {
@@ -361,6 +361,12 @@ taskDoor(
 		callerOrchestrator: "mimir",
 	}),
 	(r) => r?.status === "failed",
+);
+taskDoor(
+	"unpark_task",
+	"parked",
+	(taskId) => ({ taskId }),
+	(r) => r?.status === "todo",
 );
 taskDoor(
 	"delete_task",

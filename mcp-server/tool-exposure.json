@@ -87,6 +87,7 @@
 		"store_episode",
 		"store_memory",
 		"text_search",
+		"unpark_task",
 		"update_briefing_note",
 		"update_mission",
 		"update_mission_status",

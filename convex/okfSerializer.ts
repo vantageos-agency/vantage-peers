@@ -71,7 +71,7 @@ export interface BriefingNoteDoc {
 	tags?: string[];
 }
 
-export type TaskStatus = "todo" | "in_progress" | "review" | "blocked" | "done";
+export type TaskStatus = "todo" | "in_progress" | "review" | "blocked" | "done" | "parked";
 
 export type TaskPriority = "urgent" | "high" | "medium" | "low";
 

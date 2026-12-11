@@ -53,6 +53,7 @@ export type Seeded = World["fixtures"]["ids"] & {
 		| "seg"
 		| "checkout"
 		| "seatbot"
+		| "parked"
 		| "blocker",
 		string
 	>;
@@ -496,6 +497,11 @@ export const CALLS: Call[] = [
 			failureNote:
 				"Failed: the build broke at commit abc1234 (PR #12), 3/18 tests red.",
 		}),
+	},
+	{
+		tool: "unpark_task",
+		as: "person",
+		args: (s) => ({ taskId: s.tasks.parked }),
 	},
 	{
 		tool: "correct_task_segment",
@@ -971,13 +977,18 @@ export async function runE2E(): Promise<void> {
 		const agents = await ctx.db.query("agents").collect();
 		const agentId = (name: string) =>
 			String(agents.find((x) => x.name === name)?._id);
-		const task = (title: string, assignee: string, project = "p") =>
+		const task = (
+			title: string,
+			assignee: string,
+			project = "p",
+			status: "todo" | "parked" = "todo",
+		) =>
 			ctx.db.insert("tasks", {
 				title,
 				assignedTo: assignee,
 				assignedToId: agentId(assignee),
 				priority: "low",
-				status: "todo",
+				status,
 				project,
 				createdBy: "ulysse",
 				createdById: agentId("ulysse"),
@@ -993,6 +1004,8 @@ export async function runE2E(): Promise<void> {
 			dep: String(await task("to depend", "ulysse")),
 			seg: String(await task("to correct", "ulysse")),
 			checkout: String(await task("to check out", "ulysse")),
+			// A parked backlog line that unpark_task returns to todo.
+			parked: String(await task("a parked line", "ulysse", "p", "parked")),
 			seatbot: String(await task("seatbot's", "seatbot")),
 			// A live task of the person's agent that a peer waits on, so that
 			// list_blocked_on_me answers a real entry and its item schema is exercised.

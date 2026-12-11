@@ -583,6 +583,18 @@ http.route({
 			if (reviewTaskId === "duplicate") {
 				return new Response("OK - duplicate delivery", { status: 200 });
 			}
+
+			// SHADOW review router (task k17b6g1a8fbb221xaa9qrb5zhd8ej8gr): compute and
+			// LOG a route for this PR. Scheduled, never awaited for the response, and it
+			// changes no task: the review task above is created exactly as before.
+			await ctx.scheduler.runAfter(0, internal.reviewRouter.shadowRoute, {
+				repoFullName,
+				prNumber: pr.number as number,
+				title: typeof pr.title === "string" ? pr.title : "",
+				body: typeof pr.body === "string" ? pr.body : "",
+				headSha: String((pr.head as Record<string, unknown> | undefined)?.sha ?? ""),
+			});
+
 			if (reviewTaskId === null) {
 				// REVIEWER_UNRESOLVED: nothing was created; say so, visibly.
 				await notifyReviewerUnresolved(`${repoFullName} PR #${pr.number as number}`);

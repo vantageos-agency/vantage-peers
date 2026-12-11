@@ -29,6 +29,19 @@ Pass conditions (any one):
   - At least one file under mcp-server/src/tools/ is staged in the same commit
   - Commit message contains override marker: // allow-schema-mirror-skip: <reason>
 
+Which repository is judged (task k172yn8sxbphcj91g073a9y03s8f5s39):
+  - the payload `cwd`'s repository, for a bare `git commit`;
+  - REFUSED (exit 2, naming the spelling) when the command moves the commit
+    elsewhere: `-C`, `--git-dir=`, `--work-tree=`, a leading `cd`, or an
+    environment spelling — `GIT_DIR=` / `GIT_WORK_TREE=` / `GIT_INDEX_FILE=`
+    / `GIT_COMMON_DIR=` before `git`, `env VAR=...`, `env -C`, or an
+    `export` / assignment / `unset` of one earlier in the chain;
+  - LEGAL PATH for an agent whose Bash cwd resets to the session repo:
+      GIT_DIR=<abs worktree>/.git GIT_WORK_TREE=<abs worktree> git commit ...
+    accepted only when git confirms the pair names that work tree and its
+    own git dir, and that it is a worktree of the session repository; the
+    hook then judges THAT worktree's index. Anything else refuses.
+
 Exit codes:
   0 = allow
   2 = block with remediation message
@@ -39,10 +52,23 @@ Override (rare, one-shot — RULE #24, Day 108):
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
+
+# Shared parser for the ENVIRONMENT spellings of "another repository"
+# (GIT_DIR= / GIT_WORK_TREE= / `env ...` / `export ...`), task
+# k172yn8sxbphcj91g073a9y03s8f5s39. A failed import is NOT a pass: main()
+# refuses every `git {verb}` while the parser is missing.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    from _lib import git_repo_redirect
+    _REDIRECT_IMPORT_ERROR = ""
+except Exception as _exc:  # noqa: BLE001 - surfaced as a refusal in main()
+    git_repo_redirect = None
+    _REDIRECT_IMPORT_ERROR = repr(_exc)
 
 # No hardcoded repository path remains. The one that used to live here was
 # the fallback for a payload with no `cwd`, and that fallback WAS the
@@ -111,6 +137,24 @@ def _invokes_git_commit(command: str) -> bool:
 
 
 def _names_unresolved_repo(command: str) -> bool:
+    """True when the command's git-commit invocation names a repository the
+    hook did not resolve from the payload's own `cwd`: a `-C` /
+    `--git-dir=` / `--work-tree=` flag or a leading `cd` (see
+    `_names_unresolved_repo_by_flag_or_cd`), OR an environment spelling —
+    `GIT_DIR=` / `GIT_WORK_TREE=` / `GIT_INDEX_FILE=` / `GIT_COMMON_DIR=`
+    before `git`, `env VAR=...` / `env -C`, or an `export` / bare
+    assignment / `unset` of one of them earlier in the chain (see
+    `_lib/git_repo_redirect.py`). Before task k172yn8sxbphcj91g073a9y03s8f5s39
+    the environment family was invisible here: measured exit 0 on a
+    violating tree in another repository."""
+    if git_repo_redirect is None:
+        return True
+    if _names_unresolved_repo_by_flag_or_cd(command):
+        return True
+    return git_repo_redirect.find_env_redirect(command, "commit") is not None
+
+
+def _names_unresolved_repo_by_flag_or_cd(command: str) -> bool:
     """True when the command's git-commit invocation explicitly names a
     repository the hook did not resolve from the payload's own `cwd` —
     either via a `-C <dir>` / `--git-dir=` / `--work-tree=` flag on the
@@ -161,6 +205,11 @@ DECISION: guessing is refused. Run `git commit` directly, from the
 repository's own working directory, with no `cd` chaining and no
 `-C` / `--git-dir` / `--work-tree` flag — so the payload `cwd` IS the
 repository being committed to.
+
+If your working directory resets between calls (a subagent), the legal
+path into a worktree of the session repository is:
+  GIT_DIR=<abs worktree>/.git GIT_WORK_TREE=<abs worktree> git commit ...
+The hook verifies that pair with git and judges THAT worktree's index.
 """
 
 
@@ -392,7 +441,30 @@ def main() -> int:
 
         # Fail-closed: a command that names a repository this hook did not
         # resolve from the payload cwd is refused, never guessed at.
-        if _names_unresolved_repo(command):
+        if git_repo_redirect is None:
+            sys.stderr.write(
+                "BLOCKED: enforce-mcp-tool-coverage-schema-mirror could not load _lib/git_repo_redirect.py "
+                f"({_REDIRECT_IMPORT_ERROR}); without it an environment "
+                "spelling of another repository cannot be read, and an "
+                "unreadable subject is a refusal, never a pass.\n"
+            )
+            return 2
+        # Environment spellings (GIT_DIR= / GIT_WORK_TREE= / env / export):
+        # refused, EXCEPT the one legal worktree shape that git itself
+        # verifies to be a worktree of the session repository — then THAT
+        # worktree is judged. See _lib/git_repo_redirect.py.
+        legal_repo = None
+        redirect = git_repo_redirect.find_env_redirect(command, "commit")
+        if redirect is not None:
+            why = "a -C/--git-dir/--work-tree flag or a `cd` also names a repository"
+            if not _names_unresolved_repo_by_flag_or_cd(command):
+                legal_repo, why = git_repo_redirect.verify_worktree_redirect(
+                    redirect, (payload.get("cwd") or "").strip())
+            if legal_repo is None:
+                sys.stderr.write(git_repo_redirect.refusal_message(
+                    "commit", redirect, why, legal_path=True))
+                return 2
+        elif _names_unresolved_repo(command):
             sys.stderr.write(UNRESOLVED_REPO_STDERR_MSG)
             return 2
 
@@ -400,7 +472,7 @@ def main() -> int:
             return 0
 
         try:
-            repo = _resolve_repo(payload)
+            repo = legal_repo or _resolve_repo(payload)
             staged = _get_staged_files(repo)
         except RepoResolutionError as exc:
             sys.stderr.write(

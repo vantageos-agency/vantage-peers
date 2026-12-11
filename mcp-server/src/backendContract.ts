@@ -40,7 +40,7 @@
  */
 
 /** Contract version this MCP build requires from the backend. */
-export const REQUIRED_CONTRACT_VERSION = 42;
+export const REQUIRED_CONTRACT_VERSION = 43;
 
 /** Every public Convex function this MCP build calls (`module:function`). */
 export const MCP_CALLED_FUNCTIONS: readonly string[] = [
@@ -199,6 +199,7 @@ export const MCP_CALLED_FUNCTIONS: readonly string[] = [
 	"tasks:resume",
 	"tasks:searchTasksByKeyword",
 	"tasks:start",
+	"tasks:unpark",
 	"tasks:update",
 	"toolUsage:getToolUsage",
 	"toolUsage:record",

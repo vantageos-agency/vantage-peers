@@ -303,6 +303,7 @@ const TASK_STATUSES = [
 	"done",
 	"cancelled",
 	"failed",
+	"parked",
 ] as const;
 
 /**
@@ -551,6 +552,7 @@ export const fleetStats = query({
 				done: v.number(),
 				cancelled: v.number(),
 				failed: v.number(),
+				parked: v.number(),
 			}),
 		}),
 		missionTemplates: v.object({ total: v.number() }),
@@ -601,6 +603,7 @@ export const fleetStats = query({
 						done: 0,
 						cancelled: 0,
 						failed: 0,
+						parked: 0,
 					},
 				},
 				missionTemplates: { total: 0 },
@@ -649,6 +652,7 @@ export const fleetStats = query({
 			done: 0,
 			cancelled: 0,
 			failed: 0,
+			parked: 0,
 		};
 		for (const status of TASK_STATUSES) {
 			tasksByStatus[status] = await countByStatusStreamed(ctx, "tasks", status);

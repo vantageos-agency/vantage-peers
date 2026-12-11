@@ -230,8 +230,7 @@ _Applies to: Cloud and Self-host._
 - `resume_recurring_task` (write) — Resume a paused recurring task template and recalculate its next scheduled run time.
 - `update_recurring_task` (write) — Update a recurring task template's fields; cronExpression change auto-recalculates nextRunAt.
 
-### Tasks (17)
-
+### Tasks (18)
 - `add_task_dependency` (write) — Add dependency task IDs to a task so it cannot start until all listed tasks complete.
 - `block_task` (write, destructive) — Mark a task as blocked with an optional reason and blocking task IDs, setting status to blocked.
 - `bulk_complete_tasks` (write) — Bulk-close the open tasks matching a filter, in one atomic mutation.
@@ -248,6 +247,7 @@ _Applies to: Cloud and Self-host._
 - `resume_task` (write) — Open a new work segment on a paused task and set it back to in_progress.
 - `search_tasks_by_keyword` (read) — BM25 full-text keyword search over task titles, ranked by relevance.
 - `start_task` (write) — Set a task to in_progress and record the startedAt timestamp for duration tracking.
+- `unpark_task` (write) — Return a parked task to todo: the explicit decision that a backlog line should now be worked.
 - `update_task` (write) — Update any mutable field on a task; only provided fields are patched, updatedAt auto-set.
 
 ### Messages (8)
@@ -407,8 +407,8 @@ _Applies to: Self-host._
 Before it serves anything, the server asks your backend for its contract manifest (`meta:backendContract`) and refuses to start, with a log line beginning `BACKEND INCOMPATIBLE (<reason>)`, when:
 
 - the backend has no manifest (it predates this check);
-- the backend's contract version is below **42**, the version this release requires;
-- any of the **159** backend functions this release calls is missing (they are named in the log);
+- the backend's contract version is below **43**, the version this release requires;
+- any of the **160** backend functions this release calls is missing (they are named in the log);
 - the server cannot present its service identity, or the backend refuses it.
 
 So upgrade in this order: deploy the backend of the same release first, then upgrade this package. The check sees a missing function, not a changed argument; the contract version covers that.
@@ -626,7 +626,7 @@ Full history: [CHANGELOG.md](https://github.com/vantageos-agency/vantage-peers/b
 
 _Applies to: Self-host._
 
-Node.js 26.12.1 (the October 2026 security release), for the Self-host stdio server and the `vantage-peers-mcp/api` exports: `engines.node` names that exact version. A backend of the same release (contract version 42, see [Backend compatibility check](#backend-compatibility-check)). VantagePeers Cloud clients need nothing installed.
+Node.js 26.12.1 (the October 2026 security release), for the Self-host stdio server and the `vantage-peers-mcp/api` exports: `engines.node` names that exact version. A backend of the same release (contract version 43, see [Backend compatibility check](#backend-compatibility-check)). VantagePeers Cloud clients need nothing installed.
 
 ## License
 

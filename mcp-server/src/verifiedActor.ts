@@ -31,6 +31,7 @@ export const VERIFIED_ACTOR_DOORS: ReadonlySet<string> = new Set([
 	"tasks:update",
 	"tasks:complete",
 	"tasks:failTask",
+	"tasks:unpark",
 	"tasks:start",
 	"tasks:pause",
 	"tasks:resume",
