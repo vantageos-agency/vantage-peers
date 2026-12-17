@@ -11,7 +11,7 @@ import { sameOrg } from "@vantageos/cloud-identity";
 import { ownerOfRepo, repoOwnerBoundToOrg } from "./githubOwnerBinding";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { rbacDenied } from "./lib/inboxReader";
-import { findOperatorOrg } from "./lib/operatorOrg";
+import { findOperatorOrg, fleetWriteClerkOrgId } from "./lib/operatorOrg";
 import {
 	type OrgKey,
 	isRoutingAdopted,
@@ -553,6 +553,20 @@ export const add = mutation({
 			"githubRepoMapping:add",
 		);
 		const tenant = resolveWriteTenant(scope, "githubRepoMapping:add");
+		// A master write (the fleet seat, no organisation claim) is the OPERATOR
+		// organisation's own: the row carries its permanent ID, as every other
+		// master write does (fleetWriteClerkOrgId), so that the route read for the
+		// same seat (getRoute runs it as a member of the operator org) owns it. Only
+		// the ID, never the `orgId` slug: that field makes a row subject to the
+		// owner-binding proof (mappingIsProven), which a fleet row is exempt from.
+		// A member write keeps its own stamp below; nothing here reads an argument.
+		const fleetClerkOrgId =
+			tenant === undefined ? await fleetWriteClerkOrgId(ctx.db, scope.isMaster) : undefined;
+		const fleetStamp = fleetClerkOrgId !== undefined ? { clerkOrgId: fleetClerkOrgId } : {};
+		// An UPDATE completes the stamp of an UNSTAMPED row only; a row that already
+		// names an organisation (any) is never restamped by this door.
+		const adoptStamp = (row: Doc<"githubRepoMapping">) =>
+			row.orgId === undefined && row.clerkOrgId === undefined ? fleetStamp : {};
 		// A row is either routed OR out of scope, never both.
 		const outOfScopeReason = args.outOfScope?.reason.trim();
 		if (args.outOfScope !== undefined) {
@@ -661,6 +675,7 @@ export const add = mutation({
 					fallbackReviewerAgentId: undefined,
 					project: args.project,
 					active: args.active ?? true,
+					...adoptStamp(existing),
 				});
 				return existing._id;
 			}
@@ -672,7 +687,7 @@ export const add = mutation({
 				...(tenant !== undefined ? { orgId: tenant } : {}),
 				...(tenant !== undefined && scope.orgClerkId !== undefined
 					? { clerkOrgId: scope.orgClerkId }
-					: {}),
+					: fleetStamp),
 			});
 		}
 		if (existing) {
@@ -681,6 +696,7 @@ export const add = mutation({
 				outOfScope: undefined,
 				project: args.project,
 				active: args.active ?? true,
+				...adoptStamp(existing),
 				// The IDs are restated by each call, role by role: an ID never outlives
 				// the label it was given with (undefined clears it).
 				orchestratorAgentId: args.orchestratorAgentId,
@@ -713,7 +729,7 @@ export const add = mutation({
 			...(tenant !== undefined ? { orgId: tenant } : {}),
 			...(tenant !== undefined && scope.orgClerkId !== undefined
 				? { clerkOrgId: scope.orgClerkId }
-				: {}),
+				: fleetStamp),
 			...(args.reviewer !== undefined ? { reviewer: args.reviewer } : {}),
 			...(args.fallbackReviewer !== undefined
 				? { fallbackReviewer: args.fallbackReviewer }
