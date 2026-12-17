@@ -142,6 +142,7 @@ _Applies to: Cloud._
 |---|---|---|
 | `GET` | `/.well-known/oauth-protected-resource/mcp` | Protected resource metadata (RFC 9728) for the `/mcp` resource; the 401 from `/mcp` points here |
 | `GET` | `/.well-known/oauth-protected-resource` | Same document, at the bare well-known path |
+| `GET` | `/.well-known/openai-apps-challenge` | OpenAI apps domain verification, public (no credential). `200 text/plain` with the value of the `OPENAI_APPS_CHALLENGE` environment variable (trimmed, read at each request, `Cache-Control: no-store`); `404` when the variable is unset, empty or only whitespace |
 | `GET` | `/.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414). Advertises `none` (public clients with PKCE), RFC 9207 `iss`, and `scopes_supported` `["mcp:full", "offline_access"]`. A `client_id` that is an HTTPS URL is resolved from its Client ID Metadata Document (see below); `client_id_metadata_document_supported` is `true`. |
 | `GET` | `/.well-known/openid-configuration` | OpenID Connect discovery (adds `openid` and `email` to the scopes) |
 | `POST` | `/register` | Dynamic client registration (RFC 7591). Rate-limited to 10 per minute for the same client (same name and redirect URIs) from one IP, and 60 per minute per IP. The IP is `X-Real-IP` from the edge, else the rightmost `X-Forwarded-For` entry |
