@@ -25,17 +25,17 @@
  * per-org; the "same name in two orgs" pole goes red.
  */
 
-import { ConvexError } from "convex/values";
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
-import { describe, expect, test } from "vitest";
-import { api, internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
-import schema from "../schema";
-import { requireAgentCredentialMatch } from "../lib/auth";
 import { sha256Hex } from "@vantageos/cloud-identity";
+import { ConvexError } from "convex/values";
+import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { ownAgent } from "../../tests/lib/ownAgent";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { requireAgentCredentialMatch } from "../lib/auth";
+import schema from "../schema";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -110,12 +110,6 @@ async function rawRename(t: T, id: Id<"agents">, name: string) {
 		await ctx.db.patch(id, { name });
 	});
 }
-
-// Neither proof carrier but a secret: today's direct-caller shape.
-const NO_VERIFIED_ACTOR = {
-	scope: { isMaster: false },
-	verifiedActor: undefined,
-} as const;
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
 	try {

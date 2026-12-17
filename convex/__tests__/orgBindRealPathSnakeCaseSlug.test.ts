@@ -20,13 +20,12 @@
  * withOrgScope in isolation.
  */
 
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { ownAgent } from "../../tests/lib/ownAgent";
 import { api } from "../_generated/api";
 import schema from "../schema";
-import { agentIdOf } from "../../tests/lib/agentIdOf";
-import { ownAgent } from "../../tests/lib/ownAgent";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
