@@ -24,6 +24,13 @@
 // operator organisation with a permanent ID exists, and refuses a table larger
 // than the read cap rather than stamping from a truncated read.
 //
+// BESIDE stampFleetRepoMappings.ts. That one stamps the `orgId` SLUG, which
+// subjects the row to the owner-binding proof (`mappingIsProven`: an org-owned row
+// routes only while its repo owner has an active binding to that org), so it can
+// stop webhook routing for an unbound GitHub owner. This one stamps `clerkOrgId`
+// ONLY, the shape of the rows that already route in prod (a fleet row, no `orgId`,
+// is exempt from that proof), so no row can lose routing by being stamped here.
+//
 // REVERSIBLE. `changed` names each row; the prior state is "no stamp", restored by
 // clearing `clerkOrgId` on exactly those _ids.
 //
@@ -40,6 +47,7 @@ import { findOperatorOrg } from "../lib/operatorOrg";
 
 const READ_CAP = 5000;
 
+// returns-projection: an inventory view of the rows to be stamped, not the stored document
 const rowView = v.object({
 	_id: v.id("githubRepoMapping"),
 	repo: v.string(),
@@ -65,16 +73,21 @@ export const run = internalMutation({
 			);
 		}
 		const clerkOrgId = operator.clerkOrgId;
-		// read-bound: the whole table, capped; a table over the cap is refused, never
-		// judged from a truncated read.
-		const rows = await ctx.db.query("githubRepoMapping").take(READ_CAP + 1);
+		// read-bound: the rows naming no `orgId` (by_org equality on undefined, as
+		// stampFleetRepoMappings does), capped; a read over the cap is refused, never
+		// judged from a truncated read. `clerkOrgId` has no index, so the rows that
+		// already carry it are dropped from this bounded set.
+		const rows = await ctx.db
+			.query("githubRepoMapping")
+			.withIndex("by_org", (q) => q.eq("orgId", undefined))
+			.take(READ_CAP + 1);
 		if (rows.length > READ_CAP) {
 			throw new ConvexError(
-				`repoMappingOrgStamp: refused — githubRepoMapping holds more than ${READ_CAP} rows; nothing was written`,
+				`repoMappingOrgStamp: refused — more than ${READ_CAP} githubRepoMapping rows name no orgId; nothing was written`,
 			);
 		}
 		const listed = rows
-			.filter((r) => r.orgId === undefined && r.clerkOrgId === undefined)
+			.filter((r) => r.clerkOrgId === undefined)
 			.map((r) => ({
 				_id: r._id,
 				repo: r.repo,
