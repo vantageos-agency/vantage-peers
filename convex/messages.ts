@@ -35,7 +35,7 @@ import {
 	resolveVerifiedPerson,
 	verifiedPersonValidator,
 } from "./lib/personPrincipal";
-import { resolveAgentRef, resolveOwnedAgentOfPresentedSecret } from "./lib/agentIdentity";
+import { resolveAgentRef } from "./lib/agentIdentity";
 import type { ActingPrincipal } from "@vantageos/cloud-identity";
 import {
 	addressRecipientById,
@@ -1275,14 +1275,12 @@ async function sendAsHuman(
 		content: string;
 		sessionDay?: number;
 		tenantId?: string;
-		agentCredentialSecret?: string;
 		verifiedActor?: unknown;
 	},
 	scope: OrgScope,
 ): Promise<Doc<"messages">["_id"]> {
 	const door = "messages:sendMessage";
 	if (
-		args.agentCredentialSecret !== undefined ||
 		args.verifiedActor !== undefined ||
 		args.fromInstanceId !== undefined
 	) {
@@ -1343,15 +1341,10 @@ export const sendMessage = mutation({
 		content: v.string(),
 		sessionDay: v.optional(v.number()),
 		tenantId: v.optional(v.string()),
-		// [P-T5] THE LOCK — optional per-agent credential secret (see
-		// convex/agentCredentials.ts). When presented, `args.from` MUST equal
-		// the agent name the credential resolves to (see
-		// requireAgentCredentialMatch) — a call asserting a DIFFERENT `from`
-		// than the resolved identity is refused with AGENT_IDENTITY_MISMATCH.
-		// Omitted entirely, this is a no-op — pre-P-T5 callers are unchanged.
-		agentCredentialSecret: v.optional(v.string()),
-		// verifiedActor: the MCP's own header-verification result, the second proof
-		// carrier. Trusted ONLY from the service account; one proof per call.
+		// [P-T5] THE LOCK — verifiedActor: the MCP's own header-verification result
+		// (no credential travels as an argument). Trusted ONLY from the service
+		// account; `args.from` MUST equal the verified agent's label
+		// (requireAgentCredentialMatch), else AGENT_IDENTITY_MISMATCH.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// A person reached through the MCP service account: sends in its own
 		// name, scope rebuilt from its token row (convex/lib/personPrincipal.ts).
@@ -1392,9 +1385,7 @@ export const sendMessage = mutation({
 			{
 				door: "messages:sendMessage",
 				assertedName: args.from,
-				agentProof:
-					args.agentCredentialSecret !== undefined ||
-					args.verifiedActor !== undefined,
+				agentProof: args.verifiedActor !== undefined,
 			},
 		);
 
@@ -1456,7 +1447,7 @@ export const sendMessage = mutation({
 		let declaredFrom = args.from;
 		if (fromAgentId !== undefined) {
 			let provenAgentId: string | undefined;
-			let senderOrg: string | null | undefined =
+			const senderOrg: string | null | undefined =
 				recipientScope?.orgSlug ?? scope.orgSlug ?? args.tenantId;
 			// The permanent ID of the org the sender is judged in, when a proof
 			// carries it; else the ID `senderOrg` names now.
@@ -1466,17 +1457,6 @@ export const sendMessage = mutation({
 				// `senderOrg` is already the principal's org label (recipientScope was
 				// built from the principal); the principal's org is its permanent ID.
 				senderOrgClerkId = senderPrincipal.orgId;
-			} else if (args.agentCredentialSecret !== undefined) {
-				const owned = await resolveOwnedAgentOfPresentedSecret(
-					ctx,
-					args.agentCredentialSecret,
-					SEND_DOOR,
-				);
-				if (owned.ok) {
-					provenAgentId = owned.agent._id;
-					senderOrg = owned.agent.orgSlug;
-					senderOrgClerkId = owned.agent.clerkOrgId;
-				}
 			}
 			const sender = await resolveAgentIdArg(ctx, {
 				orgSlug: await actorOrgFor(ctx.db, senderOrg),
@@ -1516,7 +1496,6 @@ export const sendMessage = mutation({
 
 		const provenLabel = await requireAgentCredentialMatch(
 			ctx,
-			args.agentCredentialSecret,
 			assertedFrom,
 			scope.orgSlug,
 			{ scope, verifiedActor: args.verifiedActor, declaredOrgSlug: args.tenantId },

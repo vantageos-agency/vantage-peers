@@ -47,7 +47,7 @@ import schema from "../schema";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { ownAgent } from "../../tests/lib/ownAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import { actingWith, proofOfSecret, rememberSecretProof, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 
 const FILE_LABELS = ["b", "c", "eta", "sigma"];
 
@@ -113,11 +113,14 @@ async function mintAgent(
 		orgAdminIdentity(org) as Parameters<typeof t.withIdentity>[0],
 	);
 	await tAdmin.mutation(api.agents.registerAgent, { name: agentName });
+	const agentId = await agentIdOf(tAdmin, org, agentName);
 	const minted = await tAdmin.mutation(api.agentCredentials.mintAgentCredential, {
-		agentId: await agentIdOf(tAdmin, org, agentName),
+		agentId,
 	});
 	// A credential resolves only for an agent bound to a live member owner.
 	await ownAgent(t, org, agentName);
+	// The MCP turns the header credential into this agent's verifiedActor.
+	rememberSecretProof(minted.secret, t, agentId, org);
 	return minted.secret;
 }
 
@@ -130,11 +133,10 @@ describe("[P-T5] THE LOCK — sendMessage (from)", () => {
 		await seedProfile(t, "recipient-role");
 		const bCred = await mintAgent(t, "org-o", "b");
 
-		const messageId = await asServiceAccount(t).mutation(api.messages.sendMessage, {
+		const messageId = await actingWith(asServiceAccount(t), bCred, /./).mutation(api.messages.sendMessage, {
 			from: "b",
 			channel: "recipient-role",
 			content: "hello as b",
-			agentCredentialSecret: bCred,
 		});
 		expect(messageId).toBeTruthy();
 	});
@@ -149,31 +151,18 @@ describe("[P-T5] THE LOCK — sendMessage (from)", () => {
 		await mintAgent(t, "org-o", "c"); // c also exists in this org
 
 		await expect(
-			asServiceAccount(t).mutation(api.messages.sendMessage, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.messages.sendMessage, {
 				from: "c",
 				channel: "recipient-role",
 				content: "forged as c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
 
-	test("DENY (no-compat-window): a credential that resolves to no agent (garbage / org-only token) is refused", async () => {
-		const t = createT();
-		await seedFleetAgents(t, FILE_LABELS);
-		await seedOrgMapping(t, "org-o");
-		await seedProfile(t, "b");
-		await seedProfile(t, "recipient-role");
-
-		await expect(
-			asServiceAccount(t).mutation(api.messages.sendMessage, {
-				from: "b",
-				channel: "recipient-role",
-				content: "no valid agent credential",
-				agentCredentialSecret: "org-only-shared-token-not-an-agent-secret",
-			}),
-		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
-	});
+	// "A credential that resolves to no agent is refused" now lives at the ONE door
+	// that resolves a secret, agentCredentials:resolveAgentCredential (see
+	// agentCredentialSatisfier.test.ts, "an unknown secret is REFUSED"): no
+	// credential is an argument of sendMessage any more.
 
 	test("NO REGRESSION: a NON-AGENT sender (declared name that does NOT resolve to an agents row) omitting agentCredentialSecret behaves exactly as before P-T5", async () => {
 		const t = createT();
@@ -226,13 +215,12 @@ describe("[P-T5] THE LOCK — tasks.create (createdBy) / tasks.update (callerOrc
 		await seedOrgMapping(t, "org-o");
 		const bCred = await mintAgent(t, "org-o", "b");
 
-		const taskId = await asServiceAccount(t).mutation(api.tasks.create, { project: "test-project",
+		const taskId = await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.create, { project: "test-project",
 			title: "created by b",
 			assignedTo: "b",
 			priority: "medium",
 			status: "todo",
 			createdBy: "b",
-			agentCredentialSecret: bCred,
 		});
 		expect(taskId).toBeTruthy();
 	});
@@ -245,13 +233,12 @@ describe("[P-T5] THE LOCK — tasks.create (createdBy) / tasks.update (callerOrc
 		await mintAgent(t, "org-o", "c");
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.create, { project: "test-project",
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.create, { project: "test-project",
 				title: "forged as c",
 				assignedTo: "c",
 				priority: "medium",
 				status: "todo",
 				createdBy: "c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -264,24 +251,22 @@ describe("[P-T5] THE LOCK — tasks.create (createdBy) / tasks.update (callerOrc
 		const cCred = await mintAgent(t, "org-o", "c");
 
 		// c creates and owns its own task legitimately.
-		const taskId = await asServiceAccount(t).mutation(api.tasks.create, { project: "test-project",
+		const taskId = await actingWith(asServiceAccount(t), cCred, /./).mutation(api.tasks.create, { project: "test-project",
 			title: "c's own task",
 			assignedTo: "c",
 			priority: "medium",
 			status: "todo",
 			createdBy: "c",
-			agentCredentialSecret: cCred,
 		});
 
 		// b's credential attempts to update it while ASSERTING to be "c" —
 		// refused at the identity layer before task-ownership is even
 		// consulted.
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.update, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.update, {
 				taskId,
 				callerOrchestrator: "c",
 				title: "forged update",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -353,13 +338,12 @@ async function seedOwnedTask(
 	bCred: string,
 	opts?: { status?: "todo" },
 ): Promise<Id<"tasks">> {
-	const taskId = await asServiceAccount(t).mutation(api.tasks.create, { project: "test-project",
+	const taskId = await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.create, { project: "test-project",
 		title: opts?.status === "todo" ? "b's unclaimed task" : "b's task",
 		assignedTo: "b",
 		priority: "medium",
 		status: "todo",
 		createdBy: "b",
-		agentCredentialSecret: bCred,
 	});
 	return taskId;
 }
@@ -373,10 +357,9 @@ describe("[P-T5] gap closure — tasks.start", () => {
 		const taskId = await seedOwnedTask(t, bCred);
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.start, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 				taskId,
 				callerOrchestrator: "b",
-				agentCredentialSecret: bCred,
 			}),
 		).resolves.toBeNull();
 	});
@@ -390,10 +373,9 @@ describe("[P-T5] gap closure — tasks.start", () => {
 		const taskId = await seedOwnedTask(t, bCred);
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.start, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 				taskId,
 				callerOrchestrator: "c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -407,10 +389,9 @@ describe("[P-T5] gap closure — tasks.checkout", () => {
 		const bCred = await mintAgent(t, "org-o", "b");
 		const taskId = await seedOwnedTask(t, bCred, { status: "todo" });
 
-		const result = await asServiceAccount(t).mutation(api.tasks.checkout, {
+		const result = await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.checkout, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 		expect(result.claimed).toBe(true);
 	});
@@ -424,10 +405,9 @@ describe("[P-T5] gap closure — tasks.checkout", () => {
 		const taskId = await seedOwnedTask(t, bCred, { status: "todo" });
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.checkout, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.checkout, {
 				taskId,
 				callerOrchestrator: "c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -440,19 +420,17 @@ describe("[P-T5] gap closure — tasks.complete", () => {
 		await seedOrgMapping(t, "org-o");
 		const bCred = await mintAgent(t, "org-o", "b");
 		const taskId = await seedOwnedTask(t, bCred);
-		await asServiceAccount(t).mutation(api.tasks.start, {
+		await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.complete, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.complete, {
 				taskId,
 				callerOrchestrator: "b",
 				completionNote:
 					"Completed via TDD proof for P-T5 gap closure, ratio 8/8 — see agentIdentityLock.test.ts",
-				agentCredentialSecret: bCred,
 			}),
 		).resolves.toBeNull();
 	});
@@ -464,18 +442,16 @@ describe("[P-T5] gap closure — tasks.complete", () => {
 		const bCred = await mintAgent(t, "org-o", "b");
 		await mintAgent(t, "org-o", "c");
 		const taskId = await seedOwnedTask(t, bCred);
-		await asServiceAccount(t).mutation(api.tasks.start, {
+		await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.complete, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.complete, {
 				taskId,
 				callerOrchestrator: "c",
 				completionNote: "forged completion as c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -488,18 +464,16 @@ describe("[P-T5] gap closure — tasks.failTask", () => {
 		await seedOrgMapping(t, "org-o");
 		const bCred = await mintAgent(t, "org-o", "b");
 		const taskId = await seedOwnedTask(t, bCred);
-		await asServiceAccount(t).mutation(api.tasks.start, {
+		await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.failTask, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.failTask, {
 				taskId,
 				callerOrchestrator: "b",
 				failureNote: "failed via TDD proof for P-T5 gap closure",
-				agentCredentialSecret: bCred,
 			}),
 		).resolves.toBeNull();
 	});
@@ -511,18 +485,16 @@ describe("[P-T5] gap closure — tasks.failTask", () => {
 		const bCred = await mintAgent(t, "org-o", "b");
 		await mintAgent(t, "org-o", "c");
 		const taskId = await seedOwnedTask(t, bCred);
-		await asServiceAccount(t).mutation(api.tasks.start, {
+		await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.failTask, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.failTask, {
 				taskId,
 				callerOrchestrator: "c",
 				failureNote: "forged failure as c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -535,18 +507,16 @@ describe("[P-T5] gap closure — tasks.blockTask", () => {
 		await seedOrgMapping(t, "org-o");
 		const bCred = await mintAgent(t, "org-o", "b");
 		const taskId = await seedOwnedTask(t, bCred);
-		await asServiceAccount(t).mutation(api.tasks.start, {
+		await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.blockTask, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.blockTask, {
 				taskId,
 				callerOrchestrator: "b",
 				reason: "# blocked-on-nobody: waiting on third-party outage",
-				agentCredentialSecret: bCred,
 			}),
 		).resolves.toBeNull();
 	});
@@ -558,18 +528,16 @@ describe("[P-T5] gap closure — tasks.blockTask", () => {
 		const bCred = await mintAgent(t, "org-o", "b");
 		await mintAgent(t, "org-o", "c");
 		const taskId = await seedOwnedTask(t, bCred);
-		await asServiceAccount(t).mutation(api.tasks.start, {
+		await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.start, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.blockTask, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.blockTask, {
 				taskId,
 				callerOrchestrator: "c",
 				reason: "# blocked-on-nobody: forged block as c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -583,10 +551,9 @@ describe("[P-T5] gap closure — tasks.deleteTask", () => {
 		const bCred = await mintAgent(t, "org-o", "b");
 		const taskId = await seedOwnedTask(t, bCred);
 
-		const result = await asServiceAccount(t).mutation(api.tasks.deleteTask, {
+		const result = await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.deleteTask, {
 			taskId,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 		expect(result.deleted).toBe(true);
 	});
@@ -600,10 +567,9 @@ describe("[P-T5] gap closure — tasks.deleteTask", () => {
 		const taskId = await seedOwnedTask(t, bCred);
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.deleteTask, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.deleteTask, {
 				taskId,
 				callerOrchestrator: "c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -617,11 +583,10 @@ describe("[P-T5] gap closure — tasks.bulkComplete", () => {
 		const bCred = await mintAgent(t, "org-o", "b");
 		await seedOwnedTask(t, bCred);
 
-		const result = await asServiceAccount(t).mutation(api.tasks.bulkComplete, {
+		const result = await actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.bulkComplete, {
 			filter: { assignedTo: "b" },
 			dryRun: true,
 			callerOrchestrator: "b",
-			agentCredentialSecret: bCred,
 		});
 		expect(result.count).toBeGreaterThanOrEqual(1);
 	});
@@ -635,11 +600,10 @@ describe("[P-T5] gap closure — tasks.bulkComplete", () => {
 		await seedOwnedTask(t, bCred);
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.bulkComplete, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.bulkComplete, {
 				filter: { assignedTo: "b" },
 				dryRun: true,
 				callerOrchestrator: "c",
-				agentCredentialSecret: bCred,
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -654,11 +618,10 @@ describe("[P-T5] gap closure — tasks.attachReviewArtifact", () => {
 		const taskId = await seedOwnedTask(t, bCred);
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.attachReviewArtifact, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.attachReviewArtifact, {
 				taskId,
 				callerOrchestrator: "b",
 				artifactRef: "https://github.com/vantageos-agency/vantage-peers/pull/9999",
-				agentCredentialSecret: bCred,
 				verifiedOrg: { orgSlug: "org-o" },
 			}),
 		).resolves.toBeNull();
@@ -673,12 +636,10 @@ describe("[P-T5] gap closure — tasks.attachReviewArtifact", () => {
 		const taskId = await seedOwnedTask(t, bCred);
 
 		await expect(
-			asServiceAccount(t).mutation(api.tasks.attachReviewArtifact, {
+			actingWith(asServiceAccount(t), bCred, /./).mutation(api.tasks.attachReviewArtifact, {
 				taskId,
 				callerOrchestrator: "c",
 				artifactRef: "https://github.com/vantageos-agency/vantage-peers/pull/8888",
-				agentCredentialSecret: bCred,
-				verifiedOrg: { orgSlug: "org-o" },
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -725,11 +686,12 @@ describe("[Pi ORG BIND] sendMessage (from) \u2014 same name, foreign org", () =>
 		const foreignBCred = await mintAgent(t, "org-p", "b");
 
 		await expect(
-			asOrgCaller(t, "org-o", "user-org-o").mutation(api.messages.sendMessage, {
+			asServiceAccount(t).mutation(api.messages.sendMessage, {
 				from: "b",
 				channel: "recipient-role",
 				content: "forged from a foreign org",
-				agentCredentialSecret: foreignBCred,
+				tenantId: "org-o",
+				verifiedActor: proofOfSecret(foreignBCred)?.verifiedActor,
 			}),
 		).rejects.toThrow(/ORG_MISMATCH/);
 	});
@@ -742,13 +704,12 @@ describe("[Pi ORG BIND] sendMessage (from) \u2014 same name, foreign org", () =>
 		await seedProfile(t, "recipient-role");
 		const legitBCred = await mintAgent(t, "org-o", "b");
 
-		const messageId = await asOrgCaller(t, "org-o", "user-org-o").mutation(
+		const messageId = await actingWith(asOrgCaller(t, "org-o", "user-org-o"), legitBCred, /./).mutation(
 			api.messages.sendMessage,
 			{
 				from: "b",
 				channel: "recipient-role",
 				content: "legitimate same-org send",
-				agentCredentialSecret: legitBCred,
 			},
 		);
 		expect(messageId).toBeTruthy();
@@ -764,15 +725,17 @@ describe("[Pi ORG BIND] tasks.create (createdBy) \u2014 same name, foreign org",
 		const foreignBCred = await mintAgent(t, "org-p", "b");
 
 		await expect(
-			asOrgCaller(t, "org-o", "user-org-o").mutation(api.tasks.create, { project: "test-project",
+			asServiceAccount(t).mutation(api.tasks.create, { project: "test-project",
 				title: "forged from a foreign org",
 				assignedTo: "b",
 				priority: "medium",
 				status: "todo",
 				createdBy: "b",
-				agentCredentialSecret: foreignBCred,
+				verifiedActor: proofOfSecret(foreignBCred)?.verifiedActor,
+				verifiedOrg: { orgSlug: "org-o" },
 			}),
-		).rejects.toThrow(/ORG_MISMATCH/);
+			// tasks:create judges the verified org first: the foreign agent is outside it.
+		).rejects.toThrow(/ORG_MISMATCH|actor-outside-verified-org/);
 	});
 
 	test("ALLOW: legitimate same-org agent-B-cred (org-o) into org-o -> accepted (positive control)", async () => {
@@ -781,13 +744,12 @@ describe("[Pi ORG BIND] tasks.create (createdBy) \u2014 same name, foreign org",
 		await seedOrgMapping(t, "org-o");
 		const legitBCred = await mintAgent(t, "org-o", "b");
 
-		const taskId = await asOrgCaller(t, "org-o", "user-org-o").mutation(api.tasks.create, { project: "test-project",
+		const taskId = await actingWith(asOrgCaller(t, "org-o", "user-org-o"), legitBCred, /./).mutation(api.tasks.create, { project: "test-project",
 			title: "legitimate same-org create",
 			assignedTo: "b",
 			priority: "medium",
 			status: "todo",
 			createdBy: "b",
-			agentCredentialSecret: legitBCred,
 		});
 		expect(taskId).toBeTruthy();
 	});

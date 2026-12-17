@@ -18,7 +18,7 @@
  *   P2 refused       — an absent credential at an agent-named write surface is
  *                      REFUSED with a code (AGENT_CREDENTIAL_REQUIRED), never served
  *   P3 operation     — same write, same target org, ONE variable apart (whose
- *                      credential is presented): org A's credential lands a message
+ *                      verifiedActor is presented): org A's credential lands a message
  *                      that org A's reader sees; org B's credential is refused
  *                      ORG_MISMATCH and org A's reader sees nothing of it; org B's
  *                      reader sees nothing either way
@@ -159,19 +159,25 @@ describe("P2 — an absent credential is refused with a code, not served", () =>
 		).rejects.toThrow(/AGENT_CREDENTIAL_REQUIRED/);
 	});
 
-	test("a wrong credential at the same surface -> AGENT_IDENTITY_MISMATCH (a code, not an empty success)", async () => {
+	test("a wrong proof (another agent's verifiedActor) at the same surface -> AGENT_IDENTITY_MISMATCH (a code, not an empty success)", async () => {
 		const t = createT();
 		await seedOrg(t, "org-a");
 		await seedProfile(t, "b");
 		await seedProfile(t, "recipient-role");
 		await mint(t, "org-a", "b");
+		await register(t, "org-a", "other");
 
+		// No credential is an argument any more: the proof is the transport's
+		// verifiedActor. One naming ANOTHER agent of the org is a wrong proof.
 		await expect(
-			readerOf(t, "org-a").mutation(api.messages.sendMessage, {
+			asServiceAccount(t).mutation(api.messages.sendMessage, {
 				from: "b",
 				channel: "recipient-role",
-				content: "garbage credential",
-				agentCredentialSecret: "f".repeat(64),
+				content: "someone else's proof",
+				verifiedActor: {
+					agentId: await agentIdOf(t, "org-a", "other"),
+					orgSlug: "org-a",
+				},
 			}),
 		).rejects.toThrow(/AGENT_IDENTITY_MISMATCH/);
 	});
@@ -184,18 +190,21 @@ describe("P3 — operation pole: the credential decides, one variable apart", ()
 		await seedOrg(t, "org-b");
 		await seedProfile(t, "b");
 		await seedProfile(t, "recipient-role");
-		const aCred = await mint(t, "org-a", "b");
-		const bCred = await mint(t, "org-b", "b");
+		await mint(t, "org-a", "b");
+		await mint(t, "org-b", "b");
+		const aAgent = await agentIdOf(t, "org-a", "b");
+		const bAgent = await agentIdOf(t, "org-b", "b");
 
 		// Positive control FIRST: the surface discriminates — org A's own
 		// credential, presented into org A, is accepted.
-		const landed = await readerOf(t, "org-a").mutation(
+		const landed = await asServiceAccount(t).mutation(
 			api.messages.sendMessage,
 			{
 				from: "b",
 				channel: "recipient-role",
 				content: "from org A's b",
-				agentCredentialSecret: aCred,
+				tenantId: "org-a",
+				verifiedActor: { agentId: aAgent, orgSlug: "org-a" },
 			},
 		);
 		expect(landed).toBeTruthy();
@@ -203,11 +212,12 @@ describe("P3 — operation pole: the credential decides, one variable apart", ()
 		// Same call, same target org, same caller: ONE variable changed — whose
 		// credential is presented. Refused, with its code.
 		await expect(
-			readerOf(t, "org-a").mutation(api.messages.sendMessage, {
+			asServiceAccount(t).mutation(api.messages.sendMessage, {
 				from: "b",
 				channel: "recipient-role",
 				content: "from org B's b, into org A",
-				agentCredentialSecret: bCred,
+				tenantId: "org-a",
+				verifiedActor: { agentId: bAgent, orgSlug: "org-b" },
 			}),
 		).rejects.toThrow(/ORG_MISMATCH/);
 

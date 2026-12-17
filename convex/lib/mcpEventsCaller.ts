@@ -100,7 +100,7 @@ export async function eventsCallerOf(
 	if (args.verifiedActor !== undefined) {
 		// Judged by the one agent-proof check: the service account only, an active
 		// agent of the org the proof claims (and, under an acting org, of THAT org).
-		await requireAgentCredentialMatch(ctx, undefined, undefined, scope.orgSlug, {
+		await requireAgentCredentialMatch(ctx, undefined, scope.orgSlug, {
 			scope: transport,
 			verifiedActor: args.verifiedActor,
 		});

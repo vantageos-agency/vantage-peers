@@ -31,7 +31,7 @@ import {
 } from "../migrations/backfill_org_clerk_id";
 import { upsertAdminMembership } from "../orgMembership";
 import schema from "../schema";
-import { mintAgentSecret } from "../../tests/lib/seedFleetAgents";
+import { mintAgentSecret, actingWith } from "../../tests/lib/seedFleetAgents";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
 import { agentIdOf, seedAgents } from "../../tests/lib/agentIdOf";
@@ -173,13 +173,12 @@ const DRIVERS = {
 			tenantId: ACME.slug,
 		}),
 	tasks: async (t) =>
-		asOrg(t, ACME.slug).mutation(api.tasks.create, { project: "test-project",
+		actingWith(asOrg(t, ACME.slug), await seatCredential(t), /./).mutation(api.tasks.create, { project: "test-project",
 			title: "t",
 			assignedTo: SEAT,
 			priority: "high",
 			status: "todo",
 			createdBy: SEAT,
-			agentCredentialSecret: await seatCredential(t),
 		}),
 	messageReceipts: (t) =>
 		t.mutation(internal.messages.sendMessageInternal, {
@@ -268,11 +267,10 @@ const DRIVERS = {
 		});
 	},
 	bulk_complete_runs: async (t) =>
-		asOrg(t, ACME.slug).mutation(api.tasks.bulkComplete, {
+		actingWith(asOrg(t, ACME.slug), await seatCredential(t), /./).mutation(api.tasks.bulkComplete, {
 			filter: { assignedTo: SEAT },
 			dryRun: false,
 			callerOrchestrator: SEAT,
-			agentCredentialSecret: await seatCredential(t),
 		}),
 	agents: (t) =>
 		adminOf(t, ACME.slug).mutation(api.agents.registerAgent, {

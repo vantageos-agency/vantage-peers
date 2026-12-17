@@ -5,17 +5,24 @@
  * prove-grok-agent-credential.mjs.
  *
  * Surface: messages:sendMessage, gated by requireAgentCredentialMatch
- * (convex/lib/auth.ts). Same command, ONE variable changed per pole: the
- * presence of agentCredentialSecret. Every call is made as the org-admin
- * session JWT, asserting from="<station>"; the identity each call ran under is
- * printed (JWT sub, orgSlug, asserted from, credential presented yes/no).
+ * (convex/lib/auth.ts). Every call is made as the org-admin session JWT,
+ * asserting from="<station>"; the identity each call ran under is printed (JWT
+ * sub, orgSlug, asserted from).
+ *
+ * NO ARGUMENT POLE (task k17a9w20vqxe1qtn5e42nkpyh18fdz5a): no credential
+ * travels as an argument of a public function any more, so the former
+ * "accepted with the secret as an argument" pole is retired. The accepted pole
+ * of a registered agent is the MCP path (credential in the
+ * x-vantage-agent-credential header, resolved by the MCP into verifiedActor on
+ * the service transport), proven by tests, not by this direct-JWT script. What
+ * this script still proves, over the real deployment, is the REFUSAL: a
+ * registered name asserted with no transport-verified proof is refused.
  *
  * PHASES
- *   red    (BEFORE registration) without credential -> must be ACCEPTED. Proves
- *          the lock is not yet engaged for this name (legacy no-op path), i.e.
- *          the proof can tell the two states apart.
- *   green  (AFTER mint) with credential -> ACCEPTED, then without -> REFUSED
- *          with AGENT_CREDENTIAL_REQUIRED.
+ *   red    (BEFORE registration) no proof -> must be ACCEPTED. Proves the lock
+ *          is not yet engaged for this name (legacy no-op path), i.e. the proof
+ *          can tell the two states apart.
+ *   green  (AFTER mint) no proof -> REFUSED with AGENT_CREDENTIAL_REQUIRED.
  *   auto   (default) red if the agents row does not exist, green if it does.
  *
  * A call that fails for another reason (e.g. RBAC_DENIED sender-not-on-roster,
@@ -23,27 +30,23 @@
  * threw" is never read as the lock refusing.
  *
  * --dry-run does every read (JWT, agents:getAgent, credential status), prints
- * which phase would run and the secret file it would read, and sends nothing.
- * The plaintext secret is read from <secrets-dir>/<station>.secret and never printed.
+ * which phase would run, and sends nothing.
  *
  * USAGE
  *   CONVEX_URL, CLERK_SECRET_KEY and CLERK_ORG_ADMIN_USER_ID in the environment, then:
  *   bun run scripts/prove-station-agent-credential.mjs --station eta \
- *       --secrets-dir /secure/path [--phase auto|red|green] [--dry-run]
+ *       [--phase auto|red|green] [--dry-run]
  */
 
-import { readFileSync } from "node:fs";
 import { ConvexHttpClient } from "convex/browser";
 import { getScopedUserToken } from "../mcp-server/src/serviceAccountAuth.ts";
 import {
 	agentRowByLabel,
 	decodeJwtClaims,
-	envVarNameFor,
 	errorCode,
 	normalizeRole,
 	orgSlugFromClaims,
 	parseArgs,
-	secretPathFor,
 } from "./lib/station-agents.mjs";
 
 const TAG = "[prove-station]";
@@ -66,7 +69,6 @@ async function attempt(fn) {
 async function main() {
 	const args = parseArgs(process.argv.slice(2));
 	if (!args.station) throw new Error("Missing required parameter: --station <agentName>. Cannot proceed.");
-	if (!args.secretsDir) throw new Error("Missing required parameter: --secrets-dir <path>. Cannot proceed.");
 	const station = normalizeRole(args.station);
 	const convexUrl = requireEnv("CONVEX_URL");
 	requireEnv("CLERK_SECRET_KEY");
@@ -97,17 +99,6 @@ async function main() {
 		throw new Error(`Phase red is only meaningful BEFORE registration, but an agents row exists for "${station}". Aborting.`);
 	}
 
-	let secret = null;
-	if (phase === "green") {
-		const path = secretPathFor(args.secretsDir, station);
-		try {
-			secret = readFileSync(path, "utf-8").trim();
-		} catch {
-			throw new Error(`File ${path} not found. Run scripts/mint-station-agents.mjs first (var ${envVarNameFor(station)}). Aborting.`);
-		}
-		if (!secret) throw new Error(`${path} is empty. Aborting.`);
-	}
-
 	const base = {
 		from: station,
 		channel: process.env.PROVE_CHANNEL || "pi", // a roster recipient other than the sender (a self-addressed send yields zero recipients and bounces)
@@ -117,7 +108,7 @@ async function main() {
 	if (args.dryRun) {
 		console.log(`${TAG} DRY-RUN. Would run phase ${phase} as: ${identity}`);
 		if (phase === "red") console.log(`${TAG}   1 call WITHOUT credential, expected ACCEPTED (lock not yet engaged).`);
-		else console.log(`${TAG}   2 calls: WITH credential (expected ACCEPTED), WITHOUT (expected REFUSED AGENT_CREDENTIAL_REQUIRED).`);
+		else console.log(`${TAG}   1 call WITHOUT a transport-verified proof (expected REFUSED AGENT_CREDENTIAL_REQUIRED).`);
 		console.log(`${TAG} Nothing sent.`);
 		return;
 	}
@@ -125,19 +116,17 @@ async function main() {
 	let pass;
 	if (phase === "red") {
 		const r = await attempt(() => client.mutation(api.messages.sendMessage, base));
-		console.log(`${TAG} RED   ${identity}, credential presented: no -> ${r.id ? `ACCEPTED messages._id=${r.id}` : `REFUSED ${r.code}`}`);
+		console.log(`${TAG} RED   ${identity}, proof presented: no -> ${r.id ? `ACCEPTED messages._id=${r.id}` : `REFUSED ${r.code}`}`);
 		pass = Boolean(r.id);
 		console.log(pass ? `${TAG} RED POLE: PASS (accepted without credential before registration).` : `${TAG} RED POLE: FAIL (expected ACCEPTED; code ${r.code}).`);
 	} else {
-		const pos = await attempt(() => client.mutation(api.messages.sendMessage, { ...base, agentCredentialSecret: secret }));
-		console.log(`${TAG} GREEN ${identity}, credential presented: yes -> ${pos.id ? `ACCEPTED messages._id=${pos.id}` : `REFUSED ${pos.code}`}`);
 		const neg = await attempt(() => client.mutation(api.messages.sendMessage, base));
-		console.log(`${TAG} GREEN ${identity}, credential presented: no -> ${neg.id ? `ACCEPTED messages._id=${neg.id} (UNEXPECTED)` : `REFUSED ${neg.code}`}`);
-		pass = Boolean(pos.id) && !neg.id && neg.code === "AGENT_CREDENTIAL_REQUIRED";
+		console.log(`${TAG} GREEN ${identity}, proof presented: no -> ${neg.id ? `ACCEPTED messages._id=${neg.id} (UNEXPECTED)` : `REFUSED ${neg.code}`}`);
+		pass = !neg.id && neg.code === "AGENT_CREDENTIAL_REQUIRED";
 		console.log(
 			pass
-				? `${TAG} BOTH-WAYS PROOF: PASS (accepted with the secret, refused AGENT_CREDENTIAL_REQUIRED without it).`
-				: `${TAG} BOTH-WAYS PROOF: FAIL (positiveAccepted=${Boolean(pos.id)} negativeCode=${neg.code ?? "ACCEPTED"}).`,
+				? `${TAG} REFUSAL POLE: PASS (refused AGENT_CREDENTIAL_REQUIRED without a verified proof).`
+				: `${TAG} REFUSAL POLE: FAIL (code ${neg.code ?? "ACCEPTED"}).`,
 		);
 	}
 	process.exitCode = pass ? 0 : 1;

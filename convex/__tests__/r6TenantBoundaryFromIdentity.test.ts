@@ -16,7 +16,7 @@ import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { seedAgents } from "../../tests/lib/agentIdOf";
-import { insertTaskRow, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
+import { insertTaskRow, seedOrgAgents, actingWith } from "../../tests/lib/seedFleetAgents";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
 
 const modules = Object.fromEntries(
@@ -246,10 +246,9 @@ describe("tasks:complete — the target row's own org and creator/assignee decid
 			["org-a", "seat-a2"],
 		]);
 		const id = await seedTask(t, "org-a", "seat-a2", "seat-a");
-		await asOrgA(t).mutation(api.tasks.complete, {
+		await actingWith(asOrgA(t), secrets.get("org-a/seat-a") ?? "", /./).mutation(api.tasks.complete, {
 			taskId: id,
 			callerOrchestrator: "seat-a",
-			agentCredentialSecret: secrets.get("org-a/seat-a"),
 			completionNote: NOTE,
 		});
 		const row = await t.run((ctx) => ctx.db.get(id));

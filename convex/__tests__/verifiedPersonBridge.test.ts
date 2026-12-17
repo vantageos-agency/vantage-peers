@@ -16,7 +16,7 @@
  *               cancelling needs org:admin (role-not-admin for an editor)
  *   UNTRUSTED   an org member, an anonymous caller -> verified-person-not-trusted
  *   NAMED       verifiedPerson + an acting name -> PERSON_ACTS_AS_ITSELF
- *   AGENT PROOF verifiedPerson + agentCredentialSecret -> agent-proof-on-person-path
+ *   AGENT PROOF verifiedPerson + verifiedActor -> agent-proof-on-person-path
  *   NOT PERSON  a seat token's hash -> not-a-person-token
  *   NOT LIVE    revoked / expired / unknown hash -> person-token-not-live
  *   ORG         the token's org deactivated -> org-not-active
@@ -392,11 +392,14 @@ describe("NAMED / AGENT PROOF — a person acts only as itself", () => {
 		}
 	});
 
-	test("verifiedPerson beside an agent credential is refused", async () => {
+	test("verifiedPerson beside an agent proof (verifiedActor) is refused", async () => {
 		await expectCode(
 			service().mutation(api.tasks.create, {
 				...TASK,
-				agentCredentialSecret: "anything",
+				verifiedActor: {
+					agentId: await agentIdOf(t, "org-a", "agent-a"),
+					orgSlug: "org-a",
+				},
 				...person(EDITOR),
 			}),
 			"agent-proof-on-person-path",

@@ -4,12 +4,12 @@
  * verifiedActor — the SECOND proof carrier (design note js76m7pxnvkbvgx7d5w7w9me358fgy69,
  * step i; task k17573xwj0g0kf1fsfntrn3h2d8d30y8 item 2).
  *
- * Every door that accepts `agentCredentialSecret` also accepts
- * `verifiedActor: { agentId, orgSlug }` — the MCP's own header verification
- * result. It is trusted ONLY from the fleet service account
+ * Every door of the 14 carries `verifiedActor: { agentId, orgSlug }` — the MCP's
+ * own header verification result, the ONLY agent proof (no credential is an
+ * argument any more, task k17a9w20vqxe1qtn5e42nkpyh18fdz5a). It is trusted ONLY
+ * from the fleet service account
  * (`masterSource === "service-account"`); everyone else presenting it is
- * refused RBAC_DENIED `verified-actor-not-trusted`, never ignored. Omission of
- * both proofs still behaves exactly as before (step iii removes that later).
+ * refused RBAC_DENIED `verified-actor-not-trusted`, never ignored.
  *
  * POLES (each over EVERY door in DOORS, 14 public functions)
  *   ACCEPTED   service account + verifiedActor of the asserted name's row, same org
@@ -18,9 +18,8 @@
  *   INACTIVE   verifiedActor naming a deactivated row -> VERIFIED_ACTOR_INACTIVE
  *   UNKNOWN    verifiedActor naming a deleted row -> VERIFIED_ACTOR_UNKNOWN
  *   UNTRUSTED  org member JWT presenting verifiedActor -> RBAC_DENIED verified-actor-not-trusted
- *   BOTH       secret + verifiedActor -> AGENT_PROOF_CONFLICT
- *   NEITHER    today's behaviour pinned (valid secret ACCEPTED; registered name with no
- *              proof REFUSED AGENT_CREDENTIAL_REQUIRED)
+ *   SECRET ARG a call carrying agentCredentialSecret -> rejected by the validator
+ *   NO PROOF   a registered name with no proof REFUSED AGENT_CREDENTIAL_REQUIRED
  *   R2 RENAME  verifiedActor (agentId) accepted for the NEW name, refused for the OLD
  *   HELPER     masterSource "internal" and "operator-admin" refused; "service-account" admitted
  *
@@ -35,8 +34,6 @@ import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { requireAgentCredentialMatch } from "../lib/auth";
-import { agentIdOf } from "../../tests/lib/agentIdOf";
-import { ownAgent } from "../../tests/lib/ownAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
@@ -101,16 +98,6 @@ async function register(t: T, org: string, name: string): Promise<Id<"agents">> 
 	});
 }
 
-async function mint(t: T, org: string, agentName: string): Promise<string> {
-	const minted = await adminOf(t, org).mutation(
-		api.agentCredentials.mintAgentCredential,
-		{ agentId: await agentIdOf(t, org, agentName) },
-	);
-	// A credential resolves only for an agent bound to a live member owner.
-	await ownAgent(t, org, agentName);
-	return minted.secret;
-}
-
 async function rawRename(t: T, id: Id<"agents">, name: string) {
 	await t.run(async (ctx) => {
 		await ctx.db.patch(id, { name });
@@ -134,7 +121,6 @@ async function seedTask(t: T): Promise<Id<"tasks">> {
 }
 
 type Proof = {
-	agentCredentialSecret?: string;
 	verifiedActor?: { agentId: Id<"agents">; orgSlug: string };
 	tenantId?: string;
 };
@@ -207,7 +193,7 @@ const DOORS: Door[] = [
 
 // A door is called with an ALREADY identity-bound handle (asService/asMember).
 const CODES =
-	/^(RBAC_DENIED[^]*verified-actor-not-trusted|AGENT_IDENTITY_MISMATCH|AGENT_CREDENTIAL_REQUIRED|ORG_MISMATCH|AGENT_PROOF_CONFLICT|VERIFIED_ACTOR_INACTIVE|VERIFIED_ACTOR_UNKNOWN)/;
+	/^(RBAC_DENIED[^]*verified-actor-not-trusted|AGENT_IDENTITY_MISMATCH|AGENT_CREDENTIAL_REQUIRED|ORG_MISMATCH|VERIFIED_ACTOR_INACTIVE|VERIFIED_ACTOR_UNKNOWN)/;
 
 /** The refusal CODE (the leading token of the ConvexError), or a classification. */
 async function outcome(p: Promise<unknown>): Promise<string> {
@@ -320,28 +306,18 @@ describe.each(DOORS)("verifiedActor at $name", (door) => {
 		expect(out).toBe("RBAC_DENIED:verified-actor-not-trusted");
 	});
 
-	test("BOTH: secret + verifiedActor -> AGENT_PROOF_CONFLICT", async () => {
+	test("SECRET ARGUMENT: a call still carrying agentCredentialSecret is rejected by the validator", async () => {
 		const { t, clioA, taskId } = await world();
-		const secret = await mint(t, "org-a", "clio");
 		const out = await outcome(
 			door.call(asService(t), taskId, "clio", {
-				agentCredentialSecret: secret,
+				agentCredentialSecret: "any",
 				verifiedActor: { agentId: clioA, orgSlug: "org-a" },
-			}),
+			} as never),
 		);
-		expect(out).toBe("AGENT_PROOF_CONFLICT");
+		expect(out).toBe("ARG_REJECTED");
 	});
 
-	test("NEITHER (unchanged): direct member with its valid secret passes the lock", async () => {
-		const { t, taskId } = await world();
-		const secret = await mint(t, "org-a", "clio");
-		const out = await outcome(
-			door.call(asMember(t), taskId, "clio", { agentCredentialSecret: secret }),
-		);
-		expect(PASSED_LOCK).toContain(out);
-	});
-
-	test("NEITHER (unchanged): a registered name with no proof -> AGENT_CREDENTIAL_REQUIRED", async () => {
+	test("NO PROOF: a registered name with no proof -> AGENT_CREDENTIAL_REQUIRED", async () => {
 		const { t, taskId } = await world();
 		const out = await outcome(door.call(asMember(t), taskId, "clio", {}));
 		expect(out).toBe("AGENT_CREDENTIAL_REQUIRED");
@@ -403,7 +379,7 @@ describe("HELPER — which masters are trusted for verifiedActor (R3 ruling)", (
 		const { t, clioA } = await world();
 		return await t.run(async (ctx) =>
 			outcome(
-				requireAgentCredentialMatch(ctx, undefined, "clio", null, {
+				requireAgentCredentialMatch(ctx, "clio", null, {
 					scope: { isMaster: true, masterSource },
 					verifiedActor: { agentId: clioA, orgSlug: "org-a" },
 				}),
