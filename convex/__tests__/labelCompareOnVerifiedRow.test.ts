@@ -44,13 +44,6 @@ const NOW = 1_700_000_000_000;
 const ORG_A = "org-a";
 const ORG_B = "org-b";
 
-const adminOf = (t: T, org: string) =>
-	t.withIdentity({
-		subject: `admin-of-${org}`,
-		org_slug: org,
-		org_id: testClerkOrgId(org),
-		org_role: "org:admin",
-	} as Parameters<typeof t.withIdentity>[0]);
 const asServiceAccount = (t: T) =>
 	t.withIdentity({ subject: "test-service-account-user-id" });
 
