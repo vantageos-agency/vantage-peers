@@ -184,14 +184,17 @@ function isOrgAllowedForScope(
 
 // The agents-row IDs of a mission's participant labels, resolved in ONE org
 // (`orgSlug`; null = the operator org). An org member's label that names no agent
-// of its own org is refused (`strict`). For the fleet master an unresolvable label leaves
-// the whole column unset (a partial list would silently drop a participant).
+// of its own org is refused (`strict`), and so is one that is not on the caller's own
+// roster by ID (`rosterScope`, passed for an org member: a participant is an identity
+// the caller names, bound like the pilot). For the fleet master an unresolvable label
+// leaves the whole column unset (a partial list would silently drop a participant).
 async function participantIdsOf(
 	ctx: QueryCtx,
 	strict: boolean,
 	orgSlug: string | null | undefined,
 	labels: readonly string[],
 	door: string,
+	rosterScope?: OrgScope,
 ): Promise<string[] | undefined> {
 	const ids: string[] = [];
 	for (const label of labels) {
@@ -199,6 +202,9 @@ async function participantIdsOf(
 			? await requireAgentIdOfLabelInOrg(ctx, orgSlug, label, "participant", door)
 			: await agentIdOfLabelInOrg(ctx, orgSlug, label, door);
 		if (id === undefined) return undefined;
+		if (strict && rosterScope !== undefined) {
+			await requireAgentOnScopeRoster(ctx, rosterScope, id, "participant", door);
+		}
 		if (!ids.includes(id)) ids.push(id);
 	}
 	return ids;
@@ -397,6 +403,7 @@ export const create = mutation({
 			idOrg,
 			rest.agents,
 			"missions:create",
+			scope,
 		);
 		const now = Date.now();
 		return await ctx.db.insert("missions", {
@@ -1033,6 +1040,7 @@ export const update = mutation({
 				idOrg,
 				fields.agents,
 				"missions:update",
+				scope,
 			);
 		}
 
