@@ -30,7 +30,7 @@ import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
 import schema from "../schema";
 import { seedAgents } from "../../tests/lib/agentIdOf";
-import { mintAgentSecret } from "../../tests/lib/seedFleetAgents";
+import { mintAgentSecret, actingWith } from "../../tests/lib/seedFleetAgents";
 import { seedMintProfile } from "../../tests/lib/seedMintProfile";
 
 const modules = Object.fromEntries(
@@ -320,21 +320,21 @@ describe("an operator human's asserted sender is bound to the operator roster", 
 	test("operator admin tasks.create createdBy=eta (not on roster) -> refused", async () => {
 		const t = createT();
 		await seed(t);
-		// "sigma" is an agent of the operator org: the human acts as it presenting
-		// its credential (the task doors decide on agent IDs).
-		const agentCredentialSecret = await sigmaCredential(t);
+		// "sigma" is an agent of the operator org: the call acts as it with the
+		// MCP-verified proof (the task doors decide on agent IDs).
+		const sigmaSecret = await sigmaCredential(t);
 		const args = {
 			title: "t",
 			assignedTo: "sigma",
 			priority: "medium",
 			status: "todo",
 			createdBy: "eta",
-			agentCredentialSecret,
 		};
+		const asSigma = actingWith(as(t, OP_ADMIN), sigmaSecret, /./);
 		await expect(
-			as(t, OP_ADMIN).mutation(api.tasks.create, args as never),
+			asSigma.mutation(api.tasks.create, args as never),
 		).rejects.toThrow();
-		await as(t, OP_ADMIN).mutation(api.tasks.create, { project: "test-project", ...args, createdBy: "sigma" } as never);
+		await asSigma.mutation(api.tasks.create, { project: "test-project", ...args, createdBy: "sigma" } as never);
 	});
 });
 
@@ -621,9 +621,8 @@ describe("operator human: master for READS, member for WRITES", () => {
 			assignedTo: "sigma",
 			priority: "medium",
 			status: "todo",
-			agentCredentialSecret: await sigmaCredential(t),
 		};
-		const op = as(t, OP_ADMIN);
+		const op = actingWith(as(t, OP_ADMIN), await sigmaCredential(t), /./);
 		await op.mutation(api.tasks.create, { project: "test-project", ...args, createdBy: "sigma" } as never);
 		await op.mutation(api.tasks.create, { project: "test-project", ...args, createdBy: "Sigma" } as never).catch(() => {
 			// Normalisation is asserted on the roster side; a creator validator may

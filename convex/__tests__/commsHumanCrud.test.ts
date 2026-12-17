@@ -647,15 +647,15 @@ describe("human CRUD — messages:sendMessage", () => {
 		expect(await count(t, "messages")).toBe(0);
 	});
 
-	test("a human cannot label the message with an agent instance, nor carry an agent credential", async () => {
+	test("a human cannot label the message with an agent instance, nor carry an agent credential (an argument no door declares any more)", async () => {
 		const t = await setup();
 		const c = t.withIdentity(as("user_m", "org:editor"));
 		await expect(
 			c.mutation(api.messages.sendMessage, { ...args, fromInstanceId: "sigma-vps" }),
 		).rejects.toThrow(/RBAC_DENIED/);
 		await expect(
-			c.mutation(api.messages.sendMessage, { ...args, agentCredentialSecret: "anything" }),
-		).rejects.toThrow(/RBAC_DENIED/);
+			c.mutation(api.messages.sendMessage, { ...args, agentCredentialSecret: "anything" } as never),
+		).rejects.toThrow(/Unexpected field `agentCredentialSecret`/);
 		expect(await count(t, "messages")).toBe(0);
 	});
 

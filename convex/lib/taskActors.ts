@@ -9,7 +9,6 @@ import { hasFleetRead } from "@vantageos/cloud-identity";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { actorIdResolver, actorOrgFor } from "./actorIds";
 import { assigneeNotInOrgRefusal, requireAssigneeAgentActive } from "./actingPrincipal";
-import { resolveOwnedAgentOfPresentedSecret } from "./agentIdentity";
 import type { OrgScope, VerifiedActor } from "./auth";
 import { isHumanActorName } from "./humanActor";
 
@@ -23,9 +22,7 @@ type Ctx = QueryCtx | MutationCtx;
  *      org the transport verified it in. The lock (requireAgentCredentialMatch)
  *      has already proved the row is active, in that org, and named by the
  *      asserted label.
- *   2. a presented per-agent credential: the agent the credential resolves to,
- *      in its own org (the same lock has proved the asserted label names it).
- *   3. otherwise the asserted label is looked up in ONE org: the org the
+ *   2. otherwise the asserted label is looked up in ONE org: the org the
  *      transport verified for the bearer, else the caller's own org (the operator
  *      org for the fleet master) - never a fleet-wide name.
  *
@@ -39,7 +36,6 @@ export async function callerActorOf(
 	scope: OrgScope,
 	assertedName: string | undefined,
 	proof: {
-		agentCredentialSecret?: string;
 		verifiedActor?: VerifiedActor;
 		verifiedOrgSlug?: string;
 		// The permanent ID of the organisation `verifiedOrgSlug` was resolved to
@@ -55,18 +51,6 @@ export async function callerActorOf(
 			id: proof.verifiedActor.agentId,
 			orgSlug: proof.verifiedActor.orgSlug,
 		};
-	}
-	if (proof.agentCredentialSecret !== undefined) {
-		// An agent with no live member owner resolves to nothing (same helper as
-		// the lock and resolveAgentCredential); the callers already refuse undefined.
-		const owned = await resolveOwnedAgentOfPresentedSecret(
-			ctx,
-			proof.agentCredentialSecret,
-			"lib/taskActors:callerActorOf",
-		);
-		return owned.ok
-			? { id: owned.agent._id, orgSlug: owned.agent.orgSlug }
-			: undefined;
 	}
 	// The org the label is looked up in is chosen by its permanent ID: the
 	// verified org's (carried beside its slug), else the caller's own scope's. A

@@ -4,7 +4,7 @@ VantagePeers Cloud only. Derived from `convex/lib/auth.ts:387-496`, `convex/task
 
 ## What it enforces
 
-`requireAgentCredentialMatch(ctx, agentCredentialSecret, assertedName, targetOrgSlug)` derives the ACTING AGENT from the per-agent credential presented on the call — never from the caller-declared name alone (`convex/lib/auth.ts:388-393`). It reuses `resolveAgentOfPresentedSecret` (`convex/lib/agentIdentity.ts`), which validates the bearer with `validatePresentedBearer` and reads the agent by ID with `resolveActingPrincipal` from `@vantageos/cloud-identity`; the same resolution `agentCredentials.ts` exposes publicly as `resolveAgentCredential` (see `credential-lifecycle.md`). A credential row with no `agentId` does not resolve.
+`requireAgentCredentialMatch(ctx, assertedName, targetOrgSlug, verified)` derives the ACTING AGENT from the `verifiedActor` the MCP forwards after resolving the per-agent credential header — never from the caller-declared name alone, and no credential travels as an argument of a public function (task k17a9w20vqxe1qtn5e42nkpyh18fdz5a) (`convex/lib/auth.ts:388-393`). It reuses `resolveAgentOfPresentedSecret` (`convex/lib/agentIdentity.ts`), which validates the bearer with `validatePresentedBearer` and reads the agent by ID with `resolveActingPrincipal` from `@vantageos/cloud-identity`; the same resolution `agentCredentials.ts` exposes publicly as `resolveAgentCredential` (see `credential-lifecycle.md`). A credential row with no `agentId` does not resolve.
 
 ## The two poles, both directions
 
@@ -34,7 +34,7 @@ This is defence-in-depth on top of (never a replacement for) the surrounding `wi
 ### `AGENT_CREDENTIAL_REQUIRED` (conditional)
 
 Triggered only when the declared sender resolves to an existing `agents` row for the target org, and no credential was presented (`convex/lib/auth.ts:463-473`):
-> "sender \"X\" resolves to a registered agent in org \"Y\" — this surface requires a per-agent credential (agentCredentialSecret) once the sender is a known agent identity, no fallback"
+> "sender \"X\" resolves to a registered agent in org \"Y\" — this surface requires a transport-verified agent proof (verifiedActor, from the agent credential header) once the sender is a known agent identity, no fallback"
 
 If the asserted name does **not** resolve to a registered `agents` row (a legacy orchestrator / non-agent sender), the pre-lock no-op path is unchanged — until the migration task `k17573xwj0g0kf1fsfntrn3h2d8d30y8` registers every sender as an agent (`convex/lib/auth.ts:424-427`, comment). This is the CONDITIONAL-SECRET doctrine from Pi ruling `k1746tn3jy22k0jphbx48vzmvd8d0y50`: "CLOSE it for agents, TRACE it for the rest."
 

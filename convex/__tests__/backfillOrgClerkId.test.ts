@@ -19,7 +19,7 @@ import {
 	TABLE_ORDER,
 } from "../migrations/backfill_org_clerk_id";
 import schema from "../schema";
-import { mintAgentSecret } from "../../tests/lib/seedFleetAgents";
+import { mintAgentSecret, actingWith } from "../../tests/lib/seedFleetAgents";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { agentIdOf, seedAgents } from "../../tests/lib/agentIdOf";
 import { operatorClerkOrgId } from "../../tests/lib/operatorClerkOrgId";
@@ -367,13 +367,12 @@ describe("new writes stamp the slug AND the Clerk org id", () => {
 	test("tasks:create by an org member", async () => {
 		const t = createT();
 		await seedWorld(t);
-		const id = await asOrg(t, ACME.slug).mutation(api.tasks.create, { project: "test-project",
+		const id = await actingWith(asOrg(t, ACME.slug), await seatCredential(t), /./).mutation(api.tasks.create, { project: "test-project",
 			title: "Stamp me",
 			assignedTo: SEAT,
 			priority: "high",
 			status: "todo",
 			createdBy: SEAT,
-			agentCredentialSecret: await seatCredential(t),
 		});
 		const row = await idOf(t, id);
 		expect(row.orgId).toBe(ACME.slug);
@@ -481,13 +480,12 @@ describe("a stamped row is still READABLE through its returns validator", () => 
 			});
 		});
 		const member = asOrg(t, ACME.slug);
-		const taskId = await member.mutation(api.tasks.create, { project: "test-project",
+		const taskId = await actingWith(member, await seatCredential(t), /./).mutation(api.tasks.create, { project: "test-project",
 			title: "Readable",
 			assignedTo: SEAT,
 			priority: "high",
 			status: "todo",
 			createdBy: SEAT,
-			agentCredentialSecret: await seatCredential(t),
 		});
 		const task = await member.query(api.tasks.get, { taskId });
 		expect(task?.clerkOrgId).toBe(ACME.id);

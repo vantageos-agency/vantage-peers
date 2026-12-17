@@ -22,7 +22,7 @@ VantagePeers Cloud only. This page is the protocol-layer (`agents`/`agent_relati
    ```
    (`listAgentsByOrg` takes no organisation argument: the org is the one the calling org-admin session's `org_id` resolves to, so run it with that session.)
    Confirm the returned deployment name in the CLI output is the DEV deployment you targeted — never assume it from the command you typed.
-3. Exercise the lock end-to-end in dev before touching prod: mint a credential (`agentCredentials:mintAgentCredential`), present it on a guarded surface (e.g. `tasks:create` with `agentCredentialSecret` + `callerOrchestrator`), and confirm both poles — matching name passes, mismatched name refuses `AGENT_IDENTITY_MISMATCH`.
+3. Exercise the lock end-to-end in dev before touching prod: mint a credential (`agentCredentials:mintAgentCredential`), present it as the `x-vantage-agent-credential` header of an MCP connection (no credential is an argument of a public function; the MCP resolves it through `agentCredentials:resolveAgentCredential` and forwards `verifiedActor`), call a guarded surface (e.g. `create_task` with `createdBy`), and confirm both poles — matching name passes, mismatched name refuses `AGENT_IDENTITY_MISMATCH`.
 
 ## PROD — provider-first, named target, Pi-authorized token, identity read-back
 

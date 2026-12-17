@@ -197,8 +197,8 @@ type MutatingClient = {
  * Left alone: a door outside {@link VERIFIED_ACTOR_DOORS} (and a
  * {@link MASTER_ACTOR_CLAIM_DOORS} door outside its master-and-no-verifiedOrg
  * case), a master on a {@link MASTER_UNNARROWED_DOORS} door, a call that already
- * carries a proof (`verifiedActor`, `verifiedPerson`, `agentCredentialSecret`:
- * one proof per call), and `messages:sendMessage` without a sender, which is the
+ * carries a proof (`verifiedActor`, `verifiedPerson`: one
+ * proof per call), and `messages:sendMessage` without a sender, which is the
  * PERSON path of that door and refuses an agent proof as a contradiction.
  */
 export function withActorClaim(
@@ -224,9 +224,7 @@ export function withActorClaim(
 	}
 	const a = args as Record<string, unknown>;
 	const carriesProof =
-		a.verifiedActor !== undefined ||
-		a.verifiedPerson !== undefined ||
-		a.agentCredentialSecret !== undefined;
+		a.verifiedActor !== undefined || a.verifiedPerson !== undefined;
 	const senderless =
 		name === "messages:sendMessage" &&
 		(a.from === undefined || a.from === null) &&

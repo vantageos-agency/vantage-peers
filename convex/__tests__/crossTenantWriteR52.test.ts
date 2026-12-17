@@ -32,7 +32,7 @@ import { fleetOperatorSlug } from "../lib/operatorOrg";
 import schema from "../schema";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { mintAgentSecret, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import { actingWith, mintAgentSecret, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -327,15 +327,14 @@ const missionRow = (orgId: string | undefined) => ({
 
 async function completeTaskNaming(
 	t: T,
-	caller: ReturnType<typeof asOrg>,
+	handle: ReturnType<typeof asOrg>,
 	missionId: Id<"missions">,
 	by: string,
 	secret?: string,
 ) {
-	const proof = secret === undefined ? {} : { agentCredentialSecret: secret };
+	const caller = secret === undefined ? handle : actingWith(handle, secret, /./);
 	await seedBillableProjects(t);
 	const taskId = await caller.mutation(api.tasks.create, { project: "test-project",
-		...proof,
 		title: "Close the loop",
 		assignedTo: by,
 		priority: "high",
@@ -344,7 +343,6 @@ async function completeTaskNaming(
 		missionId,
 	});
 	await caller.mutation(api.tasks.complete, {
-		...proof,
 		taskId,
 		callerOrchestrator: by,
 		completionNote: NOTE,

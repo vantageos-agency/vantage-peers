@@ -14,7 +14,7 @@ import {
 	scopeStanding,
 } from "@vantageos/cloud-identity";
 import type { UserIdentity } from "convex/server";
-import { resolveAgentRef, resolveOwnedAgentOfPresentedSecret } from "./agentIdentity";
+import { resolveAgentRef } from "./agentIdentity";
 import { resolveServiceAccount } from "./serviceAccount";
 import { normalizeOrchestratorId } from "../_helpers/normalizeOrchestratorId";
 import {
@@ -1042,11 +1042,11 @@ export async function requireOperatorAdminToCreateOrg(
 }
 
 /**
- * verifiedActor — the SECOND proof carrier beside `agentCredentialSecret`
- * (design note js76m7pxnvkbvgx7d5w7w9me358fgy69, step i). It is the MCP's own
- * result of verifying the caller's agent header: the agents ROW id and the org
- * that row was verified in. Every door that accepts `agentCredentialSecret`
- * accepts it too (`verifiedActorValidator`).
+ * verifiedActor — the proof of the acting agent (design note
+ * js76m7pxnvkbvgx7d5w7w9me358fgy69, step i). It is the MCP's own result of
+ * verifying the caller's agent header: the agents ROW id and the org that row
+ * was verified in. It is the ONLY carrier of an agent proof on a public door
+ * (`verifiedActorValidator`); the raw credential never travels as an argument.
  */
 export const verifiedActorValidator = v.object({
 	agentId: v.id("agents"),
@@ -1083,7 +1083,6 @@ export interface VerifiedActorProof {
  *      NOT `isMcpBoundMaster`: that admits "internal" (the no-identity opt-in)
  *      and R3 ruled it out; "operator-admin" is a human, also out. Anyone else
  *      is refused RBAC_DENIED `verified-actor-not-trusted`, never ignored.
- *   c) one proof per call: a secret AND a verifiedActor -> AGENT_PROOF_CONFLICT.
  *   b) the row is loaded BY ID: it must exist (VERIFIED_ACTOR_UNKNOWN), be
  *      active (VERIFIED_ACTOR_INACTIVE) and sit in the org the proof claims
  *      (ORG_MISMATCH); that org must be the call's target org when the call
@@ -1094,7 +1093,6 @@ export interface VerifiedActorProof {
  */
 async function requireVerifiedActorMatch(
 	ctx: QueryCtx | MutationCtx,
-	agentCredentialSecret: string | undefined,
 	assertedName: string | undefined,
 	targetOrgSlug: string | null,
 	verified: VerifiedActorProof,
@@ -1110,12 +1108,6 @@ async function requireVerifiedActorMatch(
 					masterSource: verified.scope.masterSource ?? null,
 				},
 			)}`,
-		);
-	}
-
-	if (agentCredentialSecret !== undefined) {
-		throw new ConvexError(
-			`AGENT_PROOF_CONFLICT: a call carries ONE proof of the acting agent — agentCredentialSecret or verifiedActor, never both — ${JSON.stringify({ assertedName: assertedName ?? null })}`,
 		);
 	}
 
@@ -1172,79 +1164,48 @@ async function requireVerifiedActorMatch(
 }
 
 /**
- * requireAgentCredentialMatch — [P-T5] THE LOCK. Cap analysis/le-cap/le-cap.md
- * @ e3c1ffd6 §6 VP.4 (second half): the ACTING AGENT is derived from the
- * per-agent CREDENTIAL presented on the call (P-T4's
- * `resolveAgentOfPresentedSecret` — the SAME hashing+lookup `agentCredentials.ts`
- * exposes publicly as `resolveAgentCredential`, reused here rather than
- * duplicated), never from the caller-declared name alone.
+ * requireAgentCredentialMatch — [P-T5] THE LOCK. The ACTING AGENT is derived
+ * from the per-agent credential the MCP resolved from its request header
+ * (`agentCredentials:resolveAgentCredential`) and forwarded as the
+ * transport-verified `verifiedActor`; it is never read from a caller-declared
+ * name alone, and no credential travels as an argument of a public function
+ * (task k17a9w20vqxe1qtn5e42nkpyh18fdz5a).
  *
- * NO COMPATIBILITY WINDOW (the cap's explicit ruling): a presented credential
- * that resolves to NO agent — including an org-only/shared token (the
- * existing OAuth/Clerk bearer that authenticates the ORGANISATION, not a
- * single agent) — is REFUSED at this agent-named surface. There is no
- * exemption path and no fallback flag; an org-only token simply does not
- * satisfy this check, ever.
- *
- * THE TWO POLES this enforces, both directions:
- *   - HOLDER under its OWN name (resolved.agentName === assertedName) →
- *     passes; the call proceeds unchanged.
- *   - HOLDER under ANOTHER agent's name, OR a credential that resolves to
- *     nothing at all (unknown secret / org-only token / rotated-out secret)
- *     → REFUSED with `AGENT_IDENTITY_MISMATCH`.
+ *   - `verifiedActor` present: believed from the fleet service account only,
+ *     then judged by `requireVerifiedActorMatch` (row by ID, active, org, label).
+ *   - `verifiedActor` absent and a name asserted: [Pi ruling
+ *     k1746tn3jy22k0jphbx48vzmvd8d0y50] CONDITIONAL-PROOF — "CLOSE it for
+ *     agents, TRACE it for the rest". `assertedName` is looked up against the
+ *     `agents` table (`by_org_name`, scoped to `targetOrgSlug`, the SAME org
+ *     the surrounding scope already derived, reused, never re-derived).
+ *       - If it RESOLVES (a registered agent row exists under that name in that
+ *         org), a proof is REQUIRED: omitting it is refused with
+ *         `AGENT_CREDENTIAL_REQUIRED`. The absence of a proof is a refusal,
+ *         never a grant.
+ *       - If it does NOT resolve (a legacy orchestrator / non-agent sender),
+ *         the pre-P-T5 no-op path is unchanged, until the migration task
+ *         k17573xwj0g0kf1fsfntrn3h2d8d30y8 registers every sender as an agent.
+ *       - `targetOrgSlug === null` (the true internal/master caller, no org to
+ *         look up against) keeps the no-op path unconditionally.
  *
  * `assertedName === undefined` is a no-op unconditionally: there is no
- * declared name to compare the resolved identity against, and none to look
- * up in `agents` either.
+ * declared name to compare, and none to look up in `agents` either.
  *
  * RETURNS the LABEL of the verified row (the resolved agent's own `name`) when
- * the call is proven BY ID (a verifiedActor, or a presented credential) and a
- * name was asserted; `undefined` for every unproven call. The asserted name is
- * only COMPARED with that row's label here; a door that decides on, or writes,
- * the caller's name afterwards uses the returned label, never the asserted
- * string. A mismatch still refuses (`AGENT_IDENTITY_MISMATCH`), it never
- * overwrites silently.
+ * the call is proven BY ID (a verifiedActor) and a name was asserted;
+ * `undefined` for every unproven call. The asserted name is only COMPARED with
+ * that row's label; a door that decides on, or writes, the caller's name
+ * afterwards uses the returned label, never the asserted string. A mismatch
+ * refuses (`AGENT_IDENTITY_MISMATCH`), it never overwrites silently.
  *
- * [Pi ruling k1746tn3jy22k0jphbx48vzmvd8d0y50] CONDITIONAL-SECRET — "CLOSE
- * it for agents, TRACE it for the rest": omitting `agentCredentialSecret` is
- * NOT an unconditional no-op. Whether it is a no-op depends on WHAT the
- * caller declares: `assertedName` is looked up against the `agents` table
- * (the `by_org_name` index, scoped to `targetOrgSlug` — the SAME org the
- * surrounding scope already derived, reused, never re-derived) for the
- * operation's target org.
- *   - If that lookup RESOLVES (a registered agent row exists under that
- *     name in that org), a credential is REQUIRED: omitting it is refused
- *     with `AGENT_CREDENTIAL_REQUIRED` — a caller may not assert a known
- *     agent identity with nothing to prove it.
- *   - If that lookup does NOT resolve (a legacy orchestrator / non-agent
- *     sender — no row for that name in that org), the pre-P-T5 no-op path
- *     is unchanged, until the migration task
- *     k17573xwj0g0kf1fsfntrn3h2d8d30y8 registers every sender as an agent.
- *   - `targetOrgSlug === null` (the true internal/master caller, no org to
- *     look up against) keeps the no-op path unconditionally — there is no
- *     `agents` row to resolve against without an org to scope the lookup.
- * When a secret IS presented, the existing name-match + org-bind checks
- * below apply unchanged, regardless of whether the sender is a registered
- * agent.
- *
- * [Pi ruling, task k1746tn3jy22k0jphbx48vzmvd8d0y50] ORG BIND: a same-named
- * agent in a DIFFERENT organisation previously passed this check — org
- * isolation rested only on the surrounding `withOrgScope`/`requireAuthenticatedCaller`
- * scoping, an invariant that is unprovable across an open set of future
- * write paths. `targetOrgSlug` is the org the CALL is acting in — the same
- * `orgSlug` the surrounding scope (`withOrgScope`) already derived for this
- * request; callers MUST reuse that value, never re-derive a second one.
- * When `resolved.orgSlug !== targetOrgSlug`, the call is refused with
- * `ORG_MISMATCH`, defence-in-depth ON TOP OF (never a replacement for) the
- * surrounding org scoping. `targetOrgSlug === null` (the true internal/
- * master caller — no org attached at all, see `withOrgScope`'s
- * service-account/allowNoIdentityMaster carve-outs) is a no-op for this
- * specific check: there is no target org for a fleet-wide caller to bind
- * against, and the name-match check above still applies unchanged.
+ * ORG BIND [Pi ruling k1746tn3jy22k0jphbx48vzmvd8d0y50]: `targetOrgSlug` is the
+ * org the CALL is acting in, the `orgSlug` the surrounding scope
+ * (`withOrgScope`) already derived; callers MUST reuse that value. A verified
+ * actor of a different org is refused `ORG_MISMATCH`, defence in depth on top
+ * of the org scoping. `targetOrgSlug === null` has no target org to bind.
  */
 export async function requireAgentCredentialMatch(
 	ctx: QueryCtx | MutationCtx,
-	agentCredentialSecret: string | undefined,
 	assertedName: string | undefined,
 	targetOrgSlug: string | null,
 	verified: VerifiedActorProof,
@@ -1252,7 +1213,6 @@ export async function requireAgentCredentialMatch(
 	if (verified.verifiedActor !== undefined) {
 		return await requireVerifiedActorMatch(
 			ctx,
-			agentCredentialSecret,
 			assertedName,
 			targetOrgSlug,
 			verified,
@@ -1260,62 +1220,26 @@ export async function requireAgentCredentialMatch(
 	}
 	if (assertedName === undefined) return undefined;
 
-	if (agentCredentialSecret === undefined) {
-		// CONDITIONAL-SECRET (Pi ruling k1746tn3jy22): a declared sender that
-		// RESOLVES to an existing `agents` row for the target org must present
-		// a credential; a sender that does not resolve keeps the legacy no-op.
-		if (targetOrgSlug === null) return undefined;
-		const declaredAgent = await resolveAgentRef(ctx, {
-			label: assertedName,
-			orgSlug: targetOrgSlug,
-			door: "auth:requireAgentCredentialMatch",
-			arg: "assertedName",
-			measure: false,
-		});
-		if (declaredAgent) {
-			throw new ConvexError(
-				`AGENT_CREDENTIAL_REQUIRED: sender "${assertedName}" resolves to a registered agent in org "${targetOrgSlug}" — this surface requires a per-agent credential (agentCredentialSecret) once the sender is a known agent identity, no fallback — ${JSON.stringify({ assertedName, targetOrgSlug })}`,
-			);
-		}
-		return undefined;
-	}
-
-	// The presented secret is validated and its agent read BY ID through
-	// @vantageos/cloud-identity (convex/lib/agentIdentity.ts); no name takes part.
-	// The same owner-bound composition as agentCredentials:resolveAgentCredential:
-	// an agent with no live member owner is refused here too, said in this
-	// door's own shape (AGENT_IDENTITY_MISMATCH, the reason in the payload).
-	const owned = await resolveOwnedAgentOfPresentedSecret(
-		ctx,
-		agentCredentialSecret,
-		"lib/auth:requireAgentCredentialMatch",
-	);
-	if (!owned.ok) {
+	// CONDITIONAL-PROOF (Pi ruling k1746tn3jy22): a declared sender that
+	// RESOLVES to an existing `agents` row for the target org must present a
+	// transport-verified proof (`verifiedActor`); a sender that does not resolve
+	// keeps the legacy no-op. No credential travels as an argument: the
+	// per-agent credential is resolved by the MCP from its header, and only the
+	// verified result reaches this door.
+	if (targetOrgSlug === null) return undefined;
+	const declaredAgent = await resolveAgentRef(ctx, {
+		label: assertedName,
+		orgSlug: targetOrgSlug,
+		door: "auth:requireAgentCredentialMatch",
+		arg: "assertedName",
+		measure: false,
+	});
+	if (declaredAgent) {
 		throw new ConvexError(
-			`AGENT_IDENTITY_MISMATCH: presented agent credential does not resolve to any active per-agent identity bound to a live member owner — an org-only/shared token, or an agent with no live member owner, is not accepted at this agent-named surface, no compatibility window — ${JSON.stringify({ assertedName, reason: owned.reason })}`,
+			`AGENT_CREDENTIAL_REQUIRED: sender "${assertedName}" resolves to a registered agent in org "${targetOrgSlug}" — this surface requires a transport-verified agent proof (verifiedActor, from the agent credential header) once the sender is a known agent identity, no fallback — ${JSON.stringify({ assertedName, targetOrgSlug })}`,
 		);
 	}
-	const resolved = { agent: owned.agent };
-
-	// IDENTITY IS THE ROW, not the string. The credential resolved to a row BY ID;
-	// the asserted name is only a label, compared with that row's own label. A
-	// rename therefore keeps the credential working (the new label is the row's),
-	// and the old label stops matching. No name lookup takes part.
-	if (
-		normalizeOrchestratorId(assertedName) !==
-		normalizeOrchestratorId(resolved.agent.name)
-	) {
-		throw new ConvexError(
-			`AGENT_IDENTITY_MISMATCH: presented credential resolves to agent "${resolved.agent.name}" but the call asserts name "${assertedName}" — a credential holder may only act under its own resolved identity — ${JSON.stringify({ resolvedAgentName: resolved.agent.name, resolvedAgentId: resolved.agent._id, assertedName })}`,
-		);
-	}
-
-	if (targetOrgSlug !== null && resolved.agent.orgSlug !== targetOrgSlug) {
-		throw new ConvexError(
-			`ORG_MISMATCH: presented credential resolves to agent "${resolved.agent.name}" in org "${resolved.agent.orgSlug}" but this call targets org "${targetOrgSlug}" — a same-named agent from a DIFFERENT organisation may never act here, defence in depth on top of the surrounding org scope — ${JSON.stringify({ resolvedAgentName: resolved.agent.name, resolvedOrgSlug: resolved.agent.orgSlug, targetOrgSlug })}`,
-		);
-	}
-	return resolved.agent.name;
+	return undefined;
 }
 
 /**

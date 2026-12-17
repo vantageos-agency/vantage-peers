@@ -15,7 +15,7 @@ import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
 import { seedAgents } from "../../tests/lib/agentIdOf";
-import { insertTaskRow, mintAgentSecret } from "../../tests/lib/seedFleetAgents";
+import { actingWith, insertTaskRow, mintAgentSecret } from "../../tests/lib/seedFleetAgents";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -205,27 +205,24 @@ describe.each(doors)("writer roles — $name", (door) => {
 	test("agent path unchanged: no role needed when callerOrchestrator is named", async () => {
 		const t = await setup(null);
 		const id = await seedTask(t, door.seedStatus);
-		const c = t.withIdentity(as("user_proxy"));
-		// The agent path presents the credential of the agent it acts as.
-		const agentCredentialSecret = await mintAgentSecret(t, "org-a", "sigma");
+		// The agent path acts as the agent the MCP verified (verifiedActor).
+		const agentSecret = await mintAgentSecret(t, "org-a", "sigma");
+		const c = actingWith(t.withIdentity(as("user_proxy")), agentSecret, /./);
 		if (door.name === "start")
 			await c.mutation(api.tasks.start, {
 				taskId: id,
 				callerOrchestrator: "sigma",
-				agentCredentialSecret,
 			});
 		else if (door.name === "complete")
 			await c.mutation(api.tasks.complete, {
 				taskId: id,
 				callerOrchestrator: "sigma",
-				agentCredentialSecret,
 				completionNote: NOTE,
 			});
 		else
 			await c.mutation(api.tasks.blockTask, {
 				taskId: id,
 				callerOrchestrator: "sigma",
-				agentCredentialSecret,
 				reason: NOBODY,
 			});
 		const row = await t.run(async (ctx) => ctx.db.get(id));

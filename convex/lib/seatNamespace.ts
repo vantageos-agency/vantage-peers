@@ -120,7 +120,7 @@ export async function seatAgentIdOf(
 	if (verifiedActor === undefined || scope.serviceTransport !== true) {
 		return undefined;
 	}
-	await requireAgentCredentialMatch(ctx, undefined, undefined, scope.orgSlug, {
+	await requireAgentCredentialMatch(ctx, undefined, scope.orgSlug, {
 		scope,
 		verifiedActor,
 	});

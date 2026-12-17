@@ -134,7 +134,12 @@ async function expectDenied(p: Promise<unknown>, door: string, kind: string) {
 	const refusal = await refusalOf(p);
 	expect(refusal).toContain("RBAC_DENIED");
 	expect(refusal).toContain(door);
-	expect(refusal).toMatch(new RegExp(`reason\\\\*":\\\\*"${kind}-not-on-roster`));
+	// A member acting as an agent now reaches Convex on the service transport with
+	// its verifiedActor, where the assignee is judged on the agents table of the
+	// proven org (`assignee-not-an-agent-of-org`) instead of the member roster.
+	expect(refusal).toMatch(
+		new RegExp(`reason\\\\*":\\\\*"(${kind}-not-on-roster|${kind}-not-an-agent-of-org)`),
+	);
 }
 
 async function seedMission(t: T, orgId: string | undefined) {
