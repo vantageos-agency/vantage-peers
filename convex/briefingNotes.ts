@@ -26,7 +26,7 @@ import { sameOrg } from "@vantageos/cloud-identity";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { isFleetSystemCaller } from "./lib/systemCaller";
 import { requireId } from "./lib/ids";
-import { resolveHumanActor } from "./lib/humanActor";
+import { isHumanActorName, resolveHumanActor } from "./lib/humanActor";
 import { resolveVerifiedPerson, verifiedPersonValidator } from "./lib/personPrincipal";
 import { actorIdResolver, type ActorIdResolver } from "./lib/actorIds";
 import { actingNameOf, requireAuthenticatedCaller } from "./tasks";
@@ -116,6 +116,23 @@ async function idsOfLabels(
 		if (id !== undefined) ids.add(id);
 	}
 	return [...ids];
+}
+
+/**
+ * A participant is an identity the caller NAMES; a member (or a seat acting for an
+ * org) may name only orchestrators of its own roster. Master / orgless scopes are
+ * not decided here (requireOrchestratorOnRoster). A person ("user:<subject>") is no
+ * orchestrator and is not roster-bound.
+ */
+function requireParticipantsOnRoster(
+	scope: OrgScope,
+	participants: readonly string[],
+	door: string,
+): void {
+	for (const participant of participants) {
+		if (isHumanActorName(participant)) continue;
+		requireOrchestratorOnRoster(scope, participant, door, "participant");
+	}
 }
 
 export async function syncParticipantIndex(
@@ -417,6 +434,11 @@ export const create = mutation({
 				);
 			}
 			createdBy = actingNameOf(caller, claimedCreator);
+		}
+		// Agent path only: a HUMAN member's participants stay free labels (a person such
+		// as "laurent" names no agent; pinned by briefingNotesById.test.ts).
+		if (claimedCreator !== undefined) {
+			requireParticipantsOnRoster(stampScope, args.participants, "briefingNotes:create");
 		}
 		const noteId = await ctx.db.insert("briefingNotes", {
 			...rest,
@@ -1250,6 +1272,9 @@ export const update = mutation({
 			throw new ConvexError(
 				`RBAC_DENIED: ${callerOrchestrator} is not creator of this briefing note — ${JSON.stringify({ registration: "briefingNotes:update", orgSlug: scope.orgSlug, reason: "not-creator" })}`,
 			);
+		}
+		if (fields.participants !== undefined && callerOrchestrator !== undefined) {
+			requireParticipantsOnRoster(scope, fields.participants, "briefingNotes:update");
 		}
 		const patch: Record<string, unknown> = {
 			updatedAt: Date.now(),
