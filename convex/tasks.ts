@@ -325,7 +325,6 @@ export function actingNameOf(
 export async function requireAuthenticatedCaller(
 	ctx: MutationCtx,
 	callerOrchestrator: string | undefined,
-	agentCredentialSecret?: string,
 	verifiedActor?: VerifiedActor,
 	verifiedPerson?: { proof: VerifiedPerson | undefined; door: string },
 	// The organisation the MCP transport verified for the bearer. Believed from
@@ -374,25 +373,23 @@ export async function requireAuthenticatedCaller(
 		{
 			door: verifiedPerson?.door ?? "tasks",
 			assertedName: callerOrchestrator,
-			agentProof:
-				agentCredentialSecret !== undefined || verifiedActor !== undefined,
+			agentProof: verifiedActor !== undefined,
 		},
 	);
 
-	// [verifiedActor, step i] the second proof carrier rides the same lock: it is
-	// believed only from the service account (see requireAgentCredentialMatch).
-	// [P-T5] THE LOCK — when a per-agent credential is presented, the
-	// asserted `callerOrchestrator` MUST equal the agent identity the
-	// credential resolves to (see requireAgentCredentialMatch). No-op when
-	// the secret is omitted — pre-P-T5 callers are byte-unchanged.
+	// [P-T5] THE LOCK — `verifiedActor` (the MCP's own header verification, no
+	// credential travels as an argument) is believed only from the service
+	// account, and the asserted `callerOrchestrator` MUST equal the agent
+	// identity it names (see requireAgentCredentialMatch). A callerOrchestrator
+	// that resolves to a registered agent with no verifiedActor is refused
+	// AGENT_CREDENTIAL_REQUIRED.
 	// [Pi ruling k1746tn3jy22k0jphbx48vzmvd8d0y50] ORG BIND: `scope.orgSlug`
 	// (just derived above, never re-derived) is threaded through as the
-	// operation's target org — a same-named agent credential from a
+	// operation's target org — a same-named verified agent from a
 	// DIFFERENT organisation is refused (ORG_MISMATCH) even though the name
 	// matches.
 	const provenLabel = await requireAgentCredentialMatch(
 		ctx,
-		agentCredentialSecret,
 		callerOrchestrator,
 		scope.orgSlug,
 		{ scope, verifiedActor },
@@ -429,7 +426,6 @@ export async function requireAuthenticatedCaller(
 	// task door that authorises by actor compares this against the row's
 	// createdById / assignedToId; the asserted label decides nothing.
 	const actor = await callerActorOf(ctx, scope, callerOrchestrator, {
-		agentCredentialSecret,
 		verifiedActor,
 		verifiedOrgSlug,
 		verifiedOrgId: verifiedOrgMapping?.clerkOrgId,
@@ -759,11 +755,10 @@ const createTaskArgsValidator = {
 	createdBy: creatorValidator,
 };
 
-// [P-T5] THE LOCK — optional per-agent credential secret, public `create`
-// only (never `createForWebhook`, which is HMAC-gated and has no orchestrator
-// identity to lock at all). See requireAgentCredentialMatch: presenting it
-// requires `createdBy` to equal the resolved agent identity, no-op if
-// omitted.
+// [P-T5] THE LOCK — public `create` only (never `createForWebhook`, which is
+// HMAC-gated and has no orchestrator identity to lock at all). See
+// requireAgentCredentialMatch: a `verifiedActor` requires `createdBy` to equal
+// the verified agent identity. No credential travels as an argument.
 const createTaskArgsValidatorWithCredential = {
 	...createTaskArgsValidator,
 	// The assignee by NAME or by AGENT ID (list_peers `agentId`), at least one.
@@ -775,7 +770,6 @@ const createTaskArgsValidatorWithCredential = {
 	// Optional on the PUBLIC door only: omitted = a dashboard human creating in
 	// its own name (recorded "user:<subject>"). The webhook door keeps it required.
 	createdBy: v.optional(creatorValidator),
-	agentCredentialSecret: v.optional(v.string()),
 	verifiedActor: v.optional(verifiedActorValidator),
 	// A person reached through the MCP service account (convex/lib/personPrincipal.ts).
 	verifiedPerson: v.optional(verifiedPersonValidator),
@@ -994,7 +988,6 @@ export const create = mutation({
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:create", …) at mcp-server/src/tools.ts:4117 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
 		const {
-			agentCredentialSecret,
 			verifiedActor,
 			verifiedPerson,
 			verifiedOrg,
@@ -1010,7 +1003,6 @@ export const create = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.createdBy,
-			agentCredentialSecret,
 			verifiedActor,
 			{ proof: verifiedPerson, door: "tasks:create" },
 			{ proof: verifiedOrg, door: "tasks:create" },
@@ -1037,8 +1029,7 @@ export const create = mutation({
 		const asServiceAccount = isServiceAccountScope(scope);
 		const verifiedLabel = asServiceAccount ? scope.callerVerifiedOrg : undefined;
 		const actorLabel =
-			asServiceAccount &&
-			(agentCredentialSecret !== undefined || verifiedActor !== undefined)
+			asServiceAccount && verifiedActor !== undefined
 				? scope.callerActorOrg
 				: undefined;
 		const forOrg = await serviceAccountWriteOrg(ctx, scope, {
@@ -1112,7 +1103,7 @@ export const create = mutation({
 		// it. Absent a link the assignee is resolved in the row's own org, as ever.
 		const linkedAssignee = await linkedAssigneeOf(ctx, {
 			callerActorId: scope.callerActorId,
-			proven: agentCredentialSecret !== undefined || verifiedActor !== undefined,
+			proven: verifiedActor !== undefined,
 			assignedToAgentId,
 			door: "tasks:create",
 		});
@@ -2707,10 +2698,8 @@ export const update = mutation({
 		// cancels them too (convex/lib/dependents.ts). Required when such tasks
 		// exist (DEPENDENTS_REQUIRE_DECISION); refused on any other update.
 		dependentsAction: v.optional(dependentsActionValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -2734,7 +2723,6 @@ export const update = mutation({
 			callerOrchestrator,
 			cancelReason,
 			dependentsAction,
-			agentCredentialSecret,
 			verifiedActor,
 			verifiedPerson,
 			verifiedOrg,
@@ -2744,7 +2732,6 @@ export const update = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			callerOrchestrator,
-			agentCredentialSecret,
 			verifiedActor,
 			{ proof: verifiedPerson, door: "tasks:update" },
 			{ proof: verifiedOrg, door: "tasks:update" },
@@ -3584,7 +3571,6 @@ export const attachReviewArtifact = mutation({
 		// `callerOrchestrator` (the asserted actor, also written verbatim to
 		// `reviewArtifactAttachedBy`) must equal the resolved agent identity;
 		// no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
 		verifiedActor: v.optional(verifiedActorValidator),
 		// R-54: the organisation the MCP transport VERIFIED for the caller. The fleet
 		// service account is admitted only with it, and the target task must be that
@@ -3616,7 +3602,6 @@ export const attachReviewArtifact = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:attachReviewArtifact" },
@@ -3895,10 +3880,8 @@ export const blockTask = mutation({
 		// of Convex (.claude/rules/railway-mcp-redeploy.md) and do not yet send
 		// this arg. Omission defaults to "other" below, never rejected.
 		blockedCause: v.optional(blockedCauseValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -3912,7 +3895,6 @@ export const blockTask = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:blockTask" },
@@ -4205,10 +4187,8 @@ export const complete = mutation({
 		taskId: v.id("tasks"),
 		callerOrchestrator: v.optional(creatorValidator),
 		completionNote: v.optional(v.string()),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -4223,7 +4203,6 @@ export const complete = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			{ proof: args.verifiedPerson, door: "tasks:complete" },
 			{ proof: args.verifiedOrg, door: "tasks:complete" },
@@ -4536,10 +4515,8 @@ export const failTask = mutation({
 		// this id from their dependsOn, "cancel" cancels them too. Required when
 		// such tasks exist (DEPENDENTS_REQUIRE_DECISION).
 		dependentsAction: v.optional(dependentsActionValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -4553,7 +4530,6 @@ export const failTask = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:failTask" },
@@ -4819,10 +4795,8 @@ export const start = mutation({
 	args: {
 		taskId: v.id("tasks"),
 		callerOrchestrator: v.optional(creatorValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -4841,7 +4815,6 @@ export const start = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			{ proof: args.verifiedPerson, door: "tasks:start" },
 			{ proof: args.verifiedOrg, door: "tasks:start" },
@@ -4939,10 +4912,8 @@ export const pause = mutation({
 	args: {
 		taskId: v.id("tasks"),
 		callerOrchestrator: v.optional(creatorValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -4956,7 +4927,6 @@ export const pause = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:pause" },
@@ -5008,10 +4978,8 @@ export const resume = mutation({
 	args: {
 		taskId: v.id("tasks"),
 		callerOrchestrator: v.optional(creatorValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -5025,7 +4993,6 @@ export const resume = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:resume" },
@@ -5087,10 +5054,8 @@ export const correctSegment = mutation({
 		end: v.number(),
 		reason: v.string(),
 		callerOrchestrator: v.optional(creatorValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -5104,7 +5069,6 @@ export const correctSegment = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:correctSegment" },
@@ -5229,10 +5193,8 @@ export const checkout = mutation({
 		taskId: v.id("tasks"),
 		callerOrchestrator: creatorValidator,
 		callerInstance: v.optional(v.string()),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -5246,7 +5208,6 @@ export const checkout = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:checkout" },
@@ -5308,10 +5269,8 @@ export const deleteTask = mutation({
 	args: {
 		taskId: v.id("tasks"),
 		callerOrchestrator: v.optional(creatorValidator),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller. Believed from
 		// the fleet service account ONLY (any other caller presenting it is
@@ -5325,7 +5284,6 @@ export const deleteTask = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:deleteTask" },
@@ -6450,10 +6408,8 @@ export const bulkComplete = mutation({
 		dryRun: v.optional(v.boolean()),
 		completionNoteTemplate: v.optional(v.string()),
 		callerOrchestrator: v.optional(v.string()),
-		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
-		// `callerOrchestrator` (the asserted actor) must equal the resolved
-		// agent identity; no-op if omitted.
-		agentCredentialSecret: v.optional(v.string()),
+		// [P-T5] THE LOCK — see requireAgentCredentialMatch. `callerOrchestrator`
+		// (the asserted actor) must equal the verifiedActor's identity.
 		verifiedActor: v.optional(verifiedActorValidator),
 		// The organisation the MCP transport VERIFIED for the caller (the bearer's
 		// agent-credential org or the org on its access-token row). Believed from
@@ -6482,7 +6438,6 @@ export const bulkComplete = mutation({
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			args.agentCredentialSecret,
 			args.verifiedActor,
 			undefined,
 			{ proof: args.verifiedOrg, door: "tasks:bulkComplete" },

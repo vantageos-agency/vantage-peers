@@ -7,6 +7,7 @@ import { filterByOrgScope, requireScope, type OrgScope } from "./auth";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import {
 	insertTaskRow,
+	actingWith,
 	seedFleetAgents,
 	seedOrgAgents,
 } from "../../tests/lib/seedFleetAgents";
@@ -234,13 +235,12 @@ describe("withOrgScope — normal org-scoped identity unaffected", () => {
 			organizationSlug: "acme-hr",
 			org_id: testClerkOrgId("acme-hr"),
 		} as Parameters<typeof t.withIdentity>[0]);
-		await tSeed.mutation(api.tasks.create, { project: "test-project",
+		await actingWith(tSeed, victorSecret ?? "", /./).mutation(api.tasks.create, { project: "test-project",
 			title: "victor task",
 			assignedTo: "victor",
 			status: "todo",
 			priority: "medium",
 			createdBy: "victor",
-			agentCredentialSecret: victorSecret,
 		});
 		// Same tenant, but assigned OFF the roster — so the ROSTER, not the
 		// tenant gate, is what drops it. `createdBy` stays on-roster because the
@@ -318,13 +318,12 @@ describe("withOrgScope — active org mapping", () => {
 			organizationSlug: "acme-hr",
 			org_id: testClerkOrgId("acme-hr"),
 		} as Parameters<typeof t.withIdentity>[0]);
-		await tWithAuth.mutation(api.tasks.create, { project: "test-project",
+		await actingWith(tWithAuth, victorSecret ?? "", /./).mutation(api.tasks.create, { project: "test-project",
 			title: "victor task",
 			assignedTo: "victor",
 			status: "todo",
 			priority: "medium",
 			createdBy: "victor",
-			agentCredentialSecret: victorSecret,
 		});
 		// Same tenant, assigned OFF the roster: the ROSTER is the discriminator
 		// here, not the tenant gate.

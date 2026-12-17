@@ -23,7 +23,6 @@
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { ownAgent } from "../../tests/lib/ownAgent";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -138,8 +137,10 @@ const proven = (w: World, s: Agent, to: { channel: string } | { ids: Agent[] }) 
 		...(s.org === "perello" ? {} : { seatOrgSlug: s.org }),
 	} as never);
 
-// An operator-org admin speaking as an agent of its roster with that agent's
-// credential (no proven actor, so no principal reaches the core).
+// An operator-org admin speaking as an agent of its roster with NO proven actor.
+// No credential is an argument any more, so this call can only be refused (a
+// registered sender needs a verifiedActor); the delivered poles of the former
+// credential-argument path are retired with the argument.
 const unproven = async (
 	w: World,
 	s: Agent,
@@ -151,14 +152,9 @@ const unproven = async (
 		org_id: testClerkOrgId(s.org),
 		org_role: "org:admin",
 	} as Identity);
-	await ownAgent(w.t, s.org, s.name);
-	const minted = await admin.mutation(api.agentCredentials.mintAgentCredential, {
-		agentId: s.id,
-	});
 	return await admin.mutation(api.messages.sendMessage, {
 		from: s.name,
 		content: "hello",
-		agentCredentialSecret: minted.secret,
 		...("channel" in to
 			? { channel: to.channel }
 			: { recipientAgentIds: to.ids.map((a) => a.id) }),
@@ -211,18 +207,6 @@ describe("DELIVERED: a listed coordinator answers a roster agent", () => {
 	test("pi -> neo BY ID (proven actor): delivered and read by neo", async () => {
 		const w = await world();
 		await proven(w, w.pi, { ids: [w.neo] });
-		expect((await inbox(w, w.neo)).messages.map((m) => m.content)).toEqual(["hello"]);
-	});
-
-	test("pi -> 'neo' by NAME (operator credential, no proven actor): delivered and read", async () => {
-		const w = await world();
-		await unproven(w, w.pi, { channel: "neo" });
-		expect((await inbox(w, w.neo)).messages.map((m) => m.content)).toEqual(["hello"]);
-	});
-
-	test("pi -> neo BY ID (operator credential, no proven actor): delivered and read", async () => {
-		const w = await world();
-		await unproven(w, w.pi, { ids: [w.neo] });
 		expect((await inbox(w, w.neo)).messages.map((m) => m.content)).toEqual(["hello"]);
 	});
 
