@@ -117,8 +117,13 @@ describe("oauth:provisionOrganization", () => {
 		expect(second.mappingId).toBe(first.mappingId);
 		expect(second.orchestrators[0].clientSecret).toBeNull();
 		expect(second.orchestrators[0].accessToken).toBeNull();
+		// The service-account fixture seeds its own operator mapping row on first
+		// use, so count the rows of THIS slug.
 		const mappings = await t.run(async (ctx) =>
-			ctx.db.query("client_org_mapping").collect(),
+			ctx.db
+				.query("client_org_mapping")
+				.withIndex("by_clerk_slug", (q) => q.eq("clerkOrgSlug", "plan-org-alpha"))
+				.collect(),
 		);
 		expect(mappings).toHaveLength(1);
 	});
