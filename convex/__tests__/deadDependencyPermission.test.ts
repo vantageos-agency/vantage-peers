@@ -29,6 +29,7 @@ import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { actingWith, insertTaskRow, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
 import { api } from "../_generated/api";
+import type { Doc, Id } from "../_generated/dataModel";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -116,8 +117,8 @@ async function seed(
 	)) as string;
 }
 
-const rows = (t: T, ids: string[]) =>
-	t.run((ctx) => Promise.all(ids.map((id) => ctx.db.get(id as never))));
+const rows = (t: T, ids: string[]): Promise<Array<Doc<"tasks"> | null>> =>
+	t.run((ctx) => Promise.all(ids.map((id) => ctx.db.get(id as Id<"tasks">))));
 
 async function refusalOf(p: Promise<unknown>): Promise<string> {
 	try {
