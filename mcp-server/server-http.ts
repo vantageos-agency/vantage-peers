@@ -2094,8 +2094,7 @@ admin.post("/organizations", async (c) => {
 			// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 			"oauth:provisionOrganization" as any,
 			// No secret argument: the backend authorises this call from the service-account
-			// identity internalClient() carries, never from a secret in the argument
-			// (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy, expand/contract step 2).
+			// identity internalClient() carries, never from a secret in the argument.
 			{
 				clerkOrgSlug,
 				clerkOrgId,
