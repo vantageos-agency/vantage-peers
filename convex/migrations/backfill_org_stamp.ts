@@ -50,11 +50,22 @@
 // Internal: reachable only with the deployment admin credential, so no
 // per-caller auth check exists here by design.
 
-import { ConvexError, getDocumentSize, v } from "convex/values";
+import { ConvexError, getDocumentSize, type Infer, v } from "convex/values";
+import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { DatabaseReader, MutationCtx } from "../_generated/server";
-import { internalMutation } from "../_generated/server";
+import { internalAction, internalMutation } from "../_generated/server";
 import { normalizeOrchestratorId } from "../_helpers/normalizeOrchestratorId";
+import {
+	beginPage,
+	driveRun,
+	type PageState,
+	pageResultValidator,
+	recordPage,
+	startArgs,
+	startOrResume,
+	startResultValidator,
+} from "../lib/migrationRun";
 import { findOperatorOrg } from "../lib/operatorOrg";
 import { clerkOrgIdForSlug } from "../lib/orgClerkId";
 import { ORG_COLUMNS } from "./backfill_org_clerk_id";
@@ -467,6 +478,71 @@ async function walk(
 	return { isDone: page.isDone, nextCursor: page.continueCursor };
 }
 
+type PageResult = Infer<typeof resultValidator>;
+
+// One page of one table: the whole of what `run` does. Shared by the caller-walked `run`
+// and the tracked `page`, so the two cannot decide differently.
+async function runPage(
+	ctx: MutationCtx,
+	args: {
+		table: StampTable;
+		dryRun: boolean;
+		cursor: string | null;
+		pageSize: number;
+	},
+): Promise<PageResult> {
+	const { dryRun, pageSize } = args;
+	if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
+		throw new ConvexError(
+			`backfill_org_stamp: pageSize = ${pageSize} is out of expected range 1-${MAX_PAGE_SIZE}.`,
+		);
+	}
+	const resolver = await loadResolver(ctx.db);
+	const tally: Tally = {
+		examined: 0,
+		alreadyStamped: 0,
+		toStampOrg: 0,
+		toStampFleet: 0,
+		stamped: 0,
+		undecidableByReason: {
+			unknownAgent: 0,
+			ambiguousAgent: 0,
+			orgUnmapped: 0,
+			parentUnstamped: 0,
+			noCreator: 0,
+		},
+		undecidableIds: [],
+		oversizeIds: [],
+	};
+	const { isDone, nextCursor } = await walk(
+		ctx,
+		args.table,
+		args.cursor,
+		pageSize,
+		dryRun,
+		resolver,
+		tally,
+	);
+	const idx = TABLE_ORDER.indexOf(args.table);
+	return {
+		table: args.table,
+		dryRun,
+		examined: tally.examined,
+		alreadyStamped: tally.alreadyStamped,
+		toStampOrg: tally.toStampOrg,
+		toStampFleet: tally.toStampFleet,
+		undecidable: tally.undecidableIds.length,
+		undecidableByReason: tally.undecidableByReason,
+		undecidableIds: tally.undecidableIds,
+		oversize: tally.oversizeIds.length,
+		oversizeIds: tally.oversizeIds,
+		stamped: tally.stamped,
+		isDone,
+		nextCursor: isDone ? null : nextCursor,
+		nextTable: isDone ? (TABLE_ORDER[idx + 1] ?? null) : args.table,
+	};
+}
+
 export const run = internalMutation({
 	args: {
 		table: tableValidator,
@@ -475,63 +551,104 @@ export const run = internalMutation({
 		pageSize: v.optional(v.number()),
 	},
 	returns: resultValidator,
-	handler: async (ctx, args) => {
-		const dryRun = args.dryRun !== false;
-		const pageSize = args.pageSize ?? DEFAULT_PAGE_SIZE[args.table];
-		if (
-			!Number.isInteger(pageSize) ||
-			pageSize < 1 ||
-			pageSize > MAX_PAGE_SIZE
-		) {
-			throw new ConvexError(
-				`backfill_org_stamp: pageSize = ${pageSize} is out of expected range 1-${MAX_PAGE_SIZE}.`,
-			);
-		}
-		const resolver = await loadResolver(ctx.db);
-		const tally: Tally = {
-			examined: 0,
-			alreadyStamped: 0,
-			toStampOrg: 0,
-			toStampFleet: 0,
-			stamped: 0,
-			undecidableByReason: {
-				unknownAgent: 0,
-				ambiguousAgent: 0,
-				orgUnmapped: 0,
-				parentUnstamped: 0,
-				noCreator: 0,
-			},
-			undecidableIds: [],
-			oversizeIds: [],
-		};
-		const { isDone, nextCursor } = await walk(
-			ctx,
-			args.table,
-			args.cursor ?? null,
-			pageSize,
-			dryRun,
-			resolver,
-			tally,
-		);
-		const idx = TABLE_ORDER.indexOf(args.table);
-		return {
+	handler: async (ctx, args) =>
+		await runPage(ctx, {
 			table: args.table,
-			dryRun,
-			examined: tally.examined,
-			alreadyStamped: tally.alreadyStamped,
-			toStampOrg: tally.toStampOrg,
-			toStampFleet: tally.toStampFleet,
-			undecidable: tally.undecidableIds.length,
-			undecidableByReason: tally.undecidableByReason,
-			undecidableIds: tally.undecidableIds,
-			oversize: tally.oversizeIds.length,
-			oversizeIds: tally.oversizeIds,
-			stamped: tally.stamped,
-			isDone,
-			nextCursor: isDone ? null : nextCursor,
-			nextTable: isDone ? (TABLE_ORDER[idx + 1] ?? null) : args.table,
-		};
+			dryRun: args.dryRun !== false,
+			cursor: args.cursor ?? null,
+			pageSize: args.pageSize ?? DEFAULT_PAGE_SIZE[args.table],
+		}),
+});
+
+// ── TRACKED RUN (convex/lib/migrationRun.ts) ────────────────────────────────────────
+// The same walk, observable and resumable: the run row (table `migrationRuns`) carries
+// each table's counters and cursor, written in the SAME mutation as the page's stamps.
+// Self-driving: `start` schedules `drive`, which pages until done.
+//
+//   npx convex run migrations/backfill_org_stamp:start '{"pageSize":50}'     (dry run)
+//   npx convex run migrations/backfill_org_stamp:start '{"dryRun":false}'
+//   npx convex run migrations/migrationRuns:status '{"runId":"<runId>"}'
+//   npx convex run migrations/backfill_org_stamp:start '{"resumeRunId":"<runId>"}'
+//
+// A page that throws is rolled back and the run is marked failed with the error; a
+// resume continues from the stored cursors and never re-examines a finished page.
+const MIGRATION = "backfill_org_stamp";
+
+export const start = internalMutation({
+	args: {
+		...startArgs,
+		tables: v.optional(v.array(tableValidator)),
 	},
+	returns: startResultValidator,
+	handler: async (ctx, args) => {
+		const started = await startOrResume(ctx, {
+			migration: MIGRATION,
+			tables: args.tables ?? TABLE_ORDER,
+			maxPageSize: MAX_PAGE_SIZE,
+			args,
+		});
+		if (args.autoDrive !== false) {
+			await ctx.scheduler.runAfter(0, internal.migrations.backfill_org_stamp.drive, {
+				runId: started.runId,
+				epoch: started.epoch,
+			});
+		}
+		return started;
+	},
+});
+
+export const page = internalMutation({
+	args: { runId: v.string(), epoch: v.number() },
+	returns: pageResultValidator,
+	handler: async (ctx, args) => {
+		const begun = await beginPage(ctx, { migration: MIGRATION, ...args });
+		if (begun.kind !== "page") {
+			return { state: begun.kind, table: null, examined: 0 };
+		}
+		const { ticket } = begun;
+		const table = ticket.table as StampTable;
+		const r = await runPage(ctx, {
+			table,
+			dryRun: ticket.run.dryRun,
+			cursor: ticket.cursor,
+			pageSize: ticket.pageSize ?? DEFAULT_PAGE_SIZE[table],
+		});
+		const state = await recordPage(
+			ctx,
+			ticket,
+			{
+				examined: r.examined,
+				toWrite: r.toStampOrg + r.toStampFleet,
+				written: r.stamped,
+				alreadyDone: r.alreadyStamped,
+				undecidable: r.undecidable,
+				skipped: r.oversize,
+			},
+			{ isDone: r.isDone, nextCursor: r.nextCursor },
+		);
+		return { state, table, examined: r.examined };
+	},
+});
+
+export const drive = internalAction({
+	args: { runId: v.string(), epoch: v.number() },
+	returns: v.null(),
+	handler: async (ctx, args) =>
+		await driveRun({
+			step: async (): Promise<{ state: PageState }> =>
+				await ctx.runMutation(internal.migrations.backfill_org_stamp.page, args),
+			fail: async (error) =>
+				await ctx.runMutation(internal.migrations.migrationRuns.fail, {
+					...args,
+					error,
+				}),
+			reschedule: async () =>
+				await ctx.scheduler.runAfter(
+					0,
+					internal.migrations.backfill_org_stamp.drive,
+					args,
+				),
+		}),
 });
 
 const stampOneResultValidator = v.object({

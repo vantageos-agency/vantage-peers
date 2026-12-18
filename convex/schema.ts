@@ -443,6 +443,49 @@ export default defineSchema({
 		updatedAt: v.number(),
 	}).index("by_bulkRunId", ["bulkRunId"]),
 
+	// ── migrationRuns ──────────────────────────────────────────────────────────
+	// One row per tracked prod migration run (convex/lib/migrationRun.ts). The
+	// counters and the cursor of a page are written in the SAME mutation as that
+	// page's data writes, so this row can never run ahead of the data; a resume
+	// starts every table from its stored cursor. FLEET-INTERNAL operator table:
+	// internal functions only (migrations/migrationRuns:status, the per-migration
+	// start/page/drive), no public door, no tenant column by design.
+	migrationRuns: defineTable({
+		runId: v.string(),
+		migration: v.string(), // e.g. "backfill_org_stamp"
+		dryRun: v.boolean(),
+		status: v.union(
+			v.literal("running"),
+			v.literal("done"),
+			v.literal("failed"),
+		),
+		// Bumped by every start/resume: a page or driver holding an older epoch is
+		// superseded and does nothing, so two drivers never walk one run.
+		epoch: v.number(),
+		pageSize: v.optional(v.number()),
+		tables: v.array(
+			v.object({
+				table: v.string(),
+				examined: v.number(),
+				toWrite: v.number(), // rows the migration decided to write
+				written: v.number(), // rows actually written (0 in a dry run)
+				alreadyDone: v.number(), // rows that already carried the value
+				undecidable: v.number(), // rows left alone, reported
+				skipped: v.number(), // other rows left alone (oversize, no slug)
+				cursor: v.union(v.string(), v.null()),
+				done: v.boolean(),
+				total: v.optional(v.number()), // operator-supplied row count, if known
+				activeMs: v.number(), // time spent paging, crash gaps excluded
+			}),
+		),
+		startedAt: v.number(),
+		updatedAt: v.number(),
+		lastPageAt: v.number(), // baseline for the next page's activeMs
+		error: v.optional(v.string()),
+	})
+		.index("by_runId", ["runId"])
+		.index("by_migration_and_startedAt", ["migration", "startedAt"]),
+
 	// ── tasks ──────────────────────────────────────────────────────────────────
 	tasks: defineTable({
 		title: v.string(),
