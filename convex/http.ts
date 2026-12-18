@@ -7,6 +7,10 @@ import { httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { httpAction } from "./_generated/server";
+import {
+	recordMonitorDrop,
+	WEBHOOK_DROP_DEPLOYMENT,
+} from "./errorMonitorHealth";
 import { isKillSwitchActive } from "./errorMonitorKillSwitch";
 import { prTouchesDeployableConvex } from "./githubDeployGate";
 
@@ -108,6 +112,10 @@ http.route({
 		const repoFullName = (payload.repository as Record<string, unknown> | undefined)?.full_name as string | undefined;
 		console.log("Webhook repo:", JSON.stringify(repoFullName), "eventType:", eventType, "action:", action);
 		if (!repoFullName) {
+			await recordMonitorDrop(ctx, {
+				deployment: WEBHOOK_DROP_DEPLOYMENT,
+				predicate: "webhook-no-repo",
+			});
 			return new Response("OK - no repo", { status: 200 });
 		}
 
@@ -116,10 +124,18 @@ http.route({
 		});
 		console.log("Mapping result:", JSON.stringify(mapping));
 		if (!mapping || !mapping.active) {
+			await recordMonitorDrop(ctx, {
+				deployment: WEBHOOK_DROP_DEPLOYMENT,
+				predicate: "webhook-unmapped-repo",
+			});
 			return new Response("OK - unmapped repo", { status: 200 });
 		}
 		// An out-of-scope repo has no owner: its events route nowhere.
 		if (mapping.orchestrator === undefined || mapping.outOfScope !== undefined) {
+			await recordMonitorDrop(ctx, {
+				deployment: WEBHOOK_DROP_DEPLOYMENT,
+				predicate: "webhook-repo-out-of-scope",
+			});
 			return new Response("OK - repo out of scope", { status: 200 });
 		}
 		const mappedOrchestrator: string = mapping.orchestrator;
@@ -127,6 +143,10 @@ http.route({
 		// An org-owned mapping routes only while its GitHub-owner binding is active
 		// (deleted/suspended installation or deactivated binding = no routing).
 		if (!(await ctx.runQuery(internal.githubOwnerBinding.repoRoutable, { repo: repoFullName }))) {
+			await recordMonitorDrop(ctx, {
+				deployment: WEBHOOK_DROP_DEPLOYMENT,
+				predicate: "webhook-unproven-repo-mapping",
+			});
 			return new Response("OK - unproven repo mapping", { status: 200 });
 		}
 
@@ -247,6 +267,10 @@ http.route({
 				m.name ? issuePattern.test(m.name) : false
 			);
 			if (alreadyExists) {
+				await recordMonitorDrop(ctx, {
+					deployment: WEBHOOK_DROP_DEPLOYMENT,
+					predicate: "webhook-mission-exists",
+				});
 				return new Response("OK - mission exists", { status: 200 });
 			}
 
