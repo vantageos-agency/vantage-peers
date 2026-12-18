@@ -67,8 +67,6 @@ import {
 	unattributedClaimSummary,
 } from "./src/auth.js";
 import { selectConvexClientForRequest } from "./src/authenticatedConvexClient.js";
-import { createDoorClient, verifiedCallerOf } from "./src/doorCall.js";
-import { registerEventsWire } from "./src/events/adapter.js";
 import {
 	type AuthorizeRuntime,
 	buildAuthorizeRuntime,
@@ -95,15 +93,19 @@ import {
 } from "./src/brand.js";
 import { buildCommit } from "./src/buildIdentity.js";
 import { isClientMetadataUrl } from "./src/clientMetadataDocument.js";
+import { createDoorClient, verifiedCallerOf } from "./src/doorCall.js";
+import { registerEventsWire } from "./src/events/adapter.js";
 import {
 	isBrowserLandingRequest,
 	landingPageResponse,
 } from "./src/landingPage.js";
+import { corsOriginFor, originGate } from "./src/originGate.js";
 import { SERVER_CARD_PATHS, serverCardResponse } from "./src/serverCard.js";
 import {
 	readServedDiscovery,
 	type ServedDiscovery,
 } from "./src/serverDiscovery.js";
+import { parsePositiveInt, setting, validateSettings } from "./src/settings.js";
 import { registerTools } from "./src/tools.js";
 import { registerUiResources } from "./src/ui-resources/register.js";
 
@@ -131,7 +133,7 @@ try {
 // fallback, no implicit cross-tenant default. `resolveIssuer` throws clear
 // error if both Host header AND env are absent.
 const PUBLIC_BASE_URL_FALLBACK: string | null =
-	process.env.PUBLIC_BASE_URL ?? null;
+	setting("PUBLIC_BASE_URL") ?? null;
 
 const ACCESS_TOKEN_TTL_SECONDS = 3600; // 1 hour
 const REFRESH_TOKEN_TTL_SECONDS = 30 * 24 * 3600; // 30 days
@@ -331,11 +333,19 @@ function redirectUriMatchesAny(
 
 export const app = new Hono();
 
-// CORS — Claude web sends requests from claude.ai origin
+// S-22 — Origin validation on the MCP transport route(s) only, registered
+// BEFORE cors so a refused Origin (including a preflight) never reaches it.
+// A request with no Origin (native clients) passes; OAuth and discovery
+// routes are not gated.
+app.use("*", originGate());
+
+// CORS — Claude web sends requests from claude.ai origin. The MCP route
+// echoes only an allowed origin; every other route keeps `*` (the OAuth
+// endpoints and discovery documents are called cross-origin by design).
 app.use(
 	"*",
 	cors({
-		origin: "*",
+		origin: (origin, c) => corsOriginFor(origin, c.req.path),
 		allowMethods: ["GET", "POST", "DELETE", "OPTIONS"],
 		allowHeaders: [
 			"Content-Type",
@@ -529,6 +539,52 @@ export function clientIpForRateLimit(
 		.map((e) => e.trim())
 		.filter(Boolean);
 	return entries.at(-1) ?? "unknown";
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// S-24: per-caller rate guard on MCP invocations. One limiter: the bucket
+// helpers above (consumeRateBucket / sweepRateBuckets), keys prefixed `tool:`.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const DEFAULT_TOOL_RATE_LIMIT_PER_MIN = 600;
+
+/** Ceiling per caller per 60 s: MCP_TOOL_RATE_LIMIT_PER_MIN, else 600. */
+export function toolRateLimitPerMinute(): number {
+	return (
+		parsePositiveInt(setting("MCP_TOOL_RATE_LIMIT_PER_MIN")) ??
+		DEFAULT_TOOL_RATE_LIMIT_PER_MIN
+	);
+}
+
+/**
+ * The bucket key of a caller: built ONLY from what bearer auth verified
+ * (organisation, acting agent, client and subject ids), never from a request
+ * header the caller wrote. The master bearer with no per-agent credential is
+ * one shared identity for every station, so it is also keyed on the
+ * edge-observed address (clientIpForRateLimit); with no verified caller at
+ * all the address is the only key.
+ */
+export function toolRateKey(ctx: OAuthContext | undefined, ip: string): string {
+	if (!ctx) return `tool:ip:${ip}`;
+	const org = ctx.clerkOrgSlug ?? ctx.orgClerkId ?? ctx.actor?.orgSlug ?? "";
+	const agent =
+		ctx.actor?.agentId ?? ctx.actor?.agentName ?? ctx.seatAgent?.agentId ?? "";
+	const base = `tool:${org}|${agent}|${ctx.clientId}|${ctx.userId}`;
+	return ctx.viaMasterBearer && !ctx.actor ? `${base}|ip:${ip}` : base;
+}
+
+/** null when admitted, else the seconds until the caller's window reopens. */
+export function consumeToolRate(
+	key: string,
+	now: number = Date.now(),
+): number | null {
+	sweepRateBuckets(now);
+	if (consumeRateBucket(key, toolRateLimitPerMinute(), now)) return null;
+	const windowStart = registerRateBuckets.get(key)?.windowStart ?? now;
+	return Math.max(
+		1,
+		Math.ceil((windowStart + REGISTER_RATE_WINDOW_MS - now) / 1000),
+	);
 }
 
 /** Test-only: clear every DCR rate-limit bucket. */
@@ -891,8 +947,8 @@ app.get("/authorize/callback", async (c) => {
 		.header("authorization")
 		?.toLowerCase()
 		.startsWith("bearer ");
-	const secretKey = process.env.CLERK_SECRET_KEY ?? "";
-	const publishableKey = process.env.CLERK_PUBLISHABLE_KEY ?? "";
+	const secretKey = setting("CLERK_SECRET_KEY") ?? "";
+	const publishableKey = setting("CLERK_PUBLISHABLE_KEY") ?? "";
 	const injected = Object.keys(currentAuthorizeOverrides()).length > 0;
 	const handshake = clerkHandshakeConfig(process.env);
 	// Half of the handshake configuration is a deployment error, not a signed-out
@@ -1002,8 +1058,8 @@ app.post("/authorize/org", async (c) => {
 		.header("authorization")
 		?.toLowerCase()
 		.startsWith("bearer ");
-	const secretKey = process.env.CLERK_SECRET_KEY ?? "";
-	const publishableKey = process.env.CLERK_PUBLISHABLE_KEY ?? "";
+	const secretKey = setting("CLERK_SECRET_KEY") ?? "";
+	const publishableKey = setting("CLERK_PUBLISHABLE_KEY") ?? "";
 	const injected = Object.keys(currentAuthorizeOverrides()).length > 0;
 	if (!hasBearer && !injected && secretKey !== "" && publishableKey !== "") {
 		const session = await resolveClerkSessionForFormPost(c.req.raw, {
@@ -1792,6 +1848,18 @@ function convexFailureText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
 }
 
+/**
+ * S-39: a 500 body carries a backend failure's text only when it is a stable
+ * machine code (`SOME_CODE: ...`, the form our own Convex functions throw).
+ * Anything else (a transport or exception message) stays in the server log.
+ */
+const GENERIC_BACKEND_DETAIL = "backend call failed; see the server log";
+function safeFailureDetail(message: string): string {
+	return /^[A-Z][A-Z0-9_]{2,}(?::|\b)/.test(message)
+		? message
+		: GENERIC_BACKEND_DETAIL;
+}
+
 const admin = new Hono();
 admin.use("*", masterOnlyMiddleware());
 
@@ -1863,7 +1931,10 @@ admin.post("/oauth/clients", async (c) => {
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);
 		console.error("[admin] createClient failed:", message);
-		return c.json({ error: "server_error", detail: message }, 500);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(message) },
+			500,
+		);
 	}
 
 	return c.json(
@@ -2006,7 +2077,10 @@ async function documentClientAdmin(c: Context, lift: boolean) {
 			return c.json({ error: "invalid_request", detail: message }, 400);
 		}
 		console.error("[admin] document-client change failed:", message);
-		return c.json({ error: "server_error", detail: message }, 500);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(message) },
+			500,
+		);
 	}
 }
 
@@ -2019,7 +2093,7 @@ admin.post("/oauth/document-clients/allow", (c) =>
 
 // POST /admin/organizations — one-shot org + orchestrator seats
 admin.post("/organizations", async (c) => {
-	const masterToken = process.env.BEARER_SECRET_MASTER;
+	const masterToken = setting("BEARER_SECRET_MASTER");
 	if (!masterToken) {
 		return c.json({ error: "server_misconfigured" }, 500);
 	}
@@ -2247,7 +2321,10 @@ admin.patch("/scope-profiles/:id", async (c) => {
 			return c.json({ error: "invalid_request", detail: message }, 400);
 		}
 		console.error("[admin] patchScopeProfileEmergency failed:", message);
-		return c.json({ error: "server_error", detail: message }, 500);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(message) },
+			500,
+		);
 	}
 });
 
@@ -2384,7 +2461,10 @@ admin.post("/oauth/access-tokens", async (c) => {
 	} catch (err: unknown) {
 		const message = err instanceof Error ? err.message : String(err);
 		console.error("[admin] createAccessToken failed:", message);
-		return c.json({ error: "server_error", detail: message }, 500);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(message) },
+			500,
+		);
 	}
 
 	return c.json(
@@ -2490,7 +2570,10 @@ admin.post("/oauth/clients/:clientId/patch-scope", async (c) => {
 			return c.json({ error: "invalid_request", detail: message }, 400);
 		}
 		console.error("[admin] patchClientScopeAndRefreshTokens failed:", message);
-		return c.json({ error: "server_error", detail: message }, 500);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(message) },
+			500,
+		);
 	}
 });
 
@@ -2553,7 +2636,10 @@ admin.post("/oauth/clients/:clientId/revoke-access-tokens-only", async (c) => {
 			return c.json({ error: "invalid_request", detail: message }, 400);
 		}
 		console.error("[admin] revokeAccessTokensOnly failed:", message);
-		return c.json({ error: "server_error", detail: message }, 500);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(message) },
+			500,
+		);
 	}
 });
 
@@ -2617,7 +2703,10 @@ admin.post("/oauth/access-tokens/:tokenId/revoke", async (c) => {
 			return c.json({ error: "invalid_request", detail: message }, 400);
 		}
 		console.error("[admin] revokeAccessTokensOnly (tokenId) failed:", message);
-		return c.json({ error: "server_error", detail: message }, 500);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(message) },
+			500,
+		);
 	}
 });
 
@@ -2649,6 +2738,28 @@ app.get("/mcp", async (c, next) => {
 app.all("/mcp", bearerAuthMiddleware(), async (c) => {
 	const tenant = c.get("tenant");
 	const oauthCtx = c.get("oauthContext");
+
+	// S-24: per-caller rate guard. Answered as HTTP 429 + Retry-After, not a
+	// JSON-RPC error: it applies before any MCP layer runs (so it needs no
+	// request id), and every HTTP client and proxy already understands it.
+	const retryAfter = consumeToolRate(
+		toolRateKey(
+			oauthCtx,
+			clientIpForRateLimit((n) => c.req.header(n)),
+		),
+	);
+	if (retryAfter !== null) {
+		c.header("Retry-After", String(retryAfter));
+		return c.json(
+			{
+				error: "RATE_LIMITED",
+				code: "RATE_LIMITED",
+				message: "Too many requests for this caller; retry later.",
+				retry_after: retryAfter,
+			},
+			429,
+		);
+	}
 
 	// Per-request Convex client bound to the resolved deployment, carrying
 	// the IDENTITY matching how this caller authenticated — never a plain,
@@ -2688,17 +2799,23 @@ app.all("/mcp", bearerAuthMiddleware(), async (c) => {
 // Start
 // ─────────────────────────────────────────────────────────────────────────────
 
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(setting("PORT"));
 const HOSTNAME = "0.0.0.0";
 
 // Bootstrap is gated so tests can `import { app }` without binding a socket.
 // VP_TEST_MODE=1 short-circuits the listener (vitest sets this in setup).
-if (process.env.VP_TEST_MODE !== "1") {
+if (setting("VP_TEST_MODE") !== "1") {
 	// BOOT CHECK -- before a socket is bound. Refuse to serve against a Convex
 	// backend that lacks a function this build calls (2026-10-12 incident: the
 	// MCP deployed ahead of Convex prod). On refusal this exits non-zero without
 	// listening, so Railway's healthcheck fails the new deployment and the
 	// previous one keeps serving. See src/backendContract.ts.
+	const settingsCheck = validateSettings();
+	if (!settingsCheck.ok) {
+		// S-37: one refusal naming every problem, never a value.
+		console.error(settingsCheck.message);
+		process.exit(1);
+	}
 	await bootCheckOrExit(internalClient(), { label: "http" });
 
 	// Explicit Bun.serve() — does not rely on default-export auto-detection,

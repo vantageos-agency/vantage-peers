@@ -30,6 +30,13 @@
 // Types
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { UpstreamError, upstreamFetch } from "./upstreamFetch.js";
+
+/** The stable code of an upstream failure; never the upstream's own text. */
+function failureCode(err: unknown): string {
+	return err instanceof UpstreamError ? err.code : "UPSTREAM_UNREACHABLE";
+}
+
 export type StateTokenKind = "pr" | "npm" | "task";
 
 export interface StateTokenResolutionDeps {
@@ -158,20 +165,27 @@ async function resolvePr(
 
 	let res: Response;
 	try {
-		res = await deps.fetchImpl(url, {
-			headers: {
-				Accept: "application/vnd.github+json",
-				"User-Agent": "vantage-peers-mcp-state-tokens",
-				...(deps.githubToken
-					? { Authorization: `Bearer ${deps.githubToken}` }
-					: {}),
+		res = await upstreamFetch(
+			"GitHub",
+			url,
+			{
+				headers: {
+					Accept: "application/vnd.github+json",
+					"User-Agent": "vantage-peers-mcp-state-tokens",
+					...(deps.githubToken
+						? { Authorization: `Bearer ${deps.githubToken}` }
+						: {}),
+				},
 			},
-		});
+			["https://api.github.com"],
+			{ fetchImpl: deps.fetchImpl },
+		);
 	} catch (err) {
+		// S-39: the code of the failure, never the upstream's exception text.
 		throw new StateTokenError(
 			"pr",
 			ref,
-			`GitHub unreachable — ${err instanceof Error ? err.message : String(err)}`,
+			`GitHub unreachable — ${failureCode(err)}`,
 		);
 	}
 
@@ -239,12 +253,18 @@ async function resolveNpm(
 
 	let res: Response;
 	try {
-		res = await deps.fetchImpl(url);
+		res = await upstreamFetch(
+			"npm registry",
+			url,
+			undefined,
+			["https://registry.npmjs.org"],
+			{ fetchImpl: deps.fetchImpl },
+		);
 	} catch (err) {
 		throw new StateTokenError(
 			"npm",
 			ref,
-			`npm registry unreachable — ${err instanceof Error ? err.message : String(err)}`,
+			`npm registry unreachable — ${failureCode(err)}`,
 		);
 	}
 
