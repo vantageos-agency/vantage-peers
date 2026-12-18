@@ -238,6 +238,55 @@ def test_must_block_filtered_reason_names_mechanism_absent_from_handler(tmp_path
     }, f"LYING declaration must be UNGUARDED -- stdout={p.stdout}"
 
 
+def _two_mechanism_counts(tmp_path, body, extra_args=()):
+    fixture = tmp_path / "tools.ts"
+    fixture.write_text(
+        _defineTool_fixture(
+            '{ kind: "filtered", reason: "scoped via alphaGate(x)/betaGate(x)" }',
+            "list_two",
+            body,
+        ),
+        encoding="utf-8",
+    )
+    p = run([str(fixture), *extra_args])
+    assert p.returncode == 0, f"stdout={p.stdout}\nstderr={p.stderr}"
+    return parse_counts(p.stdout)
+
+
+def test_must_block_reason_naming_two_mechanisms_applying_only_one(tmp_path):
+    """A reason that names two mechanisms is satisfied only when BOTH are
+    applied in the handler (Argus G1, #1493). Applying one of the two is a
+    declaration that does not describe what runs."""
+    counts = _two_mechanism_counts(tmp_path, "\t\treturn alphaGate(x);\n")
+    assert counts["unguarded"] == 1 and counts["guarded"] == 0, counts
+    counts = _two_mechanism_counts(tmp_path, "\t\treturn betaGate(x);\n")
+    assert counts["unguarded"] == 1 and counts["guarded"] == 0, counts
+
+
+def test_must_pass_reason_naming_two_mechanisms_applying_both(tmp_path):
+    counts = _two_mechanism_counts(
+        tmp_path, "\t\tconst a = alphaGate(x);\n\t\treturn betaGate(a);\n"
+    )
+    assert counts["guarded"] == 1 and counts["unguarded"] == 0, counts
+
+
+def test_dataflow_reason_naming_two_mechanisms_needs_both_consumed(tmp_path):
+    """--dataflow keeps the same every-rule: one named mechanism whose result
+    is discarded leaves the door unguarded."""
+    counts = _two_mechanism_counts(
+        tmp_path,
+        "\t\tconst a = alphaGate(x);\n\t\tbetaGate(a);\n\t\treturn a;\n",
+        ("--dataflow",),
+    )
+    assert counts["unguarded"] == 1, counts
+    counts = _two_mechanism_counts(
+        tmp_path,
+        "\t\tconst a = alphaGate(x);\n\t\treturn betaGate(a);\n",
+        ("--dataflow",),
+    )
+    assert counts["guarded"] == 1, counts
+
+
 def test_must_block_exit_1_when_unguarded_exceeds_baseline(tmp_path):
     fixture = tmp_path / "tools.ts"
     fixture.write_text(
@@ -809,7 +858,8 @@ _MANDATE_FILTER_HEAD = (
 _MEMORY_FILTER = (
     "const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);"
 )
-_REASON_TEXT = "scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)"
+# get_memory's reason names the one mechanism it applies (#1914).
+_REASON_TEXT = "scopeFilterGet(oauthCtx,...)"
 
 
 def _registration_start(text: str, name: str) -> int:
