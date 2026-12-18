@@ -56,7 +56,6 @@ export const MCP_CALLED_FUNCTIONS: readonly string[] = [
 	"businessUnits:remove",
 	"businessUnits:update",
 	"clientOrgMapping:getByClerkOrgId",
-	"clientOrgMapping:getByClerkSlug",
 	"debate:getRoom",
 	"debate:postTurn",
 	"diary:get",
