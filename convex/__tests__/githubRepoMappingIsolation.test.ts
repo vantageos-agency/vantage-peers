@@ -27,8 +27,8 @@ const modules = Object.fromEntries(
 	),
 );
 
-type T = ReturnType<typeof convexTest>;
 const makeT = () => convexTest(schema, modules);
+type T = ReturnType<typeof makeT>;
 
 const A = "org-a";
 const B = "org-b";
