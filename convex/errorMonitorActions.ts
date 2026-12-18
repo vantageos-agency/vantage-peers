@@ -10,7 +10,13 @@ import {
 	type FilterRule,
 	isTransientErrorMessage,
 } from "./errorMonitorFilters";
-import { DEPLOY_POLL_CAP, reportMonitorFailure } from "./errorMonitorHealth";
+import {
+	DEPLOY_POLL_CAP,
+	FLEET_DROP_DEPLOYMENT,
+	recordMonitorDrop,
+	reportMonitorFailure,
+	skipPredicate,
+} from "./errorMonitorHealth";
 import { shapeIssue } from "./errorMonitorIssueShape";
 import {
 	assertKillSwitchHealth,
@@ -162,6 +168,10 @@ export const createGitHubIssue = internalAction({
 			console.log(
 				`[createGitHubIssue] Skipped — transient retry-class error in ${args.functionName} on ${args.deployment}.`,
 			);
+			await recordMonitorDrop(ctx, {
+				deployment: args.deployment,
+				predicate: "issue-transient-skipped",
+			});
 			return null;
 		}
 		const token = process.env.GITHUB_TOKEN;
@@ -224,6 +234,12 @@ export const createGitHubIssue = internalAction({
 					errorLog.count,
 				);
 				if (commented) {
+					// A repeat occurrence commented on the open issue instead of
+					// filing a new one: deliberate, and counted.
+					await recordMonitorDrop(ctx, {
+						deployment: args.deployment,
+						predicate: "issue-comment-instead-of-file",
+					});
 					return null;
 				}
 				await reportMonitorFailure(ctx, {
@@ -446,13 +462,21 @@ export const pollDeploymentLogs = internalAction({
 				}
 
 				if (action.kind === "skip") {
-					// Drop silently — false-positive class.
+					// False-positive class: dropped, and counted by the kind of rule.
+					await recordMonitorDrop(ctx, {
+						deployment: args.deploymentName,
+						predicate: skipPredicate(action),
+					});
 					continue;
 				}
 				if (action.kind === "log-only") {
 					console.log(
 						`[ErrorMonitor] log-only filter (${action.reason}) — ${functionName}: ${errorMessage.slice(0, 120)}`,
 					);
+					await recordMonitorDrop(ctx, {
+						deployment: args.deploymentName,
+						predicate: "filter-log-only",
+					});
 					continue;
 				}
 				if (action.kind === "working-refusal") {
@@ -470,6 +494,10 @@ export const pollDeploymentLogs = internalAction({
 					console.log(
 						`[ErrorMonitor] working refusal (${action.reason}) — ${functionName}: ${errorMessage.slice(0, 120)}`,
 					);
+					await recordMonitorDrop(ctx, {
+						deployment: args.deploymentName,
+						predicate: "working-refusal",
+					});
 					continue;
 				}
 
@@ -570,6 +598,25 @@ export const pollAllDeployments = internalAction({
 			active: boolean;
 			lastCursor?: number;
 		}>;
+
+		// Deployments the query does not return are never polled by this action
+		// (the host path ingests them): each skip is counted, per tick.
+		const inactiveNames = await ctx.runQuery(
+			internal.errorMonitor.listInactiveDeploymentNames,
+			{},
+		);
+		for (const name of inactiveNames) {
+			await recordMonitorDrop(ctx, {
+				deployment: name,
+				predicate: "deployment-inactive-skipped",
+			});
+		}
+		if (allDeployments.length === 0) {
+			await recordMonitorDrop(ctx, {
+				deployment: FLEET_DROP_DEPLOYMENT,
+				predicate: "poll-zero-deployments",
+			});
+		}
 
 		if (isKillSwitchActive()) {
 			for (const dep of allDeployments) {

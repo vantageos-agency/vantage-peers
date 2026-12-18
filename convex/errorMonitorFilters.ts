@@ -124,8 +124,9 @@ export const DEFAULT_FILTER_RULES: ReadonlyArray<FilterRule> = [
 	// the contract's deliberate refusals — `throw new ConvexError({code,...})` shapes
 	// surfacing as "Uncaught ConvexError:" in the platform log — NOT real bugs and
 	// NOT crashes. They belong in audit logs + occurrence counters, not in the IRP
-	// cascade. Severity = "log-only" so the catalogue still receives the error row
-	// (for trend analysis), but no GitHub issue is created. "Uncaught Error:" (without
+	// cascade. Severity = "log-only": the poll logs the group and drops it BEFORE any
+	// errorLogs row is written (no row, no GitHub issue), and counts the drop under
+	// the `filter-log-only` predicate (`errorMonitor:listMonitorHealth` `drops`). "Uncaught Error:" (without
 	// "ConvexError") still produces an issue because that is a real unhandled crash.
 	{
 		functionName: "*",

@@ -33,7 +33,11 @@ import {
 	type FilterRule,
 	isTransientErrorMessage,
 } from "./errorMonitorFilters";
-import { reportMonitorFailure } from "./errorMonitorHealth";
+import {
+	recordMonitorDropInMutation,
+	reportMonitorFailure,
+	skipPredicate,
+} from "./errorMonitorHealth";
 import { shapeIssue } from "./errorMonitorIssueShape";
 import { isKillSwitchActive } from "./errorMonitorKillSwitch";
 import { planFailureGroups, storedStackTrace } from "./errorMonitorPollPlan";
@@ -156,17 +160,31 @@ async function ingestForDeployment(
 				ruleId: action.ruleId as Id<"errorMonitorFilterRules">,
 			});
 		}
-		if (action.kind === "skip") continue;
+		if (action.kind === "skip") {
+			await recordMonitorDropInMutation(ctx.db, {
+				deployment: args.deploymentName,
+				predicate: skipPredicate(action),
+			});
+			continue;
+		}
 		if (action.kind === "log-only") {
 			console.log(
 				`[ErrorMonitor] log-only filter (${action.reason}) -- ${functionName}`,
 			);
+			await recordMonitorDropInMutation(ctx.db, {
+				deployment: args.deploymentName,
+				predicate: "filter-log-only",
+			});
 			continue;
 		}
 		if (action.kind === "working-refusal") {
 			console.log(
 				`[ErrorMonitor] working refusal (${action.reason}) -- ${functionName}`,
 			);
+			await recordMonitorDropInMutation(ctx.db, {
+				deployment: args.deploymentName,
+				predicate: "working-refusal",
+			});
 			continue;
 		}
 		if (isDeployWindowActive(Date.now())) {
@@ -194,6 +212,10 @@ async function ingestForDeployment(
 			console.log(
 				`[ingestPolled] Skipped -- transient retry-class error in ${functionName} on ${args.deploymentName}.`,
 			);
+			await recordMonitorDropInMutation(ctx.db, {
+				deployment: args.deploymentName,
+				predicate: "issue-transient-skipped",
+			});
 			continue;
 		}
 		if (!REPO_RE.test(args.githubRepo)) {
