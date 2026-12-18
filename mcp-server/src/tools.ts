@@ -1033,15 +1033,15 @@ export const BILLING_SUMMARY_BY_PROJECT_TOOL_NAME =
 	"billing_summary_by_project";
 
 export const BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION =
-	"Billing/refacturation base — sums MACHINE-derived actualMinutes (startedAt→completedAt, never a hand-typed time line) grouped by project for tasks completed within [from, to]. " +
-	"WHEN: use to build the refacturation base for a client or period, or to audit billed time before invoicing. " +
-	"project is optional — omit to get every project, or pass one to filter the returned rows to a single project. " +
-	"from/to bound the completion moment of the tasks counted — omit both to count every completed task up to now. " +
-	"NEVER hides truncation: if the underlying scan hit its cap, `truncated: true` is returned — treat that as a signal to narrow the period and re-query, not as a complete total. " +
+	"Billing base: sums the CLOSED work segments of done tasks per project, clipped to the period [from, to]. Only minutes worked inside the period count: a task's start-to-end span and its stored actualMinutes are never used, so a task opened in July and closed in September bills only its September segments. An open segment is not summed. " +
+	"WHEN: refacturation base for a client or period, or billed-time audit before invoicing. " +
+	"project is optional (omit for every project). from/to are the period the segments are clipped to (omit both to count up to now); a task completed after `to` still counts for its segments inside the period. " +
+	"NEVER hides truncation: truncated: true means the scan hit its cap, so narrow the period and re-query. " +
 	"EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149. " +
-	"unattributedTaskCount is split into noProjectCount (done task with no project, whatever its duration) and noDurationCount (a project but no measured duration); a task with neither counts in noProjectCount only. " +
-	"Pass listNoDuration=true to also get noDurationTasks [{taskId, assignedTo, project, completedAt}] (at most 200; noDurationTasksTruncated says when it is cut). " +
-	"A duration is never estimated. Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{ taskId, assignedTo, project, completedAt }], noDurationTasksTruncated?, invalidDurationTaskCount, truncated }: legacyMinutes is the part of totalMinutes timed from start to close rather than by work segments, invalidDurationTaskCount the done tasks left out for a negative duration.";
+	"A single closed segment longer than the configured ceiling is NOT summed: it is listed in toCorrect (at most 200). segmentCeilingMinutes is the ceiling in force, or null when none is configured (then nothing is flagged). " +
+	"A done task completed in the period with a project and no closed segment is never billed and never summed as zero: it is counted in noTimeCount and listed in noTimeTasks (at most 200). " +
+	"unattributedTaskCount = noProjectCount (no project) + noDurationCount (a project, no stored duration); listNoDuration=true also returns noDurationTasks (at most 200; noDurationTasksTruncated). " +
+	"Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{taskId, assignedTo, project, completedAt}], noDurationTasksTruncated?, invalidDurationTaskCount, truncated, segmentCeilingMinutes?, toCorrect?[{taskId, project, segmentStart, segmentEnd, rawMinutes}], toCorrectTruncated?, noTimeCount?, noTimeTasks?[{taskId, assignedTo, project, completedAt}], noTimeTasksTruncated? }: taskCount counts the tasks that contributed minutes; legacyMinutes is reported apart and is NOT part of totalMinutes.";
 
 export const billingSummaryByProjectArgsSchema = z.object({
 	project: z
@@ -1055,14 +1055,14 @@ export const billingSummaryByProjectArgsSchema = z.object({
 		.int()
 		.optional()
 		.describe(
-			"The moment the billed period starts, as a millisecond timestamp like the one Date.now() gives: tasks completed at or after it count. Omit to count from the first completed task.",
+			"The moment the billed period starts, as a millisecond timestamp like the one Date.now() gives: tasks completed at or after it are read and work segments are clipped to it (the minutes before it do not count). Omit to count from the first completed task.",
 		),
 	to: z
 		.number()
 		.int()
 		.optional()
 		.describe(
-			"The moment the billed period ends, as a millisecond timestamp like the one Date.now() gives: tasks completed at or before it count. Omit to count until now.",
+			"The moment the billed period ends, as a millisecond timestamp like the one Date.now() gives: work segments are clipped to it (the minutes after it do not count), including those of tasks completed after it. Omit to count until now. A task completed within the period with no work segment is listed in noTimeTasks.",
 		),
 	listNoDuration: z
 		.boolean()
@@ -6950,8 +6950,8 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 
 	// ── billing_summary_by_project ─────────────────────────────────────────────
 	// Refacturation base. Backed by
-	// Convex `tasks:billingSummaryByProject`; sums machine-derived actualMinutes
-	// grouped by project. `project` is passed straight through to the Convex
+	// Convex `tasks:billingSummaryByProject`; sums closed work segments clipped to
+	// the period, grouped by project (never the task's start-to-end span). `project` is passed straight through to the Convex
 	// query args (Day-131 fix): the query itself pushes it into an
 	// index-backed scan (by_status_project_completedAt), so a single-project
 	// query is never a post-hoc filter over a truncated cross-project scan —
@@ -7004,6 +7004,25 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 						: {}),
 					invalidDurationTaskCount: result.invalidDurationTaskCount,
 					truncated: result.truncated,
+					// Segment billing fields: passed through when the backend sent them
+					// (absent on a backend that predates them, and on a caller refused as
+					// having no organisation yet).
+					...(result.segmentCeilingMinutes !== undefined
+						? { segmentCeilingMinutes: result.segmentCeilingMinutes }
+						: {}),
+					...(result.toCorrect !== undefined
+						? {
+								toCorrect: result.toCorrect,
+								toCorrectTruncated: result.toCorrectTruncated,
+							}
+						: {}),
+					...(result.noTimeCount !== undefined
+						? {
+								noTimeCount: result.noTimeCount,
+								noTimeTasks: result.noTimeTasks,
+								noTimeTasksTruncated: result.noTimeTasksTruncated,
+							}
+						: {}),
 				};
 				return {
 					content: [
