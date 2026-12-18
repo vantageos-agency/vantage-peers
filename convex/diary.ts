@@ -224,7 +224,7 @@ export const write = mutation({
 	},
 	returns: v.id("diary"),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("diary:write", …) at mcp-server/src/tools.ts:5913 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("diary:write", …) at mcp-server/src/tools.ts:5913, and from vantage-peers-dashboard components/diary/diary-create-dialog.tsx:54 via useMutation(api.diary.write), vantage-peers-dashboard components/diary/diary-edit-dialog.tsx:52 via useMutation(api.diary.write) (measured: `git grep -nE "api\.diary\.write\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 2 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Fail-closed multi-tenant fix (defect class: authority attached
 		// to an anonymously-registered object — see
 		// .claude/rules/authority-attached-to-anonymous-object.md). write
@@ -644,7 +644,7 @@ export const deleteDiary = mutation({
 	},
 	returns: v.object({ deleted: v.boolean() }),
 	handler: async (ctx, args) => {
-		// write-contract: no caller exists outside convex-test — measured 2026-10-01 at origin/main 2498c00 with `grep -rnE "deleteDiary" /root/coding/vantage-peers-dashboard/{app,components,hooks,lib,contexts,providers} mcp-server/src --include=*.ts --include=*.tsx` (0 hits in the dashboard and mcp-server/src). A pre-organisation client shell cannot reach this write; the RBAC_DENIED throw below is the R-16 coded refusal of an unauthorised write, never an uncaught pre-org render crash.
+		// write-contract: imperative, never a render — called from vantage-peers-dashboard components/diary/diary-full-entry-sheet.tsx:63 via useMutation(api.diary.deleteDiary) (measured: `git grep -nE "api\.diary\.deleteDiary\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)); 0 hits in mcp-server/src. A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Fail-closed multi-tenant fix (same defect class as write above)
 		// — deleteDiary used to authorize solely on the client-supplied
 		// callerOrchestrator argument: an anonymous caller (or a caller from

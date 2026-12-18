@@ -940,7 +940,7 @@ export const create = mutation({
 	args: createTaskArgsValidatorWithCredential,
 	returns: v.id("tasks"),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:create", …) at mcp-server/src/tools.ts:4117 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("tasks:create", …) at mcp-server/src/tools.ts:4117, and from vantage-peers-dashboard components/tasks/task-create-dialog.tsx:39 via useMutation(api.tasks.create) (measured: `git grep -nE "api\.tasks\.create\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const {
 			agentCredentialSecret,
 			verifiedActor,
@@ -2644,7 +2644,7 @@ export const update = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:update", …) at mcp-server/src/tools.ts:4586,4950,5022 (imperative), never a subscribing pre-org client shell; the AUTH_REQUIRED/RBAC_DENIED throw is an R-16 refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("tasks:update", …) at mcp-server/src/tools.ts:4586,4950,5022, and from vantage-peers-dashboard components/tasks/task-detail-sheet.tsx:220 via useMutation(api.tasks.update), vantage-peers-dashboard components/tasks/task-queue-view.tsx:41 via useMutation(api.tasks.update) (measured: `git grep -nE "api\.tasks\.update\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 2 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const {
 			taskId,
 			callerOrchestrator,
@@ -3187,10 +3187,7 @@ export const reorderQueue = mutation({
 	},
 	returns: reorderQueueSummaryValidator,
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — the MCP tool for queue order ships in a
-		// later task; today's callers are imperative SDK / dashboard mutation calls,
-		// never a subscribing pre-org shell. The refusal is an R-16 refusal the caller
-		// catches, not an uncaught render error.
+		// write-contract: imperative, never a render — the MCP tool for queue order ships in a later task; today's caller is vantage-peers-dashboard components/tasks/use-queue-reorder.ts:14 via useMutation(api.tasks.reorderQueue) (measured: `git grep -nE "api\.tasks\.reorderQueue\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const door = "tasks:reorderQueue";
 		// WHO: an agent is resolved by the package from the transport and the service
 		// account's claim; a person from the verified session, who must administer
@@ -3737,7 +3734,7 @@ export const blockTask = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:blockTask", …) at mcp-server/src/tools.ts:5177 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("tasks:blockTask", …) at mcp-server/src/tools.ts:5177, and from vantage-peers-dashboard components/tasks/task-detail-sheet.tsx:219 via useMutation(api.tasks.blockTask) (measured: `git grep -nE "api\.tasks\.blockTask\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
@@ -4363,7 +4360,7 @@ export const failTask = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:failTask", …) at mcp-server/src/tools.ts:4766 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("tasks:failTask", …) at mcp-server/src/tools.ts:4766, and from vantage-peers-dashboard components/tasks/task-detail-sheet.tsx:223 via useMutation(api.tasks.failTask) (measured: `git grep -nE "api\.tasks\.failTask\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
@@ -4723,7 +4720,7 @@ export const pause = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:pause", …) at mcp-server/src/tools.ts:4867 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("tasks:pause", …) at mcp-server/src/tools.ts:4867, and from vantage-peers-dashboard components/tasks/task-detail-sheet.tsx:221 via useMutation(api.tasks.pause) (measured: `git grep -nE "api\.tasks\.pause\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
@@ -4792,7 +4789,7 @@ export const resume = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:resume", …) at mcp-server/src/tools.ts:4916 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("tasks:resume", …) at mcp-server/src/tools.ts:4916, and from vantage-peers-dashboard components/tasks/task-detail-sheet.tsx:222 via useMutation(api.tasks.resume) (measured: `git grep -nE "api\.tasks\.resume\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
@@ -5092,7 +5089,7 @@ export const deleteTask = mutation({
 	},
 	returns: v.object({ deleted: v.boolean() }),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("tasks:deleteTask", …) at mcp-server/src/tools.ts:4861 (imperative), never a subscribing pre-org client shell; the AUTH_REQUIRED/RBAC_DENIED throw is an R-16 refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("tasks:deleteTask", …) at mcp-server/src/tools.ts:4861, and from vantage-peers-dashboard components/tasks/task-detail-sheet.tsx:224 via useMutation(api.tasks.deleteTask) (measured: `git grep -nE "api\.tasks\.deleteTask\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const callerScope = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,

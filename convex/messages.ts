@@ -1341,7 +1341,7 @@ export const sendMessage = mutation({
 	},
 	returns: v.id("messages"),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("messages:sendMessage", …) at mcp-server/src/tools.ts:3158 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("messages:sendMessage", …) at mcp-server/src/tools.ts:3158, and from vantage-peers-dashboard components/messages/message-compose-dialog.tsx:41 via useMutation(api.messages.sendMessage) (measured: `git grep -nE "api\.messages\.sendMessage\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// [Pi ruling k1746tn3jy22k0jphbx48vzmvd8d0y50] Resolve scope BEFORE the
 		// credential lock so the lock can bind the presented credential's org
 		// against the SAME `orgSlug` the rest of this handler already derives
@@ -2188,7 +2188,7 @@ export const deleteMessage = mutation({
 	},
 	returns: v.object({ deleted: v.boolean(), receiptsDeleted: v.number() }),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("messages:deleteMessage", …) at mcp-server/src/tools.ts:3460 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main 2498c00); never a subscribing pre-org client shell. The RBAC_DENIED throw is the R-16 coded refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("messages:deleteMessage", …) at mcp-server/src/tools.ts:3460, and from vantage-peers-dashboard components/messages/message-delete-button.tsx:23 via useMutation(api.messages.deleteMessage) (measured: `git grep -nE "api\.messages\.deleteMessage\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Fail-closed multi-tenant fix (same defect class as markAsRead
 		// above) — deleteMessage used to authorize solely on the
 		// client-supplied callerOrchestrator argument: an anonymous caller

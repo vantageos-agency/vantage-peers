@@ -269,7 +269,7 @@ export const create = mutation({
 	},
 	returns: v.id("recurringTasks"),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("recurringTasks:create", …) at mcp-server/src/tools.ts:6638 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("recurringTasks:create", …) at mcp-server/src/tools.ts:6638, and from vantage-peers-dashboard components/recurring/recurring-create-dialog.tsx:48 via useMutation(api.recurringTasks.create) (measured: `git grep -nE "api\.recurringTasks\.create\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// `createdBy` is the acting identity this schedule (and every task it later
 		// spawns) is authored as. It is bound to the caller's own roster through the
 		// same resolver `tasks:create` uses (CALLER_IDENTITY_MISMATCH), so a member of
@@ -553,7 +553,7 @@ export const update = mutation({
 	},
 	returns: v.id("recurringTasks"),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("recurringTasks:update", …) at mcp-server/src/tools.ts:6964 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("recurringTasks:update", …) at mcp-server/src/tools.ts:6964, and from vantage-peers-dashboard components/recurring/recurring-edit-dialog.tsx:54 via useMutation(api.recurringTasks.update) (measured: `git grep -nE "api\.recurringTasks\.update\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Resolved BEFORE ctx.db.get (mirrors convex/tasks.ts's
 		// requireAuthenticatedCaller call sites and convex/briefingNotes.ts's
 		// update/deleteBriefingNote): an unauthenticated caller must get
@@ -729,7 +729,7 @@ export const pause = mutation({
 	args: { taskId: v.string(), ...scheduleActorProofArgs },
 	returns: v.object({ taskId: v.id("recurringTasks"), active: v.boolean() }),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("recurringTasks:pause", …) at mcp-server/src/tools.ts:6799 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("recurringTasks:pause", …) at mcp-server/src/tools.ts:6799, and from vantage-peers-dashboard components/recurring/recurring-row.tsx:46 via useMutation(api.recurringTasks.pause) (measured: `git grep -nE "api\.recurringTasks\.pause\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// The ONLY gate on pause_recurring_task: the MCP tool decides nothing
 		// (task k170ahhzv5dsczsgsh20mr4fah8hfbk4). authorizeScheduleActor below
 		// serves the master, the creator or assignee agent BY ID, or a writer member.
@@ -768,7 +768,7 @@ export const resume = mutation({
 		nextRunAt: v.number(),
 	}),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("recurringTasks:resume", …) at mcp-server/src/tools.ts:6836 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("recurringTasks:resume", …) at mcp-server/src/tools.ts:6836, and from vantage-peers-dashboard components/recurring/recurring-row.tsx:47 via useMutation(api.recurringTasks.resume) (measured: `git grep -nE "api\.recurringTasks\.resume\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// The only gate is authorizeScheduleActor below — see pause above.
 		const scope = await proveScheduleCaller(ctx, args, "recurringTasks:resume");
 		// An unresolvable or pre-organisation caller is refused BEFORE the row is
@@ -807,7 +807,7 @@ export const remove = mutation({
 	args: { taskId: v.string(), ...scheduleActorProofArgs },
 	returns: v.object({ deleted: v.boolean() }),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("recurringTasks:remove", …) at mcp-server/src/tools.ts:6873 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("recurringTasks:remove", …) at mcp-server/src/tools.ts:6873, and from vantage-peers-dashboard components/recurring/recurring-row.tsx:48 via useMutation(api.recurringTasks.remove) (measured: `git grep -nE "api\.recurringTasks\.remove\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// The only gate is authorizeScheduleActor below — see pause above.
 		const scope = await proveScheduleCaller(ctx, args, "recurringTasks:remove");
 		// An unresolvable or pre-organisation caller is refused BEFORE the row is

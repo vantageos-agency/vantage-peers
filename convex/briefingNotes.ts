@@ -1081,7 +1081,7 @@ export const deleteBriefingNote = mutation({
 	},
 	returns: v.object({ deleted: v.boolean() }),
 	handler: async (ctx, args) => {
-		// write-contract: no caller exists outside convex-test — measured 2026-10-01 at origin/main 2498c00 with `grep -rnE "deleteBriefingNote" /root/coding/vantage-peers-dashboard/{app,components,hooks,lib,contexts,providers} mcp-server/src --include=*.ts --include=*.tsx` (0 hits in the dashboard and mcp-server/src). A pre-organisation client shell cannot reach this write; the RBAC_DENIED throw below is the R-16 coded refusal of an unauthorised write, never an uncaught pre-org render crash.
+		// write-contract: imperative, never a render — called from vantage-peers-dashboard components/briefings/briefing-detail.tsx:217 via useMutation(api.briefingNotes.deleteBriefingNote) (measured: `git grep -nE "api\.briefingNotes\.deleteBriefingNote\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)); 0 hits in mcp-server/src. A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Fail-closed multi-tenant fix (same defect class as create above) —
 		// deleteBriefingNote used to authorize solely on the client-supplied
 		// callerOrchestrator argument: an anonymous caller (or a caller from a
@@ -1185,7 +1185,7 @@ export const update = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("briefingNotes:update", …) at mcp-server/src/tools.ts:6216 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main 2498c00); never a subscribing pre-org client shell. The RBAC_DENIED throw is the R-16 coded refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("briefingNotes:update", …) at mcp-server/src/tools.ts:6216, and from vantage-peers-dashboard components/briefings/briefing-detail.tsx:216 via useMutation(api.briefingNotes.update) (measured: `git grep -nE "api\.briefingNotes\.update\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const {
 			noteId,
 			callerOrchestrator,
