@@ -9,8 +9,10 @@
  * Read at call time, not at import, so /health and initialize's serverInfo
  * (mcp-doctor rule C25) always report the same value from the same read path.
  */
+import { setting } from "./settings.js";
+
 export const UNKNOWN_COMMIT = "unknown";
 
 export function buildCommit(): string {
-	return process.env.RAILWAY_GIT_COMMIT_SHA || UNKNOWN_COMMIT;
+	return setting("RAILWAY_GIT_COMMIT_SHA") || UNKNOWN_COMMIT;
 }
