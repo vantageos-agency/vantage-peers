@@ -483,73 +483,11 @@ async function walk(
 
 type PageResult = Infer<typeof resultValidator>;
 
-// One page of one table: the whole of what `run` does. Shared by the caller-walked `run`
-// and the tracked `page`, so the two cannot decide differently.
-async function runPage(
-	ctx: MutationCtx,
-	args: {
-		table: StampTable;
-		dryRun: boolean;
-		cursor: string | null;
-		pageSize: number;
-	},
-): Promise<PageResult> {
-	const { dryRun, pageSize } = args;
-	if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
-		throw new ConvexError(
-			`backfill_org_stamp: pageSize = ${pageSize} is out of expected range 1-${MAX_PAGE_SIZE}.`,
-		);
-	}
-	const resolver = await loadResolver(ctx.db);
-	const tally: Tally = {
-		examined: 0,
-		alreadyStamped: 0,
-		toStampOrg: 0,
-		toStampFleet: 0,
-		stamped: 0,
-		undecidableByReason: {
-			unknownAgent: 0,
-			ambiguousAgent: 0,
-			orgUnmapped: 0,
-			parentUnstamped: 0,
-			noCreator: 0,
-		},
-		undecidableIds: [],
-		oversizeIds: [],
-	};
-	const { isDone, nextCursor } = await walk(
-		ctx,
-		args.table,
-		args.cursor,
-		pageSize,
-		dryRun,
-		resolver,
-		tally,
-	);
-	const idx = TABLE_ORDER.indexOf(args.table);
-	return {
-		table: args.table,
-		dryRun,
-		examined: tally.examined,
-		alreadyStamped: tally.alreadyStamped,
-		toStampOrg: tally.toStampOrg,
-		toStampFleet: tally.toStampFleet,
-		undecidable: tally.undecidableIds.length,
-		undecidableByReason: tally.undecidableByReason,
-		undecidableIds: tally.undecidableIds,
-		oversize: tally.oversizeIds.length,
-		oversizeIds: tally.oversizeIds,
-		stamped: tally.stamped,
-		isDone,
-		nextCursor: isDone ? null : nextCursor,
-		nextTable: isDone ? (TABLE_ORDER[idx + 1] ?? null) : args.table,
-	};
-}
-
-// ONE registered door for both walks: with no `tracked` argument it is the caller-walked
-// page, byte-for-byte as before; with `tracked` it is one page of a tracked run (see
-// below), whose table and cursor come from the run row and whose counters are written in
-// this same transaction. One door, so the two walks cannot decide differently.
+// ONE registered door for both walks (the identity work stays in this one handler, as it
+// always was): with no `tracked` argument it is the caller-walked page, byte-for-byte as
+// before; with `tracked` it is one page of a tracked run (see below), whose table, cursor,
+// dryRun and pageSize come from the run row and whose counters are written in this same
+// transaction, after the page's stamps.
 export const run = internalMutation({
 	args: {
 		table: v.optional(tableValidator),
@@ -559,21 +497,123 @@ export const run = internalMutation({
 		tracked: v.optional(v.object({ runId: v.string(), epoch: v.number() })),
 	},
 	returns: resultValidator,
-	handler: async (ctx, args) => {
-		if (args.tracked !== undefined) return await trackedPage(ctx, args.tracked);
-		if (args.table === undefined) {
+	handler: async (ctx, args): Promise<PageResult> => {
+		const begun =
+			args.tracked === undefined
+				? null
+				: await beginPage(ctx, { migration: MIGRATION, ...args.tracked });
+		if (begun !== null && begun.kind !== "page") {
+			return {
+				...EMPTY_RESULT,
+				tracked: { state: begun.kind, table: null, examined: 0 },
+			};
+		}
+		const ticket = begun === null ? null : begun.ticket;
+		const table = ticket === null ? args.table : (ticket.table as StampTable);
+		if (table === undefined) {
 			throw new ConvexError(
 				"backfill_org_stamp: `table` is required unless `tracked` is given.",
 			);
 		}
-		return await runPage(ctx, {
-			table: args.table,
-			dryRun: args.dryRun !== false,
-			cursor: args.cursor ?? null,
-			pageSize: args.pageSize ?? DEFAULT_PAGE_SIZE[args.table],
-		});
+		const dryRun = ticket === null ? args.dryRun !== false : ticket.run.dryRun;
+		const pageSize =
+			(ticket === null ? args.pageSize : ticket.pageSize) ??
+			DEFAULT_PAGE_SIZE[table];
+		if (
+			!Number.isInteger(pageSize) ||
+			pageSize < 1 ||
+			pageSize > MAX_PAGE_SIZE
+		) {
+			throw new ConvexError(
+				`backfill_org_stamp: pageSize = ${pageSize} is out of expected range 1-${MAX_PAGE_SIZE}.`,
+			);
+		}
+		const resolver = await loadResolver(ctx.db);
+		const tally: Tally = {
+			examined: 0,
+			alreadyStamped: 0,
+			toStampOrg: 0,
+			toStampFleet: 0,
+			stamped: 0,
+			undecidableByReason: {
+				unknownAgent: 0,
+				ambiguousAgent: 0,
+				orgUnmapped: 0,
+				parentUnstamped: 0,
+				noCreator: 0,
+			},
+			undecidableIds: [],
+			oversizeIds: [],
+		};
+		const { isDone, nextCursor } = await walk(
+			ctx,
+			table,
+			ticket === null ? (args.cursor ?? null) : ticket.cursor,
+			pageSize,
+			dryRun,
+			resolver,
+			tally,
+		);
+		const idx = TABLE_ORDER.indexOf(table);
+		const result: PageResult = {
+			table,
+			dryRun,
+			examined: tally.examined,
+			alreadyStamped: tally.alreadyStamped,
+			toStampOrg: tally.toStampOrg,
+			toStampFleet: tally.toStampFleet,
+			undecidable: tally.undecidableIds.length,
+			undecidableByReason: tally.undecidableByReason,
+			undecidableIds: tally.undecidableIds,
+			oversize: tally.oversizeIds.length,
+			oversizeIds: tally.oversizeIds,
+			stamped: tally.stamped,
+			isDone,
+			nextCursor: isDone ? null : nextCursor,
+			nextTable: isDone ? (TABLE_ORDER[idx + 1] ?? null) : table,
+		};
+		if (ticket === null) return result;
+		const state = await recordPage(
+			ctx,
+			ticket,
+			{
+				examined: result.examined,
+				toWrite: result.toStampOrg + result.toStampFleet,
+				written: result.stamped,
+				alreadyDone: result.alreadyStamped,
+				undecidable: result.undecidable,
+				skipped: result.oversize,
+			},
+			{ isDone: result.isDone, nextCursor: result.nextCursor },
+		);
+		return { ...result, tracked: { state, table, examined: result.examined } };
 	},
 });
+
+// What a superseded or finished tracked page reports: it examined nothing.
+const EMPTY_RESULT: PageResult = {
+	table: TABLE_ORDER[0],
+	dryRun: true,
+	examined: 0,
+	alreadyStamped: 0,
+	toStampOrg: 0,
+	toStampFleet: 0,
+	undecidable: 0,
+	undecidableByReason: {
+		unknownAgent: 0,
+		ambiguousAgent: 0,
+		orgUnmapped: 0,
+		parentUnstamped: 0,
+		noCreator: 0,
+	},
+	undecidableIds: [],
+	oversize: 0,
+	oversizeIds: [],
+	stamped: 0,
+	isDone: false,
+	nextCursor: null,
+	nextTable: null,
+};
 
 // ── TRACKED RUN (convex/lib/migrationRun.ts) ────────────────────────────────────────
 // The same walk, observable and resumable: the run row (table `migrationRuns`) carries
@@ -615,68 +655,6 @@ export const start = internalMutation({
 		return started;
 	},
 });
-
-async function trackedPage(
-	ctx: MutationCtx,
-	args: { runId: string; epoch: number },
-): Promise<PageResult> {
-	const begun = await beginPage(ctx, { migration: MIGRATION, ...args });
-	if (begun.kind !== "page") {
-		return {
-			...emptyResult(),
-			tracked: { state: begun.kind, table: null, examined: 0 },
-		};
-	}
-	const { ticket } = begun;
-	const table = ticket.table as StampTable;
-	const r = await runPage(ctx, {
-		table,
-		dryRun: ticket.run.dryRun,
-		cursor: ticket.cursor,
-		pageSize: ticket.pageSize ?? DEFAULT_PAGE_SIZE[table],
-	});
-	const state = await recordPage(
-		ctx,
-		ticket,
-		{
-			examined: r.examined,
-			toWrite: r.toStampOrg + r.toStampFleet,
-			written: r.stamped,
-			alreadyDone: r.alreadyStamped,
-			undecidable: r.undecidable,
-			skipped: r.oversize,
-		},
-		{ isDone: r.isDone, nextCursor: r.nextCursor },
-	);
-	return { ...r, tracked: { state, table, examined: r.examined } };
-}
-
-// A superseded or finished page examined nothing.
-function emptyResult(): PageResult {
-	return {
-		table: TABLE_ORDER[0],
-		dryRun: true,
-		examined: 0,
-		alreadyStamped: 0,
-		toStampOrg: 0,
-		toStampFleet: 0,
-		undecidable: 0,
-		undecidableByReason: {
-			unknownAgent: 0,
-			ambiguousAgent: 0,
-			orgUnmapped: 0,
-			parentUnstamped: 0,
-			noCreator: 0,
-		},
-		undecidableIds: [],
-		oversize: 0,
-		oversizeIds: [],
-		stamped: 0,
-		isDone: false,
-		nextCursor: null,
-		nextTable: null,
-	};
-}
 
 export const drive = internalAction({
 	args: { runId: v.string(), epoch: v.number() },
