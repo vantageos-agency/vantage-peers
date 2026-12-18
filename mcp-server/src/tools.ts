@@ -5232,7 +5232,9 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 					const nextSince = envelope.nextSince ?? null;
 					const stuckInProgress = asCappedStuckList(envelope.stuckInProgress);
 					const peersStuckOnYou = asCappedStuckList(envelope.peersStuckOnYou);
-					const deadDependencies = asDeadDependencies(envelope.deadDependencies);
+					const deadDependencies = asDeadDependencies(
+						envelope.deadDependencies,
+					);
 
 					const stuckBlocks: string[] = [];
 					// Stuck SIGNAL = entries present OR truncated (a cap with an
@@ -5248,7 +5250,10 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 						);
 					}
 					// Same rule as the stuck blocks: entries present OR truncated.
-					if (deadDependencies.entries.length > 0 || deadDependencies.truncated) {
+					if (
+						deadDependencies.entries.length > 0 ||
+						deadDependencies.truncated
+					) {
 						stuckBlocks.push(
 							`deadDependencies (tasks that can never start; repair with update_task dependsOn):\n${JSON.stringify(deadDependencies, null, 2)}`,
 						);
