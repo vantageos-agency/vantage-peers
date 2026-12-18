@@ -12,16 +12,18 @@
  * require the caller to be the recognised service account (the MCP server's
  * own Clerk user, whose stored agents row carries its subject); see
  * `requireServiceAccount`. No secret is carried in a request argument.
- * `provisionOrganization` alone still accepts an OPTIONAL master token, and its
- * absent-token branch is an organisation-admin identity check.
+ * `provisionOrganization` authorises its fleet-master branch the same way (the
+ * verified service account); its other branches are the operator-admin create
+ * and the organisation-admin identity checks. Its `callerToken` argument is
+ * accepted and IGNORED (expand/contract, task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy).
  */
 
 import {
 	IdentityRefusalError,
+	isServiceAccountScope,
 	requireServiceAccountStanding,
 	resolveActingPrincipal,
 	sha256Hex,
-	validateMasterBearer,
 } from "@vantageos/cloud-identity";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -69,28 +71,6 @@ import { upsertAdminMembership } from "./orgMembership";
 import { CLERK_ORG_ID_PATTERN, clerkOrgIdForSlug } from "./lib/orgClerkId";
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Shared auth helper — master-token gate for admin mutations
-// ─────────────────────────────────────────────────────────────────────────────
-
-async function requireMasterAuth(callerToken: string): Promise<void> {
-	const masterToken = process.env.BEARER_SECRET_MASTER;
-	if (!masterToken) {
-		throw new Error("BEARER_SECRET_MASTER env var is not configured");
-	}
-	// The master secret is judged by @vantageos/cloud-identity (digest both sides,
-	// constant-time compare); no comparison of it is written here.
-	const verdict = await validateMasterBearer(
-		`Bearer ${callerToken}`,
-		masterToken,
-	);
-	if (!verdict.ok) {
-		throw new ConvexError(
-			`RBAC_DENIED: invalid master token — ${JSON.stringify({ registration: "oauth:provisionOrganization", orgSlug: null, reason: "invalid-master-token" })}`,
-		);
-	}
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
 // Shared auth helper — service-account identity gate for the OAuth admin and
 // token-minting registrations
 //
@@ -119,8 +99,9 @@ async function requireMasterAuth(callerToken: string): Promise<void> {
 // caller's user id is an identifier, and the raw value is never stored.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// What the audit log records as the actor when the master credential was used:
-// a fixed label, not a digest of the secret.
+// What the audit log records as the actor when the fleet master (the service
+// account) provisioned: a fixed label. The value predates the move to identity
+// and is kept so existing audit rows stay comparable.
 const MASTER_ACTOR_LABEL = "credential:master-bearer";
 
 // A caller that could not be resolved to any scope. The package judges it as
@@ -759,16 +740,35 @@ export const canCreateOrganization = query({
 	},
 });
 
-// D2 (task k17awjxrj7ggwvw277cswh314d8cx7nr): ADDITIVE org-admin authorization
-// path. `callerToken` is now OPTIONAL — when present (non-empty), the
-// pre-existing master path runs UNCHANGED (`requireMasterAuth`, byte-
-// identical helper). When absent/empty, an authenticated Clerk org-admin of
-// the TARGET org (args.clerkOrgSlug) may call this mutation instead — see
-// `requireOrgAdmin` in convex/lib/auth.ts for the full both-pole contract.
+// AUTHORIZATION comes from the VERIFIED caller, never from an argument
+// (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy). The fleet-master branch is taken
+// when the caller resolves, through `withOrgScope`, to the recognised service
+// account (the MCP server's own Clerk user); every other caller is judged by
+// the operator-admin create / `requireOrgAdmin` branches (convex/lib/auth.ts).
+// `callerToken` is CONTRACT STEP 1 of expand/contract (railway-mcp-redeploy
+// rule 4): the argument stays in the validator so the still-deployed MCP, which
+// sends it, is not refused at argument validation; it is IGNORED -- never
+// compared with any secret and never selects a branch. A follow-up removes it.
 // The mutation body below (idempotent replay / reserved-name refusal /
 // all-or-nothing insert) is UNTOUCHED past the authorization check.
+async function callerIsServiceAccount(
+	ctx: QueryCtx | MutationCtx,
+): Promise<boolean> {
+	try {
+		return isServiceAccountScope(await withOrgScope(ctx));
+	} catch (err: unknown) {
+		// A refusal (anonymous, no organisation, unmapped org) is "not the service
+		// account": the other branches then judge the caller. An infrastructure
+		// failure is not swallowed.
+		if (err instanceof ConvexError) return false;
+		throw err;
+	}
+}
+
 export const provisionOrganization = mutation({
 	args: {
+		// DEPRECATED, accepted and ignored (contract step 1, task
+		// k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy): the secret no longer authorises anything.
 		callerToken: v.optional(v.string()),
 		clerkOrgSlug: v.string(),
 		// M4 ruling 1: the permanent Clerk org ID is REQUIRED. It is declared
@@ -811,16 +811,15 @@ export const provisionOrganization = mutation({
 			throw new Error("clerkOrgSlug is required");
 		}
 
-		// AUTHORIZATION — master (unchanged) OR org-admin of THIS org
-		// (additive, D2). Non-empty `callerToken` selects the exact same
-		// master path as before; empty/absent selects the org-admin path,
-		// scoped to `slug` (never widened by a caller-supplied value —
-		// `requireOrgAdmin` derives the caller's own org from their verified
-		// identity and asserts it equals `slug`).
+		// AUTHORIZATION — the verified service account (fleet master), OR the
+		// operator admin creating a new org, OR the admin of THIS org. Decided by
+		// the caller's verified identity alone; `requireOrgAdmin` derives the
+		// caller's own org from that identity and asserts it equals `slug`.
+		const isFleetMaster = await callerIsServiceAccount(ctx);
 		let operatorCreate: { subject: string; operatorOrgSlug: string } | null =
 			null;
-		if (args.callerToken && args.callerToken.length > 0) {
-			await requireMasterAuth(args.callerToken);
+		if (isFleetMaster) {
+			// Nothing further to check: the service account is the fleet master.
 		} else if (
 			// OPERATOR CREATE (task k17fbbq8z7rs1bgd06gmb88x8s8fkpm3): no mapping
 			// yet for this slug -> only the operator org's verified org:admin may
@@ -836,15 +835,13 @@ export const provisionOrganization = mutation({
 		}
 
 		// orgMembership audit write (task k17a7t4a9d4hx11sgj2tcdf7kx8et4cp) —
-		// only the org-admin path (empty/absent callerToken) has a real
-		// VERIFIED human subject to record here; the master path has no Clerk
-		// identity in general (a bare secret string, no session), so nothing
-		// is written for it. See convex/orgMembership.ts's table/function
+		// only a human path (org-admin / operator create) has a VERIFIED human
+		// subject to record here; the service account is not a person, so
+		// nothing is written for it. See convex/orgMembership.ts's table/function
 		// comments: this row is an AUDIT RECORD ONLY, never consulted by
 		// `requireOrgAdmin` or any other authorization decision.
-		const provisioningAdminSubject =
-			args.callerToken && args.callerToken.length > 0
-				? null
+		const provisioningAdminSubject = isFleetMaster
+			? null
 				: ((await ctx.auth.getUserIdentity())?.subject ?? null);
 
 		// M4 ruling 1: an organisation is keyed by its permanent Clerk org ID from
@@ -1034,15 +1031,14 @@ export const provisionOrganization = mutation({
 			},
 		);
 
-		// Audit actor: hash the master token when present (unchanged), else
+		// Audit actor: a fixed label for the fleet master, else
 		// hash the caller's verified Clerk subject (org-admin path) so the
 		// audit trail still names an actor rather than an empty string.
 		// The master path records a FIXED label for the master credential, never a
 		// digest of the secret itself (an unsalted sha256 of the secret in a log row
 		// is an offline-guessing oracle for it).
-		const actorIdentitySource =
-			args.callerToken && args.callerToken.length > 0
-				? MASTER_ACTOR_LABEL
+		const actorIdentitySource = isFleetMaster
+			? MASTER_ACTOR_LABEL
 				: ((await ctx.auth.getUserIdentity())?.subject ?? "org-admin:unknown");
 		const actorTokenHash = await sha256Hex(actorIdentitySource);
 		// The mapping row above carries the ID the caller presented, so the seat
