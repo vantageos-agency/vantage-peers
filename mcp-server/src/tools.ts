@@ -202,6 +202,7 @@ import {
 	PERSON_NO_AGENT_STEP,
 	type ToolAuthContext,
 } from "./registerTool.js";
+import { setting } from "./settings.js";
 import { resolveStateTokens, StateTokenError } from "./state-tokens.js";
 import { registerExportOkfBundle } from "./tools/exportOkfBundle.js";
 import { registerImportOkfBundle } from "./tools/importOkfBundle.js";
