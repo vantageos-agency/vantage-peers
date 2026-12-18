@@ -2261,6 +2261,42 @@ export const checkMessagesServedOutputSchema = z.looseObject({
 	peersStuckOnYou: stuckList(
 		"Tasks you created that are in progress with someone else",
 	),
+	deadDependencies: z
+		.looseObject({
+			entries: z
+				.array(
+					z.looseObject({
+						taskId: rowId("The frozen task's ID."),
+						title: z.string().describe("The frozen task's title."),
+						role: z
+							.enum(["assignee", "creator"])
+							.describe("Whether you hold the task or created it."),
+						deadDependencies: z
+							.array(
+								z.looseObject({
+									taskId: rowId("The dependency that can never finish."),
+									status: z
+										.enum(["cancelled", "failed", "missing"])
+										.describe(
+											"Why: it was cancelled, it failed, or it no longer exists.",
+										),
+								}),
+							)
+							.describe("The dependencies that can never be done."),
+					}),
+				)
+				.describe(
+					"Your todo or blocked tasks (held or created) that can never start; empty when there are none.",
+				),
+			total: z.number().describe("How many such tasks were found."),
+			truncated: z
+				.boolean()
+				.describe("True when the bounded scan stopped early."),
+		})
+		.optional()
+		.describe(
+			"Absent on a backend that predates it. The text shows this block only when entries is non-empty or truncated is true.",
+		),
 });
 
 /** export_okf_bundle: okfBundleNode:exportOkfBundle (ExportOkfBundleResult). */
