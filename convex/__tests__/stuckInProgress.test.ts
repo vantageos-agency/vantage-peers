@@ -211,6 +211,7 @@ describe("stuckInProgress — checkNewMessagesEnvelope (k176w8hfeaxq07z500qk71xc
 		expect(result).not.toHaveProperty("slaBreachedTop");
 		expect(Object.keys(result).sort()).toEqual(
 			[
+				"deadDependencies",
 				"messages",
 				"nextSince",
 				"peersStuckOnYou",
