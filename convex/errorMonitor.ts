@@ -9,10 +9,13 @@ import {
 } from "./_generated/server";
 import { buildAutoResolveNote } from "./errorMonitorAutoResolveNote";
 import {
+	bumpMonitorDrop,
 	DEPLOY_POLL_CAP,
 	FAILURE_CODE_RE,
 	FAILURE_DEPLOYMENT_RE,
 	FAILURE_STAGE_RE,
+	MONITOR_DROP_PREFIX,
+	type MonitorDropPredicate,
 } from "./errorMonitorHealth";
 import { computeRecurrenceDecision } from "./errorMonitorRecurrence";
 import { requireResolvedCaller, withOrgScope } from "./lib/auth";
@@ -382,6 +385,22 @@ export const listActiveDeployments = internalQuery({
 });
 
 /**
+ * Names of the deployments `listActiveDeployments` does not return, so the poll
+ * can count each skip (`deployment-inactive-skipped`). Names only; bounded.
+ */
+export const listInactiveDeploymentNames = internalQuery({
+	args: {},
+	returns: v.array(v.string()),
+	handler: async (ctx) => {
+		const rows = await ctx.db
+			.query("monitoredDeployments")
+			.withIndex("by_active", (q) => q.eq("active", false))
+			.take(DEPLOY_POLL_CAP + 1);
+		return rows.map((r) => r.name);
+	},
+});
+
+/**
  * The row the host poller reads before it polls, keyed by the row ID it was
  * configured with: where to fetch, which repo to file in, which cursor to
  * resume from. Never the key variable name's value
@@ -419,6 +438,7 @@ export const getDeploymentForHostPoll = internalQuery({
 // column, no schema change):
 //   monitorFailure:<deployment>:<code>  value [deployment, stage, count]  updatedAt = last occurrence
 //   monitorPollOk:<deployment>          value [deployment]                updatedAt = last clean poll
+//   monitorDrop:<deployment>:<predicate> value [deployment, predicate, count] updatedAt = last drop
 // The record carries codes and names only — never a secret, an exception
 // message, or a value taken from the logs.
 
@@ -471,6 +491,24 @@ export const recordMonitorFailure = internalMutation({
 	},
 });
 
+export const recordMonitorDrop = internalMutation({
+	args: {
+		deployment: v.string(),
+		predicate: v.string(),
+		by: v.optional(v.number()),
+	},
+	returns: v.null(),
+	handler: async (ctx, args) => {
+		// The closed-pattern check lives in bumpMonitorDrop; it throws before any write.
+		await bumpMonitorDrop(ctx.db, {
+			deployment: args.deployment,
+			predicate: args.predicate as MonitorDropPredicate,
+			by: args.by,
+		});
+		return null;
+	},
+});
+
 export const recordPollOk = internalMutation({
 	args: { deployment: v.string() },
 	returns: v.null(),
@@ -511,6 +549,17 @@ export const listMonitorHealth = internalQuery({
 			}),
 		),
 		pollOk: v.array(v.object({ deployment: v.string(), at: v.number() })),
+		// Additive: the deliberate drops, counted per deployment and predicate.
+		drops: v.optional(
+			v.array(
+				v.object({
+					deployment: v.string(),
+					predicate: v.string(),
+					count: v.number(),
+					at: v.number(),
+				}),
+			),
+		),
 	}),
 	handler: async (ctx) => {
 		// ';' is the character after ':' — the half-open range is the prefix.
@@ -526,7 +575,22 @@ export const listMonitorHealth = internalQuery({
 				q.gte("key", MONITOR_POLL_OK_PREFIX).lt("key", "monitorPollOk;"),
 			)
 			.take(MONITOR_HEALTH_READ_CAP);
+		const dropRows = await ctx.db
+			.query("errorMonitorConfig")
+			.withIndex("by_key", (q) =>
+				q.gte("key", MONITOR_DROP_PREFIX).lt("key", "monitorDrop;"),
+			)
+			.take(MONITOR_HEALTH_READ_CAP);
 		return {
+			drops: dropRows.map((r) => {
+				const count = Number.parseInt(r.value[2] ?? "1", 10);
+				return {
+					deployment: r.value[0] ?? "unknown",
+					predicate: r.value[1] ?? "unknown",
+					count: Number.isFinite(count) ? count : 1,
+					at: r.updatedAt,
+				};
+			}),
 			failures: failureRows.map((r) => {
 				const count = Number.parseInt(r.value[2] ?? "1", 10);
 				return {
