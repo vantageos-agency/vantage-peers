@@ -15,14 +15,19 @@
 
 import { describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
-import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import {
+	insertTaskRow,
+	seedFleetAgents,
+} from "../../tests/lib/seedFleetAgents";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
 		([path]) =>
-			!path.includes("ragSync") && !path.includes("search") && !path.includes("backfill"),
+			!path.includes("ragSync") &&
+			!path.includes("search") &&
+			!path.includes("backfill"),
 	),
 );
 
@@ -103,7 +108,9 @@ describe("Step 0 — parallel starts each derive their own minutes from their ow
 			expect(docA?.durationSource).toBe("segments");
 			expect(docB?.durationSource).toBe("segments");
 			expect(docA?.workSegments).toEqual([{ start: T0, end: T0 + 30 * MIN }]);
-			expect(docB?.workSegments).toEqual([{ start: T0 + 10 * MIN, end: T0 + 40 * MIN }]);
+			expect(docB?.workSegments).toEqual([
+				{ start: T0 + 10 * MIN, end: T0 + 40 * MIN },
+			]);
 		} finally {
 			vi.useRealTimers();
 		}
@@ -237,7 +244,10 @@ describe("a hand-typed duration on the close path is still refused", () => {
 			await seedConfig(t, 1);
 			vi.setSystemTime(T0);
 			const id = await newTask(t, "Typed duration attempt");
-			await t.mutation(api.tasks.start, { taskId: id, callerOrchestrator: "sigma" });
+			await t.mutation(api.tasks.start, {
+				taskId: id,
+				callerOrchestrator: "sigma",
+			});
 			vi.setSystemTime(T0 + 30 * MIN);
 			await expect(
 				t.mutation(api.tasks.complete, {
@@ -248,16 +258,19 @@ describe("a hand-typed duration on the close path is still refused", () => {
 					...({ actualMinutes: 9999 } as any),
 				}),
 			).rejects.toThrow();
-			expect((await t.query(api.tasks.get, { taskId: id }))?.status).toBe("in_progress");
+			expect((await t.query(api.tasks.get, { taskId: id }))?.status).toBe(
+				"in_progress",
+			);
 			await t.mutation(api.tasks.complete, {
 				taskId: id,
 				callerOrchestrator: "sigma",
 				completionNote: "Typed duration attempt, PR #9103 merged",
 			});
-			expect((await t.query(api.tasks.get, { taskId: id }))?.actualMinutes).toBe(30);
+			expect(
+				(await t.query(api.tasks.get, { taskId: id }))?.actualMinutes,
+			).toBe(30);
 		} finally {
 			vi.useRealTimers();
 		}
 	});
-
 });
