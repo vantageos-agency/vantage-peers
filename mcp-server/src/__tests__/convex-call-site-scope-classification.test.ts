@@ -1082,12 +1082,6 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		basis: "args+gate",
 		reason: "keyed by the bearer hash",
 	},
-	"auth.ts|clientOrgMapping:getByClerkSlug": {
-		class: "safe",
-		severity: null,
-		basis: "args+gate",
-		reason: "keyed by the JWKS-verified org claim (http-boundary rule)",
-	},
 	"authorize.ts|oauth:putPersonCode": {
 		class: "traced",
 		severity: null,
