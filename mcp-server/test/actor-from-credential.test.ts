@@ -211,9 +211,12 @@ function installInternalClient(): void {
 				const { tokenHash } = args as { tokenHash: string };
 				return OAUTH_ROWS[tokenHash] ?? null;
 			}
-			if (name === "clientOrgMapping:getByClerkSlug") {
-				const { orgSlug } = args as { orgSlug: string };
-				return MAPPINGS[orgSlug] ?? null;
+			if (name === "clientOrgMapping:getByClerkOrgId") {
+				// The Clerk-JWT branch joins by the verified org id. These fixtures
+				// use the same string as the org id and as the row's slug label.
+				const { clerkOrgId } = args as { clerkOrgId: string };
+				const row = MAPPINGS[clerkOrgId];
+				return row ? { clerkOrgId, clerkOrgSlug: clerkOrgId, ...row } : null;
 			}
 			if (name === "agentCredentials:resolveAgentCredential") {
 				const { presentedSecret } = args as { presentedSecret: string };
