@@ -37,8 +37,24 @@
 //             -> repeat with {"cursor": <cursor>} until done is true; sum the pages.
 //   backfill: same walk with migrations/clerkOrgIdCoverage:backfill; pass "dryRun": false to write.
 
-import { ConvexError, v } from "convex/values";
-import { internalMutation, internalQuery } from "../_generated/server";
+import { ConvexError, type Infer, v } from "convex/values";
+import { internal } from "../_generated/api";
+import {
+	internalAction,
+	internalMutation,
+	internalQuery,
+	type MutationCtx,
+} from "../_generated/server";
+import {
+	beginPage,
+	driveRun,
+	type PageState,
+	pageResultValidator,
+	recordPage,
+	startArgs,
+	startOrResume,
+	startResultValidator,
+} from "../lib/migrationRun";
 import {
 	indexBySlug,
 	loadMappingRows,
@@ -74,11 +90,7 @@ type PageRow = {
 };
 
 function assertPageSize(fn: string, pageSize: number): void {
-	if (
-		!Number.isInteger(pageSize) ||
-		pageSize < 1 ||
-		pageSize > MAX_PAGE_SIZE
-	) {
+	if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
 		throw new ConvexError(
 			`${fn}: pageSize = ${pageSize} is out of expected range 1-${MAX_PAGE_SIZE}.`,
 		);
@@ -144,6 +156,132 @@ type Resolution =
 	| { kind: "id"; clerkOrgId: string }
 	| { kind: "unresolved"; reason: Unresolved };
 
+const backfillResultValidator = v.object({
+	table: tableValidator,
+	dryRun: v.boolean(),
+	examined: v.number(),
+	alreadyFilled: v.number(),
+	noSlug: v.number(),
+	toFill: v.number(),
+	filled: v.number(),
+	unresolved: v.number(),
+	unresolvedByReason: v.object({
+		absentSlug: v.number(),
+		ambiguousSlug: v.number(),
+		inactiveMapping: v.number(),
+		mappingHasNoClerkId: v.number(),
+		mappingRecordInvalid: v.number(),
+		mappingNewerThanRow: v.number(),
+	}),
+	unresolvedIds: v.array(v.string()),
+	done: v.boolean(),
+	cursor: v.union(v.string(), v.null()),
+});
+type BackfillResult = Infer<typeof backfillResultValidator>;
+
+// One page of one table: the whole of what `backfill` does. Shared by the caller-walked
+// `backfill` and the tracked `page`, so the two cannot decide differently.
+async function backfillPage(
+	ctx: MutationCtx,
+	args: {
+		table: CoverageTable;
+		dryRun: boolean;
+		cursor: string | null;
+		pageSize: number;
+		unresolvedIdCap: number;
+	},
+): Promise<BackfillResult> {
+	const { dryRun, pageSize } = args;
+	assertPageSize("clerkOrgIdCoverage:backfill", pageSize);
+	const cap = args.unresolvedIdCap;
+	if (!Number.isInteger(cap) || cap < 0 || cap > MAX_UNRESOLVED_ID_CAP) {
+		throw new ConvexError(
+			`clerkOrgIdCoverage:backfill: unresolvedIdCap = ${cap} is out of expected range 0-${MAX_UNRESOLVED_ID_CAP}.`,
+		);
+	}
+	const slugField = SLUG_FIELD[args.table];
+
+	const page = await ctx.db
+		.query(args.table)
+		.paginate({ cursor: args.cursor, numItems: pageSize });
+
+	// The mapping rows are read once per call; the slug -> ID derivation is the
+	// package's backfill-only resolver, reached through backfill_org_clerk_id's
+	// `resolveSlugForRow` (the guarded resolve: active requirement + AGE CHECK,
+	// shared with backfill_org_clerk_id:run). This module adds only reason names.
+	const mappings = indexBySlug(await loadMappingRows(ctx.db));
+	const resolve = async (
+		slug: string,
+		rowCreationTime: number,
+	): Promise<Resolution> => {
+		const resolved = await resolveSlugForRow(mappings, slug, rowCreationTime);
+		if (resolved.kind === "id") return resolved;
+		return { kind: "unresolved", reason: REASON_NAME[resolved.reason] };
+	};
+
+	let examined = 0;
+	let alreadyFilled = 0;
+	let noSlug = 0;
+	let toFill = 0;
+	let filled = 0;
+	let unresolved = 0;
+	const byReason: Record<Unresolved, number> = {
+		absentSlug: 0,
+		ambiguousSlug: 0,
+		inactiveMapping: 0,
+		mappingHasNoClerkId: 0,
+		mappingRecordInvalid: 0,
+		mappingNewerThanRow: 0,
+	};
+	const unresolvedIds: string[] = [];
+
+	for (const row of page.page as PageRow[]) {
+		examined++;
+		if (hasId(row)) {
+			alreadyFilled++;
+			continue;
+		}
+		const slug = row[slugField];
+		if (typeof slug !== "string" || slug === "") {
+			noSlug++;
+			continue;
+		}
+		const resolution = await resolve(slug, row._creationTime);
+		if (resolution.kind === "unresolved") {
+			unresolved++;
+			byReason[resolution.reason]++;
+			if (unresolvedIds.length < cap) unresolvedIds.push(row._id);
+			continue;
+		}
+		toFill++;
+		if (!dryRun) {
+			await ctx.db.patch(
+				args.table,
+				row._id as never,
+				{
+					clerkOrgId: resolution.clerkOrgId,
+				} as never,
+			);
+			filled++;
+		}
+	}
+
+	return {
+		table: args.table,
+		dryRun,
+		examined,
+		alreadyFilled,
+		noSlug,
+		toFill,
+		filled,
+		unresolved,
+		unresolvedByReason: byReason,
+		unresolvedIds,
+		done: page.isDone,
+		cursor: page.isDone ? null : page.continueCursor,
+	};
+}
+
 export const backfill = internalMutation({
 	args: {
 		table: tableValidator,
@@ -152,113 +290,112 @@ export const backfill = internalMutation({
 		pageSize: v.optional(v.number()),
 		unresolvedIdCap: v.optional(v.number()),
 	},
-	returns: v.object({
-		table: tableValidator,
-		dryRun: v.boolean(),
-		examined: v.number(),
-		alreadyFilled: v.number(),
-		noSlug: v.number(),
-		toFill: v.number(),
-		filled: v.number(),
-		unresolved: v.number(),
-		unresolvedByReason: v.object({
-			absentSlug: v.number(),
-			ambiguousSlug: v.number(),
-			inactiveMapping: v.number(),
-			mappingHasNoClerkId: v.number(),
-			mappingRecordInvalid: v.number(),
-			mappingNewerThanRow: v.number(),
+	returns: backfillResultValidator,
+	handler: async (ctx, args) =>
+		await backfillPage(ctx, {
+			table: args.table,
+			dryRun: args.dryRun !== false,
+			cursor: args.cursor ?? null,
+			pageSize: args.pageSize ?? DEFAULT_PAGE_SIZE[args.table],
+			unresolvedIdCap: args.unresolvedIdCap ?? DEFAULT_UNRESOLVED_ID_CAP,
 		}),
-		unresolvedIds: v.array(v.string()),
-		done: v.boolean(),
-		cursor: v.union(v.string(), v.null()),
-	}),
+});
+
+// ── TRACKED RUN (convex/lib/migrationRun.ts) ────────────────────────────────────────
+// The same walk, observable and resumable: the run row (table `migrationRuns`) carries
+// each table's counters and cursor, written in the SAME mutation as the page's fills.
+// Self-driving: `start` schedules `drive`, which pages until done.
+//
+//   npx convex run migrations/clerkOrgIdCoverage:start '{}'                  (dry run)
+//   npx convex run migrations/clerkOrgIdCoverage:start '{"dryRun":false}'
+//   npx convex run migrations/migrationRuns:status '{"runId":"<runId>"}'
+//   npx convex run migrations/clerkOrgIdCoverage:start '{"resumeRunId":"<runId>"}'
+//
+// Counter mapping: alreadyFilled -> alreadyDone, toFill -> toWrite, filled -> written,
+// unresolved -> undecidable, noSlug -> skipped.
+const MIGRATION = "clerkOrgIdCoverage:backfill";
+const TRACKED_TABLES = ["oauth_scope_profiles", "tasks"] as const;
+
+export const start = internalMutation({
+	args: {
+		...startArgs,
+		tables: v.optional(v.array(tableValidator)),
+	},
+	returns: startResultValidator,
 	handler: async (ctx, args) => {
-		const dryRun = args.dryRun !== false;
-		const pageSize = args.pageSize ?? DEFAULT_PAGE_SIZE[args.table];
-		assertPageSize("clerkOrgIdCoverage:backfill", pageSize);
-		const cap = args.unresolvedIdCap ?? DEFAULT_UNRESOLVED_ID_CAP;
-		if (!Number.isInteger(cap) || cap < 0 || cap > MAX_UNRESOLVED_ID_CAP) {
-			throw new ConvexError(
-				`clerkOrgIdCoverage:backfill: unresolvedIdCap = ${cap} is out of expected range 0-${MAX_UNRESOLVED_ID_CAP}.`,
+		const started = await startOrResume(ctx, {
+			migration: MIGRATION,
+			tables: args.tables ?? TRACKED_TABLES,
+			maxPageSize: MAX_PAGE_SIZE,
+			args,
+		});
+		if (args.autoDrive !== false) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.migrations.clerkOrgIdCoverage.drive,
+				{ runId: started.runId, epoch: started.epoch },
 			);
 		}
-		const slugField = SLUG_FIELD[args.table];
-
-		const page = await ctx.db
-			.query(args.table)
-			.paginate({ cursor: args.cursor ?? null, numItems: pageSize });
-
-		// The mapping rows are read once per call; the slug -> ID derivation is the
-		// package's backfill-only resolver, reached through backfill_org_clerk_id's
-		// `resolveSlugForRow` (the guarded resolve: active requirement + AGE CHECK,
-		// shared with backfill_org_clerk_id:run). This module adds only reason names.
-		const mappings = indexBySlug(await loadMappingRows(ctx.db));
-		const resolve = async (
-			slug: string,
-			rowCreationTime: number,
-		): Promise<Resolution> => {
-			const resolved = await resolveSlugForRow(mappings, slug, rowCreationTime);
-			if (resolved.kind === "id") return resolved;
-			return { kind: "unresolved", reason: REASON_NAME[resolved.reason] };
-		};
-
-		let examined = 0;
-		let alreadyFilled = 0;
-		let noSlug = 0;
-		let toFill = 0;
-		let filled = 0;
-		let unresolved = 0;
-		const byReason: Record<Unresolved, number> = {
-			absentSlug: 0,
-			ambiguousSlug: 0,
-			inactiveMapping: 0,
-			mappingHasNoClerkId: 0,
-			mappingRecordInvalid: 0,
-			mappingNewerThanRow: 0,
-		};
-		const unresolvedIds: string[] = [];
-
-		for (const row of page.page as PageRow[]) {
-			examined++;
-			if (hasId(row)) {
-				alreadyFilled++;
-				continue;
-			}
-			const slug = row[slugField];
-			if (typeof slug !== "string" || slug === "") {
-				noSlug++;
-				continue;
-			}
-			const resolution = await resolve(slug, row._creationTime);
-			if (resolution.kind === "unresolved") {
-				unresolved++;
-				byReason[resolution.reason]++;
-				if (unresolvedIds.length < cap) unresolvedIds.push(row._id);
-				continue;
-			}
-			toFill++;
-			if (!dryRun) {
-				await ctx.db.patch(args.table, row._id as never, {
-					clerkOrgId: resolution.clerkOrgId,
-				} as never);
-				filled++;
-			}
-		}
-
-		return {
-			table: args.table,
-			dryRun,
-			examined,
-			alreadyFilled,
-			noSlug,
-			toFill,
-			filled,
-			unresolved,
-			unresolvedByReason: byReason,
-			unresolvedIds,
-			done: page.isDone,
-			cursor: page.isDone ? null : page.continueCursor,
-		};
+		return started;
 	},
+});
+
+export const page = internalMutation({
+	args: { runId: v.string(), epoch: v.number() },
+	returns: pageResultValidator,
+	handler: async (ctx, args) => {
+		const begun = await beginPage(ctx, { migration: MIGRATION, ...args });
+		if (begun.kind !== "page") {
+			return { state: begun.kind, table: null, examined: 0 };
+		}
+		const { ticket } = begun;
+		const table = ticket.table as CoverageTable;
+		const r = await backfillPage(ctx, {
+			table,
+			dryRun: ticket.run.dryRun,
+			cursor: ticket.cursor,
+			pageSize: ticket.pageSize ?? DEFAULT_PAGE_SIZE[table],
+			unresolvedIdCap: 0,
+		});
+		const state = await recordPage(
+			ctx,
+			ticket,
+			{
+				examined: r.examined,
+				toWrite: r.toFill,
+				written: r.filled,
+				alreadyDone: r.alreadyFilled,
+				undecidable: r.unresolved,
+				skipped: r.noSlug,
+			},
+			{ isDone: r.done, nextCursor: r.cursor },
+		);
+		return { state, table, examined: r.examined };
+	},
+});
+
+export const drive = internalAction({
+	args: { runId: v.string(), epoch: v.number() },
+	returns: v.null(),
+	handler: async (ctx, args): Promise<null> =>
+		await driveRun({
+			step: async (): Promise<{ state: PageState }> =>
+				await ctx.runMutation(
+					internal.migrations.clerkOrgIdCoverage.page,
+					args,
+				),
+			fail: async (error: string): Promise<void> => {
+				await ctx.runMutation(internal.migrations.migrationRuns.fail, {
+					...args,
+					error,
+				});
+			},
+			reschedule: async (): Promise<void> => {
+				await ctx.scheduler.runAfter(
+					0,
+					internal.migrations.clerkOrgIdCoverage.drive,
+					args,
+				);
+			},
+		}),
 });
