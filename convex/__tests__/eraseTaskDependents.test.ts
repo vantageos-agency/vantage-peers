@@ -49,6 +49,10 @@ beforeEach(async () => {
 	t = createT();
 	const now = Date.now();
 	await t.run(async (ctx) => {
+		await ctx.db.insert("memberWriterRoles", {
+			roles: ["org:admin", "org:editor"],
+			updatedAt: Date.now(),
+		});
 		for (const [slug, roster] of [
 			[A, [ALICE, CAROL]],
 			[B, [BOB]],
@@ -131,12 +135,16 @@ const seed = (s: Seed): Promise<Id<"tasks">> =>
 	);
 const row = (id: Id<"tasks">) => t.run((ctx) => ctx.db.get(id));
 
+// next_task as the org's own editor, reading the assignee's queue
 const nextFor = (agent: string, org: string) =>
-	service().query(api.tasks.nextForAssignee, {
-		assignedTo: agent,
-		verifiedActor: { agentId: agents[`${org}/${agent}`], orgSlug: org },
-		verifiedOrg: { orgSlug: org, orgId: testClerkOrgId(org) },
-	} as never);
+	t
+		.withIdentity({
+			subject: `p-editor-${org}`,
+			organizationId: org,
+			org_id: testClerkOrgId(org),
+			org_role: "org:editor",
+		} as Parameters<typeof t.withIdentity>[0])
+		.query(api.tasks.nextForAssignee, { assignedTo: agent });
 
 describe("erasing a task releases what pointed at it", () => {
 	test("(a) a task that depends on the erased one is handed out, and no longer lists it", async () => {
