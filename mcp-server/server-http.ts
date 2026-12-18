@@ -391,6 +391,25 @@ app.get(`/.well-known/oauth-protected-resource${MCP_RESOURCE_PATH}`, (c) =>
 	c.json(protectedResourceMetadata(c.req.raw)),
 );
 
+// OpenAI apps domain verification. OpenAI's app review fetches this path on the
+// server origin and compares the body with the token it issued. The token is a
+// per-deployment value read from OPENAI_APPS_CHALLENGE at request time (never
+// hardcoded, never logged). Public, like the metadata above: no bearer
+// middleware is mounted on /.well-known/*, it is only attached per route
+// (`/mcp`). Unset, empty or whitespace-only is a plain 404 whose body is the
+// framework's own, so it does not reveal that the variable exists.
+app.get("/.well-known/openai-apps-challenge", (c) => {
+	const token = (process.env.OPENAI_APPS_CHALLENGE ?? "").trim();
+	if (token === "") return c.notFound();
+	return new Response(token, {
+		status: 200,
+		headers: {
+			"content-type": "text/plain; charset=utf-8",
+			"cache-control": "no-store",
+		},
+	});
+});
+
 // RFC 8414 — OAuth 2.0 Authorization Server Metadata
 app.get("/.well-known/oauth-authorization-server", (c) => {
 	const issuer = resolveIssuer(c.req.raw);
