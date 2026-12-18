@@ -182,7 +182,7 @@ export const create = mutation({
 	},
 	returns: v.id("businessUnits"),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("businessUnits:create", …) at mcp-server/src/tools.ts:7477 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("businessUnits:create", …) at mcp-server/src/tools.ts:7477, and from vantage-peers-dashboard components/business-units/bu-create-dialog.tsx:50 via useMutation(api.businessUnits.create) (measured: `git grep -nE "api\.businessUnits\.create\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// withOrgScope is called WITHOUT allowNoIdentityMaster: the MCP server
 		// always presents a real identity (the caller's own org JWT or its
 		// service-account token), so the fail-closed default never breaks that
@@ -313,7 +313,7 @@ export const update = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("businessUnits:update", …) at mcp-server/src/tools.ts:7746 (imperative), never a subscribing pre-org client shell; the RBAC_DENIED throw is an R-16 refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("businessUnits:update", …) at mcp-server/src/tools.ts:7746, and from vantage-peers-dashboard components/business-units/bu-edit-dialog.tsx:56 via useMutation(api.businessUnits.update) (measured: `git grep -nE "api\.businessUnits\.update\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		//
 		// `callerOrchestrator` is a bare STRING ASSERTION with no identity behind
 		// it, so it authorises nothing alone: withOrgScope resolves the VERIFIED
@@ -461,7 +461,7 @@ export const remove = mutation({
 	},
 	returns: v.object({ deleted: v.boolean() }),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("businessUnits:remove", …) at mcp-server/src/tools.ts:7837 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("businessUnits:remove", …) at mcp-server/src/tools.ts:7837, and from vantage-peers-dashboard components/business-units/bu-card.tsx:38 via useMutation(api.businessUnits.remove) (measured: `git grep -nE "api\.businessUnits\.remove\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Deletion is the fleet's or an org:admin's of the unit's own organisation
 		// (the MCP server's `delete_bu` tool restricts it to
 		// master; that transport-layer gate is not a defence for this class, see
