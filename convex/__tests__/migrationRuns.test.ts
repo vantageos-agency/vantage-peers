@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { internal } from "../_generated/api";
+import { STALL_AFTER_MS } from "../lib/migrationRun";
 import { TABLE_ORDER } from "../migrations/backfill_org_stamp";
 import schema from "../schema";
 
@@ -299,6 +300,71 @@ describe("migrationRuns: backfill_org_stamp", () => {
 				).length,
 		);
 		expect(unstamped).toBe(inv.missions.undecidable);
+	});
+
+	test("STALLED: a run whose driver died is read as stalled with no live ETA, an hour later; a resume makes it running again and finishes it", async () => {
+		const t = createT();
+		await seedStamp(t);
+		const inv = await stampInventory(t);
+		const started = await t.mutation(STAMP.start, {
+			dryRun: false,
+			pageSize: 2,
+			autoDrive: false,
+			totals: { missions: 8 },
+		});
+		vi.setSystemTime(T0 + 60_000);
+		for (let i = 0; i < 3; i++) {
+			await stampPage(t, { runId: started.runId, epoch: started.epoch });
+		}
+		// Healthy: just paged, live ETA.
+		const live = (await t.query(RUNS.status, {
+			runId: started.runId,
+		})) as Status;
+		expect(live.status).toBe("running");
+		expect(live.stalledForMs).toBeNull();
+		expect(byTable(live, "missions").etaMs).toBe(20_000);
+		// Just inside the threshold: still running.
+		vi.setSystemTime(T0 + 60_000 + STALL_AFTER_MS);
+		const edge = (await t.query(RUNS.status, {
+			runId: started.runId,
+		})) as Status;
+		expect(edge.status).toBe("running");
+
+		// The driver dies. An hour passes.
+		vi.setSystemTime(T0 + 60_000 + 3_600_000);
+		const stalled = (await t.query(RUNS.status, {
+			runId: started.runId,
+		})) as Status;
+		expect(stalled.status).toBe("stalled");
+		expect(stalled.error).toBeNull();
+		expect(stalled.stalledForMs).toBe(3_600_000);
+		const m = byTable(stalled, "missions");
+		expect(m.examined).toBe(6);
+		expect(m.percent).toBe(75);
+		expect(m.etaMs).toBeNull();
+		expect(m.rowsPerMin).toBeNull();
+
+		// Resume: running again, the zombie is superseded, the run finishes.
+		const resumed = await t.mutation(STAMP.start, {
+			resumeRunId: started.runId,
+		});
+		const after = (await t.query(RUNS.status, {
+			runId: started.runId,
+		})) as Status;
+		expect(after.status).toBe("running");
+		expect(after.stalledForMs).toBeNull();
+		const zombie = await stampPage(t, {
+			runId: started.runId,
+			epoch: started.epoch,
+		});
+		expect(zombie.state).toBe("superseded");
+		await t.finishAllScheduledFunctions(vi.runAllTimers);
+		const end = (await t.query(RUNS.status, {
+			runId: started.runId,
+		})) as Status;
+		expect(resumed.epoch).toBeGreaterThan(started.epoch);
+		expect(end.status).toBe("done");
+		expectSumsEqual(end, inv);
 	});
 
 	test("ATOMIC: a page that throws leaves the counters where the data is; the run is marked failed with the error; a resume finishes it", async () => {
