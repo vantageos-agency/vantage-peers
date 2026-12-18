@@ -318,7 +318,11 @@ describe("billing_summary_by_project — wall-clock beside agent run time (task 
 	});
 
 	it("the description tells the reader which figure is agent run time and which is wall-clock", () => {
-		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain("wallClockMinutes");
-		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain("overlapMinutes");
+		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain(
+			"wallClockMinutes",
+		);
+		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain(
+			"overlapMinutes",
+		);
 	});
 });
