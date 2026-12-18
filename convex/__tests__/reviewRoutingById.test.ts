@@ -32,6 +32,9 @@ const FLEET_REPO = "fleet-operator/app";
 const LEGACY_REPO = "fleet-operator/legacy";
 const OTHER_REPO = "org-b/app";
 
+const makeT = () => convexTest(schema, modules);
+type T = ReturnType<typeof makeT>;
+
 type World = {
 	opSigma: Id<"agents">;
 	opEta: Id<"agents">;
@@ -41,7 +44,7 @@ type World = {
 };
 
 async function seedWorld(
-	t: ReturnType<typeof convexTest>,
+	t: T,
 	opts: { coordinators?: string[] } = {},
 ): Promise<World> {
 	return await t.run(async (ctx) => {
@@ -113,40 +116,40 @@ async function seedWorld(
 }
 
 const may = (
-	t: ReturnType<typeof convexTest>,
+	t: T,
 	caller: string | undefined,
 	repo: string | undefined,
 ) => t.run(async (ctx) => await mayReassignReviewTask(ctx, caller, repo));
 
 describe("mayReassignReviewTask: the repo owner is matched by agent ID", () => {
 	test("PRESENT: the owner agent the fleet row stores may reassign", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t);
 		expect(await may(t, w.opSigma, FLEET_REPO)).toBe(true);
 	});
 
 	test("REFUSED: a same-named agent of another organisation may not reassign a fleet row", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t);
 		expect(await may(t, w.otherSigma, FLEET_REPO)).toBe(false);
 	});
 
 	test("PRESENT: a client org's own agent may reassign its row; the operator's same-named agent may not", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t);
 		expect(await may(t, w.otherSigma, OTHER_REPO)).toBe(true);
 		expect(await may(t, w.opSigma, OTHER_REPO)).toBe(false);
 	});
 
 	test("PRESENT: a legacy row that stores only a label is read in the row's own organisation", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t);
 		expect(await may(t, w.opSigma, LEGACY_REPO)).toBe(true);
 		expect(await may(t, w.otherSigma, LEGACY_REPO)).toBe(false);
 	});
 
 	test("REFUSED: another agent of the owning organisation, an unknown repo, no caller, no repo", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t);
 		expect(await may(t, w.opEta, FLEET_REPO)).toBe(false);
 		expect(await may(t, w.opSigma, "fleet-operator/unmapped")).toBe(false);
@@ -156,7 +159,7 @@ describe("mayReassignReviewTask: the repo owner is matched by agent ID", () => {
 	});
 
 	test("REFUSED: an agent that is switched off", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t);
 		await t.run(async (ctx) => {
 			await ctx.db.patch(w.opSigma, { isActive: false });
@@ -168,21 +171,21 @@ describe("mayReassignReviewTask: the repo owner is matched by agent ID", () => {
 
 describe("mayReassignReviewTask: a coordinator is an agent of the operator organisation", () => {
 	test("PRESENT: a listed operator-org agent may reassign any repo's review task", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t, { coordinators: ["eta"] });
 		expect(await may(t, w.opEta, FLEET_REPO)).toBe(true);
 		expect(await may(t, w.opEta, OTHER_REPO)).toBe(true);
 	});
 
 	test("REFUSED: a same-named agent of a client organisation is not the coordinator", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t, { coordinators: ["eta"] });
 		expect(await may(t, w.otherEta, FLEET_REPO)).toBe(false);
 		expect(await may(t, w.otherEta, OTHER_REPO)).toBe(false);
 	});
 
 	test("REFUSED: no coordinator configured admits nobody by that road", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const w = await seedWorld(t);
 		expect(await may(t, w.opEta, FLEET_REPO)).toBe(false);
 	});
