@@ -790,7 +790,9 @@ export const billingSummaryByProjectServedOutputSchema = z.looseObject({
 					),
 				taskCount: z
 					.number()
-					.describe("How many of its done tasks contributed minutes in the period."),
+					.describe(
+						"How many of its done tasks contributed minutes in the period.",
+					),
 				legacyTaskCount: z
 					.number()
 					.describe(
@@ -862,7 +864,9 @@ export const billingSummaryByProjectServedOutputSchema = z.looseObject({
 				segmentEnd: ms("When the segment ended"),
 				rawMinutes: z
 					.number()
-					.describe("Its full length in minutes, before clipping to the period."),
+					.describe(
+						"Its full length in minutes, before clipping to the period.",
+					),
 			}),
 		)
 		.optional()
