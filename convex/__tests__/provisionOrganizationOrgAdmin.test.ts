@@ -294,19 +294,20 @@ describe("D2 provisionOrganization — org-admin authority, scoped to own org", 
 		).rejects.toThrow(/RBAC_DENIED/);
 	});
 
-	test("master path with wrong token still refused — byte-unchanged requireMasterAuth", async () => {
+	test("a caller with no identity is refused even with the correct master secret as callerToken", async () => {
 		const previous = process.env.BEARER_SECRET_MASTER;
 		process.env.BEARER_SECRET_MASTER = "test-master-secret-d2";
 		try {
 			const t = createT();
 			await expect(
-				t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+				t.mutation(api.oauth.provisionOrganization, {
+					callerToken: "test-master-secret-d2",
 					clerkOrgSlug: "org-master-path-2",
 					clerkOrgId: testClerkOrgId("org-master-path-2"),
 					displayName: "Master Path Org 2",
 					orchestrators: [{ name: "master-seat-2" }],
 				}),
-			).rejects.toThrow(/RBAC_DENIED: invalid master token/);
+			).rejects.toThrow(/RBAC_DENIED/);
 		} finally {
 			if (previous === undefined) {
 				delete process.env.BEARER_SECRET_MASTER;

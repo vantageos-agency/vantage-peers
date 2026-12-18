@@ -123,7 +123,7 @@ describe("oauth:provisionOrganization", () => {
 		expect(mappings).toHaveLength(1);
 	});
 
-	test("refuses empty orchestrators, reserved names, different name set, bad token", async () => {
+	test("refuses empty orchestrators, reserved names, different name set, caller without identity", async () => {
 		const t = createTestConvex();
 		await expect(
 			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
@@ -156,7 +156,9 @@ describe("oauth:provisionOrganization", () => {
 			}),
 		).rejects.toThrow(/different name set/);
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.mutation(api.oauth.provisionOrganization, {
+				// The master secret in the argument grants an anonymous caller nothing.
+				callerToken: MASTER,
 				clerkOrgSlug: "y",
 				clerkOrgId: testClerkOrgId("y"),
 				displayName: "y",
