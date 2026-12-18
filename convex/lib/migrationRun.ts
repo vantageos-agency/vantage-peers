@@ -429,10 +429,7 @@ export function buildStatus(run: Doc<"migrationRuns">) {
 	};
 }
 
-export async function readStatus(
-	ctx: { db: DatabaseReader },
-	runId: string,
-) {
+export async function readStatus(ctx: { db: DatabaseReader }, runId: string) {
 	const run = await findRun(ctx, runId);
 	return run === null ? null : buildStatus(run);
 }

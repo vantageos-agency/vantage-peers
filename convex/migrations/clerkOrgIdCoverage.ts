@@ -90,11 +90,7 @@ type PageRow = {
 };
 
 function assertPageSize(fn: string, pageSize: number): void {
-	if (
-		!Number.isInteger(pageSize) ||
-		pageSize < 1 ||
-		pageSize > MAX_PAGE_SIZE
-	) {
+	if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) {
 		throw new ConvexError(
 			`${fn}: pageSize = ${pageSize} is out of expected range 1-${MAX_PAGE_SIZE}.`,
 		);
@@ -259,9 +255,13 @@ async function backfillPage(
 		}
 		toFill++;
 		if (!dryRun) {
-			await ctx.db.patch(args.table, row._id as never, {
-				clerkOrgId: resolution.clerkOrgId,
-			} as never);
+			await ctx.db.patch(
+				args.table,
+				row._id as never,
+				{
+					clerkOrgId: resolution.clerkOrgId,
+				} as never,
+			);
 			filled++;
 		}
 	}
@@ -280,7 +280,6 @@ async function backfillPage(
 		done: page.isDone,
 		cursor: page.isDone ? null : page.continueCursor,
 	};
-
 }
 
 export const backfill = internalMutation({
