@@ -24,6 +24,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { ConvexHttpClient } from "convex/browser";
 import { describe, expect, it, vi } from "vitest";
 import { LOCAL_STDIO_TRUST_CTX } from "../auth.js";
+import { billingSummaryByProjectServedOutputSchema } from "../outputSchemas.js";
 import {
 	BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION,
 	BILLING_SUMMARY_BY_PROJECT_TOOL_NAME,
@@ -257,5 +258,67 @@ describe("billing_summary_by_project — split counts and listNoDuration (task k
 			startDate: 1,
 			endDate: 9,
 		});
+	});
+});
+
+describe("billing_summary_by_project — wall-clock beside agent run time (task k172aqp10zxfzedqg3gbc25jv58fq3k9)", () => {
+	const row = {
+		project: "vantage-immo",
+		totalMinutes: 60,
+		taskCount: 2,
+		legacyTaskCount: 0,
+		legacyMinutes: 0,
+		wallClockMinutes: 40,
+		overlapMinutes: 20,
+		wallClockUnmeasuredTaskCount: 0,
+	};
+
+	it("passes wallClockMinutes, overlapMinutes and wallClockUnmeasuredTaskCount through, text and structuredContent", async () => {
+		const { server, handlers } = buildFakeServer();
+		const convex = buildMockConvex();
+		registerTools(server, convex, LOCAL_STDIO_TRUST_CTX);
+		const handler = registered(handlers, BILLING_SUMMARY_BY_PROJECT_TOOL_NAME);
+		(convex.query as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+			byProject: [row],
+			unattributedTaskCount: 0,
+			noProjectCount: 0,
+			noDurationCount: 0,
+			invalidDurationTaskCount: 0,
+			truncated: false,
+		});
+		const result = (await handler({ from: 1, to: 9 })) as {
+			content: Array<{ text: string }>;
+			structuredContent: { byProject: Array<Record<string, number>> };
+		};
+		const parsed = JSON.parse(result.content[0].text);
+		expect(parsed.byProject[0]).toMatchObject({
+			totalMinutes: 60,
+			wallClockMinutes: 40,
+			overlapMinutes: 20,
+			wallClockUnmeasuredTaskCount: 0,
+		});
+		expect(result.structuredContent.byProject[0].wallClockMinutes).toBe(40);
+		expect(result.structuredContent.byProject[0].overlapMinutes).toBe(20);
+	});
+
+	it("the output schema declares the new fields (they are not just tolerated by looseObject)", () => {
+		const shape = (
+			billingSummaryByProjectServedOutputSchema.shape.byProject as unknown as {
+				element: { shape: Record<string, unknown> };
+			}
+		).element.shape;
+		expect(Object.keys(shape)).toEqual(
+			expect.arrayContaining([
+				"totalMinutes",
+				"wallClockMinutes",
+				"overlapMinutes",
+				"wallClockUnmeasuredTaskCount",
+			]),
+		);
+	});
+
+	it("the description tells the reader which figure is agent run time and which is wall-clock", () => {
+		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain("wallClockMinutes");
+		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain("overlapMinutes");
 	});
 });
