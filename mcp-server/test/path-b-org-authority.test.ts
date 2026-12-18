@@ -306,13 +306,16 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 
 		expect(status).toBe(403);
 	});
-	// task k171yxx5v2nsa1srxtks1y48bx8fsj40 — REAL-MATERIAL pass pole. The
-	// client org of task k17bnmfdan9xgxgyy3ny61ebps8fr0gw: Clerk org id
-	// org_3KJIs1xVOtYt7o1uYnb7HP6fy7i, mapping row slug cgt-alsachimie. In
-	// prod (2026-10-06) whoami with this JWT answered 403 RBAC_DENIED because
-	// the branch passed the org id as `orgSlug` to the slug door.
-	it("POLE ALLOW (real material) — client org org_3KJIs1xVOtYt7o1uYnb7HP6fy7i is admitted by its permanent id; namespace label is the row's slug cgt-alsachimie", async () => {
-		const ORG_ID = "org_3KJIs1xVOtYt7o1uYnb7HP6fy7i";
+	// task k171yxx5v2nsa1srxtks1y48bx8fsj40 — REAL-MATERIAL pass pole.
+	// Measured against prod 2026-12-18 with `convex-prod.sh data
+	// client_org_mapping` (22 rows, 20 carrying clerkOrgId, the 2 without
+	// are inactive): the cgt-alsachimie row's clerkOrgId is
+	// org_3KYaeqzKNtVLDJQkuUnJQknXBvw. The id org_3KJIs1xVOtYt7o1uYnb7HP6fy7i
+	// in the task premise (2026-10-06) is NOT carried by any row (see the
+	// stale-id deny pole below). In prod the branch passed the org id as
+	// `orgSlug` to the slug door, so this org answered 403.
+	it("POLE ALLOW (real material) — client org org_3KYaeqzKNtVLDJQkuUnJQknXBvw is admitted by its permanent id; namespace label is the row's slug cgt-alsachimie", async () => {
+		const ORG_ID = "org_3KYaeqzKNtVLDJQkuUnJQknXBvw";
 		_setInternalClientForTest(
 			makeFakeConvex({
 				[ORG_ID]: {
@@ -363,7 +366,7 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 
 		const app = buildTestApp();
 		const token = await mintClerkJwt({
-			orgId: "org_3KJIs1xVOtYt7o1uYnb7HP6fy7i",
+			orgId: "org_3KYaeqzKNtVLDJQkuUnJQknXBvw",
 		});
 		const { status } = await callEcho(app, token);
 
@@ -376,7 +379,7 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 
 		const app = buildTestApp();
 		const token = await mintClerkJwt({
-			orgId: "org_3KJIs1xVOtYt7o1uYnb7HP6fy7i",
+			orgId: "org_unregistered_xyz",
 		});
 		const { status } = await callEcho(app, token);
 
@@ -384,5 +387,29 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 		expect(mappingCalls.map((c) => c.name)).toEqual([
 			"clientOrgMapping:getByClerkOrgId",
 		]);
+	});
+
+	it("POLE DENY — the STALE id org_3KJIs1xVOtYt7o1uYnb7HP6fy7i (task premise 2026-10-06) is carried by no row -> 403, even beside the real cgt row", async () => {
+		_setInternalClientForTest(
+			makeFakeConvex({
+				org_3KYaeqzKNtVLDJQkuUnJQknXBvw: {
+					clerkOrgId: "org_3KYaeqzKNtVLDJQkuUnJQknXBvw",
+					clerkOrgSlug: "cgt-alsachimie",
+					orgKind: "client",
+					allowedOrchestrators: ["neo", "hal", "mimir"],
+					scopes: ["view-own-tasks"],
+					isActive: true,
+				},
+				// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
+			}) as any,
+		);
+
+		const app = buildTestApp();
+		const token = await mintClerkJwt({
+			orgId: "org_3KJIs1xVOtYt7o1uYnb7HP6fy7i",
+		});
+		const { status } = await callEcho(app, token);
+
+		expect(status).toBe(403);
 	});
 });
