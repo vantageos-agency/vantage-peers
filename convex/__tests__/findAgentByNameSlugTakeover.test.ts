@@ -285,11 +285,29 @@ describe("a waiter task stamped before the takeover is notified by ITS org's ID"
 				updatedAt: 1,
 			} as never),
 		);
-		await svc.mutation(api.tasks.complete, {
-			taskId: blocker,
-			callerOrchestrator: "eta",
-			completionNote: "Shipped fix in PR #999, all tests pass 12/12",
-		} as never);
+		// The blocker is A's own task (a pointer across organisations is skipped by
+		// the unblock loop, blockTaskOrgScope.test.ts): stamped with A's ID, held by
+		// A's nadia, and closed by an admin of A.
+		await w.t.run(async (ctx) => {
+			await ctx.db.patch(blocker, {
+				orgId: RENAMED,
+				clerkOrgId: ORG_A_ID,
+				assignedTo: "nadia",
+				assignedToId: w.agentA,
+			});
+			await ctx.db.insert("memberWriterRoles", { roles: ["org:admin"], updatedAt: 1 });
+		});
+		await w.t
+			.withIdentity({
+				subject: "user_admin_a",
+				org_slug: RENAMED,
+				org_id: ORG_A_ID,
+				org_role: "org:admin",
+			})
+			.mutation(api.tasks.complete, {
+				taskId: blocker,
+				completionNote: "Shipped fix in PR #999, all tests pass 12/12",
+			} as never);
 		const receipts = await w.t.run(async (ctx) => {
 			const msgs = await ctx.db.query("messages").collect();
 			const mine = msgs.filter((m) => m.content.includes(String(waiter)));
