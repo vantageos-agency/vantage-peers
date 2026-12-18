@@ -32,7 +32,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { ConvexError } from "convex/values";
+import type { ConvexError } from "convex/values";
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
@@ -53,7 +53,11 @@ const DASHBOARD_CALLED: Record<string, readonly string[]> = {
 	businessUnits: ["create", "update", "remove"],
 	diary: ["write", "deleteDiary"],
 	githubRepoMapping: ["add"],
-	kbMutations: ["generateUploadUrl", "generateUploadUrlWithTicket", "claimUpload"],
+	kbMutations: [
+		"generateUploadUrl",
+		"generateUploadUrlWithTicket",
+		"claimUpload",
+	],
 	messages: ["sendMessage", "markAsRead", "deleteMessage"],
 	missions: ["create", "update", "updateStatus"],
 	oauth: ["provisionOrganization"],
@@ -78,7 +82,9 @@ const NO_DASHBOARD_CLAIM =
 /** The `write-contract:` marker text of `export const <fn> = mutation(` in a module. */
 function markerOf(moduleName: string, fn: string): string | null {
 	const source = readFileSync(resolve(CONVEX_DIR, `${moduleName}.ts`), "utf8");
-	const open = new RegExp(`^export const ${fn} = mutation\\(`, "m").exec(source);
+	const open = new RegExp(`^export const ${fn} = mutation\\(`, "m").exec(
+		source,
+	);
 	if (!open) return null;
 	const rest = source.slice(open.index + open[0].length);
 	const next = rest.search(/^export const /m);
@@ -186,7 +192,10 @@ const REFUSED = /RBAC_DENIED|AUTH_REQUIRED/;
 describe("R-51 no-organisation path of the doors whose marker was false", () => {
 	type Door = {
 		name: string;
-		call: (c: Pick<T, "mutation">, taskId: Awaited<ReturnType<typeof seedTask>>) => Promise<unknown>;
+		call: (
+			c: Pick<T, "mutation">,
+			taskId: Awaited<ReturnType<typeof seedTask>>,
+		) => Promise<unknown>;
 	};
 	const doors: Door[] = [
 		{
@@ -200,15 +209,38 @@ describe("R-51 no-organisation path of the doors whose marker was false", () => 
 					createdBy: "seat-a",
 				} as never),
 		},
-		{ name: "tasks:update", call: (c, taskId) => c.mutation(api.tasks.update, { taskId, title: "x" }) },
-		{ name: "tasks:blockTask", call: (c, taskId) => c.mutation(api.tasks.blockTask, { taskId }) },
-		{ name: "tasks:failTask", call: (c, taskId) => c.mutation(api.tasks.failTask, { taskId, failureNote: "n" }) },
-		{ name: "tasks:pause", call: (c, taskId) => c.mutation(api.tasks.pause, { taskId }) },
-		{ name: "tasks:resume", call: (c, taskId) => c.mutation(api.tasks.resume, { taskId }) },
-		{ name: "tasks:deleteTask", call: (c, taskId) => c.mutation(api.tasks.deleteTask, { taskId }) },
+		{
+			name: "tasks:update",
+			call: (c, taskId) => c.mutation(api.tasks.update, { taskId, title: "x" }),
+		},
+		{
+			name: "tasks:blockTask",
+			call: (c, taskId) => c.mutation(api.tasks.blockTask, { taskId }),
+		},
+		{
+			name: "tasks:failTask",
+			call: (c, taskId) =>
+				c.mutation(api.tasks.failTask, { taskId, failureNote: "n" }),
+		},
+		{
+			name: "tasks:pause",
+			call: (c, taskId) => c.mutation(api.tasks.pause, { taskId }),
+		},
+		{
+			name: "tasks:resume",
+			call: (c, taskId) => c.mutation(api.tasks.resume, { taskId }),
+		},
+		{
+			name: "tasks:deleteTask",
+			call: (c, taskId) => c.mutation(api.tasks.deleteTask, { taskId }),
+		},
 		{
 			name: "kbMutations:generateUploadUrl",
-			call: (c) => c.mutation(api.kbMutations.generateUploadUrl, { orgId: "org-a", namespace: "kb/x" }),
+			call: (c) =>
+				c.mutation(api.kbMutations.generateUploadUrl, {
+					orgId: "org-a",
+					namespace: "kb/x",
+				}),
 		},
 	];
 
