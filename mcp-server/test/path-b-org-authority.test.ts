@@ -306,7 +306,7 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 
 		expect(status).toBe(403);
 	});
-	// task k171yxx5v2nsa1srxtks1y48bx8fsj40 — REAL-MATERIAL pass pole.
+	// REAL-MATERIAL pass pole.
 	// Measured against prod 2026-12-18 with `convex-prod.sh data
 	// client_org_mapping` (22 rows, 20 carrying clerkOrgId, the 2 without
 	// are inactive): the cgt-alsachimie row's clerkOrgId is
