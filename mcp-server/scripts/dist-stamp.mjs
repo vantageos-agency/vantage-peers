@@ -5,19 +5,22 @@
  * Answers one question without trusting file times: was dist/ built from the
  * sources that are in the tree now?
  *
- * The build (`npm run build`) writes dist/.build-stamp.json beside dist: the
- * sha256 of every INPUT of the build (the files tsconfig.json selects through
+ * The stamp dist/.build-stamp.json is written beside dist by ensureFreshDist
+ * (test/support/ensure-fresh-dist.ts) right after its own successful build; a
+ * dist built by plain `npm run build` has none and counts as unproven. It holds
+ * the sha256 of every INPUT of the build (the resolved typescript version, the files tsconfig.json selects through
  * include/exclude, plus tsconfig.json and package.json), and the sha256 of
  * dist/server.js as emitted. A reader (test/support/ensure-fresh-dist.ts)
  * recomputes both and treats any difference, or a missing stamp, as STALE.
  * Content hashes only, never mtimes: a checkout, a copy or a `touch` changes
  * times without changing what was built.
  *
- * CLI:  node scripts/dist-stamp.mjs write   write the stamp (after tsc)
+ * CLI:  node scripts/dist-stamp.mjs write   write the stamp (after a successful tsc)
  *       node scripts/dist-stamp.mjs check   exit 0 fresh, 1 stale (reason on stderr)
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
@@ -27,7 +30,13 @@ const ENTRY = join("dist", "server.js");
 
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
 
-/** sha256 over (relative path, content) of every build input, sorted. */
+/** Version of the typescript package the package root resolves (what `tsc` is). */
+export function resolvedTypescriptVersion(pkgRoot) {
+	return createRequire(join(pkgRoot, "package.json"))("typescript/package.json")
+		.version;
+}
+
+/** sha256 over the compiler version and (relative path, content) of every build input, sorted. */
 export function computeInputsHash(pkgRoot) {
 	const configPath = join(pkgRoot, "tsconfig.json");
 	const read = ts.readConfigFile(configPath, ts.sys.readFile);
@@ -48,6 +57,7 @@ export function computeInputsHash(pkgRoot) {
 		);
 	}
 	const h = createHash("sha256");
+	h.update(`typescript@${resolvedTypescriptVersion(pkgRoot)}\n`);
 	for (const rel of files) {
 		h.update(`${rel}\0`);
 		h.update(sha(readFileSync(join(pkgRoot, rel))));
