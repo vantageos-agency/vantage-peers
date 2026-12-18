@@ -20,13 +20,12 @@
  * withOrgScope in isolation.
  */
 
-import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { ownAgent } from "../../tests/lib/ownAgent";
 import { api } from "../_generated/api";
 import schema from "../schema";
-import { agentIdOf } from "../../tests/lib/agentIdOf";
-import { ownAgent } from "../../tests/lib/ownAgent";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -75,21 +74,21 @@ async function seedProfile(t: ReturnType<typeof createT>, orchestratorId: string
 	});
 }
 
-async function mintAgent(
+// Registers the agent and returns the verifiedActor the MCP would derive for
+// it from the credential header (no credential travels as an argument).
+async function registerVerified(
 	t: ReturnType<typeof createT>,
 	org: string,
 	agentName: string,
-): Promise<string> {
+) {
 	const tAdmin = t.withIdentity(
 		orgAdminIdentity(org) as Parameters<typeof t.withIdentity>[0],
 	);
-	await tAdmin.mutation(api.agents.registerAgent, { name: agentName });
-	const minted = await tAdmin.mutation(api.agentCredentials.mintAgentCredential, {
-		agentId: await agentIdOf(tAdmin, org, agentName),
+	const agentId = await tAdmin.mutation(api.agents.registerAgent, {
+		name: agentName,
 	});
-	// A credential resolves only for an agent bound to a live member owner.
 	await ownAgent(t, org, agentName);
-	return minted.secret;
+	return { agentId, orgSlug: org };
 }
 
 describe("REAL-PATH org-bind — snake_case org_slug caller, no harness", () => {
@@ -101,24 +100,19 @@ describe("REAL-PATH org-bind — snake_case org_slug caller, no harness", () => 
 		await seedProfile(t, "recipient-role");
 
 		// Agent "b" minted in a DIFFERENT org than the caller's own.
-		const foreignCred = await mintAgent(t, "org-foreign", "b");
+		const foreignActor = await registerVerified(t, "org-foreign", "b");
 
-		// Caller is a genuine Clerk-native member of org-home, carrying ONLY
-		// snake_case org_slug — the exact shape withOrgScope previously
-		// refused outright (RBAC_DENIED) before ever reaching the credential
-		// check. No harness: this goes through the real sendMessage mutation.
-		const tHomeMember = t.withIdentity({
-			subject: "member-of-org-home",
-			org_slug: "org-home",
-			org_id: testClerkOrgId("org-home"),
-		} as Parameters<typeof t.withIdentity>[0]);
-
+		// The MCP reaches Convex as the service account carrying the verified
+		// agent of ANOTHER org; the call targets org-home. No harness: this goes
+		// through the real sendMessage mutation.
+		const asService = t.withIdentity({ subject: "test-service-account-user-id" });
 		await expect(
-			tHomeMember.mutation(api.messages.sendMessage, {
+			asService.mutation(api.messages.sendMessage, {
 				from: "b",
 				channel: "recipient-role",
 				content: "cross-org credential attempt",
-				agentCredentialSecret: foreignCred,
+				tenantId: "org-home",
+				verifiedActor: foreignActor,
 			}),
 		).rejects.toThrow(/ORG_MISMATCH/);
 	});
@@ -129,19 +123,15 @@ describe("REAL-PATH org-bind — snake_case org_slug caller, no harness", () => 
 		await seedProfile(t, "b");
 		await seedProfile(t, "recipient-role");
 
-		const homeCred = await mintAgent(t, "org-home", "b");
+		const homeActor = await registerVerified(t, "org-home", "b");
 
-		const tHomeMember = t.withIdentity({
-			subject: "member-of-org-home-2",
-			org_slug: "org-home",
-			org_id: testClerkOrgId("org-home"),
-		} as Parameters<typeof t.withIdentity>[0]);
-
-		const messageId = await tHomeMember.mutation(api.messages.sendMessage, {
+		const asService = t.withIdentity({ subject: "test-service-account-user-id" });
+		const messageId = await asService.mutation(api.messages.sendMessage, {
 			from: "b",
 			channel: "recipient-role",
 			content: "same-org credential, allowed",
-			agentCredentialSecret: homeCred,
+			tenantId: "org-home",
+			verifiedActor: homeActor,
 		});
 		expect(messageId).toBeTruthy();
 	});

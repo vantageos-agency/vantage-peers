@@ -412,7 +412,7 @@ export const create = mutation({
 			createdBy = await resolveHumanActor(ctx, scope, { door: "briefingNotes:create" });
 			createdById = createdBy;
 			if (verifiedActor !== undefined) {
-				await requireAuthenticatedCaller(ctx, undefined, undefined, verifiedActor);
+				await requireAuthenticatedCaller(ctx, undefined, verifiedActor);
 			}
 		} else {
 			requireOrchestratorOnRoster(scope, claimedCreator, "briefingNotes:create", "actor");
@@ -422,7 +422,6 @@ export const create = mutation({
 			const caller = await requireAuthenticatedCaller(
 				ctx,
 				claimedCreator,
-				undefined,
 				verifiedActor,
 				undefined,
 				{ proof: verifiedOrg, door: "briefingNotes:create" },
@@ -1138,7 +1137,6 @@ export const deleteBriefingNote = mutation({
 		const caller = await requireAuthenticatedCaller(
 			ctx,
 			args.callerOrchestrator,
-			undefined,
 			args.verifiedActor,
 		);
 		const actingName = actingNameOf(caller, args.callerOrchestrator);
@@ -1249,14 +1247,13 @@ export const update = mutation({
 				door: "briefingNotes:update",
 			});
 			if (verifiedActor !== undefined) {
-				await requireAuthenticatedCaller(ctx, undefined, undefined, verifiedActor);
+				await requireAuthenticatedCaller(ctx, undefined, verifiedActor);
 			}
 		} else {
 			requireOrchestratorOnRoster(scope, callerOrchestrator, "briefingNotes:update", "actor");
 			const caller = await requireAuthenticatedCaller(
 				ctx,
 				callerOrchestrator,
-				undefined,
 				verifiedActor,
 				undefined,
 				{ proof: verifiedOrg, door: "briefingNotes:update" },

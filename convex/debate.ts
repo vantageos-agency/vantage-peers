@@ -203,7 +203,7 @@ async function roomCaller(
 	verifiedActor: { agentId: Id<"agents">; orgSlug: string } | undefined,
 ): Promise<Caller> {
 	if (verifiedActor !== undefined) {
-		await requireAgentCredentialMatch(ctx, undefined, undefined, null, { scope, verifiedActor });
+		await requireAgentCredentialMatch(ctx, undefined, null, { scope, verifiedActor });
 		const agent = await ctx.db.get(verifiedActor.agentId);
 		return agent === null || agent.clerkOrgId === undefined
 			? { kind: "none" }

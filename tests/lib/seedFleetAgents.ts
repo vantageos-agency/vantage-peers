@@ -1,6 +1,7 @@
 import { type GenericMutationCtx, getFunctionName } from "convex/server";
 import type { DataModel, Id } from "../../convex/_generated/dataModel";
 import { normalizeOrchestratorId } from "../../convex/_helpers/normalizeOrchestratorId";
+import { seedServiceAccount } from "../fixtures/seedServiceAccount";
 import { testClerkOrgId } from "../fixtures/testClerkOrgId";
 import { findAgentId } from "./agentIdOf";
 import { ownAgent } from "./ownAgent";
@@ -185,7 +186,48 @@ export async function mintAgentSecret(
 		{ agentId } as never,
 	)) as { secret: string };
 	await ownAgent(t, orgSlug, label, clerkOrgId);
+	// No credential travels as an argument any more: the secret is the fixture's
+	// handle on the proof the MCP would derive from the header (see actingWith).
+	PROOF_OF_SECRET.set(minted.secret, { agentId, orgSlug, clerkOrgId, root: t });
 	return minted.secret;
+}
+
+/**
+ * TEST FIXTURE ONLY. Registers a credential minted elsewhere (a test's own mint
+ * helper) as the proof of the agent it was minted for, so `actingWith` can send
+ * the call on the service transport with that agent's verifiedActor.
+ */
+export function rememberSecretProof(
+	secret: string,
+	root: AdminRunner,
+	agentId: Id<"agents">,
+	orgSlug: string,
+	clerkOrgId: string = testClerkOrgId(orgSlug),
+): void {
+	PROOF_OF_SECRET.set(secret, { agentId, orgSlug, clerkOrgId, root });
+}
+
+/** secret -> the verifiedActor the MCP would resolve from the header carrying it. */
+const PROOF_OF_SECRET = new Map<
+	string,
+	{ agentId: Id<"agents">; orgSlug: string; clerkOrgId: string; root: AdminRunner }
+>();
+
+/** The verifiedActor / verifiedOrg claims the MCP derives for `secret`, or undefined. */
+export function proofOfSecret(secret: string):
+	| {
+			verifiedActor: { agentId: Id<"agents">; orgSlug: string };
+			verifiedOrg: { orgSlug: string; orgId: string };
+			root: AdminRunner;
+	  }
+	| undefined {
+	const p = PROOF_OF_SECRET.get(secret);
+	if (p === undefined) return undefined;
+	return {
+		verifiedActor: { agentId: p.agentId, orgSlug: p.orgSlug },
+		verifiedOrg: { orgSlug: p.orgSlug, orgId: p.clerkOrgId },
+		root: p.root,
+	};
 }
 
 type Acting = {
@@ -194,41 +236,64 @@ type Acting = {
 };
 
 /**
- * TEST FIXTURE ONLY. A caller that presents `secret` as the proof of the agent it
- * acts as: every task-door mutation (`tasks:*`, or the doors `only` matches) that
- * names a `callerOrchestrator` (or a `createdBy`) and carries no proof of its own
- * gets `agentCredentialSecret` added. Other functions pass through untouched
- * (they do not declare the argument).
+ * TEST FIXTURE ONLY. A caller that acts as the agent `secret` was minted for, the
+ * way a live seat does: the MCP resolves the agent credential header and reaches
+ * Convex as the fleet service account carrying `verifiedActor` (and the org it
+ * verified, `verifiedOrg`). No credential is an argument of a public function
+ * (task k17a9w20vqxe1qtn5e42nkpyh18fdz5a), so every task-door mutation (`tasks:*`,
+ * or the doors `only` matches) that names a `callerOrchestrator` (or a
+ * `createdBy`) and carries no proof of its own is sent on the service transport
+ * with that proof. A secret that was never minted adds no proof, so the call
+ * meets the real refusal. Other functions pass through untouched.
  */
 export function actingWith<A extends Acting>(
 	acting: A,
 	secret: string | ((name: string) => string | undefined),
 	only: RegExp = /^tasks:/,
 ): A {
-	const add = (fn: unknown, args: unknown): unknown => {
-		if (typeof args !== "object" || args === null) return args;
-		if (!only.test(getFunctionName(fn as never))) return args;
+	const proofFor = (fn: unknown, args: unknown) => {
+		if (typeof args !== "object" || args === null) return undefined;
+		if (!only.test(getFunctionName(fn as never))) return undefined;
 		const a = args as Record<string, unknown>;
-		const names = a.callerOrchestrator ?? a.createdBy;
+		const names = a.callerOrchestrator ?? a.createdBy ?? a.from;
 		// "system" is a word, not an agent: it carries no credential.
+		// A call that names its own verifiedOrg is a member presenting that claim
+		// (to be refused): it is never moved onto the service transport.
 		if (
 			names === undefined ||
 			names === "system" ||
-			a.agentCredentialSecret !== undefined ||
-			a.verifiedActor !== undefined
+			a.verifiedActor !== undefined ||
+			a.verifiedOrg !== undefined
 		) {
-			return args;
+			return undefined;
 		}
-		const proof = typeof secret === "string" ? secret : secret(String(names));
-		if (proof === undefined) return args;
-		return { ...a, agentCredentialSecret: proof };
+		const token = typeof secret === "string" ? secret : secret(String(names));
+		return token === undefined ? undefined : proofOfSecret(token);
 	};
 	return new Proxy(acting, {
 		get(target, prop) {
 			const value = Reflect.get(target, prop, target) as unknown;
 			if (prop === "mutation") {
-				return (fn: never, args: never, ...rest: never[]) =>
-					target.mutation(fn, add(fn, args) as never, ...rest);
+				return async (fn: never, args: never, ...rest: never[]) => {
+					const proof = proofFor(fn, args);
+					if (proof === undefined) return target.mutation(fn, args, ...rest);
+					const subject = process.env.CLERK_SERVICE_ACCOUNT_USER_ID ?? "";
+					const { root, ...claims } = proof;
+					await seedServiceAccount(root as never, subject);
+					const service = (
+						root as unknown as {
+							withIdentity: (i: { subject: string }) => Acting;
+						}
+					).withIdentity({ subject });
+					const a = args as unknown as Record<string, unknown>;
+					const carried: Record<string, unknown> = { ...a, ...claims };
+					// messages:sendMessage declares no verifiedOrg: the proof's org is the
+					// verifiedActor's own.
+					if (/^messages:/.test(getFunctionName(fn as never))) {
+						delete carried.verifiedOrg;
+					}
+					return service.mutation(fn, carried as never, ...rest);
+				};
 			}
 			return typeof value === "function"
 				? (value as (...a: unknown[]) => unknown).bind(target)

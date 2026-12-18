@@ -20,8 +20,6 @@
 import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
-import { agentIdOf } from "../../tests/lib/agentIdOf";
-import { ownAgent } from "../../tests/lib/ownAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -46,13 +44,6 @@ const NOW = 1_700_000_000_000;
 const ORG_A = "org-a";
 const ORG_B = "org-b";
 
-const adminOf = (t: T, org: string) =>
-	t.withIdentity({
-		subject: `admin-of-${org}`,
-		org_slug: org,
-		org_id: testClerkOrgId(org),
-		org_role: "org:admin",
-	} as Parameters<typeof t.withIdentity>[0]);
 const asServiceAccount = (t: T) =>
 	t.withIdentity({ subject: "test-service-account-user-id" });
 
@@ -122,7 +113,7 @@ describe("site 1: requireVerifiedActorMatch compares against the loaded row", ()
 		const { t, alpha } = await world();
 		const got = await t.run((ctx) =>
 			outcome(
-				requireAgentCredentialMatch(ctx, undefined, "alpha", null, serviceAccountProof(alpha, ORG_A)),
+				requireAgentCredentialMatch(ctx, "alpha", null, serviceAccountProof(alpha, ORG_A)),
 			),
 		);
 		expect(got).toBe("NO_ERROR");
@@ -131,7 +122,7 @@ describe("site 1: requireVerifiedActorMatch compares against the loaded row", ()
 		const { t, alpha } = await world();
 		const got = await t.run((ctx) =>
 			outcome(
-				requireAgentCredentialMatch(ctx, undefined, "bravo", null, serviceAccountProof(alpha, ORG_A)),
+				requireAgentCredentialMatch(ctx, "bravo", null, serviceAccountProof(alpha, ORG_A)),
 			),
 		);
 		expect(got).toBe("AGENT_IDENTITY_MISMATCH");
@@ -140,47 +131,16 @@ describe("site 1: requireVerifiedActorMatch compares against the loaded row", ()
 		const { t, alpha } = await world();
 		const got = await t.run((ctx) =>
 			outcome(
-				requireAgentCredentialMatch(ctx, undefined, "  ALPHA ", null, serviceAccountProof(alpha, ORG_A)),
+				requireAgentCredentialMatch(ctx, "  ALPHA ", null, serviceAccountProof(alpha, ORG_A)),
 			),
 		);
 		expect(got).toBe("NO_ERROR");
 	});
 });
 
-describe("site 2: requireAgentCredentialMatch (secret) compares against the resolved row", () => {
-	async function withSecret() {
-		const w = await world();
-		await adminOf(w.t, ORG_A).mutation(api.agents.registerAgent, {
-			name: "clio",
-		});
-		const minted = await adminOf(w.t, ORG_A).mutation(
-			api.agentCredentials.mintAgentCredential,
-			{ agentId: await agentIdOf(w.t, ORG_A, "clio") },
-		);
-		await ownAgent(w.t, ORG_A, "clio");
-		return { ...w, secret: minted.secret };
-	}
-	const none = { scope: { isMaster: false }, verifiedActor: undefined };
-
-	test("OWN: the credential holder under its own label passes", async () => {
-		const { t, secret } = await withSecret();
-		expect(
-			await t.run((ctx) => outcome(requireAgentCredentialMatch(ctx, secret, "clio", ORG_A, none))),
-		).toBe("NO_ERROR");
-	});
-	test("OTHER: the holder under another agent's label is refused AGENT_IDENTITY_MISMATCH", async () => {
-		const { t, secret } = await withSecret();
-		expect(
-			await t.run((ctx) => outcome(requireAgentCredentialMatch(ctx, secret, "alpha", ORG_A, none))),
-		).toBe("AGENT_IDENTITY_MISMATCH");
-	});
-	test("SPACING: case and padding pass, as before", async () => {
-		const { t, secret } = await withSecret();
-		expect(
-			await t.run((ctx) => outcome(requireAgentCredentialMatch(ctx, secret, " CLIO", ORG_A, none))),
-		).toBe("NO_ERROR");
-	});
-});
+// site 2 (requireAgentCredentialMatch compared a presented SECRET's resolved row)
+// is retired with the argument that carried it (task k17a9w20vqxe1qtn5e42nkpyh18fdz5a):
+// the same row-vs-label comparison now runs on the verifiedActor row at site 1.
 
 describe("site 3: agentReader reads the verified row's own inbox whatever recipient is named", () => {
 	async function inboxWorld() {

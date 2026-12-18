@@ -41,7 +41,7 @@ import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { seedFleetAgents, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
+import { actingWith, seedFleetAgents, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
 import { fleetActorClaim } from "../../tests/lib/withFleetClaim";
 
 const FILE_LABELS = ["eta", "pi", "sigma", "victor"];
@@ -92,8 +92,8 @@ async function seedTask(
 		 * on the tenant gate rather than on the control it means to exercise.
 		 */
 		orgSlug: string;
-		/** The credential of the agent the (org) seeder acts as. */
-		agentCredentialSecret: string;
+		/** The fixture secret of the agent the (org) seeder acts as (a verifiedActor on the wire). */
+		proofSecret: string;
 	}> = {},
 ) {
 	const seeder = overrides.orgSlug
@@ -103,16 +103,16 @@ async function seedTask(
 				org_id: testClerkOrgId(overrides.orgSlug),
 			} as Parameters<typeof t.withIdentity>[0])
 		: t.withIdentity({ subject: SERVICE_ACCOUNT_SUBJECT });
-	return await seeder
+	return await (overrides.proofSecret !== undefined
+		? actingWith(seeder, overrides.proofSecret, /./)
+		: seeder
+	)
 		.mutation(api.tasks.create, { project: "test-project",
 			title: "Seed task",
 			assignedTo: overrides.assignedTo ?? "sigma",
 			priority: "medium",
 			status: (overrides.status as "todo") ?? "todo",
 			createdBy: overrides.createdBy ?? overrides.assignedTo ?? "sigma",
-			...(overrides.agentCredentialSecret !== undefined
-				? { agentCredentialSecret: overrides.agentCredentialSecret }
-				: {}),
 		});
 }
 
@@ -389,7 +389,7 @@ describe("CALLER_IDENTITY_MISMATCH — callerOrchestrator contradicting the veri
 			assignedTo: "victor",
 			createdBy: "victor",
 			orgSlug: "acme-hr",
-			agentCredentialSecret: victorSecret,
+			proofSecret: victorSecret,
 		});
 
 		const tVictorOrg = t.withIdentity({
@@ -412,10 +412,9 @@ describe("CALLER_IDENTITY_MISMATCH — callerOrchestrator contradicting the veri
 		expect(String(error)).toMatch(/victor/);
 
 		// Agreeing pole: callerOrchestrator "victor" is in the org's allowed set.
-		await tVictorOrg.mutation(api.tasks.update, {
+		await actingWith(tVictorOrg, victorSecret ?? "", /./).mutation(api.tasks.update, {
 			taskId,
 			callerOrchestrator: "victor",
-			agentCredentialSecret: victorSecret,
 			title: "agreeing-update",
 		});
 		const after = await tVictorOrg.query(api.tasks.get, { taskId });
@@ -437,7 +436,7 @@ describe("CALLER_IDENTITY_MISMATCH — callerOrchestrator contradicting the veri
 			assignedTo: "victor",
 			createdBy: "victor",
 			orgSlug: "acme-hr",
-			agentCredentialSecret: victorSecret,
+			proofSecret: victorSecret,
 		});
 		await t.run(async (ctx) => {
 			await ctx.db.insert("taskClosureConfig", {
@@ -464,10 +463,9 @@ describe("CALLER_IDENTITY_MISMATCH — callerOrchestrator contradicting the veri
 		expect(String(error)).toMatch(/sigma/);
 		expect(String(error)).toMatch(/victor/);
 
-		await tVictorOrg.mutation(api.tasks.complete, {
+		await actingWith(tVictorOrg, victorSecret ?? "", /./).mutation(api.tasks.complete, {
 			taskId,
 			callerOrchestrator: "victor",
-			agentCredentialSecret: victorSecret,
 			completionNote: "agreeing completion sha:deadbeef4",
 		});
 		const after = await tVictorOrg.query(api.tasks.get, { taskId });

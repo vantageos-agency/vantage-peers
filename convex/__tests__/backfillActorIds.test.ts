@@ -21,6 +21,7 @@ import {
 import schema from "../schema";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { ownAgent } from "../../tests/lib/ownAgent";
+import { actingWith, rememberSecretProof } from "../../tests/lib/seedFleetAgents";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
@@ -388,9 +389,13 @@ describe("new writes stamp the IDs", () => {
 					.unique();
 				return row?._id;
 			});
+		const clio = await agentId("clio");
+		if (clio !== undefined) {
+			rememberSecretProof(minted.secret, t, clio, "acme-hr");
+		}
 		return {
 			secret: minted.secret,
-			clio: await agentId("clio"),
+			clio,
 			irisOnly: await agentId("irisonly"),
 		};
 	}
@@ -398,13 +403,12 @@ describe("new writes stamp the IDs", () => {
 	test("tasks.create stamps createdById / assignedToId from the caller's own org (not the same-named agent of another org)", async () => {
 		const t = createT();
 		const ids = await seedIris(t);
-		const taskId = await asOrg(t, "acme-hr").mutation(api.tasks.create, { project: "test-project",
+		const taskId = await actingWith(asOrg(t, "acme-hr"), ids.secret, /./).mutation(api.tasks.create, { project: "test-project",
 			title: "t",
 			assignedTo: "irisonly",
 			priority: "high",
 			status: "todo",
 			createdBy: "clio",
-			agentCredentialSecret: ids.secret,
 		});
 		const row = await t.run((ctx) => ctx.db.get("tasks", taskId));
 		expect(ids.clio).toBeDefined();
@@ -415,18 +419,16 @@ describe("new writes stamp the IDs", () => {
 	test("tasks.update stamps the reassignment: assignedToId follows, lastAssignedToId is the prior assignee", async () => {
 		const t = createT();
 		const ids = await seedIris(t);
-		const taskId = await asOrg(t, "acme-hr").mutation(api.tasks.create, { project: "test-project",
+		const taskId = await actingWith(asOrg(t, "acme-hr"), ids.secret, /./).mutation(api.tasks.create, { project: "test-project",
 			title: "t",
 			assignedTo: "irisonly",
 			priority: "high",
 			status: "todo",
 			createdBy: "clio",
-			agentCredentialSecret: ids.secret,
 		});
-		await asOrg(t, "acme-hr").mutation(api.tasks.update, {
+		await actingWith(asOrg(t, "acme-hr"), ids.secret, /./).mutation(api.tasks.update, {
 			taskId,
 			callerOrchestrator: "clio",
-			agentCredentialSecret: ids.secret,
 			assignedTo: "clio",
 		});
 		const row = await t.run((ctx) => ctx.db.get("tasks", taskId));
@@ -439,13 +441,12 @@ describe("new writes stamp the IDs", () => {
 	test("messages.sendMessage stamps fromId and the receipt's recipientId", async () => {
 		const t = createT();
 		const ids = await seedIris(t);
-		const messageId = await asOrg(t, "acme-hr").mutation(
+		const messageId = await actingWith(asOrg(t, "acme-hr"), ids.secret, /./).mutation(
 			api.messages.sendMessage,
 			{
 				from: "clio",
 				channel: "irisonly",
 				content: "hello",
-				agentCredentialSecret: ids.secret,
 			},
 		);
 		const msg = await t.run((ctx) => ctx.db.get("messages", messageId));

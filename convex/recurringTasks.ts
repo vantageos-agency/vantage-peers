@@ -107,7 +107,6 @@ async function proveScheduleCaller(
 	return await requireAuthenticatedCaller(
 		ctx,
 		args.callerOrchestrator,
-		undefined,
 		args.verifiedActor,
 		undefined,
 		{ proof: args.verifiedOrg, door },
@@ -279,7 +278,6 @@ export const create = mutation({
 		const scope = await requireAuthenticatedCaller(
 			ctx,
 			args.createdBy,
-			undefined,
 			args.verifiedActor,
 			{ proof: args.verifiedPerson, door: "recurringTasks:create" },
 		);

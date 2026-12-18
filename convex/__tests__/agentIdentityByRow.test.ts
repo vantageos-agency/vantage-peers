@@ -25,17 +25,17 @@
  * per-org; the "same name in two orgs" pole goes red.
  */
 
-import { ConvexError } from "convex/values";
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
-import { describe, expect, test } from "vitest";
-import { api, internal } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
-import schema from "../schema";
-import { requireAgentCredentialMatch } from "../lib/auth";
 import { sha256Hex } from "@vantageos/cloud-identity";
+import { ConvexError } from "convex/values";
+import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { ownAgent } from "../../tests/lib/ownAgent";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import { requireAgentCredentialMatch } from "../lib/auth";
+import schema from "../schema";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -66,7 +66,7 @@ async function seedOrg(t: T, clerkOrgSlug: string) {
 		await ctx.db.insert("client_org_mapping", {
 			clerkOrgSlug,
 			clerkOrgId: testClerkOrgId(clerkOrgSlug),
-			allowedOrchestrators: ["seat"],
+			allowedOrchestrators: ["seat", "recipient-role"],
 			scopes: ["view-own-tasks"],
 			displayName: clerkOrgSlug,
 			isActive: true,
@@ -111,12 +111,6 @@ async function rawRename(t: T, id: Id<"agents">, name: string) {
 	});
 }
 
-// Neither proof carrier but a secret: today's direct-caller shape.
-const NO_VERIFIED_ACTOR = {
-	scope: { isMaster: false },
-	verifiedActor: undefined,
-} as const;
-
 async function codeOf(p: Promise<unknown>): Promise<string> {
 	try {
 		await p;
@@ -150,14 +144,13 @@ describe("RENAME — the credential follows the row", () => {
 		await seedProfile(t, "clio");
 		await seedProfile(t, "recipient-role");
 		const id = await register(t, "org-a", "clio");
-		const secret = await mint(t, "org-a", "clio");
 		await rawRename(t, id, "calliope");
 
 		const ok = await asServiceAccount(t).mutation(api.messages.sendMessage, {
 			from: "calliope",
 			channel: "recipient-role",
 			content: "as the renamed agent",
-			agentCredentialSecret: secret,
+			verifiedActor: { agentId: id, orgSlug: "org-a" },
 		});
 		expect(ok).toBeTruthy();
 
@@ -166,7 +159,7 @@ describe("RENAME — the credential follows the row", () => {
 				from: "clio",
 				channel: "recipient-role",
 				content: "as the OLD name",
-				agentCredentialSecret: secret,
+				verifiedActor: { agentId: id, orgSlug: "org-a" },
 			}),
 		);
 		expect(stale).toMatch(/^AGENT_IDENTITY_MISMATCH/);
@@ -229,20 +222,23 @@ describe("ORG — one org's credential never acts for another org's same-named a
 		expect(rows[0].agentId).toBe(idA);
 	});
 
-	test("the lock refuses org-a's credential at a call targeting org-b (same name), ORG_MISMATCH", async () => {
+	test("the lock refuses org-a's verified agent at a call targeting org-b (same name), ORG_MISMATCH", async () => {
 		const t = createT();
 		await seedOrg(t, "org-a");
 		await seedOrg(t, "org-b");
-		await register(t, "org-a", "clio");
+		const clioA = await register(t, "org-a", "clio");
 		await register(t, "org-b", "clio");
-		const secretA = await mint(t, "org-a", "clio");
+		const proofA = {
+			scope: { isMaster: true, masterSource: "service-account" as const },
+			verifiedActor: { agentId: clioA, orgSlug: "org-a" },
+		};
 
 		const code = await t.run(async (ctx) =>
-			codeOf(requireAgentCredentialMatch(ctx, secretA, "clio", "org-b", NO_VERIFIED_ACTOR)),
+			codeOf(requireAgentCredentialMatch(ctx, "clio", "org-b", proofA)),
 		);
 		expect(code).toMatch(/^ORG_MISMATCH/);
 		const allowed = await t.run(async (ctx) =>
-			codeOf(requireAgentCredentialMatch(ctx, secretA, "clio", "org-a", NO_VERIFIED_ACTOR)),
+			codeOf(requireAgentCredentialMatch(ctx, "clio", "org-a", proofA)),
 		);
 		expect(allowed).toBe("NO_ERROR");
 	});
@@ -511,17 +507,9 @@ describe("LEGACY credential (agentId undefined) is inert: a label never selects 
 		});
 		await resolveRefused(t, secret);
 
-		for (const from of ["calliope", "clio"]) {
-			const code = await codeOf(
-				asServiceAccount(t).mutation(api.messages.sendMessage, {
-					from,
-					channel: "recipient-role",
-					content: "legacy cred",
-					agentCredentialSecret: secret,
-				}),
-			);
-			expect(code).toMatch(/^AGENT_IDENTITY_MISMATCH/);
-		}
+		// A legacy credential (no live member owner) is refused at the resolution
+		// door above, so the MCP never forwards a verifiedActor for it; it can no
+		// longer be offered as an argument of sendMessage at all.
 	});
 
 	test("P1b: re-registering the old label makes a NEW row that does not inherit the legacy credential", async () => {

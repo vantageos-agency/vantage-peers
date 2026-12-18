@@ -21,6 +21,7 @@ import schema from "../schema";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { ownAgent } from "../../tests/lib/ownAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { actingWith, rememberSecretProof } from "../../tests/lib/seedFleetAgents";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -156,26 +157,27 @@ describe("sendMessage — the sender derives from the verified caller", () => {
 		await adminOf(t, "org-b").mutation(api.agents.registerAgent, {
 			name: "bob",
 		});
+		const bobId = await agentIdOf(t, "org-b", "bob");
 		const minted = await adminOf(t, "org-b").mutation(
 			api.agentCredentials.mintAgentCredential,
-			{ agentId: await agentIdOf(t, "org-b", "bob") },
+			{ agentId: bobId },
 		);
 		// A credential resolves only for an agent bound to a live member owner.
 		await ownAgent(t, "org-b", "bob");
+		// The MCP turns the header credential into this verifiedActor.
+		rememberSecretProof(minted.secret, t, bobId, "org-b");
 		const refusal = await refusalOf(
-			memberOf(t, "org-b").mutation(api.messages.sendMessage, {
+			actingWith(memberOf(t, "org-b"), minted.secret, /./).mutation(api.messages.sendMessage, {
 				from: "bea",
 				channel: "bob",
 				content: "x",
-				agentCredentialSecret: minted.secret,
 			}),
 		);
 		expect(refusal).toContain("AGENT_IDENTITY_MISMATCH");
-		const id = await memberOf(t, "org-b").mutation(api.messages.sendMessage, {
+		const id = await actingWith(memberOf(t, "org-b"), minted.secret, /./).mutation(api.messages.sendMessage, {
 			from: "bob",
 			channel: "bea",
 			content: "own credential",
-			agentCredentialSecret: minted.secret,
 		});
 		expect(id).toBeTruthy();
 	});

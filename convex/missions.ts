@@ -281,7 +281,7 @@ export const create = mutation({
 		);
 		if (personScope.isMaster) {
 			if (args.verifiedActor !== undefined) {
-				await requireAgentCredentialMatch(ctx, undefined, undefined, null, {
+				await requireAgentCredentialMatch(ctx, undefined, null, {
 					scope: transportScope,
 					verifiedActor: args.verifiedActor,
 				});

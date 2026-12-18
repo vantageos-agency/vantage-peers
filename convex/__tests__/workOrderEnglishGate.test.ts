@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { mintAgentSecret } from "../../tests/lib/seedFleetAgents";
+import { actingWith, mintAgentSecret } from "../../tests/lib/seedFleetAgents";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
 import { api } from "../_generated/api";
 import schema from "../schema";
@@ -323,7 +323,7 @@ describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", (
 	});
 
 	test("a client-org member creating a French task is ACCEPTED (tenant boundary, task k176hj04wwnpv5shn5x61dw93s8cepdh)", async () => {
-		const id = await clientMember().mutation(api.tasks.create, {
+		const id = await actingWith(clientMember(), clientSecret, /./).mutation(api.tasks.create, {
 			title: "Corriger le bug de connexion sur la page d'accueil",
 			description: "Il faut corriger la redirection après la connexion.",
 			project: "p",
@@ -331,7 +331,6 @@ describe("MUST_PASS: nothing that is English, or not the fleet's, is refused", (
 			priority: "medium" as const,
 			status: "todo" as const,
 			createdBy: SEAT,
-			agentCredentialSecret: clientSecret,
 		} as never);
 		const row = await t.run((ctx) => ctx.db.get(id));
 		expect(row?.title).toBe(

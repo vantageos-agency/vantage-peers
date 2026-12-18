@@ -18,7 +18,7 @@
  *   (d) ABSENT      a scoped caller with no tasks gets an empty SUCCESS.
  */
 
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { beforeEach, describe, expect, test } from "vitest";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { ownAgent } from "../../tests/lib/ownAgent";
@@ -61,7 +61,6 @@ const asServiceAccount = (t: T) =>
 	t.withIdentity({ subject: "test-service-account-user-id" });
 
 let t: T;
-let secretA: string; // org-a "clio"
 let clioA: Id<"agents">;
 let clioB: Id<"agents">;
 let veraA: Id<"agents">;
@@ -105,12 +104,6 @@ beforeEach(async () => {
 	retiredA = await agentIdOf(t, "org-a", "clio-retired");
 	clioB = await agentIdOf(t, "org-b", "clio");
 	veraB = await agentIdOf(t, "org-b", "vera");
-	const minted = await adminOf(t, "org-a").mutation(
-		api.agentCredentials.mintAgentCredential,
-		{ agentId: clioA },
-	);
-	secretA = minted.secret;
-	// A credential resolves only for an agent bound to a live member owner.
 	await ownAgent(t, "org-a", "clio");
 });
 
@@ -133,13 +126,13 @@ const createArgs = (over: Record<string, unknown>) => ({
 	priority: "medium" as const,
 	status: "todo" as const,
 	createdBy: "clio",
-	agentCredentialSecret: secretA,
+	verifiedActor: { agentId: clioA, orgSlug: "org-a" },
 	...over,
 });
 
 describe("(a) create stamps the verified caller", () => {
 	test("createdById is the credential holder's row ID, assignedToId the assignee's", async () => {
-		const id = await memberOf(t, "org-a").mutation(
+		const id = await asServiceAccount(t).mutation(
 			api.tasks.create,
 			createArgs({}),
 		);
@@ -151,7 +144,7 @@ describe("(a) create stamps the verified caller", () => {
 
 	test("a createdBy string naming another agent does not become createdById", async () => {
 		const msg = await refusal(
-			memberOf(t, "org-a").mutation(
+			asServiceAccount(t).mutation(
 				api.tasks.create,
 				createArgs({ createdBy: "vera" }),
 			),
@@ -164,7 +157,7 @@ describe("(a) create stamps the verified caller", () => {
 describe("(b) assignment resolves to an agents row of the caller's org", () => {
 	test("an assignee on the roster with no agents row is refused", async () => {
 		const msg = await refusal(
-			memberOf(t, "org-a").mutation(
+			asServiceAccount(t).mutation(
 				api.tasks.create,
 				createArgs({ assignedTo: "ghost" }),
 			),
@@ -175,7 +168,7 @@ describe("(b) assignment resolves to an agents row of the caller's org", () => {
 
 	test("an assignee registered only in another org is refused", async () => {
 		const msg = await refusal(
-			memberOf(t, "org-a").mutation(
+			asServiceAccount(t).mutation(
 				api.tasks.create,
 				createArgs({ assignedTo: "zed" }),
 			),
@@ -185,15 +178,15 @@ describe("(b) assignment resolves to an agents row of the caller's org", () => {
 	});
 
 	test("update refuses a reassignment to an assignee with no row in the org", async () => {
-		const id = await memberOf(t, "org-a").mutation(
+		const id = await asServiceAccount(t).mutation(
 			api.tasks.create,
 			createArgs({}),
 		);
 		const msg = await refusal(
-			memberOf(t, "org-a").mutation(api.tasks.update, {
+			asServiceAccount(t).mutation(api.tasks.update, {
 				taskId: id,
 				callerOrchestrator: "clio",
-				agentCredentialSecret: secretA,
+				verifiedActor: { agentId: clioA, orgSlug: "org-a" },
 				assignedTo: "ghost",
 			}),
 		);
@@ -246,7 +239,7 @@ describe("(c) the doors decide on IDs", () => {
 			const taskId = await labelOnlyRow("org-a", retiredA, retiredA);
 			const before = await t.run((ctx) => ctx.db.get(taskId));
 			const msg = await refusal(
-				door.call(memberOf(t, "org-a"), taskId, { agentCredentialSecret: secretA }),
+				door.call(asServiceAccount(t), taskId, { verifiedActor: { agentId: clioA, orgSlug: "org-a" } }),
 			);
 			expect(msg).toContain("RBAC_DENIED");
 			expect(await t.run((ctx) => ctx.db.get(taskId))).toEqual(before);
@@ -267,10 +260,10 @@ describe("(c) the doors decide on IDs", () => {
 
 	test("the creator-and-assignee by ID still acts (positive control)", async () => {
 		const taskId = await labelOnlyRow("org-a", clioA, clioA);
-		await memberOf(t, "org-a").mutation(api.tasks.start, {
+		await asServiceAccount(t).mutation(api.tasks.start, {
 			taskId,
 			callerOrchestrator: "clio",
-			agentCredentialSecret: secretA,
+			verifiedActor: { agentId: clioA, orgSlug: "org-a" },
 		});
 		const row = await t.run((ctx) => ctx.db.get(taskId));
 		expect(row?.status).toBe("in_progress");

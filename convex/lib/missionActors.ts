@@ -195,7 +195,6 @@ export async function missionCallerActorId(
 	if (verifiedActor !== undefined) {
 		const label = await requireAgentCredentialMatch(
 			ctx,
-			undefined,
 			assertedName,
 			transportScope.orgSlug,
 			{ scope: transportScope, verifiedActor },
