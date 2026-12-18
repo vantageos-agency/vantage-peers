@@ -100,7 +100,9 @@ async function refusalOf(call: Promise<unknown>): Promise<{
 	const raw = String((caught as ConvexError<string>).data);
 	const text = raw.startsWith('"') ? (JSON.parse(raw) as string) : raw;
 	expect(text).toMatch(/^RBAC_DENIED:/);
-	const payload = JSON.parse(text.slice(text.lastIndexOf("— ") + 2));
+	const payload = JSON.parse(
+		text.slice(Math.max(text.lastIndexOf("— ") + 2, text.lastIndexOf("-- ") + 3)),
+	);
 	return { text, payload };
 }
 
