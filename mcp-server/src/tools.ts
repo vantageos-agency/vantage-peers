@@ -4946,7 +4946,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 						convexQuery: (name, args) =>
 							convex.query(name, { ...args, ...claimForAnyDoor(caller, name) }),
 						now: () => new Date(),
-						githubToken: process.env.GITHUB_TOKEN,
+						githubToken: setting("GITHUB_TOKEN"),
 						defaultRepo: setting("STATE_TOKENS_DEFAULT_REPO"),
 						warn: (message) => unverified.push(message),
 					});
