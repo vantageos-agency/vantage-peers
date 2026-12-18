@@ -1,6 +1,8 @@
+import { sameOrg } from "@vantageos/cloud-identity";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { activeBindingForOwner, ownerOfRepo } from "../githubOwnerBinding";
+import { actorIdResolver } from "./actorIds";
 import { orgMappingLookups } from "./authOrgMapping";
 import { findOperatorOrg } from "./operatorOrg";
 
@@ -381,26 +383,53 @@ export async function reviewCoordinators(ctx: QueryCtx): Promise<string[]> {
 }
 
 /**
- * May `caller` reassign a system-created review task? Coordinator (data) or the
- * orchestrator that owns the task's repo (githubRepoMapping.orchestrator).
- * Fail closed: no coordinator configured and no repo owner -> false.
+ * May the agent `callerAgentId` reassign a system-created review task? The
+ * caller is an agents-row ID (the verified actor's), never a label: a label is
+ * held by an agent of every organisation, an ID by one.
+ *   - the repo's owner: the agent ID the mapping row stores; a legacy row that
+ *     stores only a label names the agent that label has in the ROW'S OWN
+ *     organisation (the operator org for a fleet row).
+ *   - a coordinator: an agent of the operator organisation the operator-
+ *     maintained list (taskClosureConfig "reviewCoordinators") names.
+ * An unknown, inactive or absent caller is refused. Fail closed: no coordinator
+ * configured and no repo owner -> false.
  */
 export async function mayReassignReviewTask(
 	ctx: QueryCtx,
-	caller: string,
+	callerAgentId: string | undefined,
 	repo: string | undefined,
 ): Promise<boolean> {
-	const who = norm(caller);
-	if ((await readConfigList(ctx, REVIEW_COORDINATORS_KEY)).includes(who)) {
+	const id =
+		callerAgentId === undefined ? null : ctx.db.normalizeId("agents", callerAgentId);
+	if (id === null) return false;
+	const caller = await ctx.db.get(id);
+	if (caller === null || !caller.isActive) return false;
+	const operator = await operatorKey(ctx);
+	if (
+		operator !== null &&
+		sameOrg(
+			{ id: caller.clerkOrgId, label: caller.orgSlug },
+			{ id: operator.clerkOrgId, label: operator.clerkOrgSlug },
+		) &&
+		(await readConfigList(ctx, REVIEW_COORDINATORS_KEY)).includes(norm(caller.name))
+	) {
 		return true;
 	}
 	if (repo === undefined) return false;
 	const mapping = await mappingFor(ctx, repo);
-	return (
-		mapping !== null &&
-		mapping.orchestrator !== undefined &&
-		norm(mapping.orchestrator) === who
-	);
+	if (mapping === null) return false;
+	if (mapping.orchestratorAgentId !== undefined) {
+		return mapping.orchestratorAgentId === caller._id;
+	}
+	if (mapping.orchestrator === undefined) return false;
+	const org = await orgKeyOfRepo(ctx, repo, mapping);
+	if (org === null) return false;
+	const ownerId = await actorIdResolver(
+		ctx,
+		org.clerkOrgSlug,
+		org.clerkOrgId,
+	)(mapping.orchestrator);
+	return ownerId === caller._id;
 }
 
 /**
