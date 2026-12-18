@@ -19,7 +19,7 @@
  *       node scripts/dist-stamp.mjs check   exit 0 fresh, 1 stale (reason on stderr)
  */
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -29,6 +29,27 @@ export const STAMP_FILE = ".build-stamp.json";
 const ENTRY = join("dist", "server.js");
 
 const sha = (buf) => createHash("sha256").update(buf).digest("hex");
+
+/** sha256 over (relative path, content) of EVERY file under dist/, except the stamp itself, sorted. */
+export function computeDistHash(pkgRoot) {
+	const distRoot = join(pkgRoot, "dist");
+	const files = [];
+	const walk = (dir) => {
+		for (const e of readdirSync(dir, { withFileTypes: true })) {
+			const full = join(dir, e.name);
+			if (e.isDirectory()) walk(full);
+			else if (e.isFile()) files.push(relative(distRoot, full));
+		}
+	};
+	walk(distRoot);
+	const h = createHash("sha256");
+	for (const rel of files.filter((f) => f !== STAMP_FILE).sort()) {
+		h.update(`${rel}\0`);
+		h.update(sha(readFileSync(join(distRoot, rel))));
+		h.update("\n");
+	}
+	return h.digest("hex");
+}
 
 /** Version of the typescript package the package root resolves (what `tsc` is). */
 export function resolvedTypescriptVersion(pkgRoot) {
@@ -93,10 +114,10 @@ export function checkStamp(pkgRoot) {
 			reason: "build inputs changed since dist was built",
 		};
 	}
-	if (stamp.entryHash !== sha(readFileSync(entry))) {
+	if (stamp.distHash !== computeDistHash(pkgRoot)) {
 		return {
 			fresh: false,
-			reason: `${ENTRY} differs from what the build emitted`,
+			reason: "a file under dist/ differs from what the build emitted",
 		};
 	}
 	return { fresh: true, reason: "dist matches the current build inputs" };
@@ -111,7 +132,7 @@ export function writeStamp(pkgRoot) {
 	}
 	writeFileSync(
 		join(pkgRoot, "dist", STAMP_FILE),
-		`${JSON.stringify({ inputsHash: computeInputsHash(pkgRoot), entryHash: sha(readFileSync(entry)) }, null, 2)}\n`,
+		`${JSON.stringify({ inputsHash: computeInputsHash(pkgRoot), distHash: computeDistHash(pkgRoot) }, null, 2)}\n`,
 	);
 }
 
