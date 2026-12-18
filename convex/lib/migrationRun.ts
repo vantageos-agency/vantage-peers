@@ -69,6 +69,17 @@ export const startArgs = {
 const ERROR_MAX_CHARS = 2000;
 const PAGES_PER_ACTION = 25;
 const ACTION_BUDGET_MS = 5 * 60 * 1000;
+// A running run whose last page is older than this is read as STALLED: its driver is gone
+// (action limit, deploy, a stepper that died) and nobody will advance it until a resume.
+// Derived at read time, never stored. A live driver records a page every few seconds: a
+// page is one mutation (Convex caps a mutation at about a second), the next page follows
+// in the same action loop, and the only gap is the `reschedule(0)` hop to a fresh action
+// every PAGES_PER_ACTION pages or ACTION_BUDGET_MS, a scheduler latency of seconds. Two
+// minutes is more than a hundred times the longest healthy gap and well under the
+// 5-minute action budget, so a live run is never called stalled and a dead one is
+// flagged within two minutes. A run stepped by hand (`autoDrive: false`) reads as stalled
+// two minutes after its last page, which is true: nothing is driving it.
+export const STALL_AFTER_MS = 2 * 60 * 1000;
 
 const zeroProgress = (table: string, total?: number): TableProgress => ({
 	table,
@@ -349,12 +360,15 @@ export const statusValidator = v.union(
 		runId: v.string(),
 		migration: v.string(),
 		dryRun: v.boolean(),
+		// "stalled" is derived: status "running" with no page for STALL_AFTER_MS.
 		status: v.union(
 			v.literal("running"),
+			v.literal("stalled"),
 			v.literal("done"),
 			v.literal("failed"),
 		),
 		epoch: v.number(),
+		stalledForMs: v.union(v.number(), v.null()),
 		error: v.union(v.string(), v.null()),
 		startedAt: v.number(),
 		updatedAt: v.number(),
@@ -370,11 +384,13 @@ export const statusValidator = v.union(
 	}),
 );
 
-export function buildStatus(run: Doc<"migrationRuns">) {
+export function buildStatus(run: Doc<"migrationRuns">, now: number) {
+	const sinceLastPage = now - run.lastPageAt;
+	const stalled = run.status === "running" && sinceLastPage > STALL_AFTER_MS;
 	const tables = run.tables.map((t) => {
 		const total = t.total ?? null;
 		const rowsPerMin =
-			t.examined > 0 && t.activeMs > 0
+			!stalled && t.examined > 0 && t.activeMs > 0
 				? (t.examined * 60_000) / t.activeMs
 				: null;
 		const percent =
@@ -412,8 +428,9 @@ export function buildStatus(run: Doc<"migrationRuns">) {
 		runId: run.runId,
 		migration: run.migration,
 		dryRun: run.dryRun,
-		status: run.status,
+		status: stalled ? ("stalled" as const) : run.status,
 		epoch: run.epoch,
+		stalledForMs: stalled ? sinceLastPage : null,
 		error: run.error ?? null,
 		startedAt: run.startedAt,
 		updatedAt: run.updatedAt,
@@ -431,5 +448,5 @@ export function buildStatus(run: Doc<"migrationRuns">) {
 
 export async function readStatus(ctx: { db: DatabaseReader }, runId: string) {
 	const run = await findRun(ctx, runId);
-	return run === null ? null : buildStatus(run);
+	return run === null ? null : buildStatus(run, Date.now());
 }
