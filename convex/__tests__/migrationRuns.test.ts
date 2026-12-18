@@ -283,10 +283,11 @@ describe("migrationRuns: backfill_org_stamp", () => {
 		for (const table of TABLE_ORDER) {
 			expect(byTable(end, table).written).toBe(inv[table].toWrite);
 		}
-		const unstamped = await t.run(async (ctx) =>
-			(await ctx.db.query("missions").collect()).filter(
-				(r) => r.orgId === undefined,
-			).length,
+		const unstamped = await t.run(
+			async (ctx) =>
+				(await ctx.db.query("missions").collect()).filter(
+					(r) => r.orgId === undefined,
+				).length,
 		);
 		expect(unstamped).toBe(inv.missions.undecidable);
 	});
@@ -315,10 +316,11 @@ describe("migrationRuns: backfill_org_stamp", () => {
 			runId: started.runId,
 		})) as Status;
 		expect(byTable(afterThrow, "missions").examined).toBe(4);
-		const stampedRows = await t.run(async (ctx) =>
-			(await ctx.db.query("missions").collect()).filter(
-				(r) => r.orgId !== undefined,
-			).length,
+		const stampedRows = await t.run(
+			async (ctx) =>
+				(await ctx.db.query("missions").collect()).filter(
+					(r) => r.orgId !== undefined,
+				).length,
 		);
 		// 4 rows examined = the data written for 4 rows, no more: 1 pre-stamped + the
 		// stampable ones among the first four (sigma, nadia, sigma, nadia).
@@ -364,10 +366,11 @@ describe("migrationRuns: backfill_org_stamp", () => {
 		for (const table of TABLE_ORDER) {
 			expect(byTable(dryEnd, table).written).toBe(0);
 		}
-		const untouched = await t.run(async (ctx) =>
-			(await ctx.db.query("missions").collect()).filter(
-				(r) => r.orgId === undefined,
-			).length,
+		const untouched = await t.run(
+			async (ctx) =>
+				(await ctx.db.query("missions").collect()).filter(
+					(r) => r.orgId === undefined,
+				).length,
 		);
 		expect(untouched).toBe(inv.missions.toWrite + inv.missions.undecidable);
 
@@ -490,10 +493,13 @@ describe("migrationRuns: clerkOrgIdCoverage:backfill", () => {
 				skipped: 0,
 			});
 			for (let i = 0; i < 50; i++) {
-				const r: FunctionReturnType<typeof COVERAGE.backfill> = await t.mutation(
-					COVERAGE.backfill,
-					{ table, dryRun: true, cursor, pageSize: 2 },
-				);
+				const r: FunctionReturnType<typeof COVERAGE.backfill> =
+					await t.mutation(COVERAGE.backfill, {
+						table,
+						dryRun: true,
+						cursor,
+						pageSize: 2,
+					});
 				o.examined += r.examined;
 				o.alreadyDone += r.alreadyFilled;
 				o.toWrite += r.toFill;
@@ -546,13 +552,12 @@ describe("migrationRuns: clerkOrgIdCoverage:backfill", () => {
 		expect(end.status).toBe("done");
 		expectSumsEqual(end, inv);
 		expect(byTable(end, "tasks").written).toBe(inv.tasks.toWrite);
-		const withoutId = await t.run(async (ctx) =>
-			(await ctx.db.query("tasks").collect()).filter(
-				(r) => r.clerkOrgId === undefined,
-			).length,
+		const withoutId = await t.run(
+			async (ctx) =>
+				(await ctx.db.query("tasks").collect()).filter(
+					(r) => r.clerkOrgId === undefined,
+				).length,
 		);
-		expect(withoutId).toBe(
-			inv.tasks.undecidable + inv.tasks.skipped,
-		);
+		expect(withoutId).toBe(inv.tasks.undecidable + inv.tasks.skipped);
 	});
 });
