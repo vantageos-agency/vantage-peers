@@ -34,7 +34,7 @@
  */
 import { readFileSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { beforeAll, describe, expect, test } from "vitest";
 import { internal } from "../_generated/api";
 import * as licensesModule from "../licenses";

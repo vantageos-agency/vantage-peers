@@ -11,7 +11,7 @@
  * replay (idempotent second call with the same name set) does not mint a
  * second one.
  */
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
@@ -49,12 +49,15 @@ async function sha256Hex(raw: string): Promise<string> {
 		.join("");
 }
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("oauth:provisionOrganization — seat refresh token", () => {
 	test("fresh provision mints a refresh token per seat, 30-day life, linked to the access token row", async () => {
 		const t = createTestConvex();
 		const before = Date.now();
-		const result = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "renew-org-alpha",
 			clerkOrgId: testClerkOrgId("renew-org-alpha"),
 			displayName: "Renew org alpha",
@@ -109,15 +112,13 @@ describe("oauth:provisionOrganization — seat refresh token", () => {
 
 	test("replay does not mint a second refresh token for the same seat", async () => {
 		const t = createTestConvex();
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "renew-org-beta",
 			clerkOrgId: testClerkOrgId("renew-org-beta"),
 			displayName: "Renew org beta",
 			orchestrators: [{ name: "orch-renew-b" }],
 		});
-		const replay = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const replay = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "renew-org-beta",
 			clerkOrgId: testClerkOrgId("renew-org-beta"),
 			displayName: "Renew org beta",

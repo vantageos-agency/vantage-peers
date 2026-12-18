@@ -64,6 +64,10 @@ const orgAdminIdentity = (subject: string, org: string) => ({
 	orgRole: "org:admin",
 });
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("orgMembership — provisioning writes an idempotent audit row", () => {
 	test("provisioning an org twice leaves exactly ONE membership row, not two", async () => {
 		const t = createT();
@@ -103,13 +107,12 @@ describe("orgMembership — provisioning writes an idempotent audit row", () => 
 		expect(rows[0].role).toBe("admin");
 	});
 
-	test("master path (callerToken) records nothing in orgMembership", async () => {
+	test("fleet-master path (service account) records nothing in orgMembership", async () => {
 		const previous = process.env.BEARER_SECRET_MASTER;
 		process.env.BEARER_SECRET_MASTER = "test-master-secret-membership";
 		try {
 			const t = createT();
-			await t.mutation(api.oauth.provisionOrganization, {
-				callerToken: "test-master-secret-membership",
+			await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "org-membership-master",
 				clerkOrgId: testClerkOrgId("org-membership-master"),
 				displayName: "Master Path Org",

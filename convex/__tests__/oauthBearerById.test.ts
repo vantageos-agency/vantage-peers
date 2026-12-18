@@ -129,6 +129,10 @@ async function mintSeatToken(
 const lookup = (t: T, tokenHash: string) =>
 	asService(t).query(api.oauth.getAccessTokenByHash, { tokenHash });
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("a seat token is bound to the agent ID of its profile", () => {
 	test("PRESENT: the token follows profile.agentId, and a rename changes the label, not the agent", async () => {
 		const t = createT();
@@ -360,8 +364,7 @@ describe("user bearers minted from a Clerk JWT are revocable and capped", () => 
 describe("the master secret leaves no digest of itself in the audit log", () => {
 	test("provisionOrganization by master token records an actor digest that is not sha256(secret)", async () => {
 		const t = createT();
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: "test-master-token",
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-audit",
 			clerkOrgId: testClerkOrgId("org-audit"),
 			displayName: "Org Audit",

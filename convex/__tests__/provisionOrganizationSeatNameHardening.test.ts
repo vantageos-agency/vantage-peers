@@ -26,7 +26,7 @@
  *      `provisionOrganization`, checked directly below).
  */
 
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../_generated/api";
 import { findSeatNameCollision } from "../oauth";
@@ -52,6 +52,10 @@ afterEach(() => {
 });
 
 const createT = () => convexTest(schema, modules);
+
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
 
 describe("findSeatNameCollision — fail-closed on the scan bound", () => {
 	test("POLE DENY: a client_org_mapping scan that exactly fills the injected limit refuses instead of certifying free", async () => {
@@ -180,8 +184,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 		});
 
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "org-vs-unmapped-fleet",
 				clerkOrgId: testClerkOrgId("org-vs-unmapped-fleet"),
 				displayName: "Org vs unmapped fleet",
@@ -192,8 +195,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 
 	test("POLE ALLOW: a fresh name with no memory, mapping, or profile is accepted", async () => {
 		const t = createT();
-		const result = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-fresh-memory-check",
 			clerkOrgId: testClerkOrgId("org-fresh-memory-check"),
 			displayName: "Org fresh memory check",
@@ -208,8 +210,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 		// self-collide against anything the memory check would see, since
 		// the check only runs on the brand-new-org path, never on replay).
 		const t = createT();
-		const first = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-replay-memory-check",
 			clerkOrgId: testClerkOrgId("org-replay-memory-check"),
 			displayName: "Org replay memory check",
@@ -217,8 +218,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 		});
 		expect(first.replay).toBe(false);
 
-		const second = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const second = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-replay-memory-check",
 			clerkOrgId: testClerkOrgId("org-replay-memory-check"),
 			displayName: "Org replay memory check",
