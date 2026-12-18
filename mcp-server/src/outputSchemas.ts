@@ -786,19 +786,21 @@ export const billingSummaryByProjectServedOutputSchema = z.looseObject({
 				totalMinutes: z
 					.number()
 					.describe(
-						"The measured working minutes of its done tasks in the period.",
+						"The minutes worked in the period: closed work segments clipped to it. A task's start-to-end span is never part of it.",
 					),
 				taskCount: z
 					.number()
-					.describe("How many of its done tasks carry a measured duration."),
+					.describe("How many of its done tasks contributed minutes in the period."),
 				legacyTaskCount: z
 					.number()
 					.describe(
-						"How many of those tasks were timed the legacy way (start to close, not work segments).",
+						"How many done tasks completed in the period have no closed segment and a stored legacy duration; reported apart, not billed.",
 					),
 				legacyMinutes: z
 					.number()
-					.describe("The part of totalMinutes timed the legacy way."),
+					.describe(
+						"The stored span of those legacy tasks. It is NOT part of totalMinutes.",
+					),
 			}),
 		)
 		.describe(
@@ -844,6 +846,54 @@ export const billingSummaryByProjectServedOutputSchema = z.looseObject({
 		.describe(
 			"True when the scan hit its cap, so the totals are incomplete: narrow the period and ask again.",
 		),
+	segmentCeilingMinutes: z
+		.number()
+		.nullable()
+		.optional()
+		.describe(
+			"The longest single segment billed, in minutes, or null when no ceiling is configured (then no segment was held back or flagged).",
+		),
+	toCorrect: z
+		.array(
+			z.looseObject({
+				taskId: rowId("The task holding the over-long segment."),
+				project: z.string().describe("Its project."),
+				segmentStart: ms("When the segment started"),
+				segmentEnd: ms("When the segment ended"),
+				rawMinutes: z
+					.number()
+					.describe("Its full length in minutes, before clipping to the period."),
+			}),
+		)
+		.optional()
+		.describe(
+			"Closed segments overlapping the period that are longer than the ceiling: not summed, listed to be corrected. At most 200.",
+		),
+	toCorrectTruncated: z
+		.boolean()
+		.optional()
+		.describe("True when toCorrect was cut at its cap."),
+	noTimeCount: z
+		.number()
+		.optional()
+		.describe(
+			"Done tasks completed in the period with a project and no closed segment: never billed, never counted as zero.",
+		),
+	noTimeTasks: z
+		.array(
+			z.looseObject({
+				taskId: rowId("The done task with no closed segment."),
+				assignedTo: z.string().describe("Who it is assigned to."),
+				project: z.string().describe("Its project."),
+				completedAt: ms("When it closed"),
+			}),
+		)
+		.optional()
+		.describe("The tasks counted in noTimeCount, at most 200."),
+	noTimeTasksTruncated: z
+		.boolean()
+		.optional()
+		.describe("True when noTimeTasks was cut at its cap."),
 });
 
 // ── writes: the handler builds the answer from a fixed set of keys ───────────

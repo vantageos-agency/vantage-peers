@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **`billing_summary_by_project` bills closed work segments clipped to the period, never a task's start-to-end span.** `tasks:billingSummaryByProject` sums the overlap of each closed `workSegments[]` entry with `[startDate, endDate]`; a task opened in July and closed in September bills only its September minutes, legacy tasks (no segment) contribute 0 and are listed in `noTimeTasks`/`noTimeCount` instead of being summed from their span, an open segment is not summed, and a task closed after the period still counts for its in-period segments. A segment longer than the ceiling (data: `taskClosureConfig` key `billingSegmentCeilingMinutes`; no row means `segmentCeilingMinutes: null` and nothing flagged) is not summed and is listed in `toCorrect`. `legacyMinutes` is now reported apart from `totalMinutes`. New fields are additive, no new argument. Pinned by `convex/__tests__/billingSummarySegments.test.ts` (task k17d4e09m026jvsmpgv2bmn00s8hh68z).
