@@ -1812,9 +1812,8 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 			// The key is the PERMANENT Clerk org id (`org_…`), joined through
 			// `clientOrgMapping:getByClerkOrgId` — the one helper authorize.ts
 			// already uses (`lookupOrgMappingByOrgId`). No slug door and no slug
-			// fallback: a slug is a label, the verified id is the key (task
-			// k171yxx5v2nsa1srxtks1y48bx8fsj40 — the id was once handed to the
-			// slug door, which refused every client org).
+			// fallback: a slug is a label, the verified id is the key (the id
+			// was once handed to the slug door, which refused every client org).
 			let mapping: OrgMappingById = null;
 			try {
 				mapping = await lookupOrgMappingByOrgId(orgId);
