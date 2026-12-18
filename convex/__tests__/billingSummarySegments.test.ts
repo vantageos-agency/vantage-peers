@@ -158,7 +158,9 @@ describe("billingSummaryByProject bills closed segments clipped to the period", 
 			workSegments: [{ start: at(9, 30, 23, 0), end: at(10, 1, 1, 0) }],
 		});
 		const r = await summary(t);
-		expect(minutesOf(r, "p")).toBe(60);
+		// endDate is inclusive and sits 1 ms before October: 60 minutes less 1 ms.
+		expect(minutesOf(r, "p")).toBeCloseTo(60, 3);
+		expect(minutesOf(r, "p")).toBe(60 - 1 / 60_000);
 	});
 
 	test("(c) a task completed after endDate with a segment inside the period is counted", async () => {
