@@ -4,7 +4,7 @@
  * CLAIM THAT JUSTIFIES IT.
  *
  * A public mutation that throws for a caller with no organisation carries a
- * `write-contract:` marker saying why no client render can reach the throw. The
+ * `write-contract` marker saying why no client render can reach the throw. The
  * marker is a CLAIM about the dashboard, and nothing checked it: seven task
  * doors and a dozen others said "0 hits in vantage-peers-dashboard" while the
  * dashboard calls them through `useMutation` (`components/tasks/task-detail-
@@ -79,7 +79,7 @@ const DASHBOARD_CALLED: Record<string, readonly string[]> = {
 const NO_DASHBOARD_CLAIM =
 	/0 hits in (?:the )?vantage-peers-dashboard|0 dashboard hit|MCP-transport-only|no caller exists outside convex-test/;
 
-/** The `write-contract:` marker text of `export const <fn> = mutation(` in a module. */
+/** The `write-contract` marker text of `export const <fn> = mutation(` in a module. */
 function markerOf(moduleName: string, fn: string): string | null {
 	const source = readFileSync(resolve(CONVEX_DIR, `${moduleName}.ts`), "utf8");
 	const open = new RegExp(`^export const ${fn} = mutation\\(`, "m").exec(
@@ -89,7 +89,7 @@ function markerOf(moduleName: string, fn: string): string | null {
 	const rest = source.slice(open.index + open[0].length);
 	const next = rest.search(/^export const /m);
 	const block = next === -1 ? rest : rest.slice(0, next);
-	const at = block.indexOf("write-contract:");
+	const at = block.indexOf("write-contract");
 	if (at === -1) return null;
 	// The marker is a run of `//` comment lines.
 	const lines = block.slice(at).split("\n");
