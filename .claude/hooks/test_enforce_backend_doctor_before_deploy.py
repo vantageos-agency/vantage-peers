@@ -643,6 +643,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "cd80257d1867839101ac168dab61d1c5495ef54f",
             # R-55 22 -> 21, missions.list / briefingNotes.list page by createdBefore before the bound (task k17fyg55yee3mrxegwq13an69x8cg8em)
             "a44bc6551517f1485953f9185f850dfb90b7c63f",
+            # CR-2 235 -> 231, R-4 33 -> 31, R-55 21 -> 20, M9 review routing by agent ID (task k17dzmdkc72paket9s64089f6n8fzad6)
+            "2f8357426ba5d8a1ca8b25744d86547cd1310c8b",
         }
         line = entry["output_line"]
         assert line.startswith((f"{rule}: ", f"{rule} VERDICT: ")), rule
