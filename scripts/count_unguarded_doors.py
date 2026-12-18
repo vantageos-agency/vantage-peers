@@ -34,8 +34,9 @@ own declaration:
   2. extract the mechanism(s) the reason NAMES — every function-call-shaped
      identifier in the reason, i.e. an identifier immediately followed by `(`
      (e.g. `scopeFilterList(`, `scopeFilterGet(`, `listTasksGate(`);
-  3. verify at least one such named mechanism identifier actually appears,
-     call-shaped, in that door's OWN handler slice.
+  3. verify EVERY such named mechanism identifier actually appears,
+     call-shaped, in that door's OWN handler slice (a reason naming two is
+     not satisfied by either one alone).
 
   IMPORTANT — what `guarded` DOES and DOES NOT assert for a `filtered` door.
   `guarded` means the door's OWN reason names a mechanism AND a call-shaped
@@ -50,7 +51,7 @@ own declaration:
 
   - GUARDED   — kind is `master` / `read` / `write` / `from` (the envelope
                 enforces it before the handler runs), OR kind is `filtered`
-                AND its reason NAMES a mechanism AND that mechanism is present
+                AND its reason NAMES a mechanism AND EVERY named mechanism is present
                 (call-shaped) in the handler slice (textual presence — see the
                 IMPORTANT caveat above; in `--dataflow` mode the mechanism's
                 result must also be consumed, not discarded).
@@ -63,7 +64,7 @@ own declaration:
   - UNGUARDED — kind is `filtered`, it is not identity-bound, AND EITHER (a) its reason names NO
                 mechanism (no call-shaped identifier — nobody wrote what
                 guards the rows), OR (b) its reason names a mechanism that is
-                ABSENT from the handler slice. Case (b) is the LYING
+                ABSENT from the handler slice (any one of several named). Case (b) is the LYING
                 declaration — a door that claims a guard it does not run. No
                 central marker list can catch case (b); only reading the
                 door's own declaration against its own handler can.
@@ -539,13 +540,13 @@ def _classify_filtered(
 ) -> tuple[bool, tuple[str, ...]]:
     """Per-door DECLARED-AND-VERIFIED rule for a `filtered` door. Returns
     (verified, named_mechanisms). `verified` is True iff the reason names at
-    least one mechanism AND at least one named mechanism is present,
-    call-shaped, in the handler slice. A reason that names no mechanism, or
-    names only mechanism(s) absent from the handler (the LYING declaration),
-    yields False.
+    least one mechanism AND EVERY named mechanism is present, call-shaped, in
+    the handler slice. A reason that names no mechanism, or names any
+    mechanism absent from the handler (the LYING declaration, even when
+    another named mechanism is applied), yields False.
 
     When `dataflow` is True (--dataflow mode, Eta #1242 M3), textual presence
-    is not enough: at least one named mechanism must additionally have its
+    is not enough: every named mechanism must additionally have its
     RESULT CONSUMED (see `_mechanism_result_consumed`), so a dead call whose
     return value is discarded reads as UNGUARDED."""
     mechanisms = _reason_named_mechanisms(reason)
@@ -556,13 +557,15 @@ def _classify_filtered(
     # names the same mechanisms, is outside it either way.
     code = _masked(handler_text)
     if dataflow:
-        verified = any(
+        verified = bool(mechanisms) and all(
             _mechanism_in_handler(m, code)
             and _mechanism_result_consumed(m, code)
             for m in mechanisms
         )
     else:
-        verified = any(_mechanism_in_handler(m, code) for m in mechanisms)
+        verified = bool(mechanisms) and all(
+            _mechanism_in_handler(m, code) for m in mechanisms
+        )
     return verified, mechanisms
 
 

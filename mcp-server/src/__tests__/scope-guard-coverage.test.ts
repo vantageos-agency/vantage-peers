@@ -13,7 +13,7 @@
  * post-query rows). A `filtered`-kind door is guarded by a PER-DOOR
  * DECLARED-AND-VERIFIED rule, NOT by a central marker list: the door's own
  * `reason` must NAME a mechanism (a call-shaped identifier `ident(`, e.g.
- * `scopeFilterList(`/`scopeFilterGet(`/`listRowsScopedTo(`) AND that named
+ * `scopeFilterList(`/`scopeFilterGet(`/`listRowsScopedTo(`) AND EVERY named
  * mechanism must actually appear, call-shaped, in the door's own handler
  * slice. A reason naming no mechanism => unguarded; a reason naming a
  * mechanism absent from the handler (a LYING declaration) => unguarded.
@@ -347,9 +347,11 @@ function classify(door: DerivedDoor, sut?: SourceUnderTest): Bucket {
 	const body = src.slice(range[0], range[1]);
 	const maskedBody = maskedSrc.slice(range[0], range[1]);
 	const mechanisms = reasonNamedMechanisms(extractReason(door));
-	const verified = mechanisms.some((mech) =>
-		mechanismInHandler(mech, maskedBody),
-	);
+	// EVERY mechanism the reason names must be applied: a reason naming two is
+	// not satisfied by either one alone.
+	const verified =
+		mechanisms.length > 0 &&
+		mechanisms.every((mech) => mechanismInHandler(mech, maskedBody));
 	if (verified) return "guarded";
 	// The caller gate lives in the Convex door (IDENTITY-BOUND above).
 	return identityBoundDoorsOf(body, maskedBody, REAL_IDENTITY).length > 0
@@ -618,8 +620,8 @@ describe("a filtered door's mechanism is read on masked handler code only", () =
 		"const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, row, [";
 	const MEMORY_FILTER =
 		"const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);";
-	const REASON_TEXT =
-		"scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)";
+	// get_memory's reason names the one mechanism it applies (#1914).
+	const REASON_TEXT = "scopeFilterGet(oauthCtx,...)";
 
 	const realDoor = (name: string): DerivedDoor => {
 		const d = DOORS.find((x) => x.name === name);
