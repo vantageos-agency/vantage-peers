@@ -150,6 +150,8 @@ async function world() {
 				completedAt: 1000,
 				actualMinutes: 30,
 				durationSource: "segments",
+				// billing reads closed segments clipped to the period (0..10_000)
+				workSegments: [{ start: 0, end: 1000 }],
 				project: `${slug}-project`,
 				missionId: mission,
 				createdBy: name,

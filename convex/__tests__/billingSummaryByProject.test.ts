@@ -3,14 +3,19 @@
  * convex/__tests__/billingSummaryByProject.test.ts
  *
  * Day 130 (k17dhcmzqafve1ayzvh833kf558ae019) deliverable #6 — billing
- * consolidation query: sums `actualMinutes` grouped by project over a
- * period. Refacturation base.
+ * consolidation query: sums work minutes grouped by project over a
+ * period. Refacturation base. Since k17d4e09m026jvsmpgv2bmn00s8hh68z the
+ * minutes are the CLOSED SEGMENTS clipped to the period (billingSummarySegments
+ * .test.ts pins the rule); the seed below gives each measured task one closed
+ * segment of `actualMinutes` ending at its completedAt.
  */
 
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
+
+const WEEK = 7 * 86_400_000;
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -36,6 +41,13 @@ async function seedDoneTask(
 			status: "done" as const,
 			project,
 			actualMinutes,
+			...(actualMinutes !== undefined && actualMinutes > 0
+				? {
+						workSegments: [
+							{ start: completedAt - actualMinutes * 60_000, end: completedAt },
+						],
+					}
+				: {}),
 			completedAt,
 			createdBy: "sigma",
 			createdAt: completedAt - 1000,
@@ -58,7 +70,7 @@ describe("tasks.billingSummaryByProject", () => {
 		await seedDoneTask(t, "vantage-immo", undefined, now - 500);
 
 		const result = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.tasks.billingSummaryByProject, {
-			startDate: now - 10_000,
+			startDate: now - WEEK,
 			endDate: now,
 		});
 
@@ -119,7 +131,7 @@ describe("tasks.billingSummaryByProject", () => {
 		// The billable task: recent completedAt, squarely inside the window, but
 		// created AFTER all filler rows so it sorts after them in by_status
 		// (status, createdAt) index order.
-		const windowStart = now - 10_000;
+		const windowStart = now - WEEK;
 		const windowEnd = now;
 		await seedDoneTask(t, "target-project", 3, now - 500);
 
@@ -142,7 +154,7 @@ describe("tasks.billingSummaryByProject", () => {
 		await seedDoneTask(t, "corrupt-project", -2377, now - 1500); // corrupt row
 
 		const result = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.tasks.billingSummaryByProject, {
-			startDate: now - 10_000,
+			startDate: now - WEEK,
 			endDate: now,
 		});
 
@@ -181,7 +193,7 @@ describe("tasks.billingSummaryByProject", () => {
 		await seedDoneTask(t, "small-window-project", 15, now - 500);
 
 		const result = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.tasks.billingSummaryByProject, {
-			startDate: now - 10_000,
+			startDate: now - WEEK,
 			endDate: now,
 		});
 
@@ -199,7 +211,7 @@ describe("tasks.billingSummaryByProject", () => {
 		await seedDoneTask(t, "beta-project", 40, now - 1000);
 
 		const result = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.tasks.billingSummaryByProject, {
-			startDate: now - 10_000,
+			startDate: now - WEEK,
 			endDate: now,
 			project: "alpha-project",
 		});
