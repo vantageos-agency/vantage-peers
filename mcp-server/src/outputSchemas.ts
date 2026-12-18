@@ -786,7 +786,7 @@ export const billingSummaryByProjectServedOutputSchema = z.looseObject({
 				totalMinutes: z
 					.number()
 					.describe(
-						"The measured working minutes of its done tasks in the period.",
+						"Agent run time: the sum of each done task's own measured working minutes in the period (tasks run in parallel each count in full; see wallClockMinutes).",
 					),
 				taskCount: z
 					.number()
@@ -799,6 +799,24 @@ export const billingSummaryByProjectServedOutputSchema = z.looseObject({
 				legacyMinutes: z
 					.number()
 					.describe("The part of totalMinutes timed the legacy way."),
+				wallClockMinutes: z
+					.number()
+					.optional()
+					.describe(
+						"Orchestrator wall-clock: per assignee, the union of the spans their tasks were worked (overlaps merged), summed. totalMinutes is the agent run time; this is the clock.",
+					),
+				overlapMinutes: z
+					.number()
+					.optional()
+					.describe(
+						"totalMinutes minus wallClockMinutes: time counted more than once because one assignee's tasks ran in parallel. Not clamped.",
+					),
+				wallClockUnmeasuredTaskCount: z
+					.number()
+					.optional()
+					.describe(
+						"Tasks with minutes but no work span to place on the clock; their minutes sit in wallClockMinutes as they are, never as an overlap.",
+					),
 			}),
 		)
 		.describe(

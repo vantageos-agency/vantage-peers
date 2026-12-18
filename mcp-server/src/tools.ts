@@ -1041,7 +1041,9 @@ export const BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION =
 	"EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149. " +
 	"unattributedTaskCount is split into noProjectCount (done task with no project, whatever its duration) and noDurationCount (a project but no measured duration); a task with neither counts in noProjectCount only. " +
 	"Pass listNoDuration=true to also get noDurationTasks [{taskId, assignedTo, project, completedAt}] (at most 200; noDurationTasksTruncated says when it is cut). " +
-	"A duration is never estimated. Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{ taskId, assignedTo, project, completedAt }], noDurationTasksTruncated?, invalidDurationTaskCount, truncated }: legacyMinutes is the part of totalMinutes timed from start to close rather than by work segments, invalidDurationTaskCount the done tasks left out for a negative duration.";
+	"A duration is never estimated. " +
+	"Per project, totalMinutes is AGENT RUN TIME (each task's own minutes, parallel tasks count in full); wallClockMinutes is the ORCHESTRATOR WALL-CLOCK (per assignee, overlapping spans merged); overlapMinutes = totalMinutes - wallClockMinutes. " +
+	"Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes, wallClockMinutes, overlapMinutes, wallClockUnmeasuredTaskCount}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{ taskId, assignedTo, project, completedAt }], noDurationTasksTruncated?, invalidDurationTaskCount, truncated }: legacyMinutes is the part of totalMinutes timed from start to close rather than by work segments, invalidDurationTaskCount the done tasks left out for a negative duration.";
 
 export const billingSummaryByProjectArgsSchema = z.object({
 	project: z
