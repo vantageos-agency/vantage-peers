@@ -45,6 +45,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { deleteBodyChunks } from "../briefingNoteBodies";
 import { internal } from "../_generated/api";
+import { unblockWaitersOn } from "../tasks";
 import {
 	ORG_ADMIN_ROLES,
 	type OrgScope,
@@ -393,6 +394,9 @@ export async function performErase(
 // version, so an unedited latest memory triggers no scan and is erasable in any namespace.
 export const CHAIN_SCAN_CAP = 2000;
 
+/** Statuses of a task that can still be handed out or started: the only ones whose dependsOn is read. */
+const LIVE_TASK_STATUSES = ["todo", "in_progress", "review", "blocked", "parked"] as const;
+
 /** Every row of the "updates" chain `root` belongs to (both directions), root first. */
 export async function collectMemoryChain(
 	ctx: MutationCtx,
@@ -539,10 +543,65 @@ async function eraseTableRow(
 		case "missions":
 			await ctx.db.delete(id as Id<"missions">);
 			return cascaded;
-		case "tasks":
-			await ctx.db.delete(id as Id<"tasks">);
+		case "tasks": {
+			// What happens to everything that points at, or hangs off, a task. Each decision:
+			//  - work segments, the mission link, deliverable and queue fields are FIELDS of
+			//    the row: they go with it.
+			//  - messages and receipts that mention the task id are KEPT. They belong to their
+			//    sender and recipients, not to the task; erasing them would erase another
+			//    party's record.
+			//  - `dependsOn` of other tasks: the erased id is REMOVED from every task of the
+			//    SAME organisation that lists it. Left in place, next_task skips the dependent
+			//    forever (a dependency that does not exist is not done) while tasks:start lets
+			//    it start. Only a LIVE task (todo, in_progress, review, blocked, parked) is
+			//    read: a closed task (done, cancelled, failed) is never handed out or started
+			//    again, and its status index can hold thousands of rows, so its dangling id is
+			//    left and not counted. A live status holding more than CHAIN_SCAN_CAP rows
+			//    REFUSES the erase, nothing erased, like the memory chain.
+			//  - `blockedOnTaskId` of other tasks: every waiter of the SAME organisation is
+			//    released through the helper the completion path uses (unblockWaitersOn,
+			//    outcome "erased"): status "todo", pointer cleared, one notice. A waiter of
+			//    another organisation is never touched (a cross-tenant reference cannot be
+			//    created by the same-tenant rules; if one exists it is left and not reported).
+			const taskId = id as Id<"tasks">;
+			const orgId = typeof row.clerkOrgId === "string" ? row.clerkOrgId : undefined;
+			if (orgId !== undefined) {
+				const dependents: Doc<"tasks">[] = [];
+				for (const status of LIVE_TASK_STATUSES) {
+					const page = await ctx.db
+						.query("tasks")
+						.withIndex("by_orgId_status_clerk_id", (q) =>
+							q.eq("clerkOrgId", orgId).eq("status", status),
+						)
+						.take(CHAIN_SCAN_CAP + 1);
+					if (page.length > CHAIN_SCAN_CAP) {
+						throw new ConvexError(
+							`ERASE_TASK_SCAN_TOO_LARGE: the organisation holds more than ${CHAIN_SCAN_CAP} "${status}" tasks, so the tasks that depend on this one cannot all be found; nothing was erased — ${JSON.stringify({ cap: CHAIN_SCAN_CAP, status })}`,
+						);
+					}
+					for (const task of page) {
+						if (task.dependsOn?.includes(taskId)) dependents.push(task);
+					}
+				}
+				const now = Date.now();
+				for (const task of dependents) {
+					await ctx.db.patch(task._id, {
+						dependsOn: (task.dependsOn ?? []).filter((dep) => dep !== taskId),
+						updatedAt: now,
+					});
+				}
+				cascaded.dependentsUnlinked = dependents.length;
+				// before the delete: the helper reads the row it is releasing waiters of
+				cascaded.blockedReleased = await unblockWaitersOn(ctx, taskId, now, "erased", orgId);
+			}
+			await ctx.db.delete(taskId);
 			return cascaded;
+		}
 		case "recurringTasks":
+			// Nothing references a recurring task id: no other table stores a
+			// v.id("recurringTasks"), and the tasks it spawned carry no back-link to it
+			// (measured: grep of v.id("recurringTasks") over convex/ finds only the
+			// recurringTasks.ts arguments and returns). The row goes alone.
 			await ctx.db.delete(id as Id<"recurringTasks">);
 			return cascaded;
 		case "diary":
