@@ -1,0 +1,4 @@
+---
+section: Added
+---
+- **VantagePeers Cloud: the MCP server declares its manifest and the hosts it is distributed on (task k17dxx8fpzh04kmyy99g4pketd8hd60a).** `mcp-server/mcp-server.json` carries the name, version, both transports (stdio and Streamable HTTP at `https://mcp.vantagepeers.com/mcp`), the capabilities and `distribution.targets` = claude, claude-code, cursor, vscode. mcp-doctor 0.40.0 on the tree: C-18 non-conforming -> present, S-45 absent -> present, S-46 absent -> judged (served half: CIMD and DCR offered, VS Code loopback and vscode.dev redirects accepted). C-37 now reads non-conforming: VantagePeers Cloud has no Claude connector-directory or Cursor marketplace entry yet. `chatgpt` is added once `/.well-known/openai-apps-challenge` is served (#1908). Version parity with `package.json` is pinned by `mcp-server/test/mcp-server-manifest.test.ts`.

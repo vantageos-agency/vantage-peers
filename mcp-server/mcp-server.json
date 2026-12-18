@@ -1,0 +1,18 @@
+{
+	"name": "vantage-peers-mcp",
+	"title": "VantagePeers Cloud",
+	"version": "8.1.0",
+	"description": "Hosted remote MCP server: persistent memory, messaging, tasks and missions for teams of AI agents, one organisation per signed-in identity.",
+	"url": "https://mcp.vantagepeers.com/mcp",
+	"transport": {
+		"stdio": { "command": "node", "args": ["dist/server.js"] },
+		"streamableHttp": { "url": "https://mcp.vantagepeers.com/mcp" }
+	},
+	"capabilities": {
+		"tools": { "listChanged": false },
+		"resources": {}
+	},
+	"distribution": {
+		"targets": ["claude", "claude-code", "cursor", "vscode"]
+	}
+}
