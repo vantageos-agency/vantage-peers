@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 // @ts-expect-error plain ESM script shared with the build, no type declarations
-import { checkStamp } from "../../scripts/dist-stamp.mjs";
+import { checkStamp, writeStamp } from "../../scripts/dist-stamp.mjs";
 
 export function ensureFreshDist(pkgRoot: string): {
 	rebuilt: boolean;
@@ -21,8 +21,9 @@ export function ensureFreshDist(pkgRoot: string): {
 	if (before.fresh) return { rebuilt: false, reason: before.reason };
 
 	// --ignore-scripts: skip pre/postbuild (the boot-check smoke is not needed
-	// to read the tool list); the build script itself, which writes the stamp,
-	// still runs.
+	// to read the tool list). The stamp is written here, after the build this
+	// function ran itself succeeded; a dist built by plain `npm run build`
+	// carries none and is therefore rebuilt and stamped.
 	const build = spawnSync("npm", ["run", "build", "--ignore-scripts"], {
 		cwd: pkgRoot,
 		encoding: "utf-8",
@@ -33,6 +34,7 @@ export function ensureFreshDist(pkgRoot: string): {
 			`ensureFreshDist: dist is stale (${before.reason}) and "npm run build" failed (status ${build.status}); refusing to use the old dist.\n--- stdout ---\n${build.stdout}\n--- stderr ---\n${build.stderr}`,
 		);
 	}
+	writeStamp(pkgRoot);
 	const after = checkStamp(pkgRoot) as { fresh: boolean; reason: string };
 	if (!after.fresh || !existsSync(join(pkgRoot, "dist", "server.js"))) {
 		throw new Error(
