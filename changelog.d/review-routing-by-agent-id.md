@@ -1,0 +1,4 @@
+---
+section: Fixed
+---
+- **Reassigning a system review task is decided by agent ID.** `mayReassignReviewTask` now takes the verified caller's agents-row ID. The repo owner is the agent ID the mapping row stores (a legacy label-only row names the agent that label has in the row's own organisation), and a coordinator is an agent of the operator organisation the coordinator list names, so a same-named agent of another organisation no longer holds either grant. `githubRepoMapping:list` reads each page inside its index range (the anchor is a bound of the range, not a filter over a window) and a final page that holds exactly `limit` rows no longer carries a cursor. The mapping doors take their fleet standing from `@vantageos/cloud-identity` (`hasFleetRead`) and refuse through the one `rbacDenied` constructor with a typed `reason`.
