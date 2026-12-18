@@ -83,16 +83,22 @@ describe("billing_summary_by_project — name/description/schema contract", () =
 		);
 	});
 
-	it("description is refacturation-base voice: mentions MACHINE-derived actualMinutes, startedAt→completedAt, truncated", () => {
+	it("description states the segment rule: closed segments clipped to the period, span never used, toCorrect, noTime, null ceiling, truncated", () => {
 		expect(
 			BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION.length,
 		).toBeGreaterThanOrEqual(60);
-		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain(
-			"MACHINE-derived actualMinutes",
-		);
-		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain(
-			"startedAt→completedAt",
-		);
+		for (const phrase of [
+			"CLOSED work segments",
+			"clipped to the period",
+			"start-to-end span",
+			"never used",
+			"toCorrect",
+			"noTimeTasks",
+			"segmentCeilingMinutes",
+			"null when none is configured",
+		]) {
+			expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION).toContain(phrase);
+		}
 		expect(BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION.toLowerCase()).toContain(
 			"truncated",
 		);

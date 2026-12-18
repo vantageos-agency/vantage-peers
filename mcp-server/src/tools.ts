@@ -1033,18 +1033,15 @@ export const BILLING_SUMMARY_BY_PROJECT_TOOL_NAME =
 	"billing_summary_by_project";
 
 export const BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION =
-	"Billing/refacturation base — sums the CLOSED WORK SEGMENTS of done tasks, grouped by project, clipped to [from, to]: only the minutes actually worked inside the period count. " +
-	"The start-to-end span of a task (startedAt→completedAt, or its stored actualMinutes) is never used, so a task opened in July and closed in September bills only its September segments; a segment still open is not summed. " +
-	"WHEN: use to build the refacturation base for a client or period, or to audit billed time before invoicing. " +
-	"project is optional — omit to get every project, or pass one to filter the returned rows to a single project. " +
-	"from/to bound the period the segments are clipped to — omit both to count every segment up to now. A task completed after `to` still counts for the segments it holds inside the period. " +
-	"NEVER hides truncation: if the underlying scan hit its cap, `truncated: true` is returned — treat that as a signal to narrow the period and re-query, not as a complete total. " +
+	"Billing base: sums the CLOSED work segments of done tasks per project, clipped to the period [from, to]. Only minutes worked inside the period count: a task's start-to-end span and its stored actualMinutes are never used, so a task opened in July and closed in September bills only its September segments. An open segment is not summed. " +
+	"WHEN: refacturation base for a client or period, or billed-time audit before invoicing. " +
+	"project is optional (omit for every project). from/to are the period the segments are clipped to (omit both to count up to now); a task completed after `to` still counts for its segments inside the period. " +
+	"NEVER hides truncation: truncated: true means the scan hit its cap, so narrow the period and re-query. " +
 	"EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149. " +
-	"A single closed segment longer than the configured ceiling is NOT summed: it is listed in toCorrect [{taskId, project, segmentStart, segmentEnd, rawMinutes}] (at most 200; toCorrectTruncated says when it is cut). segmentCeilingMinutes is the ceiling in force, or null when none is configured — null means nothing was flagged and no segment was held back. " +
-	"A done task completed in the period with a project and no closed segment is never billed and never summed as zero: it is counted in noTimeCount and listed in noTimeTasks [{taskId, assignedTo, project, completedAt}] (at most 200; noTimeTasksTruncated says when it is cut). " +
-	"unattributedTaskCount is split into noProjectCount (done task with no project, whatever its duration) and noDurationCount (a project but no stored duration); a task with neither counts in noProjectCount only. " +
-	"Pass listNoDuration=true to also get noDurationTasks [{taskId, assignedTo, project, completedAt}] (at most 200; noDurationTasksTruncated says when it is cut). " +
-	"A duration is never estimated. Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?, noDurationTasksTruncated?, invalidDurationTaskCount, truncated, segmentCeilingMinutes, toCorrect, toCorrectTruncated, noTimeCount, noTimeTasks, noTimeTasksTruncated }: taskCount counts the tasks that contributed minutes; legacyMinutes is reported apart and is NOT part of totalMinutes (it is the stored span of legacy tasks that have no segment, listed so the old figure can be compared); invalidDurationTaskCount is the done tasks whose stored duration is negative.";
+	"A single closed segment longer than the configured ceiling is NOT summed: it is listed in toCorrect (at most 200). segmentCeilingMinutes is the ceiling in force, or null when none is configured (then nothing is flagged). " +
+	"A done task completed in the period with a project and no closed segment is never billed and never summed as zero: it is counted in noTimeCount and listed in noTimeTasks (at most 200). " +
+	"unattributedTaskCount = noProjectCount (no project) + noDurationCount (a project, no stored duration); listNoDuration=true also returns noDurationTasks (at most 200; noDurationTasksTruncated). " +
+	"Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{taskId, assignedTo, project, completedAt}], noDurationTasksTruncated?, invalidDurationTaskCount, truncated, segmentCeilingMinutes?, toCorrect?[{taskId, project, segmentStart, segmentEnd, rawMinutes}], toCorrectTruncated?, noTimeCount?, noTimeTasks?[{taskId, assignedTo, project, completedAt}], noTimeTasksTruncated? }: taskCount counts the tasks that contributed minutes; legacyMinutes is reported apart and is NOT part of totalMinutes.";
 
 export const billingSummaryByProjectArgsSchema = z.object({
 	project: z
@@ -1058,14 +1055,14 @@ export const billingSummaryByProjectArgsSchema = z.object({
 		.int()
 		.optional()
 		.describe(
-			"The moment the billed period starts, as a millisecond timestamp like the one Date.now() gives: tasks completed at or after it count. Omit to count from the first completed task.",
+			"The moment the billed period starts, as a millisecond timestamp like the one Date.now() gives: tasks completed at or after it are read and work segments are clipped to it (the minutes before it do not count). Omit to count from the first completed task.",
 		),
 	to: z
 		.number()
 		.int()
 		.optional()
 		.describe(
-			"The moment the billed period ends, as a millisecond timestamp like the one Date.now() gives: tasks completed at or before it count. Omit to count until now.",
+			"The moment the billed period ends, as a millisecond timestamp like the one Date.now() gives: work segments are clipped to it (the minutes after it do not count), including those of tasks completed after it. Omit to count until now. A task completed within the period with no work segment is listed in noTimeTasks.",
 		),
 	listNoDuration: z
 		.boolean()
