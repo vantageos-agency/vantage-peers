@@ -61,7 +61,7 @@ beforeEach(async () => {
 				clerkOrgSlug: slug,
 				clerkOrgId: testClerkOrgId(slug),
 				allowedOrchestrators: [...roster],
-				scopes: ["vantage:read", "vantage:write"],
+				scopes: ["vantage:read", "vantage:write", "view-own-tasks", "view-own-missions"],
 				displayName: slug,
 				isActive: true,
 				createdAt: now,
