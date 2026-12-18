@@ -86,7 +86,7 @@ const asMaster = (t: T) =>
 /** Awaits a refused call and returns the structured ConvexError payload. */
 async function refusalOf(call: Promise<unknown>): Promise<{
 	text: string;
-	payload: { registration: string; orgSlug: string | null; reason: string };
+	payload: Record<string, string | null>;
 }> {
 	let caught: unknown;
 	try {
@@ -100,7 +100,9 @@ async function refusalOf(call: Promise<unknown>): Promise<{
 	const raw = String((caught as ConvexError<string>).data);
 	const text = raw.startsWith('"') ? (JSON.parse(raw) as string) : raw;
 	expect(text).toMatch(/^RBAC_DENIED:/);
-	const payload = JSON.parse(text.slice(text.lastIndexOf("— ") + 2));
+	const payload = JSON.parse(
+		text.slice(Math.max(text.lastIndexOf("— ") + 2, text.lastIndexOf("-- ") + 3)),
+	);
 	return { text, payload };
 }
 
@@ -304,10 +306,11 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 		expect((await t.run((ctx) => ctx.db.get(mandateId)))?.status).toBe("requested");
 	});
 
-	test("oauth:provisionOrganization — an invalid master token is a coded refusal", async () => {
+	test("oauth:provisionOrganization — a caller with no identity is a coded refusal, whatever it passes as callerToken", async () => {
 		const t = createT();
 		const r = await refusalOf(
 			t.mutation(api.oauth.provisionOrganization, {
+				// Accepted and ignored: the secret grants nothing (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy).
 				callerToken: "wrong",
 				clerkOrgSlug: "y",
 				clerkOrgId: testClerkOrgId("y"),
@@ -316,9 +319,9 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 			}),
 		);
 		expect(r.payload).toEqual({
-			registration: "oauth:provisionOrganization",
-			orgSlug: null,
-			reason: "invalid-master-token",
+			door: "oauth:provisionOrganization",
+			reason: "anonymous",
+			targetOrgSlug: "y",
 		});
 	});
 });

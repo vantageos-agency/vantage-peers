@@ -12,7 +12,7 @@
  * Every deny pole is an ORDINARY member; the master/service account appears
  * only where a fixture needs privileged setup, never to prove a denial.
  */
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
@@ -50,8 +50,7 @@ const asMemberOf = (t: T, org: string) =>
 
 async function provision(t: T, slug: string, seat: string) {
 	// NO `scopes` argument: the default is the subject under test.
-	await t.mutation(api.oauth.provisionOrganization, {
-		callerToken: MASTER,
+	await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 		clerkOrgSlug: slug,
 		clerkOrgId: testClerkOrgId(slug),
 		displayName: slug,
@@ -95,6 +94,10 @@ async function mappingScopes(t: T, slug: string): Promise<string[]> {
 		return row?.scopes ?? [];
 	});
 }
+
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
 
 describe("provisionOrganization default member scopes", () => {
 	test("a member of a freshly provisioned org reads its OWN org's missions only", async () => {

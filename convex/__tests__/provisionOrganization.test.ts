@@ -45,11 +45,14 @@ function asServiceAccount(t: ReturnType<typeof createTestConvex>) {
 	return t.withIdentity({ subject: "test-service-account-user-id" });
 }
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("oauth:provisionOrganization", () => {
 	test("one call creates mapping + two seats with clerkOrgSlug on profile and token", async () => {
 		const t = createTestConvex();
-		const result = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-alpha",
 			clerkOrgId: testClerkOrgId("plan-org-alpha"),
 			displayName: "Plan org alpha",
@@ -98,15 +101,13 @@ describe("oauth:provisionOrganization", () => {
 
 	test("replay identical name set returns public ids, no secrets", async () => {
 		const t = createTestConvex();
-		const first = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-alpha",
 			clerkOrgId: testClerkOrgId("plan-org-alpha"),
 			displayName: "Plan org alpha",
 			orchestrators: [{ name: "orch-a" }, { name: "orch-b" }],
 		});
-		const second = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const second = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-alpha",
 			clerkOrgId: testClerkOrgId("plan-org-alpha"),
 			displayName: "Plan org alpha",
@@ -116,17 +117,21 @@ describe("oauth:provisionOrganization", () => {
 		expect(second.mappingId).toBe(first.mappingId);
 		expect(second.orchestrators[0].clientSecret).toBeNull();
 		expect(second.orchestrators[0].accessToken).toBeNull();
+		// The service-account fixture seeds its own operator mapping row on first
+		// use, so count the rows of THIS slug.
 		const mappings = await t.run(async (ctx) =>
-			ctx.db.query("client_org_mapping").collect(),
+			ctx.db
+				.query("client_org_mapping")
+				.withIndex("by_clerk_slug", (q) => q.eq("clerkOrgSlug", "plan-org-alpha"))
+				.collect(),
 		);
 		expect(mappings).toHaveLength(1);
 	});
 
-	test("refuses empty orchestrators, reserved names, different name set, bad token", async () => {
+	test("refuses empty orchestrators, reserved names, different name set, caller without identity", async () => {
 		const t = createTestConvex();
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "x",
 				clerkOrgId: testClerkOrgId("x"),
 				displayName: "x",
@@ -134,24 +139,21 @@ describe("oauth:provisionOrganization", () => {
 			}),
 		).rejects.toThrow(/non-empty/);
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "x",
 				clerkOrgId: testClerkOrgId("x"),
 				displayName: "x",
 				orchestrators: [{ name: "master" }],
 			}),
 		).rejects.toThrow(/reserved/);
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "x",
 			clerkOrgId: testClerkOrgId("x"),
 			displayName: "x",
 			orchestrators: [{ name: "a" }, { name: "b" }],
 		});
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "x",
 				clerkOrgId: testClerkOrgId("x"),
 				displayName: "x",
@@ -160,7 +162,8 @@ describe("oauth:provisionOrganization", () => {
 		).rejects.toThrow(/different name set/);
 		await expect(
 			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: "wrong",
+				// The master secret in the argument grants an anonymous caller nothing.
+				callerToken: MASTER,
 				clerkOrgSlug: "y",
 				clerkOrgId: testClerkOrgId("y"),
 				displayName: "y",

@@ -383,6 +383,10 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("every table in ORG_COLUMNS has a real write path that stamps slug AND id", () => {
 	test("COVERAGE: a driver exists for exactly the tables of ORG_COLUMNS", () => {
 		expect(Object.keys(DRIVERS).sort()).toEqual([...WRITTEN_TABLES].sort());
@@ -456,8 +460,7 @@ describe("provisionOrganization: seat rows are keyed by the ID from their first 
 		const t = createT();
 		const slug = "fresh-org";
 		const id = testClerkOrgId(slug);
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: slug,
 			clerkOrgId: id,
 			displayName: slug,

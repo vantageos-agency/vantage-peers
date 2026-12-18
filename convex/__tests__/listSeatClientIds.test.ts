@@ -20,7 +20,7 @@
  * an unscoped listing — then the SAME assertions run against the real
  * `oauth:listSeatClientIds` to prove the join excludes it.
  */
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
@@ -74,8 +74,7 @@ async function provisionSeat(
 	clerkOrgSlug: string,
 	name: string,
 ): Promise<string> {
-	const result = await t.mutation(api.oauth.provisionOrganization, {
-		callerToken: MASTER,
+	const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 		clerkOrgSlug,
 		clerkOrgId: testClerkOrgId(clerkOrgSlug),
 		displayName: clerkOrgSlug,
@@ -97,6 +96,10 @@ async function unscopedListEveryClient(
 		return rows.map((r) => r.clientId);
 	});
 }
+
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
 
 describe("oauth:listSeatClientIds", () => {
 	test("RED pole (unscoped reference): a self-registered client with no access-token row LEAKS through an unjoined listing", async () => {
