@@ -16,10 +16,6 @@
 			"disposition": "CONSERVER",
 			"reason": "live: read by MCP-public tool(s) send_message, create_task (an explicit agent link admits a cross-organisation send or task creation, resolved by ID)"
 		},
-		"agent_credentials": {
-			"disposition": "CONSERVER",
-			"reason": "live: read by MCP-public tool(s) send_message, create_task, update_task (agent credential resolved by ID, slice 2b)"
-		},
 		"agents": {
 			"disposition": "CONSERVER",
 			"reason": "live: served by MCP-public tool(s) send_message"
