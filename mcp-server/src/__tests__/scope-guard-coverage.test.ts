@@ -13,7 +13,7 @@
  * post-query rows). A `filtered`-kind door is guarded by a PER-DOOR
  * DECLARED-AND-VERIFIED rule, NOT by a central marker list: the door's own
  * `reason` must NAME a mechanism (a call-shaped identifier `ident(`, e.g.
- * `scopeFilterList(`/`scopeFilterGet(`/`listRowsScopedTo(`) AND that named
+ * `scopeFilterList(`/`scopeFilterGet(`/`listRowsScopedTo(`) AND EVERY named
  * mechanism must actually appear, call-shaped, in the door's own handler
  * slice. A reason naming no mechanism => unguarded; a reason naming a
  * mechanism absent from the handler (a LYING declaration) => unguarded.
@@ -26,6 +26,7 @@
  * scope kind are DERIVED from the source text.
  */
 
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
@@ -58,10 +59,24 @@ const TOOLS = parseToolsSource(SRC);
 
 type DerivedDoor = ToolRegistration;
 
+/** A tools.ts text, read as a tree, with its comment/string-masked twin. */
+interface SourceUnderTest {
+	src: string;
+	tools: ReturnType<typeof parseToolsSource>;
+	masked: string;
+}
+
 /** [start, end) of the handler function of the first registration named `toolName`. */
-function extractHandlerRange(toolName: string): [number, number] | null {
-	const reg = TOOLS.registrations.find((r) => r.name === toolName);
+function handlerRangeIn(
+	tools: SourceUnderTest["tools"],
+	toolName: string,
+): [number, number] | null {
+	const reg = tools.registrations.find((r) => r.name === toolName);
 	return reg === undefined ? null : reg.range;
+}
+
+function extractHandlerRange(toolName: string): [number, number] | null {
+	return handlerRangeIn(TOOLS, toolName);
 }
 
 function extractHandlerBody(toolName: string): string | null {
@@ -307,27 +322,53 @@ const MASKED_SRC = maskSource(SRC);
 
 type Bucket = "guarded" | "unguarded" | "public" | "unreadable";
 
-function classify(door: DerivedDoor): Bucket {
+function classify(door: DerivedDoor, sut?: SourceUnderTest): Bucket {
+	const src = sut === undefined ? SRC : sut.src;
+	const maskedSrc = sut === undefined ? MASKED_SRC : sut.masked;
 	if (door.kind === null) return "unreadable";
 	if (door.kind === "public") return "public";
 	if (ENVELOPE_GUARANTEED_KINDS.has(door.kind)) return "guarded";
 	// kind === "filtered": per-door declared-and-verified rule (no central
 	// marker list). The reason must NAME a mechanism AND that mechanism must
 	// be present, call-shaped, in this door's own handler slice.
-	const range = extractHandlerRange(door.name);
+	const range = handlerRangeIn(
+		sut === undefined ? TOOLS : sut.tools,
+		door.name,
+	);
 	if (range === null) return "unreadable";
-	const body = SRC.slice(range[0], range[1]);
+	const body = src.slice(range[0], range[1]);
 	const mechanisms = reasonNamedMechanisms(extractReason(door));
-	const verified = mechanisms.some((mech) => mechanismInHandler(mech, body));
+	// EVERY mechanism the reason names must be applied: a reason naming two is
+	// not satisfied by either one alone.
+	const verified =
+		mechanisms.length > 0 &&
+		mechanisms.every((mech) => mechanismInHandler(mech, body));
 	if (verified) return "guarded";
 	// The caller gate lives in the Convex door (IDENTITY-BOUND above).
-	const masked = MASKED_SRC.slice(range[0], range[1]);
+	const masked = maskedSrc.slice(range[0], range[1]);
 	return identityBoundDoorsOf(body, masked, REAL_IDENTITY).length > 0
 		? "guarded"
 		: "unguarded";
 }
 
 const DOORS = TOOLS.registrations;
+
+function sourceUnderTest(src: string): SourceUnderTest {
+	return { src, tools: parseToolsSource(src), masked: maskSource(src) };
+}
+
+/** Throws, naming each door, unless every door's kind and handler are readable. */
+function assertAllReadable(
+	doors: readonly DerivedDoor[],
+	sut?: SourceUnderTest,
+): void {
+	const unreadable = doors.filter((d) => classify(d, sut) === "unreadable");
+	expect(
+		unreadable.map((d) => d.name),
+		"A tool's declared scope kind or handler body could not be located — " +
+			"the registration shape may have changed.",
+	).toEqual([]);
+}
 
 // Sibling of scripts/unguarded-doors.baseline — same kind-based population
 // (whole-file door count, not naming-convention-filtered), same tracked
@@ -342,12 +383,7 @@ const BASELINE_UNGUARDED_COUNT = Number(
 
 describe("Day 88 P0 — MCP tool doors are guarded by declared scope kind", () => {
 	it("every door's scope kind is readable (no UNREADABLE doors)", () => {
-		const unreadable = DOORS.filter((d) => classify(d) === "unreadable");
-		expect(
-			unreadable.map((d) => d.name),
-			"A tool's declared scope kind or handler body could not be located — " +
-				"the registration shape may have changed.",
-		).toEqual([]);
+		assertAllReadable(DOORS);
 	});
 
 	it("guard helpers are imported in tools.ts", () => {
@@ -560,5 +596,182 @@ describe("identity-bound `filtered` doors — the caller gate lives in the Conve
 			),
 		).toEqual([]);
 		expect(classify(doorOf("check_messages"))).toBe("unguarded");
+	});
+});
+
+// ── The classifier reads every door whole, fails closed, and agrees with the script ──
+
+/** A tools.ts-shaped text holding the given registrations (each one defineTool call). */
+function toolsText(
+	doors: Array<{ name: string; kind: string; reason?: string; body: string }>,
+): string {
+	return doors
+		.map(
+			(d) =>
+				`defineTool(server, authCtx, { kind: "${d.kind}", reason: ${JSON.stringify(
+					d.reason ?? "",
+				)} }, "${d.name}", "d", {}, undefined, async () => {\n${d.body}\n});`,
+		)
+		.join("\n");
+}
+
+function classifyNamed(text: string, name: string): Bucket {
+	const sut = sourceUnderTest(text);
+	const door = sut.tools.registrations.find((r) => r.name === name);
+	if (door === undefined) throw new Error(`${name} not derived`);
+	return classify(door, sut);
+}
+
+/** The filtered doors whose reason names two or more mechanisms. */
+const MULTI_MECHANISM_DOORS = DOORS.filter(
+	(d) => d.kind === "filtered" && reasonNamedMechanisms(d.reason).length >= 2,
+);
+
+/** `text` with the call-shaped `mechanism(` of one handler renamed away. */
+function withoutMechanism(
+	text: string,
+	doorName: string,
+	mechanism: string,
+): string {
+	const range = handlerRangeIn(parseToolsSource(text), doorName);
+	if (range === null) throw new Error(`${doorName} handler not sliced`);
+	const body = text
+		.slice(range[0], range[1])
+		.replace(
+			new RegExp(`(?<![\\w$])${mechanism.replace(/[$]/g, "\\$&")}\\(`, "g"),
+			`${mechanism}Removed(`,
+		);
+	return text.slice(0, range[0]) + body + text.slice(range[1]);
+}
+
+describe("a door is read whole, whatever the length of its handler", () => {
+	it("a handler whose guard sits after 3,500 characters is read as guarded", () => {
+		const padding = "\tconst filler = 1; // "
+			.concat("x".repeat(60), "\n")
+			.repeat(70);
+		const body = `${padding}\treturn scopeFilterList(oauthCtx, rows);`;
+		const guardAt = body.indexOf("scopeFilterList(");
+		expect(guardAt).toBeGreaterThan(3500);
+		const text = toolsText([
+			{
+				name: "late_guard",
+				kind: "filtered",
+				reason: "scoped via scopeFilterList(oauthCtx,...)",
+				body,
+			},
+		]);
+		expect(classifyNamed(text, "late_guard")).toBe("guarded");
+		// control: the same handler without the call is unguarded, so the verdict
+		// above comes from reading past 3,500 characters, not from the reason.
+		expect(
+			classifyNamed(
+				text.replace("scopeFilterList(oauthCtx, rows)", "rows"),
+				"late_guard",
+			),
+		).toBe("unguarded");
+	});
+});
+
+describe("an unreadable door is red, never counted and passed over", () => {
+	it("a scope kind outside the six reads unreadable and assertAllReadable throws", () => {
+		const text = toolsText([
+			{ name: "odd_kind", kind: "sometimes", body: "\treturn 1;" },
+		]);
+		const sut = sourceUnderTest(text);
+		expect(classifyNamed(text, "odd_kind")).toBe("unreadable");
+		expect(() => assertAllReadable(sut.tools.registrations, sut)).toThrow();
+	});
+
+	it("a registration of another shape throws at parse time", () => {
+		expect(() =>
+			parseToolsSource(
+				'defineTool(server, authCtx, { kind: "read" }, "short", async () => 1);',
+			),
+		).toThrow(/shape/);
+	});
+
+	it("a readable tree passes the same assertion", () => {
+		const text = toolsText([
+			{ name: "fine", kind: "read", body: "\treturn 1;" },
+		]);
+		const sut = sourceUnderTest(text);
+		expect(() => assertAllReadable(sut.tools.registrations, sut)).not.toThrow();
+	});
+});
+
+describe("the test and scripts/count_unguarded_doors.py count the same tree alike", () => {
+	it("the unguarded, guarded and public counts equal the script's", () => {
+		const out = execFileSync(
+			"python3",
+			["scripts/count_unguarded_doors.py", "mcp-server/src/tools.ts"],
+			{ cwd: REPO_ROOT, encoding: "utf-8" },
+		);
+		const read = (key: string) => {
+			const m = new RegExp(`^${key}=(\\d+)$`, "m").exec(out);
+			if (m === null) throw new Error(`script printed no ${key}=: ${out}`);
+			return Number(m[1]);
+		};
+		const buckets = DOORS.map((d) => classify(d));
+		const count = (b: Bucket) => buckets.filter((x) => x === b).length;
+		expect({
+			unguarded: count("unguarded"),
+			guarded: count("guarded"),
+			public: count("public"),
+			unreadable: count("unreadable"),
+		}).toEqual({
+			unguarded: read("unguarded"),
+			guarded: read("guarded"),
+			public: read("public"),
+			unreadable: read("unreadable"),
+		});
+	});
+});
+
+describe("a reason naming several mechanisms needs EVERY one applied in the handler", () => {
+	it("no filtered door names a mechanism its own handler does not apply", () => {
+		const lying: string[] = [];
+		for (const d of DOORS) {
+			if (d.kind !== "filtered") continue;
+			const body = SRC.slice(d.range[0], d.range[1]);
+			for (const m of reasonNamedMechanisms(d.reason)) {
+				if (!mechanismInHandler(m, body)) lying.push(`${d.name}: ${m}(`);
+			}
+		}
+		expect(lying).toEqual([]);
+	});
+
+	it("real doors with a multi-mechanism reason exist (the mutation below is not vacuous)", () => {
+		expect(MULTI_MECHANISM_DOORS.length).toBeGreaterThan(0);
+	});
+
+	it("G1: removing ANY ONE named mechanism from a real multi-mechanism door turns it unguarded", () => {
+		const survivors: string[] = [];
+		for (const d of MULTI_MECHANISM_DOORS) {
+			for (const m of reasonNamedMechanisms(d.reason)) {
+				const mutant = sourceUnderTest(withoutMechanism(SRC, d.name, m));
+				const again = mutant.tools.registrations.find((r) => r.name === d.name);
+				if (again === undefined) throw new Error(`${d.name} lost in mutant`);
+				if (classify(again, mutant) !== "unguarded")
+					survivors.push(`${d.name} minus ${m}(`);
+			}
+		}
+		expect(survivors).toEqual([]);
+	});
+
+	it("G1 control: a synthetic door naming A and B, applying only A, is unguarded; applying both, guarded", () => {
+		const reason = "scoped via alphaGate(x)/betaGate(x)";
+		const only = toolsText([
+			{ name: "d", kind: "filtered", reason, body: "\treturn alphaGate(x);" },
+		]);
+		const both = toolsText([
+			{
+				name: "d",
+				kind: "filtered",
+				reason,
+				body: "\tconst a = alphaGate(x);\n\treturn betaGate(a);",
+			},
+		]);
+		expect(classifyNamed(only, "d")).toBe("unguarded");
+		expect(classifyNamed(both, "d")).toBe("guarded");
 	});
 });

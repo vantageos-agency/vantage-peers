@@ -12,13 +12,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { GenericId as Id } from "convex/values";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import {
 	passesScopeFilter,
 	scopeFilterGet,
 	scopeFilterList,
 } from "@vantageos/cloud-identity";
+import type { GenericId as Id } from "convex/values";
 import { z } from "zod";
 import {
 	actingClaimRefusal,
@@ -51,21 +51,30 @@ import {
 	noClaim,
 	verifiedCallerOf,
 } from "./doorCall.js";
-import {
-	type IdentityFacts,
-	identityDenial,
-	unresolvedOrgDenial as identityUnresolvedOrgDenial,
-} from "./identityDenial.js";
+import { ERASE_ROW_TABLES } from "./eraseTables.js";
 import {
 	BareStateLiteralError,
 	FreshStateGuardError,
 	guardFreshState,
 } from "./fresh-state-guard.js";
+import {
+	type IdentityFacts,
+	identityDenial,
+	unresolvedOrgDenial as identityUnresolvedOrgDenial,
+} from "./identityDenial.js";
 import { listTasksGate } from "./list-tasks-gate.js";
+import {
+	idListSchema,
+	statusListSchema,
+	stringListSchema,
+} from "./listArgs.js";
 import { listContract } from "./listContract.js";
 import { refuseUnissuedListCursors } from "./listCursor.js";
 import { memberAuthorLabel } from "./memberAuthor.js";
+import { normalizeOrchestratorId } from "./normalizeOrchestratorId.js";
 import {
+	acceptMandateServedOutputSchema,
+	addDeploymentServedOutputSchema,
 	addFixAttemptServedOutputSchema,
 	addRepoMappingServedOutputSchema,
 	addTaskDependencyServedOutputSchema,
@@ -75,73 +84,62 @@ import {
 	bulkCompleteTasksServedOutputSchema,
 	checkMessagesServedOutputSchema,
 	checkoutTaskServedOutputSchema,
+	checkRepoRoutingServedOutputSchema,
 	correctTaskSegmentServedOutputSchema,
 	createBriefingNoteServedOutputSchema,
+	createBuServedOutputSchema,
 	createFixPatternServedOutputSchema,
+	createMandateServedOutputSchema,
 	createMissionServedOutputSchema,
 	createRecurringTaskServedOutputSchema,
 	createTaskServedOutputSchema,
 	debateGetRoomServedOutputSchema,
 	debatePostTurnServedOutputSchema,
-	deleteMessageServedOutputSchema,
+	deleteBuServedOutputSchema,
 	deletedServedOutputSchema,
-	eraseMemoryServedOutputSchema,
+	deleteMessageServedOutputSchema,
 	eraseFixPatternServedOutputSchema,
+	eraseMemoryServedOutputSchema,
 	eraseRowServedOutputSchema,
 	getBriefingNoteServedOutputSchema,
 	getBulkCompleteRunServedOutputSchema,
+	getBuServedOutputSchema,
 	getDiaryServedOutputSchema,
 	getEpisodeServedOutputSchema,
+	getErrorServedOutputSchema,
 	getFixPatternServedOutputSchema,
 	getGithubOwnerBindingsServedOutputSchema,
+	getIssueServedOutputSchema,
+	getMandateServedOutputSchema,
 	getMemoryServedOutputSchema,
 	getMessageServedOutputSchema,
 	getMissionServedOutputSchema,
-	getMandateServedOutputSchema,
 	getMissionTemplateServedOutputSchema,
 	getOwnerToolUsageServedOutputSchema,
 	getProfileServedOutputSchema,
 	getRecurringTaskServedOutputSchema,
+	getRepoMappingServedOutputSchema,
+	getRepoRouteServedOutputSchema,
 	getTaskServedOutputSchema,
 	getToolUsageServedOutputSchema,
 	hybridSearchServedOutputSchema,
 	improvisationDigestServedOutputSchema,
 	instantiateTemplateIntoMissionServedOutputSchema,
-	linkIssueToPatternServedOutputSchema,
-	createMandateServedOutputSchema,
-	createBuServedOutputSchema,
-	updateBuServedOutputSchema,
-	getBuServedOutputSchema,
-	listBusServedOutputSchema,
-	deleteBuServedOutputSchema,
-	listIssuesServedOutputSchema,
-	getIssueServedOutputSchema,
-	addDeploymentServedOutputSchema,
-	getErrorServedOutputSchema,
-	getRepoMappingServedOutputSchema,
-	listErrorsServedOutputSchema,
-	removeDeploymentServedOutputSchema,
-	softDeleteMissionTemplateServedOutputSchema,
-	validateTaskPayloadServedOutputSchema,
-	updateIssueStatusServedOutputSchema,
-	linkCommitToIssueServedOutputSchema,
-	verifyIssueServedOutputSchema,
 	issueStatsServedOutputSchema,
-	acceptMandateServedOutputSchema,
-	updateMandateServedOutputSchema,
-	settleMandateServedOutputSchema,
-	validateMandateSpendingServedOutputSchema,
+	linkCommitToIssueServedOutputSchema,
+	linkIssueToPatternServedOutputSchema,
 	listBlockedOnMeServedOutputSchema,
-	nextTaskServedOutputSchema,
-	reorderQueueServedOutputSchema,
 	listBriefingNotesServedOutputSchema,
 	listBroadcastStatusServedOutputSchema,
+	listBusServedOutputSchema,
 	listDiariesServedOutputSchema,
 	listEpisodesServedOutputSchema,
+	listErrorsServedOutputSchema,
 	listFixPatternsServedOutputSchema,
+	listIssuesServedOutputSchema,
+	listMandatesServedOutputSchema,
 	listMemoriesServedOutputSchema,
 	listMessagesServedOutputSchema,
-	listMandatesServedOutputSchema,
 	listMissionsServedOutputSchema,
 	listPeersServedOutputSchema,
 	listRecurringTasksServedOutputSchema,
@@ -151,11 +149,12 @@ import {
 	markAsReadServedOutputSchema,
 	missionStatusServedOutputSchema,
 	missionUpdatedServedOutputSchema,
+	nextTaskServedOutputSchema,
 	pauseRecurringTaskServedOutputSchema,
 	recallServedOutputSchema,
+	removeDeploymentServedOutputSchema,
 	removeRepoMappingServedOutputSchema,
-	getRepoRouteServedOutputSchema,
-	checkRepoRoutingServedOutputSchema,
+	reorderQueueServedOutputSchema,
 	resumeRecurringTaskServedOutputSchema,
 	searchBriefingNotesByKeywordServedOutputSchema,
 	searchEpisodesByKeywordServedOutputSchema,
@@ -165,20 +164,27 @@ import {
 	searchTasksByKeywordServedOutputSchema,
 	sendMessageServedOutputSchema,
 	setSummaryServedOutputSchema,
+	settleMandateServedOutputSchema,
 	softDeleteMemoryServedOutputSchema,
+	softDeleteMissionTemplateServedOutputSchema,
 	storeEpisodeServedOutputSchema,
 	storeMemoryServedOutputSchema,
 	taskClosedServedOutputSchema,
 	taskStatusServedOutputSchema,
 	taskUpdatedServedOutputSchema,
 	textSearchServedOutputSchema,
+	updateBuServedOutputSchema,
+	updateIssueStatusServedOutputSchema,
+	updateMandateServedOutputSchema,
 	updateMissionTemplateServedOutputSchema,
 	updateProfileServedOutputSchema,
 	updateRecurringTaskServedOutputSchema,
 	validateFixServedOutputSchema,
+	validateMandateSpendingServedOutputSchema,
+	validateTaskPayloadServedOutputSchema,
+	verifyIssueServedOutputSchema,
 	writeDiaryServedOutputSchema,
 } from "./outputSchemas.js";
-import { normalizeOrchestratorId } from "./normalizeOrchestratorId.js";
 import {
 	clampLimit,
 	decodeCursor,
@@ -189,20 +195,20 @@ import {
 } from "./paging.js";
 import { isRefusedEnvelope } from "./refusal.js";
 import {
-	arrayStructured,
-	type ArrayStructured,
-	type CappedList,
-	foundStructured,
-	type PageStructured,
-	pageStructured,
-} from "./structuredResult.js";
-import {
 	defineTool,
 	fromNotOnRosterRefusal,
 	PERSON_NO_AGENT_STEP,
 	type ToolAuthContext,
 } from "./registerTool.js";
 import { resolveStateTokens, StateTokenError } from "./state-tokens.js";
+import {
+	type ArrayStructured,
+	arrayStructured,
+	type CappedList,
+	foundStructured,
+	type PageStructured,
+	pageStructured,
+} from "./structuredResult.js";
 import { registerExportOkfBundle } from "./tools/exportOkfBundle.js";
 import { registerImportOkfBundle } from "./tools/importOkfBundle.js";
 import { registerKbIngestTools } from "./tools/kbIngest.js";
@@ -215,21 +221,15 @@ import {
 	repoMappingRouteConflict,
 } from "./tools/repoMappingOutOfScope.js";
 import { registerValidateOkfBundle } from "./tools/validateOkfBundle.js";
-import { registerUiAppResources, withUiAppLink } from "./ui-resources/apps.js";
-import type { VpToolResult } from "./ui-resources/schemas.js";
-import { wrapToolResult } from "./ui-resources/stream-marker.js";
-import { ERASE_ROW_TABLES } from "./eraseTables.js";
 import {
 	masterSelfReadKey,
 	recordToolUsage,
 	toolUsageReadArgs,
 } from "./toolUsage.js";
+import { registerUiAppResources, withUiAppLink } from "./ui-resources/apps.js";
+import type { VpToolResult } from "./ui-resources/schemas.js";
+import { wrapToolResult } from "./ui-resources/stream-marker.js";
 import { validateTaskPayload } from "./validate-task-payload.js";
-import {
-	idListSchema,
-	statusListSchema,
-	stringListSchema,
-} from "./listArgs.js";
 import { resolveActingAgent, resolveWhoamiIdentity } from "./whoamiIdentity.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -3567,8 +3567,7 @@ export function registerTools(
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_memory",
 		"Fetch a single memory by its memoryId, including relations and episode metadata. " +
@@ -4033,8 +4032,7 @@ export function registerTools(
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_episode",
 		"Fetch a single episode by its memory document ID. " +
@@ -4414,8 +4412,7 @@ EXAMPLE: list_episodes namespace='orchestrator/sigma' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_profile",
 		"Fetch an orchestrator profile with static identity and dynamic session state fields. " +
@@ -5777,8 +5774,7 @@ EXAMPLE: list_peers limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_messages",
 		`List historical messages filtered by session day or sender, newest first; use check_messages for unread. \
@@ -5961,8 +5957,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"search_messages_by_keyword",
 		"BM25 full-text keyword search over message content, ranked by relevance. " +
@@ -6119,8 +6114,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_broadcast_status",
 		"Show read/unread receipt status for a broadcast message by messageId. " +
@@ -6729,8 +6723,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		GET_BULK_COMPLETE_RUN_TOOL_NAME,
 		GET_BULK_COMPLETE_RUN_TOOL_DESCRIPTION,
@@ -6799,8 +6792,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"search_tasks_by_keyword",
 		"BM25 full-text keyword search over task titles, ranked by relevance. " +
@@ -8269,8 +8261,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_tasks_by_mission",
 		`List all tasks linked to a mission, optionally filtered by status, newest first. \
@@ -8740,8 +8731,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_mission",
 		"Fetch a single mission by its ID with full details: status, pilot, agents, progress, start and target dates. " +
@@ -9117,8 +9107,7 @@ EXAMPLE: list_missions project='vantage-peers' status=['execute'] pilot='alpha' 
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_diary",
 		"Fetch the diary entry of one orchestrator for one date. " +
@@ -9573,8 +9562,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_briefing_note",
 		"Fetch one briefing note by its noteId. " +
@@ -9662,8 +9650,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_briefing_notes",
 		LIST_BRIEFING_NOTES_TOOL_DESCRIPTION,
@@ -9856,8 +9843,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"search_briefing_notes_by_keyword",
 		SEARCH_BRIEFING_NOTES_BY_KEYWORD_TOOL_DESCRIPTION,
@@ -10109,8 +10095,7 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_recurring_tasks",
 		`List recurring task templates filtered by assignee or active status, newest first. \
@@ -11008,8 +10993,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_mandates",
 		"List mandates filtered by requestedBy, fulfilledBy, or status, newest first with cursor paging. " +
@@ -11362,8 +11346,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_bu",
 		"Fetch a single business unit by Convex document ID, returning null if not found. " +
@@ -11431,8 +11414,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_bus",
 		LIST_BUS_TOOL_DESCRIPTION,
@@ -11778,8 +11760,7 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_repo_mappings",
 		`List all GitHub repo to orchestrator webhook mappings, newest first with cursor paging support. \
@@ -13048,8 +13029,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"search_fix_patterns",
 		// S3.3 B8 follow-up batch 3 FINAL — DOCTRINE EXCEPTION.
@@ -13140,8 +13120,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterList(oauthCtx,...)",
 		},
 		"list_fix_patterns",
 		`List fix patterns filtered by source project, newest first with cursor paging support. \
@@ -13343,8 +13322,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_mission_template",
 		"Fetch a mission template by name with all its steps. " +
@@ -13536,8 +13514,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"instantiate_template_into_mission",
 		"Create one task per template step inside a mission, pre-assigned to each step's declared orchestrator. " +
@@ -14398,8 +14375,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_task",
 		"Fetch one task by its taskId. " +
@@ -14472,8 +14448,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_fix_pattern",
 		"Fetch a single fix pattern by its patternId, with up to 100 of its fix attempts. " +
@@ -14546,8 +14521,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_mandate",
 		"Fetch a single spending mandate by its Convex document ID with limits, current spend, and approver chain. " +
@@ -14612,8 +14586,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_repo_mapping",
 		"Fetch a single GitHub repo→VP project mapping by repo slug (owner/name). " +
@@ -14691,8 +14664,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_message",
 		"Fetch a single peer message: its full body, sender, channel, session day and organisation. " +
@@ -14784,8 +14756,7 @@ EXAMPLE: list_fix_patterns project='vantage-starter' limit=20.`,
 		authCtx,
 		{
 			kind: "filtered",
-			reason:
-				"result set scoped in-handler via scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)",
+			reason: "result set scoped in-handler via scopeFilterGet(oauthCtx,...)",
 		},
 		"get_recurring_task",
 		"Fetch one recurring task template by its ID. " +
