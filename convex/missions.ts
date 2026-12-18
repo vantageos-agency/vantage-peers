@@ -244,7 +244,7 @@ export const create = mutation({
 	},
 	returns: v.id("missions"),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("missions:create", …) at mcp-server/src/tools.ts:5473 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main 2498c00); never a subscribing pre-org client shell. The RBAC_DENIED throw is the R-16 coded refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("missions:create", …) at mcp-server/src/tools.ts:5473, and from vantage-peers-dashboard components/missions/mission-create-dialog.tsx:45 via useMutation(api.missions.create) (measured: `git grep -nE "api\.missions\.create\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Fail-closed multi-tenant fix — create used to insert with NO
 		// identity/scope check at all (the `orgId` field simply was not set,
 		// leaving every created mission unscoped). withOrgScope is called
@@ -917,7 +917,7 @@ export const update = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("missions:update", …) at mcp-server/src/tools.ts:5509 (imperative), never a subscribing pre-org client shell; the RBAC/org-keyed throw is an R-16 refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("missions:update", …) at mcp-server/src/tools.ts:5509, and from vantage-peers-dashboard components/missions/mission-detail-sheet.tsx:114 via useMutation(api.missions.update) (measured: `git grep -nE "api\.missions\.update\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const {
 			missionId,
 			callerOrchestrator,
@@ -1103,7 +1103,7 @@ export const updateStatus = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("missions:updateStatus", …) at mcp-server/src/tools.ts:5816 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main 2498c00); never a subscribing pre-org client shell. The RBAC_DENIED throw is the R-16 coded refusal the MCP layer catches, not an uncaught Server Error.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("missions:updateStatus", …) at mcp-server/src/tools.ts:5816, and from vantage-peers-dashboard components/missions/mission-detail-sheet.tsx:115 via useMutation(api.missions.updateStatus) (measured: `git grep -nE "api\.missions\.updateStatus\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		// Fail-closed multi-tenant fix (same defect class and same fix as
 		// `update` above) — updateStatus used to take NO caller-identity
 		// check of any kind. Resolved BEFORE ctx.db.get for the same
