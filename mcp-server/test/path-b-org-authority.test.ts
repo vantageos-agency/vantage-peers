@@ -68,24 +68,35 @@ async function mintClerkJwt(opts: {
 }
 
 type MappingRow = {
+	clerkOrgId: string;
+	clerkOrgSlug: string;
+	orgKind?: "operator" | "client";
 	allowedOrchestrators: string[];
 	scopes: string[];
 	isActive: boolean;
 } | null;
 
+/** Every `clientOrgMapping:*` call the fake received, in order. */
+let mappingCalls: { name: string; args: unknown }[] = [];
+
 /**
- * `mappings` maps orgSlug → mapping row (or absent = no row at all).
- * Every other query below the Clerk-JWT layer reports a clean miss so a
- * refused/absent Clerk path falls through to the real 401, never an
- * unrelated 5xx.
+ * `mappings` maps the PERMANENT Clerk org id -> mapping row (or absent = no
+ * row at all). The slug door is deliberately NOT served: a Clerk-JWT branch
+ * that still joins by slug hits "unmocked query" -> deny, so a slug fallback
+ * can never mask a missing id join. Every other query below the Clerk-JWT
+ * layer reports a clean miss so a refused/absent Clerk path falls through to
+ * the real 401, never an unrelated 5xx.
  */
 function makeFakeConvex(mappings: Record<string, MappingRow>) {
 	return {
 		query: async (name: string, args: unknown) => {
 			if (name === "oauth:getAccessTokenByHash") return null;
-			if (name === "clientOrgMapping:getByClerkSlug") {
-				const { orgSlug } = args as { orgSlug: string };
-				return orgSlug in mappings ? mappings[orgSlug] : null;
+			if (name.startsWith("clientOrgMapping:")) {
+				mappingCalls.push({ name, args });
+			}
+			if (name === "clientOrgMapping:getByClerkOrgId") {
+				const { clerkOrgId } = args as { clerkOrgId: string };
+				return clerkOrgId in mappings ? mappings[clerkOrgId] : null;
 			}
 			// task k173r2p1yh94m5f7yvgr1b30gx8dn3ez removed the DCR opaque
 			// token and legacy mcpTenants branches entirely — auth.ts never
@@ -136,6 +147,7 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 	});
 
 	beforeEach(() => {
+		mappingCalls = [];
 		process.env.CONVEX_URL_INTERNAL = "https://internal.example.convex.cloud";
 		vi.stubGlobal(
 			"fetch",
@@ -160,6 +172,8 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 		_setInternalClientForTest(
 			makeFakeConvex({
 				org_prometheus: {
+					clerkOrgId: "org_prometheus",
+					clerkOrgSlug: "prometheus-slug",
 					allowedOrchestrators: ["prometheus", "sigma-peer"],
 					scopes: ["view-own-tasks", "view-own-missions"],
 					isActive: true,
@@ -179,17 +193,21 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 		expect(oauthCtx?.scopeProfile).toBe("team-member");
 		expect(oauthCtx?.isMaster).toBe(false);
 		// A signed-in person reads project/<org> (read-only), writes team/<org> only.
+		// The namespace label is the mapping row's own slug, never the org id.
 		expect(oauthCtx?.namespaceReadPrefixes).toEqual([
-			"team/org_prometheus",
-			"project/org_prometheus",
+			"team/prometheus-slug",
+			"project/prometheus-slug",
 		]);
-		expect(oauthCtx?.namespaceWritePrefixes).toEqual(["team/org_prometheus"]);
+		expect(oauthCtx?.namespaceWritePrefixes).toEqual(["team/prometheus-slug"]);
+		expect(oauthCtx?.clerkOrgSlug).toBe("prometheus-slug");
 	});
 
 	it("POLE ALLOW — two different clientIds (different `sub`) for the SAME org_id mapping get IDENTICAL authority", async () => {
 		_setInternalClientForTest(
 			makeFakeConvex({
 				org_prometheus: {
+					clerkOrgId: "org_prometheus",
+					clerkOrgSlug: "prometheus-slug",
 					allowedOrchestrators: ["prometheus", "sigma-peer"],
 					scopes: ["view-own-tasks"],
 					isActive: true,
@@ -235,6 +253,8 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 		_setInternalClientForTest(
 			makeFakeConvex({
 				org_wildcard: {
+					clerkOrgId: "org_wildcard",
+					clerkOrgSlug: "wildcard-slug",
 					allowedOrchestrators: ["*"],
 					scopes: ["cross-tenant-read"],
 					isActive: true,
@@ -270,6 +290,8 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 		_setInternalClientForTest(
 			makeFakeConvex({
 				org_disabled: {
+					clerkOrgId: "org_disabled",
+					clerkOrgSlug: "disabled-slug",
 					allowedOrchestrators: ["someone"],
 					scopes: ["view-own-tasks"],
 					isActive: false,
@@ -283,5 +305,84 @@ describe("Path B org authority — client_org_mapping is the ONLY source of gran
 		const { status } = await callEcho(app, token);
 
 		expect(status).toBe(403);
+	});
+	// task k171yxx5v2nsa1srxtks1y48bx8fsj40 — REAL-MATERIAL pass pole. The
+	// client org of task k17bnmfdan9xgxgyy3ny61ebps8fr0gw: Clerk org id
+	// org_3KJIs1xVOtYt7o1uYnb7HP6fy7i, mapping row slug cgt-alsachimie. In
+	// prod (2026-10-06) whoami with this JWT answered 403 RBAC_DENIED because
+	// the branch passed the org id as `orgSlug` to the slug door.
+	it("POLE ALLOW (real material) — client org org_3KJIs1xVOtYt7o1uYnb7HP6fy7i is admitted by its permanent id; namespace label is the row's slug cgt-alsachimie", async () => {
+		const ORG_ID = "org_3KJIs1xVOtYt7o1uYnb7HP6fy7i";
+		_setInternalClientForTest(
+			makeFakeConvex({
+				[ORG_ID]: {
+					clerkOrgId: ORG_ID,
+					clerkOrgSlug: "cgt-alsachimie",
+					orgKind: "client",
+					allowedOrchestrators: ["neo", "hal", "mimir"],
+					scopes: ["view-own-tasks"],
+					isActive: true,
+				},
+				// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
+			}) as any,
+		);
+
+		const app = buildTestApp();
+		const token = await mintClerkJwt({ orgId: ORG_ID, sub: "user_cgt" });
+		const { status, oauthCtx } = await callEcho(app, token);
+
+		expect(status).toBe(200);
+		expect(oauthCtx?.fromAllowList).toEqual(["neo", "hal", "mimir"]);
+		expect(oauthCtx?.clerkOrgSlug).toBe("cgt-alsachimie");
+		expect(oauthCtx?.namespaceReadPrefixes).toEqual([
+			"team/cgt-alsachimie",
+			"project/cgt-alsachimie",
+		]);
+		expect(oauthCtx?.namespaceWritePrefixes).toEqual(["team/cgt-alsachimie"]);
+		expect(oauthCtx?.isMaster).toBe(false);
+		// The id is the only key: exactly one lookup, by clerkOrgId, no slug door.
+		expect(mappingCalls).toEqual([
+			{
+				name: "clientOrgMapping:getByClerkOrgId",
+				args: { clerkOrgId: ORG_ID },
+			},
+		]);
+	});
+
+	it("POLE DENY — a lookup that THROWS -> deny (403), never a grant", async () => {
+		_setInternalClientForTest({
+			query: async (name: string) => {
+				if (name === "oauth:getAccessTokenByHash") return null;
+				throw new Error("backend unreachable");
+			},
+			mutation: async () => {
+				throw new Error("unmocked mutation");
+			},
+			// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
+		} as any);
+
+		const app = buildTestApp();
+		const token = await mintClerkJwt({
+			orgId: "org_3KJIs1xVOtYt7o1uYnb7HP6fy7i",
+		});
+		const { status } = await callEcho(app, token);
+
+		expect(status).toBe(403);
+	});
+
+	it("POLE DENY — an org id with NO mapping row is refused and only the id door is consulted (no slug fallback)", async () => {
+		// biome-ignore lint/suspicious/noExplicitAny: test fake ConvexHttpClient
+		_setInternalClientForTest(makeFakeConvex({}) as any);
+
+		const app = buildTestApp();
+		const token = await mintClerkJwt({
+			orgId: "org_3KJIs1xVOtYt7o1uYnb7HP6fy7i",
+		});
+		const { status } = await callEcho(app, token);
+
+		expect(status).toBe(403);
+		expect(mappingCalls.map((c) => c.name)).toEqual([
+			"clientOrgMapping:getByClerkOrgId",
+		]);
 	});
 });
