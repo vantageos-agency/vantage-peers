@@ -47,6 +47,10 @@ const base = (slug: string) => ({
 });
 
 async function tableCounts(t: T) {
+	// The service-account fixture seeds its own rows on the first call made as
+	// the service account: warm it first so a before/after pair differs only by
+	// what the call under test wrote.
+	await t.withIdentity(FLEET_MASTER).query(api.oauth.canCreateOrganization, {});
 	return await t.run(async (ctx) => ({
 		mapping: (await ctx.db.query("client_org_mapping").collect()).length,
 		profiles: (await ctx.db.query("oauth_scope_profiles").collect()).length,
