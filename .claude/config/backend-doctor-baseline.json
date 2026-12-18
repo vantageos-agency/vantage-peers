@@ -70,7 +70,7 @@
 			"modules": {}
 		},
 		"CR-2": {
-			"count": 235,
+			"count": 231,
 			"measured_tree_sha": "cd80257d1867839101ac168dab61d1c5495ef54f",
 			"cli_commit": "5d36d755ab96df61967c6438e4958c89ba4fd8bf",
 			"command": "npx -y @vantageos/backend-doctor@0.10.2 <vantage-peers clean full checkout @cd80257d on Boat (task k17575ttb1yyrtxtbmp9bz35md8k9dyw), deps installed> --json-evidence <dir>/",
@@ -86,7 +86,7 @@
 			"modules": {}
 		},
 		"R-55": {
-			"count": 21,
+			"count": 20,
 			"measured_tree_sha": "a44bc6551517f1485953f9185f850dfb90b7c63f",
 			"cli_commit": "5d36d755ab96df61967c6438e4958c89ba4fd8bf",
 			"command": "npx -y @vantageos/backend-doctor@0.10.2 <vantage-peers clean full checkout @a44bc655 on Boat (task k17fyg55yee3mrxegwq13an69x8cg8em), deps installed> --json-evidence <dir>/",
@@ -118,7 +118,7 @@
 			"modules": {}
 		},
 		"R-4": {
-			"count": 33,
+			"count": 31,
 			"measured_tree_sha": "cd80257d1867839101ac168dab61d1c5495ef54f",
 			"cli_commit": "5d36d755ab96df61967c6438e4958c89ba4fd8bf",
 			"command": "npx -y @vantageos/backend-doctor@0.10.2 <vantage-peers clean full checkout @cd80257d on Boat (task k17575ttb1yyrtxtbmp9bz35md8k9dyw), deps installed> --json-evidence <dir>/",
