@@ -37,8 +37,10 @@ afterEach(() => {
 type T = ReturnType<typeof createT>;
 const createT = () => convexTest(schema, modules);
 
+// The fleet master is the verified service account (the MCP server's own identity).
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 const base = (slug: string) => ({
-	callerToken: MASTER,
 	clerkOrgSlug: slug,
 	displayName: slug,
 	orchestrators: [{ name: `seat-${slug}` }],
@@ -60,6 +62,7 @@ describe("provisionOrganization requires the Clerk org ID", () => {
 		const t = createT();
 		const before = await tableCounts(t);
 		const err = await t
+			.withIdentity(FLEET_MASTER)
 			.mutation(api.oauth.provisionOrganization, base("acme") as never)
 			.then(
 				() => null,
@@ -84,7 +87,7 @@ describe("provisionOrganization requires the Clerk org ID", () => {
 		const t = createT();
 		const before = await tableCounts(t);
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				...base("acme"),
 				clerkOrgId: bad,
 			}),
@@ -94,13 +97,13 @@ describe("provisionOrganization requires the Clerk org ID", () => {
 
 	test("REFUSED: an ID already owned by another organisation is not shared", async () => {
 		const t = createT();
-		await t.mutation(api.oauth.provisionOrganization, {
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			...base("acme"),
 			clerkOrgId: testClerkOrgId("acme"),
 		});
 		const before = await tableCounts(t);
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				...base("other"),
 				clerkOrgId: testClerkOrgId("acme"),
 			}),
@@ -110,12 +113,12 @@ describe("provisionOrganization requires the Clerk org ID", () => {
 
 	test("REFUSED: a replay naming a different ID than the row holds is refused", async () => {
 		const t = createT();
-		await t.mutation(api.oauth.provisionOrganization, {
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			...base("acme"),
 			clerkOrgId: testClerkOrgId("acme"),
 		});
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				...base("acme"),
 				clerkOrgId: testClerkOrgId("elsewhere"),
 			}),
@@ -125,7 +128,7 @@ describe("provisionOrganization requires the Clerk org ID", () => {
 	test("PRESENT: the mapping row and every seat row carry the ID; a replay with the same ID is served", async () => {
 		const t = createT();
 		const id = testClerkOrgId("acme");
-		const r = await t.mutation(api.oauth.provisionOrganization, {
+		const r = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			...base("acme"),
 			clerkOrgId: id,
 		});
@@ -138,7 +141,7 @@ describe("provisionOrganization requires the Clerk org ID", () => {
 		expect(rows.mapping?.clerkOrgId).toBe(id);
 		expect(rows.profiles.map((p) => p.clerkOrgId)).toEqual([id]);
 		expect(rows.access.map((a) => a.clerkOrgId)).toEqual([id]);
-		const again = await t.mutation(api.oauth.provisionOrganization, {
+		const again = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			...base("acme"),
 			clerkOrgId: id,
 		});
@@ -148,7 +151,7 @@ describe("provisionOrganization requires the Clerk org ID", () => {
 	test("PRESENT: a member session carrying that org_id is served with no further operator step", async () => {
 		const t = createT();
 		const id = testClerkOrgId("acme");
-		await t.mutation(api.oauth.provisionOrganization, {
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			...base("acme"),
 			clerkOrgId: id,
 		});

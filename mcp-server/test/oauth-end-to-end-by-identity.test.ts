@@ -347,12 +347,13 @@ describe("LEAK — a Convex caller that is not the service account mints nothing
 describe("SHAPE — the server no longer carries the secret into any call it makes", () => {
 	const source = readFileSync(join(__dirname, "..", "server-http.ts"), "utf-8");
 
-	it("`callerToken` survives only where provisionOrganization still takes it", () => {
-		const hits = [...source.matchAll(/callerToken/g)];
-		expect(hits).toHaveLength(1);
-		const at = hits[0].index as number;
-		const window = source.slice(Math.max(0, at - 400), at + 200);
-		expect(window).toContain("oauth:provisionOrganization");
+	it("`callerToken` is no longer sent to provisionOrganization (contract step 2, task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy)", () => {
+		// The argument stays in the backend validator until the follow-up removes it;
+		// the server stops sending it, and the admin route no longer reads the secret.
+		expect([...source.matchAll(/callerToken/g)].length).toBe(0);
+		const start = source.indexOf('admin.post("/organizations"');
+		const end = source.indexOf("\nadmin.", start + 10);
+		expect(source.slice(start, end)).not.toContain("BEARER_SECRET_MASTER");
 	});
 
 	it("/authorize and /token read no master secret", () => {
