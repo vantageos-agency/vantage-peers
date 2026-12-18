@@ -121,9 +121,9 @@ describe("a stale mcp-server/dist never decides tool-exposure.test.ts", () => {
 		);
 		const run = runNestedToolExposure(pkg);
 		expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
-		expect(readFileSync(join(pkg, "dist", "src", "tools.js"), "utf-8")).toContain(
-			RENAMED,
-		);
+		expect(
+			readFileSync(join(pkg, "dist", "src", "tools.js"), "utf-8"),
+		).toContain(RENAMED);
 	}, 300_000);
 
 	it("BROKEN pole: a source that no longer compiles fails the run, it never falls back to the old dist", () => {
