@@ -1,0 +1,263 @@
+/// <reference types="vite/client" />
+/**
+ * convex/__tests__/billingParallelTime.test.ts
+ *
+ * Task k172aqp10zxfzedqg3gbc25jv58fq3k9. Parallel work per task, billing side.
+ *
+ *   Step 0  two tasks of one assignee started in parallel (startTaskInProgressCap
+ *           = 2) each derive their OWN minutes from their OWN work segments.
+ *   Overlap billingSummaryByProject states orchestrator wall-clock beside the
+ *           agent run time: totalMinutes (sum of per-task minutes, overlap
+ *           counted once per task) vs wallClockMinutes (union of the assignee's
+ *           spans, overlap counted once) and overlapMinutes = their difference.
+ *   Typed   a hand-typed duration on the close path is still not what is billed.
+ */
+
+import { describe, expect, test, vi } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import { api } from "../_generated/api";
+import schema from "../schema";
+
+const modules = Object.fromEntries(
+	Object.entries(import.meta.glob("../**/*.ts")).filter(
+		([path]) =>
+			!path.includes("ragSync") && !path.includes("search") && !path.includes("backfill"),
+	),
+);
+
+const PROJECT = "vantage-immo";
+const MIN = 60_000;
+const T0 = Date.parse("2026-03-02T09:00:00.000Z");
+
+function createT() {
+	return convexTest(schema, modules).withIdentity({
+		subject: "test-service-account-user-id",
+	});
+}
+type T = ReturnType<typeof createT>;
+
+async function seedConfig(t: T, cap: number): Promise<void> {
+	await t.run(async (ctx) => {
+		await ctx.db.insert("taskClosureConfig", {
+			key: "billableProjects",
+			value: [PROJECT],
+			updatedAt: T0,
+		});
+		await ctx.db.insert("taskClosureConfig", {
+			key: "startTaskInProgressCap",
+			value: [String(cap)],
+			updatedAt: T0,
+		});
+	});
+}
+
+async function newTask(t: T, title: string, assignedTo = "sigma") {
+	return await t.mutation(api.tasks.create, {
+		title,
+		project: PROJECT,
+		assignedTo,
+		priority: "medium" as const,
+		status: "todo" as const,
+		createdBy: assignedTo,
+	});
+}
+
+/** A runs 09:00-09:30, B runs 09:10-09:40: 30 + 30 task minutes over 40 wall-clock minutes. */
+async function runOverlappingPair(t: T) {
+	vi.setSystemTime(T0);
+	const a = await newTask(t, "Parallel A");
+	const b = await newTask(t, "Parallel B");
+	await t.mutation(api.tasks.start, { taskId: a, callerOrchestrator: "sigma" });
+	vi.setSystemTime(T0 + 10 * MIN);
+	await t.mutation(api.tasks.start, { taskId: b, callerOrchestrator: "sigma" });
+	vi.setSystemTime(T0 + 30 * MIN);
+	await t.mutation(api.tasks.complete, {
+		taskId: a,
+		callerOrchestrator: "sigma",
+		completionNote: "Parallel A finished, PR #9101 merged",
+	});
+	vi.setSystemTime(T0 + 40 * MIN);
+	await t.mutation(api.tasks.complete, {
+		taskId: b,
+		callerOrchestrator: "sigma",
+		completionNote: "Parallel B finished, PR #9102 merged",
+	});
+	return { a, b };
+}
+
+const PERIOD = { startDate: T0 - 60 * MIN, endDate: T0 + 600 * MIN };
+
+describe("Step 0 — parallel starts each derive their own minutes from their own segments", () => {
+	test("cap 2: two overlapping tasks of one assignee bill 30 and 30, not 40 and 40", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = createT();
+			await seedFleetAgents(t, ["sigma"]);
+			await seedConfig(t, 2);
+			const { a, b } = await runOverlappingPair(t);
+			const docA = await t.query(api.tasks.get, { taskId: a });
+			const docB = await t.query(api.tasks.get, { taskId: b });
+			expect(docA?.actualMinutes).toBe(30);
+			expect(docB?.actualMinutes).toBe(30);
+			expect(docA?.durationSource).toBe("segments");
+			expect(docB?.durationSource).toBe("segments");
+			expect(docA?.workSegments).toEqual([{ start: T0, end: T0 + 30 * MIN }]);
+			expect(docB?.workSegments).toEqual([{ start: T0 + 10 * MIN, end: T0 + 40 * MIN }]);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
+
+describe("billingSummaryByProject — wall-clock beside agent run time", () => {
+	test("overlapping tasks of one assignee: totalMinutes 60, wallClockMinutes 40, overlapMinutes 20", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = createT();
+			await seedFleetAgents(t, ["sigma"]);
+			await seedConfig(t, 2);
+			await runOverlappingPair(t);
+			vi.useRealTimers();
+			const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+			const row = summary.byProject.find((r) => r.project === PROJECT);
+			expect(row?.totalMinutes).toBe(60);
+			expect(row?.taskCount).toBe(2);
+			expect(row?.wallClockMinutes).toBe(40);
+			expect(row?.overlapMinutes).toBe(20);
+			expect(row?.wallClockUnmeasuredTaskCount).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("two different assignees working at the same time do not overlap each other", async () => {
+		const t = createT();
+		await seedFleetAgents(t, ["sigma", "eta"]);
+		const seed = async (assignedTo: string) =>
+			await t.run(async (ctx) =>
+				insertTaskRow(ctx, {
+					title: `${assignedTo} work`,
+					project: PROJECT,
+					assignedTo,
+					priority: "medium" as const,
+					status: "done" as const,
+					createdBy: assignedTo,
+					startedAt: T0,
+					completedAt: T0 + 30 * MIN,
+					actualMinutes: 30,
+					durationSource: "segments" as const,
+					workSegments: [{ start: T0, end: T0 + 30 * MIN }],
+					createdAt: T0,
+					updatedAt: T0 + 30 * MIN,
+				}),
+			);
+		await seed("sigma");
+		await seed("eta");
+		const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+		const row = summary.byProject.find((r) => r.project === PROJECT);
+		expect(row?.totalMinutes).toBe(60);
+		expect(row?.wallClockMinutes).toBe(60);
+		expect(row?.overlapMinutes).toBe(0);
+	});
+
+	test("a legacy task with no segments contributes its startedAt-completedAt span to the union", async () => {
+		const t = createT();
+		await seedFleetAgents(t, ["sigma"]);
+		await t.run(async (ctx) => {
+			await insertTaskRow(ctx, {
+				title: "segments",
+				project: PROJECT,
+				assignedTo: "sigma",
+				priority: "medium" as const,
+				status: "done" as const,
+				createdBy: "sigma",
+				startedAt: T0,
+				completedAt: T0 + 30 * MIN,
+				actualMinutes: 30,
+				durationSource: "segments" as const,
+				workSegments: [{ start: T0, end: T0 + 30 * MIN }],
+				createdAt: T0,
+				updatedAt: T0 + 30 * MIN,
+			});
+			await insertTaskRow(ctx, {
+				title: "legacy",
+				project: PROJECT,
+				assignedTo: "sigma",
+				priority: "medium" as const,
+				status: "done" as const,
+				createdBy: "sigma",
+				startedAt: T0 + 20 * MIN,
+				completedAt: T0 + 50 * MIN,
+				actualMinutes: 30,
+				durationSource: "legacy" as const,
+				createdAt: T0,
+				updatedAt: T0 + 50 * MIN,
+			});
+		});
+		const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+		const row = summary.byProject.find((r) => r.project === PROJECT);
+		expect(row?.totalMinutes).toBe(60);
+		expect(row?.wallClockMinutes).toBe(50);
+		expect(row?.overlapMinutes).toBe(10);
+	});
+
+	test("a task with minutes but no known span is counted apart, never merged into an overlap", async () => {
+		const t = createT();
+		await seedFleetAgents(t, ["sigma"]);
+		await t.run(async (ctx) => {
+			await insertTaskRow(ctx, {
+				title: "no span",
+				project: PROJECT,
+				assignedTo: "sigma",
+				priority: "medium" as const,
+				status: "done" as const,
+				createdBy: "sigma",
+				completedAt: T0 + 30 * MIN,
+				actualMinutes: 30,
+				createdAt: T0,
+				updatedAt: T0 + 30 * MIN,
+			});
+		});
+		const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+		const row = summary.byProject.find((r) => r.project === PROJECT);
+		expect(row?.totalMinutes).toBe(30);
+		expect(row?.wallClockMinutes).toBe(30);
+		expect(row?.overlapMinutes).toBe(0);
+		expect(row?.wallClockUnmeasuredTaskCount).toBe(1);
+	});
+});
+
+describe("a hand-typed duration on the close path is still refused", () => {
+	test("complete takes no duration argument: a typed actualMinutes is refused, the derived 30 stands", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = createT();
+			await seedFleetAgents(t, ["sigma"]);
+			await seedConfig(t, 1);
+			vi.setSystemTime(T0);
+			const id = await newTask(t, "Typed duration attempt");
+			await t.mutation(api.tasks.start, { taskId: id, callerOrchestrator: "sigma" });
+			vi.setSystemTime(T0 + 30 * MIN);
+			await expect(
+				t.mutation(api.tasks.complete, {
+					taskId: id,
+					callerOrchestrator: "sigma",
+					completionNote: "Typed duration attempt, PR #9103 merged",
+					// biome-ignore lint/suspicious/noExplicitAny: the point is an argument the validator must refuse
+					...({ actualMinutes: 9999 } as any),
+				}),
+			).rejects.toThrow();
+			expect((await t.query(api.tasks.get, { taskId: id }))?.status).toBe("in_progress");
+			await t.mutation(api.tasks.complete, {
+				taskId: id,
+				callerOrchestrator: "sigma",
+				completionNote: "Typed duration attempt, PR #9103 merged",
+			});
+			expect((await t.query(api.tasks.get, { taskId: id }))?.actualMinutes).toBe(30);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+});
