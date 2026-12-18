@@ -6636,7 +6636,75 @@ export const getBulkCompleteRun = query({
 // of the oldest rows. `truncated: true` now means exactly what it says: the
 // PERIOD (optionally + project) itself produced more rows than the cap, not
 // "the table has more done tasks somewhere else than the cap allows".
+//
+// Two different times, stated apart (task k172aqp10zxfzedqg3gbc25jv58fq3k9).
+// With startTaskInProgressCap > 1 one assignee can have several tasks open at
+// once, and each task bills its own segments:
+//   totalMinutes       AGENT RUN TIME: the sum of each task's own minutes. Two
+//                      tasks run side by side for 30 minutes bill 60.
+//   wallClockMinutes   ORCHESTRATOR WALL-CLOCK: per assignee, the UNION of the
+//                      spans their tasks were worked (overlaps merged), summed
+//                      over assignees. The same two tasks are 30.
+//   overlapMinutes     totalMinutes - wallClockMinutes: time billed more than
+//                      once because tasks ran in parallel. Never clamped.
+// A task's span is its work segments; a task with none contributes its single
+// startedAt -> completedAt span. A task with minutes but no known span cannot
+// be placed on the clock: it counts in wallClockUnmeasuredTaskCount and adds
+// its own minutes to wallClockMinutes, so it never fabricates an overlap.
+// The union is taken per project; parallel work ACROSS projects is not merged.
 // ─────────────────────────────────────────────────────────────────────────────
+
+type SpanMs = { start: number; end: number };
+
+/** Length in ms of the union of the spans (overlapping and touching spans merged). */
+function unionLengthMs(spans: SpanMs[]): number {
+	const sorted = spans
+		.filter((s) => s.end > s.start)
+		.sort((a, b) => a.start - b.start || a.end - b.end);
+	let total = 0;
+	let curStart = 0;
+	let curEnd = 0;
+	let open = false;
+	for (const s of sorted) {
+		if (!open) {
+			curStart = s.start;
+			curEnd = s.end;
+			open = true;
+		} else if (s.start <= curEnd) {
+			if (s.end > curEnd) curEnd = s.end;
+		} else {
+			total += curEnd - curStart;
+			curStart = s.start;
+			curEnd = s.end;
+		}
+	}
+	if (open) total += curEnd - curStart;
+	return total;
+}
+
+/**
+ * The spans a done task was worked, or null when none can be placed on the
+ * clock. An open segment (no end) on a done task is closed at completedAt.
+ */
+function taskSpans(task: {
+	workSegments?: Array<{ start: number; end?: number }>;
+	startedAt?: number;
+	completedAt?: number;
+}): SpanMs[] | null {
+	if (task.workSegments !== undefined && task.workSegments.length > 0) {
+		const spans: SpanMs[] = [];
+		for (const seg of task.workSegments) {
+			const end = seg.end ?? task.completedAt;
+			if (end === undefined) return null;
+			spans.push({ start: seg.start, end });
+		}
+		return spans;
+	}
+	if (task.startedAt !== undefined && task.completedAt !== undefined) {
+		return [{ start: task.startedAt, end: task.completedAt }];
+	}
+	return null;
+}
 
 const BILLING_SUMMARY_SCAN_CAP = 5000;
 // listNoDuration returns at most this many rows; the rest is reported as
@@ -6671,6 +6739,16 @@ export const billingSummaryByProject = query({
 				// mix so an invoice can tell a summed total from an inferred one.
 				legacyTaskCount: v.number(),
 				legacyMinutes: v.number(),
+				// Orchestrator wall-clock: per assignee the union of their task spans
+				// (overlaps merged), summed. totalMinutes is the agent run time
+				// (each task's own minutes, overlap counted per task).
+				wallClockMinutes: v.number(),
+				// totalMinutes - wallClockMinutes: time billed more than once because
+				// an assignee's tasks ran in parallel. Not clamped.
+				overlapMinutes: v.number(),
+				// Tasks with minutes but no span to place on the clock; their minutes
+				// are in wallClockMinutes as-is, never as an overlap.
+				wallClockUnmeasuredTaskCount: v.number(),
 			}),
 		),
 		unattributedTaskCount: v.number(), // done tasks in range with no project or no actualMinutes (= noProjectCount + noDurationCount; kept for compatibility)
@@ -6795,7 +6873,16 @@ export const billingSummaryByProject = query({
 
 		const totals = new Map<
 			string,
-			{ totalMinutes: number; taskCount: number; legacyTaskCount: number; legacyMinutes: number }
+			{
+				totalMinutes: number;
+				taskCount: number;
+				legacyTaskCount: number;
+				legacyMinutes: number;
+				unmeasuredMinutes: number;
+				wallClockUnmeasuredTaskCount: number;
+				// assignee -> spans of that assignee's counted tasks in this project
+				spansByAssignee: Map<string, SpanMs[]>;
+			}
 		>();
 		let noProjectCount = 0;
 		let noDurationCount = 0;
@@ -6843,6 +6930,9 @@ export const billingSummaryByProject = query({
 				taskCount: 0,
 				legacyTaskCount: 0,
 				legacyMinutes: 0,
+				unmeasuredMinutes: 0,
+				wallClockUnmeasuredTaskCount: 0,
+				spansByAssignee: new Map<string, SpanMs[]>(),
 			};
 			existing.totalMinutes += task.actualMinutes;
 			existing.taskCount += 1;
@@ -6850,11 +6940,34 @@ export const billingSummaryByProject = query({
 				existing.legacyTaskCount += 1;
 				existing.legacyMinutes += task.actualMinutes;
 			}
+			const spans = taskSpans(task);
+			if (spans === null) {
+				existing.unmeasuredMinutes += task.actualMinutes;
+				existing.wallClockUnmeasuredTaskCount += 1;
+			} else {
+				const bucket = existing.spansByAssignee.get(task.assignedTo) ?? [];
+				bucket.push(...spans);
+				existing.spansByAssignee.set(task.assignedTo, bucket);
+			}
 			totals.set(task.project, existing);
 		}
 
 		const byProject = Array.from(totals.entries())
-			.map(([proj, agg]) => ({ project: proj, ...agg }))
+			.map(([proj, agg]) => {
+				let unionMs = 0;
+				for (const spans of agg.spansByAssignee.values()) unionMs += unionLengthMs(spans);
+				const wallClockMinutes = Math.round(unionMs / 60_000) + agg.unmeasuredMinutes;
+				return {
+					project: proj,
+					totalMinutes: agg.totalMinutes,
+					taskCount: agg.taskCount,
+					legacyTaskCount: agg.legacyTaskCount,
+					legacyMinutes: agg.legacyMinutes,
+					wallClockMinutes,
+					overlapMinutes: agg.totalMinutes - wallClockMinutes,
+					wallClockUnmeasuredTaskCount: agg.wallClockUnmeasuredTaskCount,
+				};
+			})
 			.sort((a, b) => b.totalMinutes - a.totalMinutes);
 
 		return {
