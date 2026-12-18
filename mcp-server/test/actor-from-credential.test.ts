@@ -1336,8 +1336,11 @@ describe("cutover compatibility — four poles under an ordinary (non-master) ca
 				!/^\s*(\/\/|\*)/.test(l),
 		);
 		expect(callSites).toHaveLength(1);
-		const envReads = lines.filter((l) =>
-			l.includes("ACTOR_CREDENTIAL_MODE_ENV]"),
+		// The one read goes through the declared-settings module (S-37).
+		const envReads = lines.filter(
+			(l) =>
+				l.includes("ACTOR_CREDENTIAL_MODE_ENV]") ||
+				l.includes('setting("VANTAGE_ACTOR_CREDENTIAL_MODE")'),
 		);
 		expect(envReads).toHaveLength(1);
 	});
