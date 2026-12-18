@@ -588,10 +588,14 @@ export const start = internalMutation({
 			args,
 		});
 		if (args.autoDrive !== false) {
-			await ctx.scheduler.runAfter(0, internal.migrations.backfill_org_stamp.drive, {
-				runId: started.runId,
-				epoch: started.epoch,
-			});
+			await ctx.scheduler.runAfter(
+				0,
+				internal.migrations.backfill_org_stamp.drive,
+				{
+					runId: started.runId,
+					epoch: started.epoch,
+				},
+			);
 		}
 		return started;
 	},
