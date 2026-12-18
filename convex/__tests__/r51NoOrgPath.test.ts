@@ -123,7 +123,7 @@ describe("R-51 every dashboard-reached door carries a marker that names its dash
 		const all = Object.entries(DASHBOARD_CALLED).flatMap(([m, fns]) =>
 			fns.map((fn) => `${m}:${fn}`),
 		);
-		expect(all.length).toBe(40);
+		expect(all.length).toBe(39);
 		const missing = Object.entries(DASHBOARD_CALLED).flatMap(([m, fns]) =>
 			fns.filter((fn) => markerOf(m, fn) === null).map((fn) => `${m}:${fn}`),
 		);
