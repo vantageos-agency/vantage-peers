@@ -81,11 +81,14 @@ function makeBuiltCopy(): string {
 	if (existsSync(join(PKG_ROOT, "node_modules"))) {
 		symlinkSync(join(PKG_ROOT, "node_modules"), join(pkg, "node_modules"));
 	}
-	const build = spawnSync("npm", ["run", "build", "--ignore-scripts"], {
-		cwd: pkg,
-		encoding: "utf-8",
-		env: cleanEnv(),
-	});
+	const build = spawnSync(
+		"sh",
+		[
+			"-c",
+			"npx tsc --project tsconfig.json && node scripts/dist-stamp.mjs write",
+		],
+		{ cwd: pkg, encoding: "utf-8", env: cleanEnv() },
+	);
 	expect(build.status, `${build.stdout}\n${build.stderr}`).toBe(0);
 	expect(existsSync(join(pkg, "dist", "server.js"))).toBe(true);
 	return pkg;
