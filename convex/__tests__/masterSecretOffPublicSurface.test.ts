@@ -616,7 +616,7 @@ describe("guard — no public registration takes a master secret", () => {
 	test("the anchor is still the variable the production check reads", () => {
 		// If the deployment renames the variable, MASTER_SECRET_ENV goes stale and
 		// the guard would find no secret anywhere; this pins the two together.
-		expect(readConvexModule("oauth")).toContain(
+		expect(readConvexModule("http")).toContain(
 			`process.env.${MASTER_SECRET_ENV}`,
 		);
 	});
@@ -817,13 +817,15 @@ describe("fixtures — H2: secret-ness is the flow into requireMasterAuth", () =
 		expect(reachesMasterSecret(src)).toBe(true);
 	});
 
-	test("requireMasterAuth, seeded by name, still reads the secret where it is defined", () => {
+	test("requireMasterAuth is gone from oauth.ts: the last door that read the secret authorises by identity (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy)", () => {
+		// The seed name stays in SEED_READERS so a reintroduced helper of that name
+		// is still judged as reaching the secret; here the module that used to define
+		// it is pinned to neither define it nor read the variable.
 		const oauth = stripComments(readConvexModule("oauth") ?? "");
-		const def = declaredHelpers(oauth).find(
-			(h) => h.name === "requireMasterAuth",
-		);
-		expect(def).toBeDefined();
-		expect(mentionsSecretVariable((def as Helper).body)).toBe(true);
+		expect(
+			declaredHelpers(oauth).find((h) => h.name === "requireMasterAuth"),
+		).toBeUndefined();
+		expect(mentionsSecretVariable(oauth)).toBe(false);
 	});
 
 	test("a commented-out requireMasterAuth call accuses nothing", () => {

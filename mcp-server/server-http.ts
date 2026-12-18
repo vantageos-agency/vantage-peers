@@ -2019,10 +2019,6 @@ admin.post("/oauth/document-clients/allow", (c) =>
 
 // POST /admin/organizations — one-shot org + orchestrator seats
 admin.post("/organizations", async (c) => {
-	const masterToken = process.env.BEARER_SECRET_MASTER;
-	if (!masterToken) {
-		return c.json({ error: "server_misconfigured" }, 500);
-	}
 	let body: Record<string, unknown> = {};
 	try {
 		body = await c.req.json();
@@ -2078,8 +2074,10 @@ admin.post("/organizations", async (c) => {
 		const result = await internalClient().mutation(
 			// biome-ignore lint/suspicious/noExplicitAny: Convex string API
 			"oauth:provisionOrganization" as any,
+			// No secret argument: the backend authorises this call from the service-account
+			// identity internalClient() carries, never from a secret in the argument
+			// (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy, expand/contract step 2).
 			{
-				callerToken: masterToken,
 				clerkOrgSlug,
 				clerkOrgId,
 				displayName,

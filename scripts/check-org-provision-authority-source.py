@@ -26,6 +26,15 @@ This check is a static classifier over the AUTHORIZATION GATE of
     caller, never removed, but a live authenticated principal's OWN org can
     ALSO satisfy the gate.
 
+SECOND PROPERTY (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy, CR-4): the authority
+MUST come from the VERIFIED caller, never from an ARGUMENT. A handler that
+compares `args.callerToken` with the master secret (`requireMasterAuth(`,
+`validateMasterBearer(`, a read of BEARER_SECRET_MASTER) carries the fleet
+secret in a public door's request body and lets an argument select the master
+branch: BLOCK, whether or not an org-admin branch also exists. The `callerToken`
+VALIDATOR may stay (expand/contract: accepted and ignored); any USE of it, and
+any read of the secret, in the door's source is the defect.
+
 Two run modes:
 
   --self-test   Runs the bipolar probe against FIXTURE STRINGS (not the live
@@ -83,11 +92,11 @@ export const provisionOrganization = mutation({
 });
 """
 
-# MUST_PASS — the post-D2 gate shape: callerToken is OPTIONAL, master runs
-# when present (unchanged), requireOrgAdmin runs otherwise (principal-derived,
-# scoped to the caller's own org, refuses target-org mismatch/non-admin/
-# unmapped-org internally).
-PASS_FIXTURE = """
+# MUST_BLOCK — snapshot of the post-D2, pre-CR-4 gate (task
+# k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy): an org-admin branch exists, but the master
+# branch is selected by an ARGUMENT compared with the fleet secret. This is the
+# defect this task closes; the old classifier called it PASS.
+SECRET_BRANCH_BLOCK_FIXTURE = """
 export const provisionOrganization = mutation({
 	args: {
 		callerToken: v.optional(v.string()),
@@ -104,6 +113,37 @@ export const provisionOrganization = mutation({
 
 		if (args.callerToken && args.callerToken.length > 0) {
 			await requireMasterAuth(args.callerToken);
+		} else {
+			await requireOrgAdmin(ctx, slug);
+		}
+	},
+});
+"""
+
+# MUST_PASS — the gate shape after CR-4: the master branch is derived from the
+# VERIFIED caller (the service account), the other branches from the operator
+# admin / org-admin identity checks. `callerToken` stays in the validator
+# (accepted and ignored) and is never read.
+PASS_FIXTURE = """
+export const provisionOrganization = mutation({
+	args: {
+		callerToken: v.optional(v.string()),
+		clerkOrgSlug: v.string(),
+		displayName: v.string(),
+		orchestrators: v.array(v.object({ name: v.string() })),
+		scopes: v.optional(v.array(v.string())),
+	},
+	handler: async (ctx, args) => {
+		const slug = args.clerkOrgSlug.trim();
+		if (!slug) {
+			throw new Error("clerkOrgSlug is required");
+		}
+
+		const isFleetMaster = await callerIsServiceAccount(ctx);
+		if (isFleetMaster) {
+			// verified service account
+		} else if ((await lookupOrgMapping(ctx, slug)) === null) {
+			await requireOperatorAdminToCreateOrg(ctx, slug);
 		} else {
 			await requireOrgAdmin(ctx, slug);
 		}
@@ -130,42 +170,49 @@ MASTER_AUTH_CALL_PATTERN = re.compile(r"requireMasterAuth\(")
 PRINCIPAL_DERIVED_PATTERN = re.compile(r"requireOrgAdmin\(")
 
 
-def classify(text: str) -> str:
+SECRET_AUTHORITY_PATTERN = re.compile(
+	r"requireMasterAuth\(|validateMasterBearer\(|\bargs\.callerToken\b|BEARER_SECRET_MASTER"
+)
+
+
+def classify(text: str, whole: str | None = None) -> str:
 	"""Returns "BLOCK", "PASS", or "UNKNOWN" for a source snippet.
 
-	ETA-M41 fix: classifies purely on the GRANTING PREDICATE — which auth
-	CALL actually gates the mutation — never on a fixed-position regex (e.g.
-	"requireMasterAuth must be textually the FIRST statement") that a mere
-	reordering of unrelated statements (like moving the replay lookup above
-	the gate) can silently defeat. `text` here is ALREADY bounded by
-	`extract_authorization_gate` to end at the first top-level statement that
-	invokes an auth primitive — so any `requireOrgAdmin(` found within it IS,
-	by construction, part of the actual authorization decision, not
-	incidental later/earlier code.
+	`text` is the args block plus the AUTHORIZATION GATE (bounded by
+	`extract_authorization_gate`); `whole` is the full export (defaults to
+	`text`). Two properties, in this order:
+
+	1. NO SECRET AS AUTHORITY (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy): any read of
+	   the master secret, any call to `requireMasterAuth(`/`validateMasterBearer(`,
+	   or any USE of `args.callerToken` anywhere in the door is BLOCK, even when
+	   an org-admin branch also exists. The validator declaration alone
+	   (`callerToken: v.optional(...)`) is not a use.
+	2. A PRINCIPAL-DERIVED GATE EXISTS (ETA-M41): the granting predicate is the
+	   actual `requireOrgAdmin(` call inside the bounded gate, never a token
+	   (`by_clerk_slug`, `withOrgScope(`) merely present somewhere.
 	"""
-	has_org_admin_call = bool(PRINCIPAL_DERIVED_PATTERN.search(text))
-	has_master_call = bool(MASTER_AUTH_CALL_PATTERN.search(text))
-
-	if has_org_admin_call:
-		# The alternative, principal-derived gate call is present — master is
-		# no longer the SOLE key, regardless of what other statements
-		# (replay lookups, etc.) precede it in the gate.
-		return "PASS"
-
-	if has_master_call:
-		# requireMasterAuth is the auth call that ends the bounded gate, and
-		# no requireOrgAdmin call exists anywhere in it — global secret is
-		# the SOLE gate.
+	whole = text if whole is None else whole
+	if SECRET_AUTHORITY_PATTERN.search(whole) or SECRET_AUTHORITY_PATTERN.search(text):
 		return "BLOCK"
-
+	if PRINCIPAL_DERIVED_PATTERN.search(text):
+		return "PASS"
 	return "UNKNOWN"
 
 
 def run_self_test() -> int:
 	block_result = classify(BLOCK_FIXTURE)
+	secret_result = classify(SECRET_BRANCH_BLOCK_FIXTURE)
 	pass_result = classify(PASS_FIXTURE)
-	ok = block_result == "BLOCK" and pass_result == "PASS"
-	print(f"MUST_BLOCK fixture classified: {block_result} (expected BLOCK)")
+	ok = (
+		block_result == "BLOCK"
+		and secret_result == "BLOCK"
+		and pass_result == "PASS"
+	)
+	print(f"MUST_BLOCK fixture (master-only) classified: {block_result} (expected BLOCK)")
+	print(
+		f"MUST_BLOCK fixture (secret-selected master branch) classified: "
+		f"{secret_result} (expected BLOCK)"
+	)
 	print(f"MUST_PASS  fixture classified: {pass_result} (expected PASS)")
 	print("SELF-TEST:", "PASS" if ok else "FAIL")
 	return 0 if ok else 1
@@ -276,6 +323,17 @@ def extract_provision_organization_handler(text: str) -> str:
 	return args_block + gate
 
 
+def extract_provision_organization_export(text: str) -> str:
+	"""The whole `provisionOrganization` export (up to the next top-level
+	`export`), for the secret-as-authority scan: a use of the secret AFTER the
+	gate (an audit label chosen by it, say) is still a use."""
+	idx = text.find("export const provisionOrganization")
+	if idx == -1:
+		return ""
+	nxt = text.find("\nexport ", idx + 10)
+	return text[idx : nxt if nxt != -1 else len(text)]
+
+
 def run_inventory() -> int:
 	oauth_ts = REPO_ROOT / "convex" / "oauth.ts"
 	if not oauth_ts.exists() or oauth_ts.stat().st_size == 0:
@@ -300,11 +358,14 @@ def run_inventory() -> int:
 			"name": "oauth.ts provisionOrganization — org creation + seat mint",
 			"status": "ANALYSED",
 			"text": provision_block,
+			"whole": extract_provision_organization_export(live_text),
 			"note": (
-				"THE target of task k17awjxrj7ggwvw277cswh314d8cx7nr D2. Must "
-				"be PASS-shaped: master retained (byte-unchanged "
-				"requireMasterAuth) AND an authenticated org-admin of the "
-				"TARGET org (requireOrgAdmin) can also reach the mutation body."
+				"Task k17awjxrj7ggwvw277cswh314d8cx7nr (D2) + "
+				"k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy (CR-4). Must be PASS-shaped: "
+				"the master branch is derived from the VERIFIED service "
+				"account, an org-admin of the TARGET org (requireOrgAdmin) "
+				"reaches the body otherwise, and no secret or args.callerToken "
+				"is read anywhere in the door."
 			),
 		},
 		{
@@ -376,7 +437,7 @@ def run_inventory() -> int:
 			print(f"  ({p['id']}) {p['name']}: SKIPPED — {p['reason']}")
 			continue
 		text = p.get("text", "")
-		result = classify(text) if text else "UNKNOWN"
+		result = classify(text, p.get("whole")) if text else "UNKNOWN"
 		print(f"  ({p['id']}) {p['name']}: ANALYSED — live classification: {result}")
 		if result == "UNKNOWN":
 			# ETA-M38 fix: UNKNOWN means the classifier COULD NOT JUDGE the
