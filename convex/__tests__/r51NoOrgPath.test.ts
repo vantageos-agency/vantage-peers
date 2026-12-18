@@ -101,41 +101,33 @@ function markerOf(moduleName: string, fn: string): string | null {
 	return out.join("\n");
 }
 
-describe("R-51 marker claims match the dashboard's real callers", () => {
+/** A dashboard call-site citation: a dashboard source path with its line. */
+const DASHBOARD_CALL_SITE =
+	/\b(?:components|app|hooks|lib|contexts|providers)\/[\w\-./[\]]+\.tsx?:\d+/;
+
+describe("R-51 every dashboard-reached door carries a marker that names its dashboard call site", () => {
 	for (const [moduleName, fns] of Object.entries(DASHBOARD_CALLED)) {
 		for (const fn of fns) {
-			test(`${moduleName}:${fn} does not claim the dashboard has no caller`, () => {
+			test(`${moduleName}:${fn} has a marker, does not deny the dashboard caller, and cites it`, () => {
 				const marker = markerOf(moduleName, fn);
-				// A door with no marker makes no claim: nothing to be false.
-				if (marker === null) return;
+				// A listed door the dashboard reaches must say why no pre-org
+				// shell can reach its throw: a missing marker is a failure.
+				expect(marker, `${moduleName}:${fn} has no marker`).not.toBeNull();
 				expect(marker).not.toMatch(NO_DASHBOARD_CLAIM);
+				expect(marker, `${moduleName}:${fn}`).toMatch(DASHBOARD_CALL_SITE);
 			});
 		}
 	}
 
-	test("the inventory names doors that exist and carry a marker (not vacuous)", () => {
-		const marked = Object.entries(DASHBOARD_CALLED).flatMap(([m, fns]) =>
-			fns.filter((fn) => markerOf(m, fn) !== null).map((fn) => `${m}:${fn}`),
+	test("the inventory lists every door and each one resolves (not vacuous)", () => {
+		const all = Object.entries(DASHBOARD_CALLED).flatMap(([m, fns]) =>
+			fns.map((fn) => `${m}:${fn}`),
 		);
-		expect(marked.length).toBeGreaterThanOrEqual(35);
-	});
-
-	test("a corrected marker names the dashboard call site it was measured at", () => {
-		const corrected = [
-			["tasks", "pause"],
-			["tasks", "create"],
-			["tasks", "blockTask"],
-			["tasks", "failTask"],
-			["tasks", "resume"],
-			["tasks", "deleteTask"],
-			["tasks", "update"],
-			["kbMutations", "generateUploadUrl"],
-		] as const;
-		for (const [m, fn] of corrected) {
-			expect(markerOf(m, fn), `${m}:${fn}`).toMatch(
-				/vantage-peers-dashboard [\w/.-]+\.tsx?:\d+ via useMutation\(api\./,
-			);
-		}
+		expect(all.length).toBe(40);
+		const missing = Object.entries(DASHBOARD_CALLED).flatMap(([m, fns]) =>
+			fns.filter((fn) => markerOf(m, fn) === null).map((fn) => `${m}:${fn}`),
+		);
+		expect(missing).toEqual([]);
 	});
 });
 
@@ -151,7 +143,7 @@ const createT = () => convexTest(schema, modules);
 type T = ReturnType<typeof createT>;
 
 const SERVICE_ACCOUNT_USER_ID = "test-service-account-user-id";
-const PRE_ORG = "signed-in-user-with-no-organisation-yet";
+const PRE_ORG: string = "signed-in-user-with-no-organisation-yet";
 if (PRE_ORG === SERVICE_ACCOUNT_USER_ID) {
 	throw new Error(
 		"test-integrity: the pre-org subject must not be the service account",
