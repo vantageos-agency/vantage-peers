@@ -1,0 +1,4 @@
+---
+section: Fixed
+---
+- **A `filtered` door whose reason names two mechanisms must apply both.** The scope-guard coverage test (`mcp-server/src/__tests__/scope-guard-coverage.test.ts`) and `scripts/count_unguarded_doors.py` read a reason naming several call-shaped mechanisms as satisfied by any one of them; both now require every named mechanism to be applied in the handler. 29 doors carried the template `scopeFilterList(...)/scopeFilterGet(...)` while applying one of the two; each reason now names the one it applies (`list_peers` applies both and is unchanged). Guarded/unguarded/public counts are unchanged (95/4/18), and a new test compares them with the script's on the same tree. Pins added: a guard past 3,500 characters reads as guarded, an unreadable door fails an assertion, and removing any one named mechanism from a real multi-mechanism door turns it unguarded (task k1765fp0m0a9aa78xaeycn2ys58fwnf3).
