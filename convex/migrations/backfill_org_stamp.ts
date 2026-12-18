@@ -251,6 +251,9 @@ const reasonCountsValidator = v.object({
 });
 
 const resultValidator = v.object({
+	// Present only on a TRACKED call (`tracked` argument of `run`): what the page did to
+	// the run row. Absent on every caller-walked call, so that shape is unchanged.
+	tracked: v.optional(pageResultValidator),
 	table: tableValidator,
 	dryRun: v.boolean(),
 	examined: v.number(),
@@ -543,21 +546,33 @@ async function runPage(
 	};
 }
 
+// ONE registered door for both walks: with no `tracked` argument it is the caller-walked
+// page, byte-for-byte as before; with `tracked` it is one page of a tracked run (see
+// below), whose table and cursor come from the run row and whose counters are written in
+// this same transaction. One door, so the two walks cannot decide differently.
 export const run = internalMutation({
 	args: {
-		table: tableValidator,
+		table: v.optional(tableValidator),
 		dryRun: v.optional(v.boolean()),
 		cursor: v.optional(v.union(v.string(), v.null())),
 		pageSize: v.optional(v.number()),
+		tracked: v.optional(v.object({ runId: v.string(), epoch: v.number() })),
 	},
 	returns: resultValidator,
-	handler: async (ctx, args) =>
-		await runPage(ctx, {
+	handler: async (ctx, args) => {
+		if (args.tracked !== undefined) return await trackedPage(ctx, args.tracked);
+		if (args.table === undefined) {
+			throw new ConvexError(
+				"backfill_org_stamp: `table` is required unless `tracked` is given.",
+			);
+		}
+		return await runPage(ctx, {
 			table: args.table,
 			dryRun: args.dryRun !== false,
 			cursor: args.cursor ?? null,
 			pageSize: args.pageSize ?? DEFAULT_PAGE_SIZE[args.table],
-		}),
+		});
+	},
 });
 
 // ── TRACKED RUN (convex/lib/migrationRun.ts) ────────────────────────────────────────
@@ -601,49 +616,80 @@ export const start = internalMutation({
 	},
 });
 
-export const page = internalMutation({
-	args: { runId: v.string(), epoch: v.number() },
-	returns: pageResultValidator,
-	handler: async (ctx, args) => {
-		const begun = await beginPage(ctx, { migration: MIGRATION, ...args });
-		if (begun.kind !== "page") {
-			return { state: begun.kind, table: null, examined: 0 };
-		}
-		const { ticket } = begun;
-		const table = ticket.table as StampTable;
-		const r = await runPage(ctx, {
-			table,
-			dryRun: ticket.run.dryRun,
-			cursor: ticket.cursor,
-			pageSize: ticket.pageSize ?? DEFAULT_PAGE_SIZE[table],
-		});
-		const state = await recordPage(
-			ctx,
-			ticket,
-			{
-				examined: r.examined,
-				toWrite: r.toStampOrg + r.toStampFleet,
-				written: r.stamped,
-				alreadyDone: r.alreadyStamped,
-				undecidable: r.undecidable,
-				skipped: r.oversize,
-			},
-			{ isDone: r.isDone, nextCursor: r.nextCursor },
-		);
-		return { state, table, examined: r.examined };
-	},
-});
+async function trackedPage(
+	ctx: MutationCtx,
+	args: { runId: string; epoch: number },
+): Promise<PageResult> {
+	const begun = await beginPage(ctx, { migration: MIGRATION, ...args });
+	if (begun.kind !== "page") {
+		return {
+			...emptyResult(),
+			tracked: { state: begun.kind, table: null, examined: 0 },
+		};
+	}
+	const { ticket } = begun;
+	const table = ticket.table as StampTable;
+	const r = await runPage(ctx, {
+		table,
+		dryRun: ticket.run.dryRun,
+		cursor: ticket.cursor,
+		pageSize: ticket.pageSize ?? DEFAULT_PAGE_SIZE[table],
+	});
+	const state = await recordPage(
+		ctx,
+		ticket,
+		{
+			examined: r.examined,
+			toWrite: r.toStampOrg + r.toStampFleet,
+			written: r.stamped,
+			alreadyDone: r.alreadyStamped,
+			undecidable: r.undecidable,
+			skipped: r.oversize,
+		},
+		{ isDone: r.isDone, nextCursor: r.nextCursor },
+	);
+	return { ...r, tracked: { state, table, examined: r.examined } };
+}
+
+// A superseded or finished page examined nothing.
+function emptyResult(): PageResult {
+	return {
+		table: TABLE_ORDER[0],
+		dryRun: true,
+		examined: 0,
+		alreadyStamped: 0,
+		toStampOrg: 0,
+		toStampFleet: 0,
+		undecidable: 0,
+		undecidableByReason: {
+			unknownAgent: 0,
+			ambiguousAgent: 0,
+			orgUnmapped: 0,
+			parentUnstamped: 0,
+			noCreator: 0,
+		},
+		undecidableIds: [],
+		oversize: 0,
+		oversizeIds: [],
+		stamped: 0,
+		isDone: false,
+		nextCursor: null,
+		nextTable: null,
+	};
+}
 
 export const drive = internalAction({
 	args: { runId: v.string(), epoch: v.number() },
 	returns: v.null(),
 	handler: async (ctx, args): Promise<null> =>
 		await driveRun({
-			step: async (): Promise<{ state: PageState }> =>
-				await ctx.runMutation(
-					internal.migrations.backfill_org_stamp.page,
-					args,
-				),
+			step: async (): Promise<{ state: PageState }> => {
+				const r: PageResult = await ctx.runMutation(
+					internal.migrations.backfill_org_stamp.run,
+					{ tracked: args },
+				);
+				return { state: r.tracked?.state ?? "superseded" };
+			},
 			fail: async (error: string): Promise<void> => {
 				await ctx.runMutation(internal.migrations.migrationRuns.fail, {
 					...args,
