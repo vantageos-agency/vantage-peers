@@ -59,6 +59,7 @@ import {
 	computeStaleInProgress,
 	computeStuckInProgress,
 } from "./lib/taskClosureGate";
+import { computeDeadDependencies } from "./lib/deadDependencies";
 import { actorIdResolver, actorOrgFor } from "./lib/actorIds";
 import { resolveAgentIdArg } from "./lib/agentIdArgs";
 import { recordNameOnlyCall } from "./lib/nameOnlyCalls";
@@ -143,6 +144,31 @@ const cappedStaleInProgressValidator = v.object({
 	// itself is non-empty on every cycle where anyone is working (any-age by
 	// design), so "list non-empty" is not a usable signal.
 	actionableStuckCount: v.number(),
+});
+
+// A live task whose dependsOn names a cancelled / failed / deleted task never
+// becomes startable (task k174cre4s9jrzyabadtm7t4nax8k7dhr). Additive on the
+// envelope: optional, so a running MCP that predates it is never broken.
+const deadDependenciesBlockValidator = v.object({
+	entries: v.array(
+		v.object({
+			taskId: v.id("tasks"),
+			title: v.string(),
+			role: v.union(v.literal("assignee"), v.literal("creator")),
+			deadDependencies: v.array(
+				v.object({
+					taskId: v.id("tasks"),
+					status: v.union(
+						v.literal("cancelled"),
+						v.literal("failed"),
+						v.literal("missing"),
+					),
+				}),
+			),
+		}),
+	),
+	total: v.number(),
+	truncated: v.boolean(),
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1741,6 +1767,7 @@ export const checkNewMessagesEnvelope = query({
 		staleInProgress: staleInProgressValidator,
 		stuckInProgress: cappedStaleInProgressValidator,
 		peersStuckOnYou: cappedStaleInProgressValidator,
+		deadDependencies: v.optional(deadDependenciesBlockValidator),
 	}),
 	handler: async (ctx, args) => {
 		const limit = Math.min(Math.max(args.limit ?? 20, 1), 50);
@@ -1772,6 +1799,7 @@ export const checkNewMessagesEnvelope = query({
 					truncated: false,
 					actionableStuckCount: 0,
 				},
+				deadDependencies: { entries: [], total: 0, truncated: false },
 			};
 		}
 
@@ -1851,7 +1879,7 @@ export const checkNewMessagesEnvelope = query({
 		// exclusively checkNewMessagesEnvelope (tools.ts:2776); the legacy
 		// checkNewMessages array contract stays frozen (see its own comment).
 		const now = Date.now();
-		const [staleInProgress, stuckInProgress, peersStuckOnYou] =
+		const [staleInProgress, stuckInProgress, peersStuckOnYou, deadDependencies] =
 			await Promise.all([
 				computeStaleInProgress(ctx, reader.label, now, (task) =>
 					taskVisibleTo(reader, task, "assignee"),
@@ -1862,6 +1890,9 @@ export const checkNewMessagesEnvelope = query({
 				computePeersStuckOnYou(ctx, reader.label, now, (task) =>
 					taskVisibleTo(reader, task, "creator"),
 				),
+				computeDeadDependencies(ctx, reader.label, (task, role) =>
+					taskVisibleTo(reader, task, role),
+				),
 			]);
 
 		return {
@@ -1871,6 +1902,7 @@ export const checkNewMessagesEnvelope = query({
 			staleInProgress,
 			stuckInProgress,
 			peersStuckOnYou,
+			deadDependencies,
 		};
 	},
 });

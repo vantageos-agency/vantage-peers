@@ -2082,6 +2082,41 @@ export function asCappedStuckList(value: unknown): {
 	return { entries: [], total: 0, truncated: false, actionableStuckCount: 0 };
 }
 
+/**
+ * `deadDependencies` is optional on the envelope (a backend older than the one
+ * that added it omits it). Absent or malformed reads as an empty block; never
+ * throws on `.length`. A dead dependency means a todo task that can never start:
+ * its dependsOn names a cancelled, failed or deleted task.
+ */
+export function asDeadDependencies(value: unknown): {
+	entries: Array<{
+		taskId: string;
+		title: string;
+		role: string;
+		deadDependencies: Array<{ taskId: string; status: string }>;
+	}>;
+	total: number;
+	truncated: boolean;
+} {
+	if (value == null || typeof value !== "object" || Array.isArray(value)) {
+		return { entries: [], total: 0, truncated: false };
+	}
+	const o = value as Record<string, unknown>;
+	const entries = Array.isArray(o.entries)
+		? (o.entries as Array<{
+				taskId: string;
+				title: string;
+				role: string;
+				deadDependencies: Array<{ taskId: string; status: string }>;
+			}>)
+		: [];
+	return {
+		entries,
+		total: typeof o.total === "number" ? o.total : entries.length,
+		truncated: o.truncated === true,
+	};
+}
+
 // mark_as_read
 export const markAsReadOutputSchema = z.object({ markedAsRead: z.number() });
 
@@ -5065,7 +5100,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 		},
 		"check_messages",
 		"Check for unread messages addressed to a recipient role, returning receiptIds for acknowledgment. " +
-			"Returns { messages[{ receiptId, from, fromInstanceId?, fromId?, channel?, content, createdAt }], truncated, nextSince, stuckInProgress { entries, total, truncated, actionableStuckCount }, peersStuckOnYou { entries, total, truncated, actionableStuckCount } }; the text is the messages as a JSON array (pass the receiptIds to mark_as_read), or 'No new messages.'; a truncated page ends with the since= value to resume, and the stuckInProgress / peersStuckOnYou blocks follow when present. " +
+			"Returns { messages[{ receiptId, from, fromInstanceId?, fromId?, channel?, content, createdAt }], truncated, nextSince, stuckInProgress { entries, total, truncated, actionableStuckCount }, peersStuckOnYou { entries, total, truncated, actionableStuckCount }, deadDependencies { entries[{ taskId, title, role, deadDependencies[{ taskId, status }] }], total, truncated } }; the text is the messages as a JSON array (pass the receiptIds to mark_as_read), or 'No new messages.'; a truncated page ends with the since= value to resume, and the stuckInProgress / peersStuckOnYou / deadDependencies blocks follow when present (deadDependencies: todo or blocked tasks that can never start because a dependency was cancelled, failed or deleted; fix with update_task dependsOn). " +
 			"WHEN: call at session start and after long pauses to drain the inbox before starting work. " +
 			"EXAMPLE: check_messages recipient='gamma' recipientInstanceId='gamma-vps'.",
 		{
@@ -5190,12 +5225,14 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 						}>;
 						stuckInProgress?: unknown;
 						peersStuckOnYou?: unknown;
+						deadDependencies?: unknown;
 					};
 					const messages = envelope.messages ?? [];
 					const truncated = envelope.truncated ?? false;
 					const nextSince = envelope.nextSince ?? null;
 					const stuckInProgress = asCappedStuckList(envelope.stuckInProgress);
 					const peersStuckOnYou = asCappedStuckList(envelope.peersStuckOnYou);
+					const deadDependencies = asDeadDependencies(envelope.deadDependencies);
 
 					const stuckBlocks: string[] = [];
 					// Stuck SIGNAL = entries present OR truncated (a cap with an
@@ -5210,6 +5247,12 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 							`peersStuckOnYou:\n${JSON.stringify(peersStuckOnYou, null, 2)}`,
 						);
 					}
+					// Same rule as the stuck blocks: entries present OR truncated.
+					if (deadDependencies.entries.length > 0 || deadDependencies.truncated) {
+						stuckBlocks.push(
+							`deadDependencies (tasks that can never start; repair with update_task dependsOn):\n${JSON.stringify(deadDependencies, null, 2)}`,
+						);
+					}
 					const stuckText = stuckBlocks.join("\n\n");
 					// The values the text is written from, as one object.
 					const structured = (rows: unknown[]) => ({
@@ -5218,6 +5261,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 						nextSince,
 						stuckInProgress,
 						peersStuckOnYou,
+						deadDependencies,
 					});
 
 					if (messages.length === 0) {
@@ -7140,6 +7184,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					"Why the task is cancelled; required when status is cancelled, and only the task's creator (or 'system') may cancel. " +
 						"Omit for any other change.",
 				),
+			dependentsAction: z
+				.enum(["cancel", "unlink"])
+				.optional()
+				.describe(
+					"Only with status cancelled, when live tasks depend on this one (otherwise the cancel is refused DEPENDENTS_REQUIRE_DECISION, naming them). " +
+						'"unlink" removes this task from their dependsOn so they can start; "cancel" cancels them too (at most 50, each needing your right to cancel it). ' +
+						"A delivered task is closed with complete_task, never cancelled. Omit when nothing depends on the task.",
+				),
 			deliverable: deliverableSchema.describe(
 				"The artifact the task delivers (today an npm export); setting it re-checks the npm registry. " +
 					"Omit to keep the current one.",
@@ -7182,6 +7234,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			dueDate,
 			callerOrchestrator,
 			cancelReason,
+			dependentsAction,
 			deliverable,
 			routeOverrideReason,
 		}) => {
@@ -7219,6 +7272,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					dueDate,
 					callerOrchestrator,
 					cancelReason,
+					...(dependentsAction !== undefined ? { dependentsAction } : {}),
 					...(deliverable !== undefined ? { deliverable } : {}),
 					...(routeOverrideReason !== undefined ? { routeOverrideReason } : {}),
 					...doorClaim("tasks:update", callerOrchestrator),
@@ -7333,6 +7387,13 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.describe(
 					"How the work ended in failure: what was attempted and why it did not succeed.",
 				),
+			dependentsAction: z
+				.enum(["cancel", "unlink"])
+				.optional()
+				.describe(
+					"When live tasks depend on this one, say what happens to them (otherwise the call is refused DEPENDENTS_REQUIRE_DECISION, naming them): " +
+						'"unlink" removes this task from their dependsOn, "cancel" cancels them too. Omit when nothing depends on the task.',
+				),
 			// ACTING-NAME: a claim the credential-resolved actor verifies (defineTool -> bindActingNames), never an authority. Omitted => derived from the actor; a different agent name => AGENT_IDENTITY_MISMATCH.
 			callerOrchestrator: creatorSchema
 				.optional()
@@ -7350,7 +7411,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			destructiveHint: false,
 			title: "Fail task",
 		},
-		async ({ taskId, failureNote, callerOrchestrator }) => {
+		async ({ taskId, failureNote, callerOrchestrator, dependentsAction }) => {
 			try {
 				const orgDenied = unresolvedOrgDenial("fail_task");
 				if (orgDenied) return orgDenied;
@@ -7358,6 +7419,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					taskId: taskId as Id<"tasks">,
 					failureNote,
 					callerOrchestrator,
+					...(dependentsAction !== undefined ? { dependentsAction } : {}),
 					...doorClaim("tasks:failTask", undefined),
 				});
 

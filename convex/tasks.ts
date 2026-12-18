@@ -123,6 +123,7 @@ import {
 	getStartTaskInProgressCap,
 } from "./lib/taskClosureGate";
 import type { WorkSegment } from "./lib/taskClosureGate";
+import { dependentsActionValidator, settleDependents } from "./lib/dependents";
 import { actorIdResolver, actorOrgFor, taskActorIdFields } from "./lib/actorIds";
 import { resolveAgentIdArg } from "./lib/agentIdArgs";
 import { appendCommit } from "./lib/commitSha";
@@ -2623,6 +2624,11 @@ export const update = mutation({
 		assignedToInstance: v.optional(v.string()),
 		// Mandatory reason when status is being set to "cancelled" (Day 157).
 		cancelReason: v.optional(v.string()),
+		// What becomes of the live tasks that depend on this one when it is
+		// cancelled: "unlink" removes this id from their dependsOn, "cancel"
+		// cancels them too (convex/lib/dependents.ts). Required when such tasks
+		// exist (DEPENDENTS_REQUIRE_DECISION); refused on any other update.
+		dependentsAction: v.optional(dependentsActionValidator),
 		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
 		// `callerOrchestrator` (the asserted actor) must equal the resolved
 		// agent identity; no-op if omitted.
@@ -2649,6 +2655,7 @@ export const update = mutation({
 			taskId,
 			callerOrchestrator,
 			cancelReason,
+			dependentsAction,
 			agentCredentialSecret,
 			verifiedActor,
 			verifiedPerson,
@@ -2901,6 +2908,11 @@ export const update = mutation({
 		// CREATOR (stricter than assertTaskCallerAuthorized above, which also
 		// allows the assignee), and requires a non-empty reason. Mirrors the
 		// deleteTask RBAC (convex/tasks.ts deleteTask) but never deletes data.
+		if (dependentsAction !== undefined && patch.status !== "cancelled") {
+			throw new ConvexError(
+				`DEPENDENTS_ACTION_NOT_APPLICABLE: dependentsAction was provided but this call does not cancel task ${taskId} — pass status="cancelled" with it, or omit dependentsAction — ${JSON.stringify({ taskId })}`,
+			);
+		}
 		if (patch.status === "cancelled") {
 			// MAJOR #4 (convex-reviewer REVISE) — a task already closed as "done"
 			// carries a billable completedAt/actualMinutes. Flipping it to
@@ -2935,6 +2947,30 @@ export const update = mutation({
 			// its own "user:<subject>" ID). Unresolvable stays unset.
 			patch.cancelledById = memberActor ?? callerScope.callerActorId;
 			patch.cancelReason = cancelReason;
+			// Task k174cre4s9jrzyabadtm7t4nax8k7dhr — a task others wait on is not
+			// retired silently: its live dependents would never become startable.
+			// Refuses (DEPENDENTS_REQUIRE_DECISION) unless dependentsAction says what
+			// happens to them; the refusal rolls the whole transaction back.
+			const mayRetire = (dep: Doc<"tasks">): boolean =>
+				memberActor !== undefined ||
+				isFleetSystemCaller(callerScope, actingName) ||
+				(callerScope.callerActorId !== undefined &&
+					dep.createdById === callerScope.callerActorId);
+			await settleDependents(ctx, {
+				door: "tasks:update",
+				parent: task,
+				action: dependentsAction,
+				outcome: "cancelled",
+				reason: cancelReason,
+				now: Date.now(),
+				canCancel: mayRetire,
+				canUnlink: (dep) =>
+					mayRetire(dep) ||
+					(callerScope.callerActorId !== undefined &&
+						dep.assignedToId === callerScope.callerActorId),
+				cancelledBy: patch.cancelledBy,
+				cancelledById: patch.cancelledById,
+			});
 		} else if (cancelReason !== undefined) {
 			// MINOR #6 (convex-reviewer REVISE) — cancelReason must never be
 			// silently dropped. If the task is already cancelled and this call
@@ -4350,6 +4386,10 @@ export const failTask = mutation({
 		taskId: v.id("tasks"),
 		callerOrchestrator: v.optional(creatorValidator),
 		failureNote: v.string(),
+		// What becomes of the live tasks that depend on this one: "unlink" removes
+		// this id from their dependsOn, "cancel" cancels them too. Required when
+		// such tasks exist (DEPENDENTS_REQUIRE_DECISION).
+		dependentsAction: v.optional(dependentsActionValidator),
 		// [P-T5] THE LOCK — see requireAgentCredentialMatch. When presented,
 		// `callerOrchestrator` (the asserted actor) must equal the resolved
 		// agent identity; no-op if omitted.
@@ -4405,6 +4445,41 @@ export const failTask = mutation({
 		}
 
 		const now = Date.now();
+
+		// Task k174cre4s9jrzyabadtm7t4nax8k7dhr — a failed task's live dependents
+		// would never become startable; the failer says what happens to them. The
+		// rights over a dependent are never borrowed from the failer's right to fail
+		// THIS task: creator of the dependent, fleet system, or an org admin (human).
+		const failActingName = actingNameOf(callerScope, args.callerOrchestrator);
+		const failerIsAdmin = (): boolean => {
+			if (memberActor === undefined) return false;
+			try {
+				assertMemberIsAdmin(callerScope, "tasks:failTask");
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const mayRetireOnFail = (dep: Doc<"tasks">): boolean =>
+			failerIsAdmin() ||
+			isFleetSystemCaller(callerScope, failActingName) ||
+			(callerScope.callerActorId !== undefined &&
+				dep.createdById === callerScope.callerActorId);
+		await settleDependents(ctx, {
+			door: "tasks:failTask",
+			parent: task,
+			action: args.dependentsAction,
+			outcome: "failed",
+			reason: args.failureNote,
+			now,
+			canCancel: mayRetireOnFail,
+			canUnlink: (dep) =>
+				mayRetireOnFail(dep) ||
+				(callerScope.callerActorId !== undefined &&
+					dep.assignedToId === callerScope.callerActorId),
+			cancelledBy: memberActor ?? failActingName,
+			cancelledById: memberActor ?? callerScope.callerActorId,
+		});
 
 		// T1 — hardcoded "failed", never read from args: `failTask` has no
 		// outcome arg for a caller to set. status is DERIVED from that
