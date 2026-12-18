@@ -7,7 +7,7 @@ import {
 	internalQuery,
 } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
-import { sameOrg } from "@vantageos/cloud-identity";
+import { hasFleetRead, sameOrg } from "@vantageos/cloud-identity";
 import { ownerOfRepo, repoOwnerBoundToOrg } from "./githubOwnerBinding";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { rbacDenied } from "./lib/inboxReader";
@@ -50,11 +50,13 @@ import {
 //                                "manage-repo-mappings" scope on its mapping
 // An unresolved caller or a signed-in caller with no organisation is refused.
 function resolveWriteTenant(scope: OrgScope, door: string): string | undefined {
-	if (scope.isMaster) return undefined;
+	if (hasFleetRead(scope)) return undefined;
 	requireScope(scope, "manage-repo-mappings");
 	if (scope.orgSlug === null) {
-		throw new ConvexError(
-			`RBAC_DENIED: ${door} needs an organisation to own the mapping — ${JSON.stringify({ door })}`,
+		throw rbacDenied(
+			door,
+			"no-organisation",
+			`${door} needs an organisation to own the mapping`,
 		);
 	}
 	return scope.orgSlug;
@@ -71,11 +73,13 @@ function requireRowOwnedBy(
 	door: string,
 	opts?: { refuse: boolean },
 ): boolean {
-	if (scope.isMaster) return true;
+	if (hasFleetRead(scope)) return true;
 	if (!sameOrg(orgRefOfRow(row), orgRefOfScope(scope))) {
 		if (opts?.refuse === false) return false;
-		throw new ConvexError(
-			`RBAC_DENIED: ${door} — repo is not owned by org "${scope.orgSlug}" — ${JSON.stringify({ door, repo: row.repo })}`,
+		throw rbacDenied(
+			door,
+			"repo-not-owned",
+			`${door} — repo is not owned by org "${scope.orgSlug}"`,
 		);
 	}
 	return true;
@@ -351,8 +355,6 @@ function decodeRepoCursor(cursor: string | undefined): RepoCursorPayload | undef
 	}
 }
 
-export const GITHUB_REPO_MAPPING_LIST_SCAN_CAP = 2000;
-
 // returns-projection: fields="lite" returns a routing-view summary (repoMappingLiteObject), full mapping fetched via getByRepo
 export const list = query({
 	args: {
@@ -416,8 +418,8 @@ export const list = query({
 		);
 		// A master reads the whole corpus. An org member reads ONLY the rows its
 		// own org owns (the server-stamped `orgId`), via the by_org index.
-		const memberOrg = scope.isMaster ? null : scope.orgSlug;
-		if (!scope.isMaster && memberOrg === null) return { items: [], nextCursor: null };
+		const memberOrg = hasFleetRead(scope) ? null : scope.orgSlug;
+		if (!hasFleetRead(scope) && memberOrg === null) return { items: [], nextCursor: null };
 
 		const DEFAULT_LIMIT = 20;
 		const CAP = 200;
@@ -425,61 +427,41 @@ export const list = query({
 		const requested = args.limit ?? DEFAULT_LIMIT;
 		const limit = Math.max(1, Math.min(requested, CAP));
 
-		// Decode cursor payload; fall back to createdBefore legacy anchor
-		const cursorPayload = decodeRepoCursor(args.cursor);
-
-		// PR #635 wide-scan-cap pattern (see convex/tasks.ts TASK_LIST_SCAN_CAP,
-		// convex/profiles.ts PROFILES_LIST_SCAN_CAP, lot 1 mission k574p02m).
-		// mission k574p02m DEFECT 2, lot 2 — the previous `limit * 4 + 10` fixed
-		// multiplier is a FALLIBLE buffer: `.take(fetchLimit)` always re-reads
-		// only the TOP `fetchLimit` rows of the WHOLE ordering (not an offset
-		// continuation), so once the cursor anchor's true position exceeds this
-		// fixed window the anchor is never found and the page comes back empty
-		// before the true end. Widen the fetch to the shared scan cap.
-		// mission k574p02m lot 2 — Eta REVISE: widen on EITHER cursor source.
-		// The legacy `createdBefore` back-compat path also filters after
-		// `.take(fetchLimit)`, so it must widen too or it undershoots deep
-		// pages the same way the cursor path used to.
-		const wide = cursorPayload !== undefined || args.createdBefore !== undefined;
-		const fetchLimit = wide ? GITHUB_REPO_MAPPING_LIST_SCAN_CAP + 1 : limit + 1;
-
-		let rows: Doc<"githubRepoMapping">[] =
+		// The page starts after the row the previous page ended on. The anchor is a
+		// bound of the INDEX RANGE (newest first, so "after" is an older
+		// `_creationTime`): the read begins there and takes one row past the page, it
+		// is never a window read first and narrowed afterwards. The cursor wins over
+		// the legacy `createdBefore` when both are passed.
+		const before = decodeRepoCursor(args.cursor)?.time ?? args.createdBefore;
+		const rows: Doc<"githubRepoMapping">[] =
 			memberOrg === null
-				? await ctx.db.query("githubRepoMapping").order("desc").take(fetchLimit)
+				? await ctx.db
+						.query("githubRepoMapping")
+						.withIndex("by_creation_time", (q) =>
+							before === undefined ? q : q.lt("_creationTime", before),
+						)
+						.order("desc")
+						.take(limit + 1)
 				: await ctx.db
 						.query("githubRepoMapping")
-						.withIndex("by_org", (q) => q.eq("orgId", memberOrg))
+						.withIndex("by_org", (q) =>
+							before === undefined
+								? q.eq("orgId", memberOrg)
+								: q.eq("orgId", memberOrg).lt("_creationTime", before),
+						)
 						.order("desc")
-						.take(fetchLimit);
+						.take(limit + 1);
 
-		// Apply cursor filter: skip rows up to and including the anchor row.
-		if (cursorPayload !== undefined) {
-			let pastAnchor = false;
-			rows = rows.filter((r) => {
-				if (pastAnchor) return true;
-				if (r._id === cursorPayload.id) {
-					pastAnchor = true;
-					return false; // skip the anchor row itself
-				}
-				return false; // skip rows before anchor (newer in desc order)
-			});
-		} else if (args.createdBefore !== undefined) {
-			// Legacy back-compat: filter by createdBefore timestamp
-			const before = args.createdBefore;
-			rows = rows.filter((r) => r._creationTime < before);
-		}
-
-		// Detect next page
+		// The extra row only says that more remain; it is not served.
 		const hasMore = rows.length > limit;
 		const pageRows = rows.slice(0, limit);
 
-		const nextCursor =
-			hasMore || (cursorPayload !== undefined && pageRows.length === limit)
-				? encodeRepoCursor(
-						pageRows[pageRows.length - 1]._creationTime,
-						pageRows[pageRows.length - 1]._id,
-					)
-				: null;
+		const nextCursor = hasMore
+			? encodeRepoCursor(
+					pageRows[pageRows.length - 1]._creationTime,
+					pageRows[pageRows.length - 1]._id,
+				)
+			: null;
 
 		// Apply projection
 		if (fields === "lite") {
@@ -614,8 +596,10 @@ export const add = mutation({
 				);
 			}
 			if (!(await repoOwnerBoundToOrg(ctx, args.repo, tenant))) {
-				throw new ConvexError(
-					`RBAC_DENIED: the GitHub owner of "${args.repo}" is not bound to org "${tenant}" — an owner binding for it must exist first — ${JSON.stringify({ reason: "github-owner-not-bound", door: "githubRepoMapping:add", repo: args.repo })}`,
+				throw rbacDenied(
+					"githubRepoMapping:add",
+					"github-owner-not-bound",
+					`the GitHub owner of "${args.repo}" is not bound to org "${tenant}" — an owner binding for it must exist first`,
 				);
 			}
 		}
