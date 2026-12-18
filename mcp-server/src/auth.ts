@@ -43,6 +43,7 @@ import type { ConvexHttpClient } from "convex/browser";
 import type { Context, MiddlewareHandler, Next } from "hono";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createServiceAccountConvexClient } from "./authenticatedConvexClient.js";
+import { lookupOrgMappingByOrgId, type OrgMappingById } from "./authorize.js";
 import { normalizeOrchestratorId } from "./normalizeOrchestratorId.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -251,17 +252,6 @@ export const LOCAL_STDIO_TRUST_CTX: OAuthContext = {
 export const NO_CONTEXT_REFUSAL =
 	"Forbidden: no authorization context on this request — a scope predicate " +
 	"was reached without an identity. Refusing (absence is never master).";
-
-// Shape returned by clientOrgMapping:getByClerkSlug
-type OrgMappingLookupResult = {
-	allowedOrchestrators: string[];
-	/** The roster by agent ID (module M1); optional until the backfill has run. */
-	allowedAgentIds?: string[];
-	/** The explicit fleet flag that replaces the "*" sentinel. */
-	fleetWide?: boolean;
-	scopes: string[];
-	isActive: boolean;
-} | null;
 
 // Shape returned by oauth:getAccessTokenByHash
 type OAuthLookupResult = {
@@ -1730,9 +1720,9 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 
 		// ── (2.5) Clerk JWT — org-authority-from-mapping scoped access ──────────
 		// Verify against Clerk JWKS. On success, the verified (sub, org_id) pair
-		// is resolved against `client_org_mapping` (the SAME by_clerk_slug join
+		// is resolved against `client_org_mapping` (the SAME principal join, by permanent Clerk org id,
 		// convex/lib/auth.ts's `withOrgScope` uses, exposed here via the public
-		// `clientOrgMapping:getByClerkSlug` query — see convex/clientOrgMapping.ts)
+		// `clientOrgMapping:getByClerkOrgId` query — see convex/clientOrgMapping.ts)
 		// so a registered/anonymous client can never widen what the mapping
 		// grants. Falls through silently if the token is not a valid Clerk JWT.
 		//
@@ -1818,13 +1808,16 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 			// re-verifying the same JWT against layer (3)/(4), which cannot
 			// happen (those layers do not accept Clerk JWTs) — a swallowed
 			// error here must not silently grant.
-			let mapping: OrgMappingLookupResult = null;
+			//
+			// The key is the PERMANENT Clerk org id (`org_…`), joined through
+			// `clientOrgMapping:getByClerkOrgId` — the one helper authorize.ts
+			// already uses (`lookupOrgMappingByOrgId`). No slug door and no slug
+			// fallback: a slug is a label, the verified id is the key (task
+			// k171yxx5v2nsa1srxtks1y48bx8fsj40 — the id was once handed to the
+			// slug door, which refused every client org).
+			let mapping: OrgMappingById = null;
 			try {
-				mapping = (await internalClient().query(
-					// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-					"clientOrgMapping:getByClerkSlug" as any,
-					{ orgSlug: orgId },
-				)) as OrgMappingLookupResult;
+				mapping = await lookupOrgMappingByOrgId(orgId);
 			} catch (err: unknown) {
 				const message = err instanceof Error ? err.message : String(err);
 				console.error(
@@ -1865,6 +1858,9 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 			// primitive. Master is reachable ONLY via the master secret
 			// (requireMasterAuth) or the by-id service-account carve-out, never
 			// via a Clerk identity resolved through client_org_mapping.
+			// The namespace LABEL is the mapping row's own `clerkOrgSlug` (what
+			// namespaces and agents are filed under), never the org id.
+			const orgLabel = mapping.clerkOrgSlug;
 			c.set("tenant", {
 				tenantName: `clerk:${orgId}`,
 				convexUrl: internalUrl,
@@ -1877,10 +1873,10 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 					scopeProfile: "team-member",
 					fromAllowList: mapping.allowedOrchestrators,
 					// A Clerk session JWT is a signed-in person, so it reads the same
-					// as a person's OAuth token: project/<orgId> read-only, writes stay
-					// team/<orgId>.
-					namespaceReadPrefixes: [`team/${orgId}`, `project/${orgId}`],
-					namespaceWritePrefixes: [`team/${orgId}`],
+					// as a person's OAuth token: project/<org label> read-only, writes
+					// stay team/<org label>.
+					namespaceReadPrefixes: [`team/${orgLabel}`, `project/${orgLabel}`],
+					namespaceWritePrefixes: [`team/${orgLabel}`],
 					expiresAt: clerkResult.exp * 1000,
 					isMaster: false,
 					// Forward the caller's own verified Clerk JWT to Convex — see
@@ -1888,7 +1884,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 					// this, server-http.ts had no way to attach any identity to the
 					// per-request Convex client for this path.
 					clerkJwt: token,
-					clerkOrgSlug: orgId,
+					clerkOrgSlug: orgLabel,
 					...(mapping.fleetWide === true
 						? { orgFleetWide: true as const }
 						: {}),

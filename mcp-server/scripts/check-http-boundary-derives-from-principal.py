@@ -225,7 +225,7 @@ POPULATED_GRANT_PATTERN = re.compile(
 )
 EMPTY_ARRAY_PATTERN = re.compile(r"fromAllowList:\s*\[\]")
 PRINCIPAL_JOIN_PATTERN = re.compile(
-	r"clientOrgMapping:getByClerkSlug|by_clerk_slug|withOrgScope\("
+	r"clientOrgMapping:getByClerkSlug|clientOrgMapping:getByClerkOrgId|lookupOrgMappingByOrgId\(|by_clerk_slug|withOrgScope\("
 )
 
 # The grant fields that MUST derive from the resolved mapping variable (never
