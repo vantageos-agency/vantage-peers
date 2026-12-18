@@ -88,6 +88,7 @@ describe("checkNewMessagesEnvelope — no pendingOnYou/slaBreached fields (Laure
 		expect(result).not.toHaveProperty("slaBreachedTop");
 		expect(Object.keys(result).sort()).toEqual(
 			[
+				"deadDependencies",
 				"messages",
 				"nextSince",
 				"peersStuckOnYou",
