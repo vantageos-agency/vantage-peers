@@ -407,10 +407,14 @@ export async function mayReassignReviewTask(
 	const operator = await operatorKey(ctx);
 	if (
 		operator !== null &&
-		sameOrg(
-			{ id: caller.clerkOrgId, label: caller.orgSlug },
-			{ id: operator.clerkOrgId, label: operator.clerkOrgSlug },
-		) &&
+		// An agent row written before rows carried the permanent ID names its
+		// organisation by label only; the operator's own label stands for it.
+		(caller.clerkOrgId === undefined
+			? caller.orgSlug === operator.clerkOrgSlug
+			: sameOrg(
+					{ id: caller.clerkOrgId },
+					{ id: operator.clerkOrgId, label: operator.clerkOrgSlug },
+				)) &&
 		(await readConfigList(ctx, REVIEW_COORDINATORS_KEY)).includes(norm(caller.name))
 	) {
 		return true;
