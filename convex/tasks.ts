@@ -3588,36 +3588,56 @@ export const attachReviewArtifact = mutation({
 // closure-gate comment on `update` below covers the first two).
 // ─────────────────────────────────────────────────────────────────────────────
 
-async function unblockWaitersOn(
+//
+// Third trigger, "erased" (task k178me753hrgdfyef9chs868xd8hgp4w): the blocker was ERASED by
+// its owner (erase:eraseRow). The waiter takes the same transition as "succeeded" (back to
+// "todo", pointer cleared) because the prerequisite no longer exists to wait on, but the notice
+// says the task was erased, never "done", and it does not repeat the erased task's title (an
+// erase must not leave the content in another row). Only waiters of `onlyClerkOrgId` are
+// touched when it is given; the erase door passes the erased row's own organisation, so a
+// waiter of another tenant is left alone. Returns the number of waiters released.
+export type UnblockOutcome = CompletionOutcome | "erased";
+
+export async function unblockWaitersOn(
 	ctx: MutationCtx,
 	closedTaskId: import("./_generated/dataModel").Id<"tasks">,
 	now: number,
-	outcome: CompletionOutcome = "succeeded",
-): Promise<void> {
+	outcome: UnblockOutcome = "succeeded",
+	onlyClerkOrgId?: string,
+): Promise<number> {
 	const closedTask = await ctx.db.get(closedTaskId);
 	const waiters = await ctx.db
 		.query("tasks")
 		.withIndex("by_blockedOnTaskId", (q) => q.eq("blockedOnTaskId", closedTaskId))
 		.collect();
 	const operatorRef = await fleetOperatorRef(ctx.db);
+	let released = 0;
 
 	for (const waiter of waiters) {
 		if (waiter.status !== "blocked") continue;
+		if (onlyClerkOrgId !== undefined && waiter.clerkOrgId !== onlyClerkOrgId) continue;
 
 		let content: string;
 
-		if (outcome === "succeeded") {
+		if (outcome === "succeeded" || outcome === "erased") {
 			await ctx.db.patch(waiter._id, {
 				status: "todo",
 				blockedOnTaskId: undefined,
 				updatedAt: now,
 			});
 
+			released += 1;
+
 			content =
-				`UNBLOCKED: task ${waiter._id} ("${waiter.title}") is unblocked — ` +
-				`${closedTaskId} ("${closedTask?.title ?? "unknown"}") is now done. Status reset to todo — ${JSON.stringify(
-					{ taskId: waiter._id, unblockedBy: closedTaskId },
-				)}`;
+				outcome === "erased"
+					? `UNBLOCKED: task ${waiter._id} ("${waiter.title}") is unblocked — ` +
+						`${closedTaskId} was erased by its owner and no longer exists. Status reset to todo — ${JSON.stringify(
+							{ taskId: waiter._id, unblockedBy: closedTaskId, reason: "blocker-erased" },
+						)}`
+					: `UNBLOCKED: task ${waiter._id} ("${waiter.title}") is unblocked — ` +
+						`${closedTaskId} ("${closedTask?.title ?? "unknown"}") is now done. Status reset to todo — ${JSON.stringify(
+							{ taskId: waiter._id, unblockedBy: closedTaskId },
+						)}`;
 		} else {
 			// "failed" — deliberately no db.patch of waiter.status/blockedOnTaskId:
 			// the waiter stays "blocked", still pointing at closedTaskId, so
@@ -3668,6 +3688,7 @@ async function unblockWaitersOn(
 			...clientStamp,
 		});
 	}
+	return released;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
