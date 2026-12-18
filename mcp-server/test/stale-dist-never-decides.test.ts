@@ -19,6 +19,9 @@
  *   STALE  pole: source renames a registered tool after the build; the dist
  *                still registers the old name; the nested run must PASS
  *                (dist rebuilt), not fail on the old bundle.
+ *   COMPILER pole: the typescript package resolved by the copy reports another
+ *                version than the one that built dist; same sources, but the
+ *                emitted dist is no longer known to match, so it is rebuilt.
  *   BROKEN pole: source no longer compiles after the build; the nested run must
  *                FAIL on the build error, never pass on the old dist.
  */
@@ -27,7 +30,9 @@ import { spawnSync } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	symlinkSync,
@@ -135,5 +140,48 @@ describe("a stale mcp-server/dist never decides tool-exposure.test.ts", () => {
 		const run = runNestedToolExposure(pkg);
 		expect(run.status, `${run.stdout}\n${run.stderr}`).not.toBe(0);
 		expect(`${run.stdout}${run.stderr}`).toMatch(/zz-stale-dist-probe/);
+	}, 300_000);
+});
+
+/**
+ * Replace the copy's node_modules by a mirror of the real one in which only
+ * typescript/package.json reports another version. Every other entry is a
+ * symlink to the real one, so the compiler itself is unchanged.
+ */
+function pretendTypescriptVersion(pkg: string, version: string) {
+	const root = join(pkg, "..");
+	const realModules = join(REPO_ROOT, "node_modules");
+	rmSync(join(root, "node_modules"), { force: true });
+	mkdirSync(join(root, "node_modules"));
+	for (const name of readdirSync(realModules)) {
+		if (name === "typescript") continue;
+		symlinkSync(join(realModules, name), join(root, "node_modules", name));
+	}
+	const fake = join(root, "node_modules", "typescript");
+	mkdirSync(fake);
+	const realTs = join(realModules, "typescript");
+	for (const name of readdirSync(realTs)) {
+		if (name === "package.json") continue;
+		symlinkSync(join(realTs, name), join(fake, name));
+	}
+	const manifest = JSON.parse(
+		readFileSync(join(realTs, "package.json"), "utf-8"),
+	);
+	manifest.version = version;
+	writeFileSync(join(fake, "package.json"), JSON.stringify(manifest));
+}
+
+describe("the compiler version is part of what a dist was built from", () => {
+	it("COMPILER pole: a stamp written under another TypeScript version triggers a rebuild", () => {
+		const pkg = makeBuiltCopy();
+		const stampFile = join(pkg, "dist", ".build-stamp.json");
+		const before = readFileSync(stampFile, "utf-8");
+		pretendTypescriptVersion(pkg, "0.0.0-stale-dist-probe");
+		const run = runNestedToolExposure(pkg);
+		expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+		expect(
+			readFileSync(stampFile, "utf-8"),
+			"dist was reused although the compiler version changed",
+		).not.toBe(before);
 	}, 300_000);
 });
