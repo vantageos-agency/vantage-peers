@@ -244,8 +244,8 @@ import { resolveActingAgent, resolveWhoamiIdentity } from "./whoamiIdentity.js";
 // ─────────────────────────────────────────────────────────────────────────────
 
 const UI_MARKERS_ENABLED =
-	process.env.VP_EMIT_UI_MARKERS === "1" ||
-	process.env.VP_EMIT_UI_MARKERS === "true";
+	setting("VP_EMIT_UI_MARKERS") === "1" ||
+	setting("VP_EMIT_UI_MARKERS") === "true";
 
 /**
  * Absence-refuses sentinel for the package scope filters
@@ -2735,8 +2735,9 @@ export const validateTaskPayloadOutputSchema = z.object({
 // ─────────────────────────────────────────────────────────────────────────────
 
 function resolveToolExposurePath(): string {
-	if (process.env.VP_TOOL_EXPOSURE_PATH) {
-		return resolve(process.env.VP_TOOL_EXPOSURE_PATH);
+	const exposurePath = setting("VP_TOOL_EXPOSURE_PATH");
+	if (exposurePath) {
+		return resolve(exposurePath);
 	}
 	// This module resolves at "<mcp-server>/src/tools.ts" when run from source
 	// (bun run server.ts) and at "<mcp-server>/dist/src/tools.js" when run from
@@ -5005,7 +5006,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 						convexQuery: (name, args) =>
 							convex.query(name, { ...args, ...claimForAnyDoor(caller, name) }),
 						now: () => new Date(),
-						githubToken: process.env.GITHUB_TOKEN,
+						githubToken: setting("GITHUB_TOKEN"),
 					});
 				} catch (tokenError) {
 					if (tokenError instanceof StateTokenError) {
@@ -5044,7 +5045,7 @@ EXAMPLE: list_memories namespace='project/vantage-peers' type='project' limit=20
 							convex.query(name, { ...args, ...claimForAnyDoor(caller, name) }),
 						now: () => new Date(),
 						githubToken: process.env.GITHUB_TOKEN,
-						defaultRepo: process.env.STATE_TOKENS_DEFAULT_REPO,
+						defaultRepo: setting("STATE_TOKENS_DEFAULT_REPO"),
 						warn: (message) => unverified.push(message),
 					});
 				} catch (guardError) {

@@ -36,6 +36,14 @@ import {
 	type ResolveOptions,
 	resolveClientMetadata,
 } from "./clientMetadataDocument.js";
+import { setting } from "./settings.js";
+import {
+	declaredClerkOrigins,
+	readJsonBody,
+	requireOk,
+	UpstreamError,
+	upstreamFetch,
+} from "./upstreamFetch.js";
 
 /** Environment names this module reads. Values are never logged. */
 export const AUTHORIZE_ENV = {
@@ -169,9 +177,17 @@ export async function fetchClerkJwks(issuer: string): Promise<ClerkJwks> {
 	) {
 		return cachedJwks.keys;
 	}
-	const res = await fetch(`${issuer}/.well-known/jwks.json`);
-	if (!res.ok) throw new Error(`Clerk JWKS answered ${res.status}`);
-	const keys = (await res.json()) as ClerkJwks;
+	const res = await upstreamFetch(
+		"Clerk JWKS",
+		`${issuer}/.well-known/jwks.json`,
+		undefined,
+		declaredClerkOrigins(issuer),
+	);
+	requireOk("Clerk JWKS", res);
+	const keys = await readJsonBody<ClerkJwks>("Clerk JWKS", res);
+	if (!keys || !Array.isArray((keys as { keys?: unknown }).keys)) {
+		throw new UpstreamError("Clerk JWKS", "UPSTREAM_UNREADABLE");
+	}
 	cachedJwks = { at: now, issuer, keys };
 	return keys;
 }
@@ -481,7 +497,7 @@ async function listMembershipsFromClerk(
 		return await testOverrides.listMemberships(userId);
 	}
 	const clerk = createClerkClient({
-		secretKey: process.env[AUTHORIZE_ENV.clerkSecretKey],
+		secretKey: setting("CLERK_SECRET_KEY"),
 	});
 	const page = await clerk.users.getOrganizationMembershipList({
 		userId,
@@ -526,7 +542,7 @@ async function listUsableMemberships(
 export async function getClerkUser(userId: string): Promise<ClerkUserLike> {
 	if (testOverrides.getUser) return await testOverrides.getUser(userId);
 	const clerk = createClerkClient({
-		secretKey: process.env[AUTHORIZE_ENV.clerkSecretKey],
+		secretKey: setting("CLERK_SECRET_KEY"),
 	});
 	return (await clerk.users.getUser(userId)) as unknown as ClerkUserLike;
 }
