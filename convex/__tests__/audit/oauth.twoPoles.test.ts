@@ -27,13 +27,19 @@ const REASON = "audit reproduction reason that is comfortably over forty charact
 
 afterEach(() => vi.unstubAllEnvs());
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("oauth:provisionOrganization", () => {
 	test("oauth:provisionOrganization — the master secret passed as callerToken leaves no digest of itself in oauth_audit_log", async () => {
-		// Identity: no Clerk identity, master secret as callerToken (the path under audit).
+		// Identity: the service account (the fleet master), with the master secret
+		// still passed as a legacy callerToken (accepted and ignored): the audit row
+		// must hold no digest of it.
 		const MASTER = "audit-r3-master-secret-value-0001";
 		vi.stubEnv("BEARER_SECRET_MASTER", MASTER);
 		const t = convexTest(schema, modules);
-		const res = await t.mutation(api.oauth.provisionOrganization, {
+		const res = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			callerToken: MASTER,
 			clerkOrgSlug: "audit-new-org",
 			clerkOrgId: testClerkOrgId("audit-new-org"),

@@ -142,6 +142,10 @@ const receiptsOf = (t: T, messageId: Id<"messages">) =>
 			.collect(),
 	);
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("ADMITTED / REFUSED — a recipient is judged by the ID roster", () => {
 	test("a listed agent ID is admitted (scoped member of client-c)", async () => {
 		const { t, ids } = await world();
@@ -366,8 +370,7 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 
 	test("provisionOrganization stores the seats' agent IDs, in order, each stamped with the new org", async () => {
 		const t = createT();
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: "test-master-token",
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-ids",
 			clerkOrgId: testClerkOrgId("plan-org-ids"),
 			displayName: "Plan org ids",
@@ -423,8 +426,7 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 		const ahead = await insertAgent(t, "plan-org-collide", "orch-a");
 		const before = await agentsOf(t, "plan-org-collide");
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: "test-master-token",
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "plan-org-collide",
 				clerkOrgId: testClerkOrgId("plan-org-collide"),
 				displayName: "Plan org collide",
@@ -440,8 +442,7 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 	test("an existing agent passed by ID lands on the roster; the seats get new rows", async () => {
 		const t = createT();
 		const keeper = await insertAgent(t, "plan-org-byid", "keeper");
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: "test-master-token",
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-byid",
 			clerkOrgId: testClerkOrgId("plan-org-byid"),
 			displayName: "Plan org by id",
@@ -459,8 +460,7 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 		const t = createT();
 		const foreign = await insertAgent(t, "plan-org-other", "keeper");
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: "test-master-token",
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "plan-org-foreign",
 				clerkOrgId: testClerkOrgId("plan-org-foreign"),
 				displayName: "Plan org foreign",
@@ -474,8 +474,7 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 	test("a same-name agent of ANOTHER org does not collide", async () => {
 		const t = createT();
 		const other = await insertAgent(t, "plan-org-neighbour", "orch-a");
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: "test-master-token",
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-fresh",
 			clerkOrgId: testClerkOrgId("plan-org-fresh"),
 			displayName: "Plan org fresh",

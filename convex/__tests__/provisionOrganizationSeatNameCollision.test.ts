@@ -66,11 +66,14 @@ const orgAdminIdentity = (org: string) => ({
 	orgRole: "org:admin",
 });
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("provisionOrganization — cross-org seat-name collision", () => {
 	test("POLE DENY: org Y provisions 'alpha' first; org X provisioning the same name is REFUSED", async () => {
 		const t = createT();
-		const yResult = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const yResult = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-y",
 			clerkOrgId: testClerkOrgId("org-y"),
 			displayName: "Org Y",
@@ -86,8 +89,7 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 		expect(yProfile?.namespaceReadPrefixes).toContain("orchestrator/alpha");
 
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "org-x",
 				clerkOrgId: testClerkOrgId("org-x"),
 				displayName: "Org X",
@@ -127,8 +129,7 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 		});
 
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "org-client-1",
 				clerkOrgId: testClerkOrgId("org-client-1"),
 				displayName: "Org client 1",
@@ -155,8 +156,7 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 		});
 
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "org-client-2",
 				clerkOrgId: testClerkOrgId("org-client-2"),
 				displayName: "Org client 2",
@@ -167,8 +167,7 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 
 	test("POLE ALLOW: same org, same name set — replay stays idempotent (master path)", async () => {
 		const t = createT();
-		const first = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-replay",
 			clerkOrgId: testClerkOrgId("org-replay"),
 			displayName: "Org replay",
@@ -176,8 +175,7 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 		});
 		expect(first.replay).toBe(false);
 
-		const second = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const second = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-replay",
 			clerkOrgId: testClerkOrgId("org-replay"),
 			displayName: "Org replay",
@@ -189,8 +187,7 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 
 	test("POLE ALLOW: same org, same name set — replay stays idempotent via org-admin path", async () => {
 		const t = createT();
-		const first = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-replay-admin",
 			clerkOrgId: testClerkOrgId("org-replay-admin"),
 			displayName: "Org replay admin",
@@ -214,15 +211,13 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 
 	test("POLE ALLOW: two distinct orgs, administered by the same admin subject, both succeed with DISTINCT names", async () => {
 		const t = createT();
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-gamma",
 			clerkOrgId: testClerkOrgId("org-gamma"),
 			displayName: "Org gamma",
 			orchestrators: [{ name: "gamma-seat" }],
 		});
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-delta",
 			clerkOrgId: testClerkOrgId("org-delta"),
 			displayName: "Org delta",
@@ -266,8 +261,7 @@ describe("provisionOrganization — cross-org seat-name collision", () => {
 
 	test("POLE ALLOW: a regular new org with fresh names succeeds", async () => {
 		const t = createT();
-		const result = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "org-brand-new-fresh",
 			clerkOrgId: testClerkOrgId("org-brand-new-fresh"),
 			displayName: "Org brand new fresh",

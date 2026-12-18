@@ -28,7 +28,7 @@
  * `git stash` in the RETURN SHAPE section of the dispatching brief.
  */
 
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
@@ -77,6 +77,10 @@ const orgMemberIdentity = (org: string) => ({
 	org_id: testClerkOrgId(org),
 	orgRole: "org:member",
 });
+
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
 
 describe("D2 provisionOrganization — org-admin authority, scoped to own org", () => {
 	test("POLE ALLOW: admin of X provisions the seat in X — succeeds, lands in X, reads back", async () => {
@@ -202,8 +206,7 @@ describe("D2 provisionOrganization — org-admin authority, scoped to own org", 
 		process.env.BEARER_SECRET_MASTER = "test-master-secret-d2";
 		try {
 			const t = createT();
-			const result = await t.mutation(api.oauth.provisionOrganization, {
-				callerToken: "test-master-secret-d2",
+			const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "org-master-path",
 				clerkOrgId: testClerkOrgId("org-master-path"),
 				displayName: "Master Path Org",
@@ -297,8 +300,7 @@ describe("D2 provisionOrganization — org-admin authority, scoped to own org", 
 		try {
 			const t = createT();
 			await expect(
-				t.mutation(api.oauth.provisionOrganization, {
-					callerToken: "wrong-token",
+				t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 					clerkOrgSlug: "org-master-path-2",
 					clerkOrgId: testClerkOrgId("org-master-path-2"),
 					displayName: "Master Path Org 2",
