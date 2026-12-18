@@ -83,6 +83,7 @@ type Row = {
 	dueDate?: number;
 	completedAt?: number;
 	actualMinutes?: number;
+	workSegments?: { start: number; end?: number }[];
 	project?: string;
 	createdAt?: number;
 };
@@ -102,6 +103,7 @@ async function seedRow(t: Pick<T, "run">, o: Row = {}): Promise<Id<"tasks">> {
 			...(o.dueDate === undefined ? {} : { dueDate: o.dueDate }),
 			...(o.completedAt === undefined ? {} : { completedAt: o.completedAt }),
 			...(o.actualMinutes === undefined ? {} : { actualMinutes: o.actualMinutes }),
+			...(o.workSegments === undefined ? {} : { workSegments: o.workSegments }),
 			...(o.project === undefined ? {} : { project: o.project }),
 			createdAt: o.createdAt ?? now,
 			updatedAt: o.createdAt ?? now,
@@ -529,10 +531,11 @@ describe("R-55 -- the caller's predicates are inside the read, before the bound"
 			status: "done",
 			project: "p-own",
 			actualMinutes: 60,
+			workSegments: [{ start: now - 3_700_000, end: now - 100_000 }], // 60 min
 			completedAt: now - 100,
 		});
 		const summary = await asMember(t, "org-a").query(api.tasks.billingSummaryByProject, {
-			startDate: now - 10_000,
+			startDate: now - 86_400_000,
 			endDate: now,
 		});
 		expect(summary.byProject.map((p) => [p.project, p.totalMinutes])).toEqual([["p-own", 60]]);
@@ -544,14 +547,17 @@ describe("R-55 -- the caller's predicates are inside the read, before the bound"
 		await seedOrg(t, "org-a", ["sigma"]);
 		const now = Date.now();
 		const done = { orgId: "org-a", status: "done" as const };
-		await seedRow(t, { ...done, project: "p1", actualMinutes: 60, completedAt: now - 100 });
-		await seedRow(t, { ...done, project: "p2", actualMinutes: 30, completedAt: now - 200 });
+		const segment = (minutes: number) => [
+			{ start: now - 100_000 - minutes * 60_000, end: now - 100_000 },
+		];
+		await seedRow(t, { ...done, project: "p1", actualMinutes: 60, workSegments: segment(60), completedAt: now - 100 });
+		await seedRow(t, { ...done, project: "p2", actualMinutes: 30, workSegments: segment(30), completedAt: now - 200 });
 		// outside the period
-		await seedRow(t, { ...done, project: "p1", actualMinutes: 999, completedAt: now - 5_000_000 });
+		await seedRow(t, { ...done, project: "p1", actualMinutes: 999, workSegments: segment(999), completedAt: now - 200_000_000 });
 		// an assignee the org's roster does not admit
-		await seedRow(t, { ...done, assignedTo: "ghost", project: "p1", actualMinutes: 500, completedAt: now - 300 });
+		await seedRow(t, { ...done, assignedTo: "ghost", project: "p1", actualMinutes: 500, workSegments: segment(500), completedAt: now - 300 });
 		const member = asMember(t, "org-a");
-		const period = { startDate: now - 10_000, endDate: now };
+		const period = { startDate: now - 86_400_000, endDate: now };
 		const all = await member.query(api.tasks.billingSummaryByProject, period);
 		expect(all.byProject.map((p) => [p.project, p.totalMinutes])).toEqual([
 			["p1", 60],

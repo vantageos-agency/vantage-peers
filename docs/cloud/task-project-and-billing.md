@@ -23,3 +23,17 @@ A task is created with a project, or not at all. `project` is the billing line t
 A task with neither a project nor a duration counts in `noProjectCount` only, so `unattributedTaskCount = noProjectCount + noDurationCount` always holds.
 
 Pass `listNoDuration: true` to also get `noDurationTasks: [{ taskId, assignedTo, project, completedAt }]`: the tasks closed without a measured duration, so they can be fixed by hand. The list holds at most 200 rows; `noDurationTasksTruncated: true` says when it was cut, and `noDurationCount` always carries the full count. A duration is never estimated or filled in. The scan itself stays bounded as before (`truncated: true` when the period produced more rows than the scan cap). A member of an organisation sees only its own organisation's tasks.
+
+## `billing_summary_by_project`: billing is closed segments clipped to the period
+
+`totalMinutes` is the sum, per project, of the overlap between each CLOSED work segment (`workSegments[]`, `end` set) and `[from, to]`. The start-to-end span of a task (`completedAt - startedAt`) and its stored `actualMinutes` are never summed, so a task opened in July and closed in September bills only the minutes worked in September. An open segment is never summed. A task closed after `to` still counts for the segments it holds inside the period.
+
+| Field | Meaning |
+|---|---|
+| `taskCount` | tasks that contributed at least one clipped minute |
+| `segmentCeilingMinutes` | the ceiling in force, or `null` when none is configured (nothing is flagged then) |
+| `toCorrect` | `[{ taskId, project, segmentStart, segmentEnd, rawMinutes }]`: closed segments overlapping the period whose raw length exceeds the ceiling. Not summed. At most 200, `toCorrectTruncated` says when cut |
+| `noTimeCount`, `noTimeTasks` | done tasks completed inside the period with a project and no closed segment. Never billed, never counted as zero. At most 200, `noTimeTasksTruncated` says when cut |
+| `legacyTaskCount`, `legacyMinutes` | reported apart, NOT part of `totalMinutes`: the stored span of the no-segment legacy tasks above |
+
+The ceiling is configuration, not code: one row of `taskClosureConfig`, key `billingSegmentCeilingMinutes`, value `["<minutes>"]`. With no row (or a value that is not a number above zero) there is no ceiling.
