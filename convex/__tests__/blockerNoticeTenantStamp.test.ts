@@ -53,12 +53,25 @@ async function scenario(
 			isActive: true,
 			createdAt: 5,
 		});
+		// The client org's own agent, so its tasks carry assignee IDs and its
+		// blocker can be closed by it.
+		await ctx.db.insert("agents", {
+			orgSlug: CLIENT,
+			clerkOrgId: CLIENT_ID,
+			name: "cw-agent",
+			normalizedName: "cw-agent",
+			isActive: true,
+			createdAt: 1,
+		});
 		const blockerId = await insertTaskRow(ctx, {
 			title: "blocker",
-			assignedTo: "eta",
-			createdBy: "eta",
+			assignedTo: waiterOrg === "client" ? "cw-agent" : "eta",
+			createdBy: waiterOrg === "client" ? "cw-agent" : "eta",
 			priority: "medium",
 			status: "in_progress",
+			// The blocker is of the waiter's own organisation: a pointer across
+			// organisations is skipped by the unblock loop (blockTaskOrgScope.test.ts).
+			...(waiterOrg === "client" ? { orgId: CLIENT, clerkOrgId: CLIENT_ID } : {}),
 			createdAt: 1,
 			updatedAt: 1,
 		});
@@ -82,17 +95,36 @@ async function scenario(
 		});
 		return { blockerId, waiterId };
 	});
-	const svc = t.withIdentity({ subject: SERVICE });
+	// A client org's blocker is closed by a member of that org; the fleet's by the
+	// service account acting as its agent.
+	if (waiterOrg === "client") {
+		await t.run(async (ctx) => {
+			await ctx.db.insert("memberWriterRoles", {
+				roles: ["org:admin", "org:editor"],
+				updatedAt: 1,
+			});
+		});
+	}
+	const svc =
+		waiterOrg === "client"
+			? t.withIdentity({
+					subject: "user-w",
+					org_slug: CLIENT,
+					org_id: CLIENT_ID,
+					org_role: "org:admin",
+				} as Parameters<typeof t.withIdentity>[0])
+			: t.withIdentity({ subject: SERVICE });
+	const closer = waiterOrg === "client" ? undefined : "eta";
 	if (closing === "complete") {
 		await svc.mutation(api.tasks.complete, {
 			taskId: blockerId,
-			callerOrchestrator: "eta",
+			callerOrchestrator: closer,
 			completionNote: "Merged PR #667, all tests pass 18/18",
 		});
 	} else {
 		await svc.mutation(api.tasks.failTask, {
 			taskId: blockerId,
-			callerOrchestrator: "eta",
+			callerOrchestrator: closer,
 			failureNote: "The prerequisite could not be built, 0/3 gates pass",
 		});
 	}
