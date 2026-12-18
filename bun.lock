@@ -11,7 +11,7 @@
         "@modelcontextprotocol/sdk": "^1.32.0",
         "@types/pdf-parse": "^1.1.5",
         "@vantageos/agent-engine": "^0.4.0-alpha.0",
-        "@vantageos/cloud-identity": "^0.39.0",
+        "@vantageos/cloud-identity": "^0.39.1",
         "ai": "^6.0.134",
         "convex": "^1.42.1",
         "convex-helpers": "^0.1.114",
@@ -31,7 +31,7 @@
         "@types/js-yaml": "^4.0.9",
         "@types/node": "^25.5.0",
         "@types/tar-stream": "^3.1.4",
-        "@vantageos/mcp-doctor": "0.32.0",
+        "@vantageos/mcp-doctor": "0.40.0",
         "convex-test": "^0.0.44",
         "typescript": "^5.9.3",
         "vitest": "^4.1.1",
@@ -47,7 +47,7 @@
         "@clerk/backend": "^3.11.4",
         "@mcp-ui/server": "^6.1.0",
         "@modelcontextprotocol/server": "^2.3.0",
-        "@vantageos/cloud-identity": "^0.39.0",
+        "@vantageos/cloud-identity": "^0.39.1",
         "convex": ">=1.0.0",
         "dotenv": "^17.4.2",
         "tldts": "7.4.19",
@@ -324,9 +324,9 @@
 
     "@vantageos/agent-engine": ["@vantageos/agent-engine@0.4.0-alpha.0", "", { "dependencies": { "@convex-dev/agent": "0.6.4", "@convex-dev/aggregate": "^0.2.2", "@convex-dev/crons": "^0.2.2", "@convex-dev/rate-limiter": "^0.3.2", "@convex-dev/sharded-counter": "^0.2.1", "@convex-dev/workflow": "0.4.4", "@convex-dev/workpool": "0.4.7", "@vantageos/cloud-identity": "0.21.3", "@vercel/sandbox": "^2.6.1", "ai": "6.0.35", "convex": "1.42.1", "convex-helpers": "0.1.103" } }, "sha512-yO9B1Pes5L6tA55jp8op+a00c2PoMtZEGAEHiz28B5eL52iYG7Ko5r0htjElU44h5vODICkkD/Rc17XMZvlRiA=="],
 
-    "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.39.0", "", { "dependencies": { "@clerk/backend": "^3.23.2", "zod": "^4.6.7" } }, "sha512-rWTFufdWfQU7UGjg4ESPFdETB/eIxvojNnWHh6njcJCuKqviYn+VTwOB0Cc0ps0XzuH1OLR8UQXNGgilghR/4w=="],
+    "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.39.1", "", { "dependencies": { "@clerk/backend": "^3.23.2", "zod": "^4.6.7" } }, "sha512-y4rbT+gJw60TcjodcbrXYxc3fmUZ1YMJyWJtCGdDHm6qNO6Cl2SboN3T2MB6dtNcuqGOIhJ3aQlnX2f9JxaXWw=="],
 
-    "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.32.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-wQLWpxEwiC+n8T+RU6NCbuEvgKhiWfPHKuqpJoz3FneRTDT8oScLp88t8r4SB6Ll5wHsZghqHsM12Ioq5+Pk8A=="],
+    "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.40.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-6k2NBXdxeLyOY4Y2TGN/7FREmE6iVaXVDnbabYFMQdjDh1uuZkQtUMo+MZnExOkHspaVot7mAkakZH2lKNrwpw=="],
 
     "@vercel/oidc": ["@vercel/oidc@3.2.0", "", {}, "sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug=="],
 
