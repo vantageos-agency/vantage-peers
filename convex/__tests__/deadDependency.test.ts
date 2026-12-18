@@ -20,6 +20,7 @@ import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { findAgentId } from "../../tests/lib/agentIdOf";
 import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
@@ -220,7 +221,11 @@ describe("D2: cancelling a task others depend on requires a decision", () => {
 		expect(await dependsOnOf(t, child)).toEqual([other]);
 		expect(await statusOf(t, child)).toBe("todo");
 
-		const next = await svc(t).query(api.tasks.nextForAssignee, { assignedTo: "sigma" } as never);
+		const sigmaId = (await findAgentId(t, "fleet-operator", "sigma")) as never;
+		const next = await svc(t).query(api.tasks.nextForAssignee, {
+			assignedToAgentId: sigmaId,
+			verifiedActor: { agentId: sigmaId, orgSlug: "fleet-operator" },
+		} as never);
 		expect((next as { found: boolean; task?: { _id: string } }).task?._id).toBe(child);
 	});
 
