@@ -2544,6 +2544,7 @@ async function appendDependencies(
 		);
 	}
 	const existing = task.dependsOn ?? [];
+	const operatorRef = await fleetOperatorRef(ctx.db);
 	const seen = new Set<string>(existing);
 	const added: Array<Id<"tasks">> = [];
 	for (const depId of incoming) {
@@ -2554,7 +2555,10 @@ async function appendDependencies(
 			);
 		}
 		const dep = await ctx.db.get(depId);
-		if (dep === null || dep.orgId !== task.orgId) {
+		if (
+			dep === null ||
+			!sameTenantStamp(orgRefOfRow(dep), orgRefOfRow(task), operatorRef)
+		) {
 			throw new ConvexError(
 				`DEPENDENCY_NOT_FOUND: task ${depId} does not exist in this task's organisation — ${JSON.stringify({ taskId: task._id, dependency: depId })}`,
 			);
@@ -3603,6 +3607,19 @@ async function unblockWaitersOn(
 
 	for (const waiter of waiters) {
 		if (waiter.status !== "blocked") continue;
+		// A waiter of ANOTHER organisation (a legacy pointer written before
+		// blockTask judged the org) is skipped whole: no unblock, no notice. A
+		// notice without the title would still tell that org that a foreign task
+		// closed, and with which outcome; and a foreign task's closing must not
+		// move a row it does not own. The waiter stays blocked for its own org to
+		// re-route. An unreadable closing task is skipped too: a lookup that
+		// cannot name the org denies.
+		if (
+			closedTask === null ||
+			!sameTenantStamp(orgRefOfRow(closedTask), orgRefOfRow(waiter), operatorRef)
+		) {
+			continue;
+		}
 
 		let content: string;
 
@@ -3615,7 +3632,7 @@ async function unblockWaitersOn(
 
 			content =
 				`UNBLOCKED: task ${waiter._id} ("${waiter.title}") is unblocked — ` +
-				`${closedTaskId} ("${closedTask?.title ?? "unknown"}") is now done. Status reset to todo — ${JSON.stringify(
+				`${closedTaskId} ("${closedTask.title}") is now done. Status reset to todo — ${JSON.stringify(
 					{ taskId: waiter._id, unblockedBy: closedTaskId },
 				)}`;
 		} else {
@@ -3624,7 +3641,7 @@ async function unblockWaitersOn(
 			// nothing treats the failed prerequisite as resolved.
 			content =
 				`BLOCKER_FAILED: task ${waiter._id} ("${waiter.title}") is still blocked — ` +
-				`${closedTaskId} ("${closedTask?.title ?? "unknown"}") FAILED, not done. ` +
+				`${closedTaskId} ("${closedTask.title}") FAILED, not done. ` +
 				`The prerequisite did not resolve; this task needs re-routing (a new blockedOnTaskId, ` +
 				`a "# blocked-on-nobody:" reason, or manual unblocking) — it will NOT auto-unblock — ${JSON.stringify(
 					{ taskId: waiter._id, failedBlocker: closedTaskId },
@@ -3792,7 +3809,18 @@ export const blockTask = mutation({
 
 		if (args.blockedOnTaskId !== undefined) {
 			const blocker = await ctx.db.get(args.blockedOnTaskId);
-			if (blocker === null) {
+			// A task of ANOTHER organisation is a missing task: same code, same
+			// message, decided by permanent org ID (the fleet's unstamped and
+			// operator-stamped rows are one tenant), BEFORE its status or assignee
+			// is read, so no refusal tells a caller anything about a foreign row.
+			if (
+				blocker === null ||
+				!sameTenantStamp(
+					orgRefOfRow(blocker),
+					orgRefOfRow(task),
+					await fleetOperatorRef(ctx.db),
+				)
+			) {
 				throw new ConvexError(
 					`BLOCKED_ON_TASK_NOT_FOUND: cited task ${args.blockedOnTaskId} does not exist — cite a real, live task ID, or omit blockedOnTaskId and mark the reason with "# blocked-on-nobody: <reason>" if no one owns this obstacle — ${JSON.stringify({ taskId: args.taskId, blockedOnTaskId: args.blockedOnTaskId })}`,
 				);
