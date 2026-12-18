@@ -337,10 +337,20 @@ export type EraseOutcome = {
  * Applies the rule and the table's erase. `rowId` is whatever the caller sent: an id of
  * another table, or one that does not exist, is refused like a row of another org.
  */
+export type EraseDecision = {
+	outcome: EraseOutcome;
+	/**
+	 * The rows the DOOR deletes, in its own handler body, after every cascade here has run:
+	 * the target, and for a memory every version of its chain. This function removes the
+	 * children and releases the references and never deletes these.
+	 */
+	targets: string[];
+};
+
 export async function performErase(
 	ctx: MutationCtx,
 	args: { table: EraseTable; rowId: string; caller: EraseCaller; door: string },
-): Promise<EraseOutcome> {
+): Promise<EraseDecision> {
 	const { table, caller, door } = args;
 	const policy = ERASE_COVERED[table];
 	const id = ctx.db.normalizeId(table, args.rowId) as string | null;
@@ -368,14 +378,17 @@ export async function performErase(
 			searchEntries += c.searchEntry ?? 0;
 		}
 		return {
-			table,
-			rowId: id,
-			erased: true,
-			cascaded: { searchEntry: searchEntries, memoryVersions: chain.length },
+			outcome: {
+				table,
+				rowId: id,
+				erased: true,
+				cascaded: { searchEntry: searchEntries, memoryVersions: chain.length },
+			},
+			targets: chain.map((version) => version._id as string),
 		};
 	}
 	const cascaded = await eraseTableRow(ctx, table, id, row);
-	return { table, rowId: id, erased: true, cascaded };
+	return { outcome: { table, rowId: id, erased: true, cascaded }, targets: [id] };
 }
 
 // ── the "updates" chain of a memory ──────────────────────────────────────────────────
@@ -498,8 +511,8 @@ async function eraseTableRow(
 	const cascaded: Record<string, number> = {};
 	switch (table) {
 		case "memories": {
-			// The body and the search index both go: a purge of every version of the entry.
-			await ctx.db.delete(id as Id<"memories">);
+			// The body and the search index both go: a purge of every version of the entry
+			// (the door deletes the version row itself).
 			await ctx.scheduler.runAfter(0, internal.ragSync.removeRagEntry, {
 				memoryId: id as Id<"memories">,
 				namespace: String(row.namespace),
@@ -513,13 +526,11 @@ async function eraseTableRow(
 				.withIndex("by_message", (q) => q.eq("messageId", id as Id<"messages">))
 				.collect();
 			for (const receipt of receipts) await ctx.db.delete(receipt._id);
-			await ctx.db.delete(id as Id<"messages">);
 			cascaded.messageReceipts = receipts.length;
 			return cascaded;
 		}
 		case "briefingNotes": {
 			const noteId = id as Id<"briefingNotes">;
-			await ctx.db.delete(noteId);
 			await deleteBodyChunks(ctx.db, noteId);
 			const participants = await ctx.db
 				.query("briefingNoteParticipants")
@@ -536,12 +547,10 @@ async function eraseTableRow(
 				.withIndex("by_room_seq", (q) => q.eq("roomId", roomId))
 				.collect();
 			for (const turn of turns) await ctx.db.delete(turn._id);
-			await ctx.db.delete(roomId);
 			cascaded.debateTurns = turns.length;
 			return cascaded;
 		}
 		case "missions":
-			await ctx.db.delete(id as Id<"missions">);
 			return cascaded;
 		case "tasks": {
 			// What happens to everything that points at, or hangs off, a task. Each decision:
@@ -591,10 +600,9 @@ async function eraseTableRow(
 					});
 				}
 				cascaded.dependentsUnlinked = dependents.length;
-				// before the delete: the helper reads the row it is releasing waiters of
+				// before the door deletes the row: the helper reads the row it is releasing waiters of
 				cascaded.blockedReleased = await unblockWaitersOn(ctx, taskId, now, "erased", orgId);
 			}
-			await ctx.db.delete(taskId);
 			return cascaded;
 		}
 		case "recurringTasks":
@@ -602,19 +610,14 @@ async function eraseTableRow(
 			// v.id("recurringTasks"), and the tasks it spawned carry no back-link to it
 			// (measured: grep of v.id("recurringTasks") over convex/ finds only the
 			// recurringTasks.ts arguments and returns). The row goes alone.
-			await ctx.db.delete(id as Id<"recurringTasks">);
 			return cascaded;
 		case "diary":
-			await ctx.db.delete(id as Id<"diary">);
 			return cascaded;
 		case "issues":
-			await ctx.db.delete(id as Id<"issues">);
 			return cascaded;
 		case "businessUnits":
-			await ctx.db.delete(id as Id<"businessUnits">);
 			return cascaded;
 		case "debateTemplates":
-			await ctx.db.delete(id as Id<"debateTemplates">);
 			return cascaded;
 	}
 }

@@ -12,6 +12,7 @@
 // The covered tables and what each erase removes are in ERASE_COVERED / eraseTableRow.
 
 import { v } from "convex/values";
+import type { Id } from "./_generated/dataModel";
 import type { PropertyValidators } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import { mutation } from "./lib/functions";
@@ -67,23 +68,29 @@ export const eraseRow = mutation({
 			verifiedPerson: args.verifiedPerson,
 			verifiedActor: args.verifiedActor,
 		});
-		return await performErase(ctx, {
+		const { outcome, targets } = await performErase(ctx, {
 			table: args.table,
 			rowId: args.rowId,
 			caller,
 			door,
 		});
+		// The door deletes its target itself, last: every cascade in lib/eraseRow ran first.
+		for (const target of targets) await ctx.db.delete(target as Id<EraseTable>);
+		return outcome;
 	},
 });
 
 export const eraseRowFleet = internalMutation({
 	args: baseArgs,
 	returns: resultValidator,
-	handler: async (ctx, args) =>
-		await performErase(ctx, {
+	handler: async (ctx, args) => {
+		const { outcome, targets } = await performErase(ctx, {
 			table: args.table,
 			rowId: args.rowId,
 			caller: { kind: "fleet" },
 			door: "erase:eraseRowFleet",
-		}),
+		});
+		for (const target of targets) await ctx.db.delete(target as Id<EraseTable>);
+		return outcome;
+	},
 });
