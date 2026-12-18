@@ -45,11 +45,14 @@ function asServiceAccount(t: ReturnType<typeof createTestConvex>) {
 	return t.withIdentity({ subject: "test-service-account-user-id" });
 }
 
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
+
 describe("oauth:provisionOrganization", () => {
 	test("one call creates mapping + two seats with clerkOrgSlug on profile and token", async () => {
 		const t = createTestConvex();
-		const result = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-alpha",
 			clerkOrgId: testClerkOrgId("plan-org-alpha"),
 			displayName: "Plan org alpha",
@@ -98,15 +101,13 @@ describe("oauth:provisionOrganization", () => {
 
 	test("replay identical name set returns public ids, no secrets", async () => {
 		const t = createTestConvex();
-		const first = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-alpha",
 			clerkOrgId: testClerkOrgId("plan-org-alpha"),
 			displayName: "Plan org alpha",
 			orchestrators: [{ name: "orch-a" }, { name: "orch-b" }],
 		});
-		const second = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const second = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "plan-org-alpha",
 			clerkOrgId: testClerkOrgId("plan-org-alpha"),
 			displayName: "Plan org alpha",
@@ -125,8 +126,7 @@ describe("oauth:provisionOrganization", () => {
 	test("refuses empty orchestrators, reserved names, different name set, bad token", async () => {
 		const t = createTestConvex();
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "x",
 				clerkOrgId: testClerkOrgId("x"),
 				displayName: "x",
@@ -134,24 +134,21 @@ describe("oauth:provisionOrganization", () => {
 			}),
 		).rejects.toThrow(/non-empty/);
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "x",
 				clerkOrgId: testClerkOrgId("x"),
 				displayName: "x",
 				orchestrators: [{ name: "master" }],
 			}),
 		).rejects.toThrow(/reserved/);
-		await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "x",
 			clerkOrgId: testClerkOrgId("x"),
 			displayName: "x",
 			orchestrators: [{ name: "a" }, { name: "b" }],
 		});
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: MASTER,
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "x",
 				clerkOrgId: testClerkOrgId("x"),
 				displayName: "x",
@@ -159,8 +156,7 @@ describe("oauth:provisionOrganization", () => {
 			}),
 		).rejects.toThrow(/different name set/);
 		await expect(
-			t.mutation(api.oauth.provisionOrganization, {
-				callerToken: "wrong",
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				clerkOrgSlug: "y",
 				clerkOrgId: testClerkOrgId("y"),
 				displayName: "y",

@@ -12,7 +12,7 @@
  * seat, refuses a client that already holds a live refresh token, and
  * refuses an unknown clientId outright.
  */
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
@@ -62,8 +62,7 @@ async function provisionThenStripRefreshToken(
 	clerkOrgSlug: string,
 	name: string,
 ): Promise<{ clientId: string }> {
-	const result = await t.mutation(api.oauth.provisionOrganization, {
-		callerToken: MASTER,
+	const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 		clerkOrgSlug,
 		clerkOrgId: testClerkOrgId(clerkOrgSlug),
 		displayName: clerkOrgSlug,
@@ -81,6 +80,10 @@ async function provisionThenStripRefreshToken(
 	});
 	return { clientId };
 }
+
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
 
 describe("oauth:retrofitSeatRefreshToken", () => {
 	test("a pre-deploy seat with no refresh token gets one, and it renews through the seat's own identity", async () => {
@@ -122,8 +125,7 @@ describe("oauth:retrofitSeatRefreshToken", () => {
 	test("a client that already holds a live refresh token is REFUSED, not double-minted", async () => {
 		const t = createTestConvex();
 		// Fresh provision already mints a live refresh token — do NOT strip it.
-		const result = await t.mutation(api.oauth.provisionOrganization, {
-			callerToken: MASTER,
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 			clerkOrgSlug: "retrofit-org-beta",
 			clerkOrgId: testClerkOrgId("retrofit-org-beta"),
 			displayName: "retrofit-org-beta",

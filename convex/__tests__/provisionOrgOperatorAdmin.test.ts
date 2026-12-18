@@ -12,7 +12,7 @@
  * "client". An existing slug keeps the requireOrgAdmin path (admin of THAT org).
  */
 
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
@@ -79,6 +79,10 @@ async function denied(p: Promise<unknown>, reason: string) {
 	await expect(p).rejects.toThrow(/RBAC_DENIED/);
 	await expect(p).rejects.toThrow(new RegExp(`"reason":"${reason}"`));
 }
+
+// The fleet master is the verified service account (the MCP server's own identity);
+// the master secret passed as callerToken no longer authorises anything.
+const FLEET_MASTER = { subject: "test-service-account-user-id" };
 
 describe("operator org:admin creates a NEW client org", () => {
 	test("SERVED: creates mapping orgKind client, roster = names, seats' secrets returned, audit row names the admin", async () => {
@@ -273,8 +277,7 @@ describe("pre-existing paths unchanged", () => {
 		process.env.BEARER_SECRET_MASTER = "operator-create-master";
 		try {
 			const t = createT();
-			const r = await t.mutation(api.oauth.provisionOrganization, {
-				callerToken: "operator-create-master",
+			const r = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
 				...args("client-master"),
 			});
 			expect(r.replay).toBe(false);

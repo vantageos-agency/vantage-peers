@@ -10,7 +10,7 @@
  * contradicts the row's own) / ABSENT (n/a: a refusal writes nothing) / PRESENT
  * (the row carries the ID and a member session carrying it is served).
  */
-import { convexTest } from "convex-test";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
