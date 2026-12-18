@@ -633,21 +633,26 @@ export const page = internalMutation({
 export const drive = internalAction({
 	args: { runId: v.string(), epoch: v.number() },
 	returns: v.null(),
-	handler: async (ctx, args) =>
+	handler: async (ctx, args): Promise<null> =>
 		await driveRun({
 			step: async (): Promise<{ state: PageState }> =>
-				await ctx.runMutation(internal.migrations.backfill_org_stamp.page, args),
-			fail: async (error) =>
+				await ctx.runMutation(
+					internal.migrations.backfill_org_stamp.page,
+					args,
+				),
+			fail: async (error: string): Promise<void> => {
 				await ctx.runMutation(internal.migrations.migrationRuns.fail, {
 					...args,
 					error,
-				}),
-			reschedule: async () =>
+				});
+			},
+			reschedule: async (): Promise<void> => {
 				await ctx.scheduler.runAfter(
 					0,
 					internal.migrations.backfill_org_stamp.drive,
 					args,
-				),
+				);
+			},
 		}),
 });
 
