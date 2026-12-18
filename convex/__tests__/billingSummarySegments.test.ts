@@ -103,9 +103,39 @@ async function setCeiling(t: T, value: string[]) {
 	});
 }
 
-const summary = (t: T, extra: { project?: string } = {}) =>
-	asService(t).query(api.tasks.billingSummaryByProject, { ...PERIOD, ...extra });
-const minutesOf = (r: { byProject: { project: string; totalMinutes: number }[] }, p: string) =>
+type TaskRef = { taskId: string; assignedTo: string; project: string; completedAt: number };
+// The typed-empty answer to a caller with no organisation omits the segment
+// fields; every caller below has one, so they are all present.
+type Summary = {
+	byProject: {
+		project: string;
+		totalMinutes: number;
+		taskCount: number;
+		legacyTaskCount: number;
+		legacyMinutes: number;
+	}[];
+	segmentCeilingMinutes?: number | null;
+	toCorrect?: {
+		taskId: string;
+		project: string;
+		segmentStart: number;
+		segmentEnd: number;
+		rawMinutes: number;
+	}[];
+	toCorrectTruncated?: boolean;
+	noTimeCount?: number;
+	noTimeTasks?: TaskRef[];
+	noTimeTasksTruncated?: boolean;
+};
+
+const summary = async (t: T, extra: { project?: string } = {}): Promise<Summary> =>
+	(await asService(t).query(api.tasks.billingSummaryByProject, {
+		...PERIOD,
+		...extra,
+	})) as Summary;
+const memberSummary = async (t: T, orgSlug: string): Promise<Summary> =>
+	(await asMember(t, orgSlug).query(api.tasks.billingSummaryByProject, PERIOD)) as Summary;
+const minutesOf = (r: Summary, p: string) =>
 	r.byProject.find((x) => x.project === p)?.totalMinutes;
 
 describe("billingSummaryByProject bills closed segments clipped to the period", () => {
@@ -423,7 +453,7 @@ describe("billingSummaryByProject open segments and tenants", () => {
 		});
 		// org-b's task with no segment must not appear in org-a's noTime
 		await seedDone(t, { project: "pb", orgId: "org-b", completedAt: at(9, 13) });
-		const r = await asMember(t, "org-a").query(api.tasks.billingSummaryByProject, PERIOD);
+		const r = await memberSummary(t, "org-a");
 		expect(r.byProject.map((p) => [p.project, p.totalMinutes])).toEqual([["pa", 60]]);
 		expect(r.noTimeCount).toBe(0);
 		expect(r.noTimeTasks).toEqual([]);
@@ -439,7 +469,7 @@ describe("billingSummaryByProject open segments and tenants", () => {
 			durationSource: "segments",
 			workSegments: [{ start: at(9, 20, 8), end: at(9, 20, 10) }],
 		});
-		const r = await asMember(t, "org-a").query(api.tasks.billingSummaryByProject, PERIOD);
+		const r = await memberSummary(t, "org-a");
 		expect(r.byProject.map((p) => [p.project, p.totalMinutes])).toEqual([["pa", 120]]);
 	});
 
