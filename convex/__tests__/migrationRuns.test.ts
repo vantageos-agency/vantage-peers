@@ -32,6 +32,15 @@ const createT = () => convexTest({ schema, modules });
 type T = ReturnType<typeof createT>;
 
 const STAMP = internal.migrations.backfill_org_stamp;
+// One page of a tracked org-stamp run: the same registered door as the caller-walked walk.
+const stampPage = async (
+	t: T,
+	args: { runId: string; epoch: number },
+): Promise<{ state: string; table: string | null; examined: number }> => {
+	const r = await t.mutation(STAMP.run, { tracked: args });
+	if (r.tracked === undefined) throw new Error("no tracked result");
+	return r.tracked;
+};
 const COVERAGE = internal.migrations.clerkOrgIdCoverage;
 const RUNS = internal.migrations.migrationRuns;
 const NOW = 1_700_000_000_000;
@@ -200,7 +209,7 @@ const pick = (g: {
 
 async function stepToEnd(t: T, runId: string, epoch: number) {
 	for (let i = 0; i < 100; i++) {
-		const r = await t.mutation(STAMP.page, { runId, epoch });
+		const r = await stampPage(t, { runId, epoch });
 		if (r.state !== "continue") return r;
 	}
 	throw new Error("run did not terminate");
@@ -221,7 +230,7 @@ describe("migrationRuns: backfill_org_stamp", () => {
 		});
 		vi.setSystemTime(T0 + 60_000);
 		for (let i = 0; i < 3; i++) {
-			const r = await t.mutation(STAMP.page, {
+			const r = await stampPage(t, {
 				runId: started.runId,
 				epoch: started.epoch,
 			});
@@ -251,13 +260,13 @@ describe("migrationRuns: backfill_org_stamp", () => {
 		expect(resumed.epoch).toBeGreaterThan(started.epoch);
 
 		// The superseded driver is refused: it cannot run beside the new one.
-		const zombie = await t.mutation(STAMP.page, {
+		const zombie = await stampPage(t, {
 			runId: started.runId,
 			epoch: started.epoch,
 		});
 		expect(zombie.state).toBe("superseded");
 
-		const first = await t.mutation(STAMP.page, {
+		const first = await stampPage(t, {
 			runId: resumed.runId,
 			epoch: resumed.epoch,
 		});
@@ -302,14 +311,14 @@ describe("migrationRuns: backfill_org_stamp", () => {
 			autoDrive: false,
 		});
 		for (let i = 0; i < 2; i++) {
-			await t.mutation(STAMP.page, {
+			await stampPage(t, {
 				runId: started.runId,
 				epoch: started.epoch,
 			});
 		}
 		await setOperatorActive(t, false);
 		await expect(
-			t.mutation(STAMP.page, { runId: started.runId, epoch: started.epoch }),
+			stampPage(t, { runId: started.runId, epoch: started.epoch }),
 		).rejects.toThrow(/operator/);
 
 		const afterThrow = (await t.query(RUNS.status, {
