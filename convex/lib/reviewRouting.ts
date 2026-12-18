@@ -206,6 +206,13 @@ export async function orgKeyOfRepo(
 	return await orgKeyOfStamp(ctx, binding.clerkOrgId, binding.orgId);
 }
 
+function inSameOrg(a: OrgKey | null, b: OrgKey): boolean {
+	return a !== null && sameOrg(
+		{ id: a.clerkOrgId, label: a.clerkOrgSlug },
+		{ id: b.clerkOrgId, label: b.clerkOrgSlug },
+	);
+}
+
 /**
  * The org a stamp (permanent id + slug label) names, settled through the
  * package's own lookup adapters (`orgMappingLookups`): by id first, and by label
@@ -408,13 +415,8 @@ export async function mayReassignReviewTask(
 	if (
 		operator !== null &&
 		// An agent row written before rows carried the permanent ID names its
-		// organisation by label only; the operator's own label stands for it.
-		(caller.clerkOrgId === undefined
-			? caller.orgSlug === operator.clerkOrgSlug
-			: sameOrg(
-					{ id: caller.clerkOrgId },
-					{ id: operator.clerkOrgId, label: operator.clerkOrgSlug },
-				)) &&
+		// organisation by label; the package's own lookups settle it (orgKeyOfStamp).
+		inSameOrg(await orgKeyOfStamp(ctx, caller.clerkOrgId, caller.orgSlug), operator) &&
 		(await readConfigList(ctx, REVIEW_COORDINATORS_KEY)).includes(norm(caller.name))
 	) {
 		return true;
