@@ -2724,7 +2724,11 @@ export const update = mutation({
 			task.isReviewTask === true &&
 			fields.assignedTo !== undefined &&
 			nonReassignFields.length === 0 &&
-			(await mayReassignReviewTask(ctx, actingName, task.reviewPrRepoFullName));
+			(await mayReassignReviewTask(
+				ctx,
+				callerScope.callerActorId,
+				task.reviewPrRepoFullName,
+			));
 		// A delivery is never reviewed by its author: the grant refuses a target
 		// equal to the repo's own orchestrator, for every caller (coordinator
 		// included). The row's own creator/assignee keep the ordinary path.
