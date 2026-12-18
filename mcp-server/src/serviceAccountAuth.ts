@@ -49,6 +49,14 @@
  */
 
 import { createClerkClient } from "@clerk/backend";
+import { setting } from "./settings.js";
+import {
+	declaredClerkOrigins,
+	readJsonBody,
+	requireOk,
+	UpstreamError,
+	upstreamFetch,
+} from "./upstreamFetch.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Injectable dependency surface — lets tests exercise caching/refresh logic
@@ -85,7 +93,7 @@ interface ServiceAccountConfig {
  * trimmed. Refuses before any Clerk or network call.
  */
 function requireClerkDomain(): string {
-	const domain = process.env.CLERK_DOMAIN?.trim();
+	const domain = setting("CLERK_DOMAIN")?.trim();
 	if (!domain) {
 		throw new Error(
 			"CLERK_DOMAIN is not set: it must be the Frontend API origin of the Clerk instance that issued CLERK_SECRET_KEY (prod: https://clerk.vantagepeers.com). There is no default.",
@@ -95,11 +103,11 @@ function requireClerkDomain(): string {
 }
 
 function loadConfig(): ServiceAccountConfig | null {
-	const secretKey = process.env.CLERK_SECRET_KEY;
-	const userId = process.env.CLERK_SERVICE_ACCOUNT_USER_ID;
+	const secretKey = setting("CLERK_SECRET_KEY");
+	const userId = setting("CLERK_SERVICE_ACCOUNT_USER_ID");
 	if (!secretKey || !userId) return null;
 	const domain = requireClerkDomain();
-	const template = process.env.CLERK_JWT_TEMPLATE ?? "convex";
+	const template = setting("CLERK_JWT_TEMPLATE") ?? "convex";
 	return { secretKey, userId, domain, template };
 }
 
@@ -128,29 +136,30 @@ function decodeJwtExp(jwt: string): number | null {
  * and the scoped-arbitrary-user mint flow (buildDefaultScopedDeps) share the
  * exact same, already-reviewed exchange logic rather than duplicating it.
  */
-async function defaultExchangeTicketForSession(
+export async function defaultExchangeTicketForSession(
 	ticket: string,
 	domain: string,
 ): Promise<string> {
-	const res = await fetch(`${domain}/v1/client/sign_ins`, {
-		method: "POST",
-		headers: { "Content-Type": "application/x-www-form-urlencoded" },
-		body: new URLSearchParams({ strategy: "ticket", ticket }).toString(),
-	});
-	if (!res.ok) {
-		const body = await res.text().catch(() => "");
-		throw new Error(
-			`Clerk sign-in ticket exchange failed: HTTP ${res.status} ${body}`,
-		);
-	}
-	const body = (await res.json()) as {
+	// S-13/S-38/S-39: bounded, origin-checked, no redirect, and no upstream
+	// content (body, header, exception text) in any error raised from here.
+	const upstream = "Clerk sign-in ticket exchange";
+	const res = await upstreamFetch(
+		upstream,
+		`${domain}/v1/client/sign_ins`,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/x-www-form-urlencoded" },
+			body: new URLSearchParams({ strategy: "ticket", ticket }).toString(),
+		},
+		declaredClerkOrigins(domain),
+	);
+	requireOk(upstream, res);
+	const body = await readJsonBody<{
 		response?: { created_session_id?: string };
-	};
-	const sessionId = body.response?.created_session_id;
+	}>(upstream, res);
+	const sessionId = body?.response?.created_session_id;
 	if (!sessionId) {
-		throw new Error(
-			"Clerk sign-in ticket exchange succeeded but returned no created_session_id",
-		);
+		throw new UpstreamError(upstream, "UPSTREAM_UNREADABLE");
 	}
 	return sessionId;
 }
@@ -256,7 +265,7 @@ export async function getScopedUserToken(
 	userId: string,
 	orgId?: string,
 ): Promise<string | null> {
-	const secretKey = process.env.CLERK_SECRET_KEY;
+	const secretKey = setting("CLERK_SECRET_KEY");
 	if (!secretKey) return null;
 	const domain = requireClerkDomain();
 

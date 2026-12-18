@@ -44,6 +44,8 @@ import type { Context, MiddlewareHandler, Next } from "hono";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { createServiceAccountConvexClient } from "./authenticatedConvexClient.js";
 import { normalizeOrchestratorId } from "./normalizeOrchestratorId.js";
+import { setting } from "./settings.js";
+import { UPSTREAM_TIMEOUT_MS } from "./upstreamFetch.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Context types attached to Hono request
@@ -301,7 +303,7 @@ type OAuthLookupResult = {
 // ─────────────────────────────────────────────────────────────────────────────
 
 function buildInternalClient(): ConvexHttpClient {
-	const url = process.env.CONVEX_URL_INTERNAL;
+	const url = setting("CONVEX_URL_INTERNAL");
 	if (!url) {
 		throw new Error(
 			"CONVEX_URL_INTERNAL is required for HTTP transport. " +
@@ -496,7 +498,7 @@ export interface ActorCredentialResolution {
  * Pure: no logging, no state.
  */
 export function resolveActorCredentialMode(): ActorCredentialResolution {
-	const raw = process.env[ACTOR_CREDENTIAL_MODE_ENV];
+	const raw = setting("VANTAGE_ACTOR_CREDENTIAL_MODE");
 	if (raw === undefined) return { mode: "strict", source: "unset" };
 	const t = raw.trim();
 	if (t === "") return { mode: "strict", source: "empty" };
@@ -1269,7 +1271,7 @@ export function resolveClerkDomain(
 // the same value here (Critical Rule 14 element 5: aud + iss binding) closes
 // the cross-tenant/cross-resource replay gap without rejecting any token a
 // correctly-configured Clerk "convex" JWT template mints.
-const CLERK_JWT_AUDIENCE = process.env.CLERK_JWT_AUDIENCE ?? "convex";
+const CLERK_JWT_AUDIENCE = setting("CLERK_JWT_AUDIENCE") ?? "convex";
 
 // Lazy singleton per domain — createRemoteJWKSet caches JWKS in-process (10-min TTL).
 let _clerkJwks: {
@@ -1282,6 +1284,8 @@ function clerkJwks(domain: string): ReturnType<typeof createRemoteJWKSet> {
 			domain,
 			jwks: createRemoteJWKSet(new URL(`${domain}/.well-known/jwks.json`), {
 				cacheMaxAge: 10 * 60 * 1000,
+				// S-13: a declared time budget on the JWKS request.
+				timeoutDuration: UPSTREAM_TIMEOUT_MS,
 			}),
 		};
 	}
@@ -1552,7 +1556,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 				: "https");
 		const publicBaseUrl = host
 			? `${proto}://${host}`
-			: (process.env.PUBLIC_BASE_URL ?? null);
+			: (setting("PUBLIC_BASE_URL") ?? null);
 		if (!publicBaseUrl) {
 			return c.json(
 				{
@@ -1622,12 +1626,12 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 		// SAME one masterOnlyMiddleware uses below) instead of a plain
 		// `token === masterToken` string compare, which is timing-variant and
 		// leaks the secret one byte at a time. One secret, one comparator.
-		const masterToken = process.env.BEARER_SECRET_MASTER;
+		const masterToken = setting("BEARER_SECRET_MASTER");
 		const masterCheck = masterToken
 			? await validateMasterBearer(authHeader, masterToken)
 			: ({ ok: false, error: "malformed" } as const);
 		if (masterCheck.ok) {
-			const internalUrl = process.env.CONVEX_URL_INTERNAL;
+			const internalUrl = setting("CONVEX_URL_INTERNAL");
 			if (!internalUrl) {
 				console.error(
 					"[auth] CONVEX_URL_INTERNAL not set — cannot route master token",
@@ -1698,7 +1702,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 		const oauth: OAuthLookupResult = presented.ok ? lookup.found : null;
 
 		if (oauth) {
-			const internalUrl = process.env.CONVEX_URL_INTERNAL;
+			const internalUrl = setting("CONVEX_URL_INTERNAL");
 			if (!internalUrl) {
 				console.error(
 					"[auth] CONVEX_URL_INTERNAL not set — cannot route OAuth token",
@@ -1790,7 +1794,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 
 		if (clerkVerification.ok) {
 			const clerkResult = clerkVerification;
-			const internalUrl = process.env.CONVEX_URL_INTERNAL;
+			const internalUrl = setting("CONVEX_URL_INTERNAL");
 			if (!internalUrl) {
 				console.error(
 					"[auth] CONVEX_URL_INTERNAL not set — cannot route Clerk JWT",
@@ -1921,7 +1925,7 @@ export function bearerAuthMiddleware(): MiddlewareHandler {
 
 export function masterOnlyMiddleware(): MiddlewareHandler {
 	return async (c: Context, next: Next) => {
-		const masterToken = process.env.BEARER_SECRET_MASTER;
+		const masterToken = setting("BEARER_SECRET_MASTER");
 		if (!masterToken) {
 			return c.json(
 				{ error: "Server misconfigured: BEARER_SECRET_MASTER not set" },

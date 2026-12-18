@@ -92,6 +92,7 @@
  */
 
 import type { StateTokenResolutionDeps } from "./state-tokens.js";
+import { UpstreamError, upstreamFetch } from "./upstreamFetch.js";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Scope extraction — evidence: field only
@@ -321,6 +322,11 @@ export class FreshStateGuardError extends Error {
 	}
 }
 
+/** The stable code of an upstream failure; never the upstream's own text (S-39). */
+function failureCode(err: unknown): string {
+	return err instanceof UpstreamError ? err.code : "UPSTREAM_UNREACHABLE";
+}
+
 export interface FreshStateGuardDeps extends StateTokenResolutionDeps {
 	/** Warning sink for "cannot verify, allowing" cases. Defaults to console.warn. */
 	warn?: (message: string) => void;
@@ -366,21 +372,28 @@ async function checkPrClaims(
 		const url = `https://api.github.com/repos/${owner}/${name}/pulls/${number}`;
 		let res: Response;
 		try {
-			res = await deps.fetchImpl(url, {
-				headers: {
-					Accept: "application/vnd.github+json",
-					"User-Agent": "vantage-peers-fresh-state-guard",
-					...(deps.githubToken
-						? { Authorization: `Bearer ${deps.githubToken}` }
-						: {}),
+			// S-13/S-38: a time budget, no redirect, a declared origin.
+			res = await upstreamFetch(
+				"GitHub",
+				url,
+				{
+					headers: {
+						Accept: "application/vnd.github+json",
+						"User-Agent": "vantage-peers-fresh-state-guard",
+						...(deps.githubToken
+							? { Authorization: `Bearer ${deps.githubToken}` }
+							: {}),
+					},
 				},
-			});
+				["https://api.github.com"],
+				{ fetchImpl: deps.fetchImpl },
+			);
 		} catch (err) {
 			warn(
 				// Name the artifact it could not read — repo included. "GitHub unreachable"
 				// alone tells the caller a guard ran and shrugged; it does not tell them
 				// WHICH claim went unchecked, which is the only part they can act on.
-				`GitHub unreachable for PR #${number} (${repo}) (${err instanceof Error ? err.message : String(err)}) — cannot verify this claim, allowing the send. The state was NOT checked: use {{pr:${repo}#${number}}} to have the server resolve it.`,
+				`GitHub unreachable for PR #${number} (${repo}) (${failureCode(err)}) — cannot verify this claim, allowing the send. The state was NOT checked: use {{pr:${repo}#${number}}} to have the server resolve it.`,
 			);
 			continue;
 		}
@@ -442,10 +455,16 @@ async function checkNpmClaims(
 		const url = `https://registry.npmjs.org/${encodeURIComponent(pkg).replace("%40", "@")}`;
 		let res: Response;
 		try {
-			res = await deps.fetchImpl(url);
+			res = await upstreamFetch(
+				"npm registry",
+				url,
+				undefined,
+				["https://registry.npmjs.org"],
+				{ fetchImpl: deps.fetchImpl },
+			);
 		} catch (err) {
 			warn(
-				`npm registry unreachable for ${pkg} (${err instanceof Error ? err.message : String(err)}) — cannot verify, allowing.`,
+				`npm registry unreachable for ${pkg} (${failureCode(err)}) — cannot verify, allowing.`,
 			);
 			continue;
 		}
