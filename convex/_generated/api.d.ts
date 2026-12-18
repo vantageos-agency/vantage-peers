@@ -96,6 +96,7 @@ import type * as lib_missionActors from "../lib/missionActors.js";
 import type * as lib_nameOnlyCalls from "../lib/nameOnlyCalls.js";
 import type * as lib_npmExportCheck from "../lib/npmExportCheck.js";
 import type * as lib_operatorOrg from "../lib/operatorOrg.js";
+import type * as lib_migrationRun from "../lib/migrationRun.js";
 import type * as lib_orgClerkId from "../lib/orgClerkId.js";
 import type * as lib_orgIdLookups from "../lib/orgIdLookups.js";
 import type * as lib_personPrincipal from "../lib/personPrincipal.js";
@@ -168,6 +169,7 @@ import type * as migrations_drop_orphan_tables from "../migrations/drop_orphan_t
 import type * as migrations_fleetOrgStamp from "../migrations/fleetOrgStamp.js";
 import type * as migrations_fleetWriteStamp from "../migrations/fleetWriteStamp.js";
 import type * as migrations_linkServiceAccountAgent from "../migrations/linkServiceAccountAgent.js";
+import type * as migrations_migrationRuns from "../migrations/migrationRuns.js";
 import type * as migrations_moveRepoMappingToOrg from "../migrations/moveRepoMappingToOrg.js";
 import type * as migrations_repoMappingOrgStamp from "../migrations/repoMappingOrgStamp.js";
 import type * as migrations_oauthOrphanTokens from "../migrations/oauthOrphanTokens.js";
@@ -313,6 +315,7 @@ declare const fullApi: ApiFromModules<{
   "lib/nameOnlyCalls": typeof lib_nameOnlyCalls;
   "lib/npmExportCheck": typeof lib_npmExportCheck;
   "lib/operatorOrg": typeof lib_operatorOrg;
+  "lib/migrationRun": typeof lib_migrationRun;
   "lib/orgClerkId": typeof lib_orgClerkId;
   "lib/orgIdLookups": typeof lib_orgIdLookups;
   "lib/personPrincipal": typeof lib_personPrincipal;
@@ -385,6 +388,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/fleetOrgStamp": typeof migrations_fleetOrgStamp;
   "migrations/fleetWriteStamp": typeof migrations_fleetWriteStamp;
   "migrations/linkServiceAccountAgent": typeof migrations_linkServiceAccountAgent;
+  "migrations/migrationRuns": typeof migrations_migrationRuns;
   "migrations/moveRepoMappingToOrg": typeof migrations_moveRepoMappingToOrg;
   "migrations/repoMappingOrgStamp": typeof migrations_repoMappingOrgStamp;
   "migrations/oauthOrphanTokens": typeof migrations_oauthOrphanTokens;
