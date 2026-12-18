@@ -805,7 +805,7 @@ export const provisionOrganization = mutation({
 		),
 	}),
 	handler: async (ctx, args) => {
-		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("oauth:provisionOrganization", …) at mcp-server/server-http.ts:1237 (imperative), and from the dashboard operator console imperatively via useMutation(api.oauth.provisionOrganization) in a click handler (no subscription; dashboard callsite lands with the dashboard PR for task k17fbbq8z7rs1bgd06gmb88x8s8fkpm3, 0 hits before it as measured 2026-10-01 at origin/main e2dc58f); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative call, never at a render.
+		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("oauth:provisionOrganization", …) at mcp-server/server-http.ts:1237, and from vantage-peers-dashboard components/organisations/new-organisation.tsx:118 via useMutation(api.oauth.provisionOrganization) (measured: `git grep -nE "api\.oauth\.provisionOrganization\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit). The page sits under /dashboard, behind the server-side gate on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts): a session with no organisation is refused before it renders. A mutation hook is not a subscription, and the no-org throw is a refusal at an imperative call, never at a render.
 		const slug = args.clerkOrgSlug.trim();
 		if (!slug) {
 			throw new Error("clerkOrgSlug is required");
