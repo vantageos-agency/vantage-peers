@@ -35,7 +35,9 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -186,5 +188,32 @@ describe("the compiler version is part of what a dist was built from", () => {
 			readFileSync(stampFile, "utf-8"),
 			"dist was reused although the compiler version changed",
 		).not.toBe(before);
+	}, 300_000);
+});
+
+describe("the whole dist is covered by the stamp, not only its entry", () => {
+	it("EDITED-MODULE pole: a non-entry module of dist edited after stamping triggers a rebuild, and the result follows the source", () => {
+		const pkg = makeBuiltCopy();
+		const stampFile = join(pkg, "dist", ".build-stamp.json");
+		const module = join(pkg, "dist", "src", "tools.js");
+		const original = readFileSync(module, "utf-8");
+		expect(original).toContain('"pause_task"');
+		const edited = original.replaceAll(
+			'"pause_task"',
+			'"pause_task_edited_in_dist"',
+		);
+		expect(edited).not.toBe(original);
+		writeFileSync(module, edited);
+		// Age the stamp so that a rewrite is observable.
+		const past = new Date(Date.now() - 3_600_000);
+		utimesSync(stampFile, past, past);
+		const run = runNestedToolExposure(pkg);
+		expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+		expect(
+			statSync(stampFile).mtimeMs,
+			"stamp was not rewritten: the edited dist was reused",
+		).toBeGreaterThan(past.getTime() + 1000);
+		const after = readFileSync(module, "utf-8");
+		expect(after).toBe(original);
 	}, 300_000);
 });
