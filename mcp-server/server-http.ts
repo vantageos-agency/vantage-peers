@@ -2208,7 +2208,10 @@ admin.delete("/oauth/clients/:clientId", async (c) => {
 		return c.json(result);
 	} catch (err: unknown) {
 		const detail = convexFailureText(err);
-		console.error("[admin] deleteClient failed:", detail);
+		return c.json(
+			{ error: "server_error", detail: safeFailureDetail(detail) },
+			500,
+		);
 		return c.json({ error: "server_error", detail }, 500);
 	}
 });
