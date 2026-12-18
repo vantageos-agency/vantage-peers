@@ -87,7 +87,7 @@ const cancel = (t: T, id: string, caller: string, extra: Record<string, unknown>
 
 const refusalText = (err: unknown): string => {
 	expect(err).toBeInstanceOf(ConvexError);
-	const e = err as ConvexError<unknown>;
+	const e = err as ConvexError<string>;
 	return `${String(e.message)} ${JSON.stringify(e.data)}`;
 };
 
