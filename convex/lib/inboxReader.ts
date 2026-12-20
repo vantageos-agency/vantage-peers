@@ -8,6 +8,7 @@ import {
 } from "./actingPrincipal";
 import { sameOrg } from "@vantageos/cloud-identity";
 import { resolveAgentRef } from "./agentIdentity";
+import { isHumanActorName } from "./humanActor";
 import type { OrgScope, VerifiedActor } from "./auth";
 import { fleetTenantOrgIds, rowInTenantOrgs } from "./messageTenant";
 import { fleetOperatorRef, fleetOperatorSlug } from "./operatorOrg";
@@ -113,6 +114,11 @@ export type InboxReader = {
 	names: readonly string[];
 	// Set for an agent reader: the agents row `_id`.
 	agentId?: string;
+	// Set for a reader that holds only a NAME: resolves that label to agents-row
+	// IDs, one per tenant the reader may see (an org's agent of that name, in that
+	// org only), on demand. Doors that select task rows by ID read it; a name that
+	// resolves to no row there names nobody. Absent for an agent reader (agentId).
+	nameActorIds?: () => Promise<string[]>;
 };
 
 /**
@@ -190,6 +196,29 @@ export async function resolveInboxReader(
 	claims: InboxClaims,
 	door: string,
 ): Promise<InboxReader> {
+	const named = (reader: InboxReader): InboxReader => ({
+		...reader,
+		nameActorIds: async () => {
+			const operatorSlug = await fleetOperatorSlug(ctx.db);
+			const orgs: ReadonlyArray<string | undefined> =
+				reader.tenants === "all" ? [undefined, operatorSlug] : reader.tenants;
+			const ids = new Set<string>();
+			if (isHumanActorName(reader.label)) ids.add(reader.label);
+			for (const org of orgs) {
+				const slug = org ?? operatorSlug;
+				if (slug === undefined) continue;
+				const row = await resolveAgentRef(ctx, {
+					label: reader.label,
+					orgSlug: slug,
+					door: "inboxReader:nameActorIds",
+					arg: "label",
+					measure: false,
+				});
+				if (row !== null) ids.add(row._id);
+			}
+			return [...ids];
+		},
+	});
 	if (claims.verifiedActor !== undefined) {
 		const principal = await requireVerifiedActorPrincipal(
 			ctx,
@@ -268,13 +297,13 @@ export async function resolveInboxReader(
 		}
 		// No agents row for the name in this org: confined to the org's tenant and
 		// the exact name, never another org's.
-		return {
+		return named({
 			kind: "org-name",
 			tenants: [orgSlug],
 			tenantOrgs: orgClerkId !== undefined ? [orgClerkId] : [],
 			label: claims.recipient,
 			names: [claims.recipient],
-		};
+		});
 	}
 
 	if (claims.recipient === undefined) {
@@ -287,24 +316,24 @@ export async function resolveInboxReader(
 
 	if (scope.isMaster) {
 		if (scope.masterSource === "operator-admin") {
-			return {
+			return named({
 				kind: "operator-admin",
 				tenants: claims.tenantId !== undefined ? [claims.tenantId] : "all",
 				tenantOrgs: "all",
 				label: claims.recipient,
 				names: [claims.recipient],
-			};
+			});
 		}
 		// EXPAND: the claimless service account, as production served it (see
 		// UNCLAIMED_SERVICE_ACCOUNT_READS_EVERY_TENANT above).
 		if (UNCLAIMED_SERVICE_ACCOUNT_READS_EVERY_TENANT) {
-			return {
+			return named({
 				kind: "legacy-service-account",
 				tenants: claims.tenantId !== undefined ? [claims.tenantId] : "all",
 				tenantOrgs: "all",
 				label: claims.recipient,
 				names: [claims.recipient],
-			};
+			});
 		}
 		// The fleet service account, no claim: the FLEET's tenant, by exact name.
 		const operator = await fleetOperatorSlug(ctx.db);
@@ -317,13 +346,13 @@ export async function resolveInboxReader(
 				`a client organisation's inbox ("${claims.tenantId}") is read by that organisation's verified agent, never by a name`,
 			);
 		}
-		return {
+		return named({
 			kind: "fleet",
 			tenants: fleet,
 			tenantOrgs: await fleetTenantOrgIds(ctx.db),
 			label: claims.recipient,
 			names: [claims.recipient],
-		};
+		});
 	}
 
 	if (scope.orgSlug === null) {
@@ -333,13 +362,13 @@ export async function resolveInboxReader(
 			"the caller resolves no organisation",
 		);
 	}
-	return {
+	return named({
 		kind: "member",
 		tenants: [scope.orgSlug],
 		tenantOrgs: scope.orgClerkId !== undefined ? [scope.orgClerkId] : [],
 		label: claims.recipient,
 		names: [claims.recipient],
-	};
+	});
 }
 
 /** Is this receipt the reader's? The one predicate every inbox door applies. */
