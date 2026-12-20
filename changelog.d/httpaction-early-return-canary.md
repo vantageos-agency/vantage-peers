@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **A `/github/webhook` suite can no longer pass green on a short-circuit (task k1728hhvfahydfd23dh4axnd2x8abqqe).** The route answers every early exit (`OK - unmapped repo`, `OK - no template`, `OK - reviewer unresolved`, ...) with HTTP 200, so a suite with loose assertions measured only the early return. `convex/__tests__/helpers/webhookResponse.ts` adds `expectWebhookProcessed(res)` (fails on any `OK - <reason>` body with `webhook short-circuited ("<body>") — the suite measures nothing`, and separately on a non-200) and `expectWebhookShortCircuit(res, reason)` for the early exits a test asserts on purpose. All nine suites that POST to the route call one of them, and `convex/__tests__/webhookResponseSweep.test.ts` derives the suite list by grep at runtime and fails a new suite that skips both. Test code only; no production change.
