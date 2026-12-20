@@ -12,9 +12,11 @@
 
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import type { OrgScope } from "./auth";
 import type { InboxReader } from "./inboxReader";
 import { fleetOperatorSlug } from "./operatorOrg";
 import { MATCH_ENTRY_CAP } from "./taskClosureGate";
+import { assigneeIdForRead } from "./taskActors";
 
 export type DeadDependencyStatus = "cancelled" | "failed" | "missing";
 
@@ -77,32 +79,22 @@ export async function deadDependenciesOf(
 	return { dead, exhausted: false };
 }
 
-export type ReaderActorScope = {
-	/** The agents-row (or person) IDs this reader answers to, one per tenant it may see. */
-	actorIds: string[];
-	/** The task `orgId` stamps this reader may see (`undefined` = the unstamped fleet). */
-	orgs: Array<string | undefined>;
-};
-
 /**
- * Who this reader IS, by ID, and in which tenants. A verified agent reader is one
- * ID. A reader that holds only a name (fleet station, legacy service account,
- * member, org-name) has its label resolved to IDs by the inbox reader itself
- * (`nameActorIds`, an agents row of each visible org only; a name with no row
- * there names nobody). The legacy "every tenant" reader is confined to the
- * unstamped fleet and the operator org: a name selects nothing in a client
- * organisation.
+ * The IDs the reader answers to. A verified agent reader IS one ID. A reader that
+ * holds only a name (fleet station, legacy service account, member) has its label
+ * resolved by the read-door resolver every task read uses (assigneeIdForRead: the
+ * caller's own org, the operator org for the fleet master, a member's result
+ * proved to be an agents row of that org); a name that resolves to no row names
+ * nobody, and a task row that carries no ID is held by nobody.
  */
-export async function readerActorScope(ctx: QueryCtx, reader: InboxReader): Promise<ReaderActorScope> {
-	const operator = await fleetOperatorSlug(ctx.db);
-	const orgs: Array<string | undefined> =
-		reader.tenants === "all" ? [undefined, ...(operator !== undefined ? [operator] : [])] : [...reader.tenants];
-	if (reader.agentId !== undefined) return { actorIds: [reader.agentId], orgs };
-	return { actorIds: reader.nameActorIds === undefined ? [] : await reader.nameActorIds(), orgs };
+async function resolveReaderActorIds(ctx: QueryCtx, reader: InboxReader, scope: OrgScope): Promise<string[]> {
+	if (reader.agentId !== undefined) return [reader.agentId];
+	const id = await assigneeIdForRead(ctx, scope, reader.label);
+	return id === undefined ? [] : [id];
 }
 
 /**
- * The todo / blocked tasks held by one of `actorIds` (role "assignee") or created
+ * The todo / blocked tasks held by the reader's IDs (role "assignee") or created
  * by one of them for someone else (role "creator") whose dependsOn names a dead
  * task. `visibleAs` is the reader's tenant and agent-ID gate
  * (inboxReader.taskVisibleTo). Oldest first: a frozen chain is old, and the newest
@@ -110,8 +102,9 @@ export async function readerActorScope(ctx: QueryCtx, reader: InboxReader): Prom
  * created is listed once, as "assignee".
  */
 export async function computeDeadDependencies(
-	ctx: Pick<QueryCtx, "db">,
-	scope: ReaderActorScope,
+	ctx: QueryCtx,
+	reader: InboxReader,
+	scope: OrgScope,
 	visibleAs: (task: Doc<"tasks">, role: "assignee" | "creator") => boolean,
 ): Promise<DeadDependencyBlock> {
 	const entries: DeadDependencyEntry[] = [];
@@ -133,7 +126,10 @@ export async function computeDeadDependencies(
 		}
 	};
 
-	const mine = new Set<string>(scope.actorIds);
+	const operator = await fleetOperatorSlug(ctx.db);
+	const orgs: Array<string | undefined> =
+		reader.tenants === "all" ? [undefined, ...(operator !== undefined ? [operator] : [])] : [...reader.tenants];
+	const mine = new Set<string>(await resolveReaderActorIds(ctx, reader, scope));
 	for (const actorId of mine) {
 		for (const status of FROZEN_STATUSES) {
 			let scanned = 0;
@@ -148,7 +144,7 @@ export async function computeDeadDependencies(
 			}
 		}
 	}
-	for (const org of scope.orgs) {
+	for (const org of orgs) {
 		for (const status of FROZEN_STATUSES) {
 			let scanned = 0;
 			for await (const task of ctx.db

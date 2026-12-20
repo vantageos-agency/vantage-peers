@@ -171,6 +171,19 @@ describe("D1: check_messages surfaces a dead dependency", () => {
 				dynamic: { lastSeen: Date.now(), sessionCount: 1 },
 			});
 		});
+		// A task is held by an agents-row ID: "noe" is an agent of each org.
+		await t.run(async (ctx) => {
+			for (const slug of ["acme", "project/beta"]) {
+				await ctx.db.insert("agents", {
+					orgSlug: slug,
+					clerkOrgId: testClerkOrgId(slug),
+					name: "noe",
+					normalizedName: "noe",
+					isActive: true,
+					createdAt: 1,
+				});
+			}
+		});
 		const acmeDead = await seedTask(t, { title: "acme dep", status: "cancelled", assignedTo: "noe", createdBy: "noe", orgId: "acme" });
 		const betaDead = await seedTask(t, { title: "beta dep", status: "cancelled", assignedTo: "noe", createdBy: "noe", orgId: "project/beta" });
 		const acmeWaiter = await seedTask(t, { title: "acme waiter", status: "todo", assignedTo: "noe", createdBy: "noe", orgId: "acme", dependsOn: [acmeDead] });
