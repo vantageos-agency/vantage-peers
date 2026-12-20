@@ -1890,7 +1890,7 @@ export const checkNewMessagesEnvelope = query({
 				computePeersStuckOnYou(ctx, reader.label, now, (task) =>
 					taskVisibleTo(reader, task, "creator"),
 				),
-				computeDeadDependencies(ctx, reader, scope, (task, role) =>
+				computeDeadDependencies(ctx, reader, (task, role) =>
 					taskVisibleTo(reader, task, role),
 				),
 			]);

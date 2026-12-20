@@ -12,11 +12,9 @@
 
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import type { OrgScope } from "./auth";
 import type { InboxReader } from "./inboxReader";
 import { fleetOperatorSlug } from "./operatorOrg";
 import { MATCH_ENTRY_CAP } from "./taskClosureGate";
-import { assigneeIdForRead } from "./taskActors";
 
 export type DeadDependencyStatus = "cancelled" | "failed" | "missing";
 
@@ -81,17 +79,13 @@ export async function deadDependenciesOf(
 
 /**
  * The IDs the reader answers to. A verified agent reader IS one ID. A reader that
- * holds only a name (fleet station, legacy service account, member) has its label
- * resolved by the read-door resolver every task read uses (assigneeIdForRead: the
- * caller's own org, the operator org for the fleet master, a member's result
- * proved to be an agents row of that org); a name that resolves to no row names
- * nobody, and a task row that carries no ID is held by nobody.
+ * holds only a name carries the ID its label names in the caller's own org
+ * (`nameActorIds`, set by the inbox reader through the read-door resolver); a name
+ * that names nobody leaves none, and a task row that carries no ID is held by
+ * nobody.
  */
-async function resolveReaderActorIds(ctx: QueryCtx, reader: InboxReader, scope: OrgScope): Promise<string[]> {
-	if (reader.agentId !== undefined) return [reader.agentId];
-	const id = await assigneeIdForRead(ctx, scope, reader.label);
-	return id === undefined ? [] : [id];
-}
+const actorIdsOf = (reader: InboxReader): string[] =>
+	reader.agentId !== undefined ? [reader.agentId] : (reader.nameActorIds ?? []);
 
 /**
  * The todo / blocked tasks held by the reader's IDs (role "assignee") or created
@@ -104,7 +98,6 @@ async function resolveReaderActorIds(ctx: QueryCtx, reader: InboxReader, scope: 
 export async function computeDeadDependencies(
 	ctx: QueryCtx,
 	reader: InboxReader,
-	scope: OrgScope,
 	visibleAs: (task: Doc<"tasks">, role: "assignee" | "creator") => boolean,
 ): Promise<DeadDependencyBlock> {
 	const entries: DeadDependencyEntry[] = [];
@@ -129,7 +122,7 @@ export async function computeDeadDependencies(
 	const operator = await fleetOperatorSlug(ctx.db);
 	const orgs: Array<string | undefined> =
 		reader.tenants === "all" ? [undefined, ...(operator !== undefined ? [operator] : [])] : [...reader.tenants];
-	const mine = new Set<string>(await resolveReaderActorIds(ctx, reader, scope));
+	const mine = new Set<string>(actorIdsOf(reader));
 	for (const actorId of mine) {
 		for (const status of FROZEN_STATUSES) {
 			let scanned = 0;
