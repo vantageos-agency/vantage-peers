@@ -18,7 +18,7 @@ import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebho
 import { internal } from "../_generated/api";
 import { api } from "../_generated/api";
 import schema from "../schema";
-import { expectWebhookProcessed, expectWebhookShortCircuit } from "./helpers/webhookResponse";
+import { expectWebhookProcessed, expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
 import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 
 const FILE_LABELS = ["argus", "eta", "omega", "pi", "sigma"];

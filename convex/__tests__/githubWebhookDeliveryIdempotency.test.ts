@@ -17,7 +17,7 @@ import {
 	deliveryTestSeam,
 } from "../deliveryLedger";
 import schema from "../schema";
-import { expectWebhookProcessed } from "./helpers/webhookResponse";
+import { expectWebhookProcessed } from "../../tests/lib/webhookResponse";
 import {
 	TEST_WEBHOOK_SECRET,
 	signGithubBody,
