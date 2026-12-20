@@ -1,5 +1,13 @@
 """Shared action-predicate tokenizer for fleet Bash-guard hooks.
 
+MODULE VERSION 2.2.0 -- gh's persistent repo flag (`-R v`, `--repo v`,
+`--repo=v`) is skipped between `gh` and the guarded subcommand words (task
+k17dmcws81pfstf0addp9c5vv18m1rsa). 2.1.0 -- merges catalogue 1.0.1's heredoc functions
+(`strip_data_heredocs`, `split_commands_context`, `_heredoc_contexts` and their
+helpers) into the 2.x line. Where both lines define a name, the union of the
+hardening is kept (see `iter_real_commands`, `_HEREDOC_BODY_RE`,
+`prod_action_in_heredoc_to_shell`).
+
 EXTRACTED (Day 129/130 propagation pass) from `block-deploy-without-qa.py`
 VERSION 2.0.0 (branch `fix/block-deploy-without-qa-action-predicate`, head
 `8b6375a`'s sibling), which has survived FIVE rounds of adversarial review
@@ -759,6 +767,116 @@ def split_commands(cmd: str):
     return [p.strip() for p in parts if p.strip()]
 
 
+def split_commands_context(cmd: str):
+    """`split_commands`, each piece with what decides WHERE it runs:
+    `(piece, scope, before, after)`. `scope` is a tuple of subshell ids
+    (parenthesised group, command substitution); a piece runs in the shell of
+    another when its scope is a prefix of the other's. `before`/`after` are the
+    operators around it (`""` at an edge, `redir` for the `&` of a
+    redirection)."""
+    parts, cur = [], []
+    quote = None
+    stack = []
+    scopes = []  # (kind, id)
+    opened = 0
+    before = ""
+    i = 0
+
+    def flush(op):
+        nonlocal before
+        text = "".join(cur).strip()
+        cur.clear()
+        if text:
+            parts.append((text, tuple(n for _, n in scopes), before, op))
+        before = op
+
+    def push(kind):
+        nonlocal opened
+        opened += 1
+        scopes.append((kind, opened))
+
+    def pop():
+        if scopes:
+            scopes.pop()
+
+    while i < len(cmd):
+        ch = cmd[i]
+        escaped = i > 0 and cmd[i - 1] == "\\"
+
+        if quote == "'":
+            cur.append(ch)
+            if ch == "'":
+                quote = None
+            i += 1
+            continue
+
+        if quote == '"':
+            if ch == "$" and i + 1 < len(cmd) and cmd[i + 1] == "(" and not escaped:
+                flush("(")
+                push("(")
+                stack.append('"')
+                quote = None
+                i += 2
+                continue
+            if ch == "`" and not escaped:
+                flush("`")
+                push("`")
+                stack.append('"')
+                quote = None
+                i += 1
+                continue
+            cur.append(ch)
+            if ch == '"' and not escaped:
+                quote = None
+            i += 1
+            continue
+
+        if ch in "\"'" and not escaped:
+            quote = ch
+            cur.append(ch)
+            i += 1
+            continue
+
+        if ch == "`" and not escaped:
+            flush("`")
+            if scopes and scopes[-1][0] == "`":
+                pop()
+            else:
+                push("`")
+            quote = stack.pop() if stack else None
+            i += 1
+            continue
+
+        if ch == ")" and stack and not escaped:
+            flush(")")
+            pop()
+            quote = stack.pop()
+            i += 1
+            continue
+
+        if ch in ";|&()\n" and not escaped:
+            nxt = cmd[i + 1] if i + 1 < len(cmd) else ""
+            prev = cmd[i - 1] if i else ""
+            op = ch
+            if ch in "&|;" and nxt == ch:
+                op = ch + ch
+            elif ch == "&" and (prev in ("<", ">") or nxt == ">"):
+                op = "redir"
+            flush(op)
+            if ch == "(":
+                push("(")
+            elif ch == ")":
+                pop()
+            i += 2 if op in ("&&", "||", ";;") else 1
+            continue
+
+        cur.append(ch)
+        i += 1
+
+    flush("")
+    return parts
+
+
 def _strip_version_suffix(base: str) -> str:
     """`convex@latest` -> `convex`. A leading `@` (scoped package, e.g.
     `@vantageos/foo`) is NOT a version suffix and is left untouched. Deno's
@@ -857,6 +975,10 @@ def iter_real_commands(cmd: str):
     pattern inside a curl invocation, still matches through quotes).
     """
     cmd = normalize_line_continuations(cmd)
+    # DATA heredoc bodies (a PR body, a commit message) are text, not commands.
+    # Dropped BEFORE comment stripping so an apostrophe or a `#` inside the
+    # prose cannot unbalance the quote tracking of the real command.
+    cmd = strip_data_heredocs(cmd)
     cmd = strip_comments(cmd)
 
     for groups in INTERPRETER_RE.findall(cmd):
@@ -1237,14 +1359,193 @@ def prod_action_in_process_substitution(cmd: str, binary: str = "convex"):
     return None
 
 
-_HEREDOC_BODY_RE = re.compile(r"<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(.*?)\n[ \t]*\2\b", re.DOTALL)
+_HEREDOC_BODY_RE = re.compile(
+    r"(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(.*?)\n[ \t]*\2\b", re.DOTALL
+)
+
+# ---------------------------------------------------------------------------
+# HEREDOC BODIES: DATA OR PROGRAM -- decided on the ACTION, never on the words.
+#
+# A heredoc body is text on a command's stdin. The shell runs it only when
+# something EXECUTES it, and that is a property of the consumer, not of the
+# words in the body:
+#   * the consumer reads a PROGRAM from stdin (`bash <<EOF`, `cat <<EOF | sh`);
+#   * the delimiter is unquoted and the body holds `$(...)` / a backtick: the
+#     shell expands the body BEFORE any consumer sees it, so it runs;
+#   * the heredoc is the body of a command substitution `$(cat <<EOF ...)`
+#     whose output becomes an argument of a command that RUNS arguments
+#     (`bash -c "$(cat <<EOF ...)"`).
+# Anything else is data. In particular a PR body or a commit message built with
+# `$(cat <<'EOF' ... EOF )` is handed to a command that stores the text: prose
+# naming a deploy command there is not a deploy.
+#
+# Two consumers, two questions, one classifier:
+#   * `strip_data_heredocs` -- the NARROW data set (a `cat` substitution handed
+#     to a reader head, or a heredoc on the stdin of a `gh` / `git` form listed
+#     in `_DATA_STDIN_FORMS`, decided on the subcommand, never the head). Every other
+#     heredoc keeps its body in view, so the existing fail-closed segmenting
+#     still judges it. `cat > run.sh <<EOF` is NOT in the data set: a file
+#     written now is run later.
+#   * `prod_action_in_heredoc_to_shell` -- the EXECUTED set, scanned for a prod
+#     action.
+# Declared boundary: a substitution that follows another substitution on the
+# same line is attributed to the last separator; when that misreads the owner
+# the body is kept (fail-closed), never dropped.
+# ---------------------------------------------------------------------------
+
+_HEREDOC_SEP_RE = re.compile(r"\$\(|`|[;&|\n]")
+_HEREDOC_REST_CLOSERS_RE = re.compile(r"[\s)\"'`]*")
+_ASSIGNMENT_HEAD_RE = re.compile(r"[A-Za-z_]\w*=")
+# CLOSED list of (head, subcommand words, stdin flags) forms proven to store
+# their stdin as TEXT (a pull-request body, a commit message, a request body).
+# Data or program is decided on the SUBCOMMAND, never on the head: `git bisect
+# run sh`, a `!sh` alias, or `gh codespace ssh` execute their stdin, so a head
+# alone proves nothing. The subcommand must follow the head directly (a global
+# option such as `git -C .` or `git -c alias.x=...` keeps the body in view), and
+# one of the flags must name stdin (`<flag> -` or `<flag>=-`). Anything not on
+# this list keeps its body in view -- fail-closed.
+_DATA_STDIN_FORMS = (
+    ("gh", ("pr", "create"), ("--body-file", "-F")),
+    ("gh", ("pr", "comment"), ("--body-file", "-F")),
+    ("gh", ("pr", "edit"), ("--body-file", "-F")),
+    ("gh", ("pr", "review"), ("--body-file", "-F")),
+    ("gh", ("issue", "create"), ("--body-file", "-F")),
+    ("gh", ("issue", "comment"), ("--body-file", "-F")),
+    ("gh", ("issue", "edit"), ("--body-file", "-F")),
+    ("gh", ("api",), ("--input",)),
+    ("git", ("commit",), ("-F", "--file")),
+    ("git", ("notes", "add"), ("-F", "--file")),
+    ("git", ("tag",), ("-F", "--file")),
+)
+
+# Heads whose stdin forms the list governs -- DERIVED from the list, never typed.
+# A heredoc on one of these heads in a form absent from the list is UNPROVEN:
+# the subcommand may execute its stdin, so the body is judged as a program.
+_DATA_STDIN_FORM_HEADS = frozenset(form[0] for form in _DATA_STDIN_FORMS)
+
+
+def _is_data_stdin_form(tokens) -> bool:
+    """True when `tokens` (transparent prefixes stripped) match a form of
+    `_DATA_STDIN_FORMS` exactly: head, then the subcommand words, then a flag
+    reading the body from stdin. The list is the only place that decides."""
+    if not tokens:
+        return False
+    head = _strip_version_suffix(os.path.basename(tokens[0]))
+    for form_head, sub, flags in _DATA_STDIN_FORMS:
+        if head != form_head or tuple(tokens[1:1 + len(sub)]) != sub:
+            continue
+        args = tokens[1 + len(sub):]
+        for i, tok in enumerate(args):
+            if tok in flags and i + 1 < len(args) and args[i + 1] == "-":
+                return True
+            if any(tok == f"{f}=-" for f in flags if f.startswith("--")):
+                return True
+    return False
+
+
+def _prefix_tokens(text: str):
+    """Tokens of a command prefix that may end inside an open quote
+    (`gh pr create --body "`). None when it cannot be read."""
+    for closer in ("", '"', "'"):
+        try:
+            return shlex.split(text + closer)
+        except ValueError:
+            continue
+    return None
+
+
+def _heredoc_contexts(cmd: str):
+    """Yield `(match, kind)` for every heredoc in `cmd`; `kind` is `"executed"`
+    (the shell runs the body), `"data"` (proven text), `"unproven"` (on the
+    stdin of a head the closed `_DATA_STDIN_FORMS` list governs, in a form the
+    list does not carry: judged as a program) or `"other"` (kept in view,
+    neither proven)."""
+    for m in _HEREDOC_BODY_RE.finditer(cmd):
+        quoted = bool(m.group(1))
+        rest = m.group(3)
+        pre = cmd[: m.start()]
+        seps = list(_HEREDOC_SEP_RE.finditer(pre))
+        last = seps[-1] if seps else None
+        owner = pre[last.end():] if last else pre
+        in_subst = last is not None and last.group(0) in ("$(", "`")
+
+        # 1. a stage of the owner's line takes its program from stdin
+        stages = re.split(r"(?<!\|)\|(?!\|)", owner + " " + rest)
+        if any(_reads_program_from_stdin(strip_transparent(_stage_tokens(s))) for s in stages):
+            yield m, "executed"
+            continue
+        # 2. the shell expands an unquoted body before anyone reads it
+        if not quoted and re.search(r"\$\(|`", m.group(4)):
+            yield m, "executed"
+            continue
+        owner_toks = strip_transparent(_stage_tokens(owner))
+        owner_head = _strip_version_suffix(os.path.basename(owner_toks[0])) if owner_toks else ""
+        if not in_subst:
+            line_toks = strip_transparent(_stage_tokens(owner + " " + rest))
+            if not re.search(r"[|<>&;]", rest) and _is_data_stdin_form(line_toks):
+                yield m, "data"
+            elif owner_head in _DATA_STDIN_FORM_HEADS:
+                yield m, "unproven"
+            else:
+                yield m, "other"
+            continue
+        # 3. `$(cat <<EOF ...)`: the output becomes an argument of the OUTER command
+        before = pre[: last.start()]
+        outer_seps = list(_HEREDOC_SEP_RE.finditer(before))
+        outer_text = before[outer_seps[-1].end():] if outer_seps else before
+        outer = _prefix_tokens(outer_text)
+        outer = strip_transparent(outer) if outer else outer
+        if not outer:
+            yield m, "executed"
+        elif is_safe_head(outer):
+            clean = _HEREDOC_REST_CLOSERS_RE.fullmatch(rest) is not None
+            yield m, ("data" if owner_head == "cat" and clean else "other")
+        elif _ASSIGNMENT_HEAD_RE.match(outer[0]):
+            yield m, "other"  # a stored string is judged where it runs
+        else:
+            yield m, "executed"
+
+
+def strip_data_heredocs(cmd: str) -> str:
+    """Remove the bodies (and terminators) of heredocs proven to be DATA, so the
+    segmenter never reads prose as commands. See the block comment above for the
+    closed set (`_DATA_STDIN_FORMS`); every other heredoc keeps its body."""
+    out, pos = [], 0
+    for m, kind in _heredoc_contexts(cmd):
+        if kind != "data":
+            continue
+        out.append(cmd[pos: m.start()])
+        out.append("<<DATA_HEREDOC" + m.group(3))
+        pos = m.end()
+    if not out:
+        return cmd
+    out.append(cmd[pos:])
+    return "".join(out)
+
+
 
 
 def prod_action_in_heredoc_to_shell(cmd: str, binary: str = "convex"):
-    """`sh <<EOF ... EOF`, `cat <<EOF | bash ... EOF`: the heredoc body is the
-    PROGRAM a stdin-reading shell runs, not data. A heredoc consumed by anything
-    else (`cat`, `python3`, `tee`) stays data. `cmd` is the raw line, heredoc
-    bodies still in place -- the caller strips them AFTER this probe."""
+    """The prod action carried by a heredoc body the shell EXECUTES: a body on
+    the stdin of a stdin-reading shell (`sh <<EOF`, `cat <<EOF | bash`), an
+    unquoted body whose `$(...)` / backtick expands, or a `$(cat <<EOF ...)`
+    handed to a command that runs its arguments (`bash -c "$(...)"`) -- plus an
+    UNPROVEN body: a `gh` / `git` heredoc in a form absent from the closed
+    `_DATA_STDIN_FORMS` list (`git bisect run sh`, a `!sh` alias, `gh codespace
+    ssh`). A heredoc consumed as data (`cat`, `python3`, `tee`, a listed `gh` /
+    `git` form) stays data. `cmd` is
+    the raw line, heredoc bodies still in place -- the caller strips them AFTER
+    this probe."""
+    for m, kind in _heredoc_contexts(cmd):
+        if kind not in ("executed", "unproven"):
+            continue
+        words = [w for w in _WORD_SPLIT_RE.split(m.group(4)) if w]
+        action = _scan_prod_action(words, binary)
+        if action:
+            return action
+    # Disk 2.0 pass, kept so no hardening of either line is dropped: the owner
+    # is the text after the last `;`/`&`/newline (a `$(`/backtick is NOT a cut),
+    # judged stage by stage.
     for m in _HEREDOC_BODY_RE.finditer(cmd):
         owner = re.split(r"[;&\n]", cmd[: m.start()])[-1]
         line = owner + " " + m.group(3)
@@ -1780,16 +2081,47 @@ _SHELL_OR_EVAL = SHELLS | {"eval"}
 _EXEC_FIND_FLAGS = {"-exec", "-execdir", "-ok", "-okdir"}
 
 
+def _skip_gh_repo_flag(tokens, i: int) -> int:
+    """Index past one gh persistent repo flag at `tokens[i]`, or `i` when none.
+
+    Only `-R <v>`, `--repo <v>`, `--repo=<v>` and glued `-R<v>` are skipped: gh
+    accepts them between `gh` and the subcommand, so `gh -R o/r pr create` is
+    `gh pr create`. No other flag is skipped (task k17dmcws81pfstf0addp9c5vv18m1rsa)."""
+    if i >= len(tokens):
+        return i
+    tok = tokens[i]
+    if tok in ("-R", "--repo"):
+        return i + 2 if i + 1 < len(tokens) else i
+    if tok.startswith("--repo=") or (
+        tok.startswith("-R") and len(tok) > 2 and not tok.startswith("--")
+    ):
+        return i + 1
+    return i
+
+
 def _words_at(tokens, start: int, words) -> bool:
     """True when `tokens[start:]` begins with `words`. The first word is
     basename- and version-normalised (`/usr/bin/gh`, `gh@latest`); the rest are
-    literal."""
+    literal. When the head word is `gh`, gh's persistent repo flag (`-R v`,
+    `--repo v`, `--repo=v`, `-Rv`) is skipped wherever it sits before the next
+    expected word."""
     n = len(words)
     if len(tokens) - start < n:
         return False
     if _strip_version_suffix(os.path.basename(tokens[start])) != words[0]:
         return False
-    return all(tokens[start + k] == words[k] for k in range(1, n))
+    if words[0] != "gh":
+        return all(tokens[start + k] == words[k] for k in range(1, n))
+    j = start + 1
+    for k in range(1, n):
+        nxt = _skip_gh_repo_flag(tokens, j)
+        while nxt != j:
+            j = nxt
+            nxt = _skip_gh_repo_flag(tokens, j)
+        if j >= len(tokens) or tokens[j] != words[k]:
+            return False
+        j += 1
+    return True
 
 
 def carries_command_words(tokens, words) -> bool:
