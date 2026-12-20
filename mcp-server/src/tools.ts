@@ -7191,6 +7191,13 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					"Why the task is cancelled; required when status is cancelled, and only the task's creator (or 'system') may cancel. " +
 						"Omit for any other change.",
 				),
+			completionNote: z
+				.string()
+				.optional()
+				.describe(
+					"What was done, with a verifiable proof (a PR, a commit SHA, a test count); recorded on the task and read by the done gate. " +
+						"Omit to keep the current note.",
+				),
 			dependentsAction: z
 				.enum(["cancel", "unlink"])
 				.optional()
@@ -7241,6 +7248,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			dueDate,
 			callerOrchestrator,
 			cancelReason,
+			completionNote,
 			dependentsAction,
 			deliverable,
 			routeOverrideReason,
@@ -7279,6 +7287,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 					dueDate,
 					callerOrchestrator,
 					cancelReason,
+					...(completionNote !== undefined ? { completionNote } : {}),
 					...(dependentsAction !== undefined ? { dependentsAction } : {}),
 					...(deliverable !== undefined ? { deliverable } : {}),
 					...(routeOverrideReason !== undefined ? { routeOverrideReason } : {}),
