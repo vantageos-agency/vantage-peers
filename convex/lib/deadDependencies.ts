@@ -10,10 +10,12 @@
 //   - migrations/deadDependencies:inventory       (the fleet-wide sweep)
 // Both are READ-ONLY and bounded by index; nothing here writes.
 
+import { type OrgRef, sameTenantStamp } from "@vantageos/cloud-identity";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { orgRefOfRow } from "./authOrgMapping";
 import type { InboxReader } from "./inboxReader";
-import { fleetOperatorSlug } from "./operatorOrg";
+import { fleetOperatorRef, fleetOperatorSlug } from "./operatorOrg";
 import { MATCH_ENTRY_CAP } from "./taskClosureGate";
 
 export type DeadDependencyStatus = "cancelled" | "failed" | "missing";
@@ -61,17 +63,24 @@ export function deadStatusOf(dep: Doc<"tasks"> | null): DeadDependencyStatus | u
 /**
  * The dead dependencies of `task`, reading at most `budget.remaining` dependency
  * rows (decremented in place). `exhausted` is true when the list was cut short.
+ * A dependency of ANOTHER organisation reads as "missing", whatever its own status
+ * (tenant sameness is firstReadyInQueue's: `sameTenantStamp`), so a foreign row
+ * neither leaks its status nor decides the result. `operatorRef` is the fleet
+ * operator org, resolved once by the caller (`fleetOperatorRef`).
  */
 export async function deadDependenciesOf(
 	ctx: Pick<QueryCtx, "db">,
 	task: Doc<"tasks">,
 	budget: { remaining: number },
+	operatorRef: OrgRef | undefined,
 ): Promise<{ dead: DeadDependency[]; exhausted: boolean }> {
 	const dead: DeadDependency[] = [];
 	for (const depId of task.dependsOn ?? []) {
 		if (budget.remaining <= 0) return { dead, exhausted: true };
 		budget.remaining -= 1;
-		const status = deadStatusOf(await ctx.db.get(depId));
+		const row = await ctx.db.get(depId);
+		const sameOrg = row !== null && sameTenantStamp(orgRefOfRow(row), orgRefOfRow(task), operatorRef);
+		const status = deadStatusOf(sameOrg ? row : null);
 		if (status !== undefined) dead.push({ taskId: depId, status });
 	}
 	return { dead, exhausted: false };
@@ -105,11 +114,12 @@ export async function computeDeadDependencies(
 	const budget = { remaining: DEAD_DEP_LOOKUP_BUDGET };
 	let total = 0;
 	let truncated = false;
+	const operatorRef = await fleetOperatorRef(ctx.db);
 
 	const consider = async (task: Doc<"tasks">, role: "assignee" | "creator") => {
 		if (seen.has(task._id)) return;
 		if ((task.dependsOn?.length ?? 0) === 0) return;
-		const { dead, exhausted } = await deadDependenciesOf(ctx, task, budget);
+		const { dead, exhausted } = await deadDependenciesOf(ctx, task, budget, operatorRef);
 		if (exhausted) truncated = true;
 		if (dead.length === 0) return;
 		seen.add(task._id);

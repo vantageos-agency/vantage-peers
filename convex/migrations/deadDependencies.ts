@@ -14,6 +14,7 @@ import { ConvexError, v } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { internalQuery } from "../_generated/server";
 import { type DeadDependency, DEAD_DEP_LOOKUP_BUDGET, deadDependenciesOf } from "../lib/deadDependencies";
+import { fleetOperatorRef } from "../lib/operatorOrg";
 
 const DEFAULT_PAGE_SIZE = 100;
 const MAX_PAGE_SIZE = 200;
@@ -61,6 +62,7 @@ export const inventory = internalQuery({
 			.withIndex("by_status", (q) => q.eq("status", args.status))
 			.paginate({ numItems, cursor: args.cursor ?? null });
 		const budget = { remaining: DEAD_DEP_LOOKUP_BUDGET };
+		const operatorRef = await fleetOperatorRef(ctx.db);
 		let partial = false;
 		const entries: Array<{
 			taskId: Id<"tasks">;
@@ -73,7 +75,7 @@ export const inventory = internalQuery({
 		}> = [];
 		for (const task of page.page) {
 			if ((task.dependsOn?.length ?? 0) === 0) continue;
-			const { dead, exhausted } = await deadDependenciesOf(ctx, task, budget);
+			const { dead, exhausted } = await deadDependenciesOf(ctx, task, budget, operatorRef);
 			if (exhausted) partial = true;
 			if (dead.length === 0) continue;
 			entries.push({
