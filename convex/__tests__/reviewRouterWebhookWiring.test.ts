@@ -8,7 +8,7 @@ import {
 	TEST_WEBHOOK_SECRET,
 } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
-import { expectWebhookProcessed } from "./helpers/webhookResponse";
+import { expectWebhookProcessed } from "../../tests/lib/webhookResponse";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(

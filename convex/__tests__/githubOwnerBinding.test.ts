@@ -17,7 +17,7 @@ import {
 	pageSize,
 } from "../githubOwnerBinding";
 import schema from "../schema";
-import { expectWebhookShortCircuit } from "./helpers/webhookResponse";
+import { expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { actingWith, seedOrgAgents } from "../../tests/lib/seedFleetAgents";

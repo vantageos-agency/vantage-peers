@@ -37,7 +37,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
-import { expectWebhookProcessed } from "./helpers/webhookResponse";
+import { expectWebhookProcessed } from "../../tests/lib/webhookResponse";
 
 // Exclude RAG/search/backfill modules (same pattern as sibling tests)
 const modules = Object.fromEntries(

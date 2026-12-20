@@ -6,7 +6,7 @@ import { join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 
 const ROOT = join(__dirname, "..");
-const SELF = new Set(["webhookResponseSweep.test.ts", "webhookResponse.test.ts"]);
+const SELF = new Set(["webhookResponseSweep.test.ts", "webhookResponseCanary.test.ts"]);
 
 const walk = (dir: string): string[] =>
 	readdirSync(dir).flatMap((name) => {
@@ -38,7 +38,7 @@ describe("every suite that POSTs to /github/webhook asserts through the early-re
 	});
 
 	test("a suite that imports the helper but never calls it is not covered", () => {
-		const importOnly = `import { expectWebhookProcessed } from "./helpers/webhookResponse";\nconst x = "/github/webhook";`;
+		const importOnly = `import { expectWebhookProcessed } from "../../tests/lib/webhookResponse";\nconst x = "/github/webhook";`;
 		expect(CANARY.test(importOnly)).toBe(false);
 	});
 });

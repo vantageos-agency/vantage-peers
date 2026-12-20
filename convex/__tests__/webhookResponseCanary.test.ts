@@ -9,12 +9,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../../tests/lib/githubWebhookSignature";
-import schema from "../../schema";
-import { expectWebhookProcessed, expectWebhookShortCircuit } from "./webhookResponse";
+import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
+import schema from "../schema";
+import { expectWebhookProcessed, expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
 
 const modules = Object.fromEntries(
-	Object.entries(import.meta.glob("../../**/*.ts")).filter(
+	Object.entries(import.meta.glob("../**/*.ts")).filter(
 		([path]) => !path.includes("ragSync") && !path.includes("search") && !path.includes("backfill"),
 	),
 );
@@ -86,7 +86,7 @@ afterEach(() => {
 });
 
 describe("the strings the helper judges are the strings the route answers", () => {
-	const http = readFileSync(resolve(__dirname, "../../http.ts"), "utf8");
+	const http = readFileSync(resolve(__dirname, "../http.ts"), "utf8");
 	test("convex/http.ts still carries the processed body and the two named short-circuits", () => {
 		expect(http).toContain('new Response("OK", { status: 200 })');
 		expect(http).toContain('"OK - unmapped repo"');

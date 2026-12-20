@@ -18,7 +18,7 @@ import { describe, expect, test } from "vitest";
 import { api, internal } from "../_generated/api";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
-import { expectWebhookShortCircuit } from "./helpers/webhookResponse";
+import { expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(

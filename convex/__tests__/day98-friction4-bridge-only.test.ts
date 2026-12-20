@@ -28,7 +28,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { internal } from "../_generated/api";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
-import { expectWebhookProcessed, expectWebhookShortCircuit } from "./helpers/webhookResponse";
+import { expectWebhookProcessed, expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
