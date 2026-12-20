@@ -460,3 +460,142 @@ def test_stable_index_never_reveals_matched_term(tmp_path, monkeypatch, hash_voc
     for f in findings:
         assert "zorblatt" not in f.lower()
         assert "quinlin" not in f.lower()
+
+
+# =============================================================================
+# PLAINTEXT VOCABULARY LOCATION -- task k17dxq8eyrb9m5p0ebdj0k2qm58b5qmf.
+# A plaintext vocabulary under a git work tree is the leak itself, so it is
+# REFUSED (exit 2) and never falls through to the salted-hash source. Three
+# refusals are distinguishable by a token on stderr: REFUSED[location],
+# REFUSED[schema], REFUSED[no-source].
+# =============================================================================
+
+
+def _clean_perimeter(root: Path) -> None:
+    (root / "convex" / "migrations").mkdir(parents=True)
+    (root / "convex" / "oauth.ts").write_text("// clean\n", encoding="utf-8")
+    (root / "convex" / "schema.ts").write_text("// clean\n", encoding="utf-8")
+    (root / "convex" / "migrations" / "seed_client_scope_profiles.ts").write_text(
+        "// clean\n", encoding="utf-8"
+    )
+    (root / "scripts").mkdir()
+    (root / "scripts" / "source_prose_identity_guard.py").write_text("# clean\n", encoding="utf-8")
+
+
+def _run_main(monkeypatch, capsys, tmp_path: Path, vocab_path: Path | None, hashes: bool = False):
+    import source_prose_identity_guard as guard_mod
+
+    perimeter = tmp_path / "perimeter-root"
+    _clean_perimeter(perimeter)
+    monkeypatch.setattr(guard_mod, "REPO_ROOT", perimeter)
+    monkeypatch.delenv("VANTAGE_CLIENT_HASHES", raising=False)
+    if vocab_path is None:
+        monkeypatch.delenv("VANTAGE_CLIENT_IDENTITIES", raising=False)
+    else:
+        monkeypatch.setenv("VANTAGE_CLIENT_IDENTITIES", str(vocab_path))
+    if hashes:
+        vocab = build_hashed_vocabulary(FICTIVE_CONFIG, salt="deadbeef" * 4)
+        monkeypatch.setenv("VANTAGE_CLIENT_HASHES", json.dumps(vocab))
+    code = guard_mod.main()
+    captured = capsys.readouterr()
+    return code, captured.err
+
+
+def _in_repo_file(tmp_path: Path, data: dict | str, git_as_file: bool = False) -> Path:
+    repo = tmp_path / "fictive-repo"
+    (repo / "notes").mkdir(parents=True)
+    if git_as_file:
+        (repo / ".git").write_text("gitdir: /elsewhere/.git/worktrees/x\n", encoding="utf-8")
+    else:
+        (repo / ".git").mkdir()
+    path = repo / "notes" / "vocab.json"
+    path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return path
+
+
+def _has_git_ancestor(path: Path) -> bool:
+    return any((p / ".git").exists() for p in [path.resolve(), *path.resolve().parents])
+
+
+def test_precondition_tmp_path_has_no_git_ancestor(tmp_path):
+    assert not _has_git_ancestor(tmp_path), (
+        "the out-of-repo poles are only meaningful if the runner's tmp dir has no .git ancestor"
+    )
+
+
+def test_location_in_repo_valid_vocabulary_is_refused(tmp_path, monkeypatch, capsys):
+    path = _in_repo_file(tmp_path, FICTIVE_CONFIG)
+    code, err = _run_main(monkeypatch, capsys, tmp_path, path)
+    assert code == 2
+    assert "REFUSED[location]" in err
+    assert str(path.resolve()) in err
+    assert ".git" in err
+    assert "REFUSED[schema]" not in err
+
+
+def test_location_in_repo_git_file_worktree_is_refused(tmp_path, monkeypatch, capsys):
+    path = _in_repo_file(tmp_path, FICTIVE_CONFIG, git_as_file=True)
+    code, err = _run_main(monkeypatch, capsys, tmp_path, path)
+    assert code == 2
+    assert "REFUSED[location]" in err
+
+
+def test_location_in_repo_via_symlink_is_refused(tmp_path, monkeypatch, capsys):
+    real = _in_repo_file(tmp_path, FICTIVE_CONFIG)
+    link_dir = tmp_path / "outside-link-dir"
+    link_dir.mkdir()
+    link = link_dir / "vocab.json"
+    link.symlink_to(real)
+    code, err = _run_main(monkeypatch, capsys, tmp_path, link)
+    assert code == 2
+    assert "REFUSED[location]" in err
+
+
+def test_location_checked_before_schema_in_repo_invalid_reports_location(
+    tmp_path, monkeypatch, capsys
+):
+    path = _in_repo_file(tmp_path, {"contacts": ["Zara Quinlin"]})  # no 'organizations'
+    code, err = _run_main(monkeypatch, capsys, tmp_path, path)
+    assert code == 2
+    assert "REFUSED[location]" in err
+    assert "REFUSED[schema]" not in err
+
+
+def test_schema_out_of_repo_invalid_reports_schema_not_location(tmp_path, monkeypatch, capsys):
+    path = _write_host_config(tmp_path, {"contacts": ["Zara Quinlin"]})
+    assert not _has_git_ancestor(path)
+    code, err = _run_main(monkeypatch, capsys, tmp_path, path)
+    assert code == 2
+    assert "REFUSED[schema]" in err
+    assert "REFUSED[location]" not in err
+
+
+def test_no_source_resolved_is_its_own_refusal(tmp_path, monkeypatch, capsys):
+    code, err = _run_main(monkeypatch, capsys, tmp_path, tmp_path / "nowhere" / "absent.json")
+    assert code == 2
+    assert "REFUSED[no-source]" in err
+    assert "REFUSED[location]" not in err
+    assert "REFUSED[schema]" not in err
+
+
+def test_location_refusal_does_not_fall_through_to_hashes(tmp_path, monkeypatch, capsys):
+    path = _in_repo_file(tmp_path, FICTIVE_CONFIG)
+    code, err = _run_main(monkeypatch, capsys, tmp_path, path, hashes=True)
+    assert code == 2
+    assert "REFUSED[location]" in err
+
+
+def test_out_of_repo_valid_vocabulary_is_honoured(tmp_path, monkeypatch, capsys):
+    path = _write_host_config(tmp_path, FICTIVE_CONFIG)
+    assert not _has_git_ancestor(path)
+    code, err = _run_main(monkeypatch, capsys, tmp_path, path)
+    assert code == 0, err
+    assert "REFUSED" not in err
+
+
+def test_hashes_only_is_unaffected(tmp_path, monkeypatch, capsys):
+    code, err = _run_main(
+        monkeypatch, capsys, tmp_path, tmp_path / "nowhere" / "absent.json", hashes=True
+    )
+    assert code == 0, err
+    assert "REFUSED" not in err
