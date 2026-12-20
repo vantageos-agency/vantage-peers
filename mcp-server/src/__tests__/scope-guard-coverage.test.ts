@@ -307,24 +307,32 @@ const MASKED_SRC = maskSource(SRC);
 
 type Bucket = "guarded" | "unguarded" | "public" | "unreadable";
 
-function classify(door: DerivedDoor): Bucket {
+/**
+ * Classify `door`, a registration parsed from `src` (`masked` is
+ * `maskSource(src)`). The real tree is `classify` below; a mutated in-memory
+ * copy of tools.ts goes through this same path.
+ */
+function classifyIn(door: DerivedDoor, src: string, masked: string): Bucket {
 	if (door.kind === null) return "unreadable";
 	if (door.kind === "public") return "public";
 	if (ENVELOPE_GUARANTEED_KINDS.has(door.kind)) return "guarded";
 	// kind === "filtered": per-door declared-and-verified rule (no central
 	// marker list). The reason must NAME a mechanism AND that mechanism must
 	// be present, call-shaped, in this door's own handler slice.
-	const range = extractHandlerRange(door.name);
-	if (range === null) return "unreadable";
-	const body = SRC.slice(range[0], range[1]);
+	const [start, end] = door.range;
+	const body = src.slice(start, end);
+	const maskedBody = masked.slice(start, end);
 	const mechanisms = reasonNamedMechanisms(extractReason(door));
 	const verified = mechanisms.some((mech) => mechanismInHandler(mech, body));
 	if (verified) return "guarded";
 	// The caller gate lives in the Convex door (IDENTITY-BOUND above).
-	const masked = MASKED_SRC.slice(range[0], range[1]);
-	return identityBoundDoorsOf(body, masked, REAL_IDENTITY).length > 0
+	return identityBoundDoorsOf(body, maskedBody, REAL_IDENTITY).length > 0
 		? "guarded"
 		: "unguarded";
+}
+
+function classify(door: DerivedDoor): Bucket {
+	return classifyIn(door, SRC, MASKED_SRC);
 }
 
 const DOORS = TOOLS.registrations;
@@ -560,5 +568,120 @@ describe("identity-bound `filtered` doors — the caller gate lives in the Conve
 			),
 		).toEqual([]);
 		expect(classify(doorOf("check_messages"))).toBe("unguarded");
+	});
+});
+
+// ── A mechanism present only in a comment or a string reads ABSENT ──────────
+//
+// Minos #1914 probe 5d38c006 (task k175awsgcw9zqde0gm19m5hjen8maf4k): the
+// get_mandate filter replaced by `// was: scopeFilterGet(oauthCtx, row)` and
+// `const filtered = row;` still read guarded, because presence was read on
+// the raw handler text. Each mutation below is applied to an in-memory copy
+// of the real tools.ts, inside the named door's own handler range; tools.ts
+// itself is never edited.
+describe("a filtered door's mechanism is read on masked handler code only", () => {
+	const MANDATE_FILTER_HEAD =
+		"const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, row, [";
+	const MEMORY_FILTER =
+		"const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);";
+	const REASON_TEXT =
+		"scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)";
+
+	const realDoor = (name: string): DerivedDoor => {
+		const d = DOORS.find((x) => x.name === name);
+		if (!d) throw new Error(`${name} not derived`);
+		return d;
+	};
+
+	/** Replace [from, to) of `door`'s handler (offsets relative to SRC). */
+	const mutate = (
+		name: string,
+		find: (body: string) => [number, number],
+		replacement: string,
+	): string => {
+		const [start, end] = realDoor(name).range;
+		const body = SRC.slice(start, end);
+		const [from, to] = find(body);
+		return SRC.slice(0, start + from) + replacement + SRC.slice(start + to);
+	};
+
+	const classifyMutated = (text: string, name: string): Bucket => {
+		const door = parseToolsSource(text).registrations.find(
+			(r) => r.name === name,
+		);
+		if (!door) throw new Error(`${name} not derived from the mutated copy`);
+		return classifyIn(door, text, maskSource(text));
+	};
+
+	const mandateFilterSpan = (body: string): [number, number] => {
+		const from = body.indexOf(MANDATE_FILTER_HEAD);
+		if (from === -1) throw new Error("get_mandate filter not found");
+		const close = body.indexOf("]);", from);
+		if (close === -1) throw new Error("get_mandate filter not closed");
+		return [from, close + "]);".length];
+	};
+	const memoryFilterSpan = (body: string): [number, number] => {
+		const from = body.indexOf(MEMORY_FILTER);
+		if (from === -1) throw new Error("get_memory filter not found");
+		return [from, from + MEMORY_FILTER.length];
+	};
+
+	it("PASS: get_mandate and get_memory, real tree, read guarded", () => {
+		expect(realDoor("get_mandate").kind).toBe("filtered");
+		expect(realDoor("get_memory").kind).toBe("filtered");
+		expect(classify(realDoor("get_mandate"))).toBe("guarded");
+		expect(classify(realDoor("get_memory"))).toBe("guarded");
+	});
+
+	it("BLOCK: get_mandate whose filter survives only in a comment reads unguarded (Minos 5d38c006)", () => {
+		const text = mutate(
+			"get_mandate",
+			mandateFilterSpan,
+			"// was: scopeFilterGet(oauthCtx, row)\n\t\t\t\tconst filtered = row;",
+		);
+		expect(text).toContain("// was: scopeFilterGet(oauthCtx, row)");
+		expect(classifyMutated(text, "get_mandate")).toBe("unguarded");
+	});
+
+	it("BLOCK: get_memory whose filter survives only in a block comment reads unguarded", () => {
+		const text = mutate(
+			"get_memory",
+			memoryFilterSpan,
+			"/* scopeFilterGet(oauthCtx, memory) */ const filtered = memory;",
+		);
+		expect(classifyMutated(text, "get_memory")).toBe("unguarded");
+	});
+
+	it("BLOCK: a handler whose only mechanism is the defineTool reason string reads unguarded", () => {
+		// Filter deleted outright: the one remaining occurrence in the
+		// registration is the `reason:` string, which no handler span may reach.
+		const text = mutate(
+			"get_memory",
+			memoryFilterSpan,
+			"const filtered = memory;",
+		);
+		const door = parseToolsSource(text).registrations.find(
+			(r) => r.name === "get_memory",
+		);
+		expect(door?.reason).toContain(REASON_TEXT);
+		expect(classifyMutated(text, "get_memory")).toBe("unguarded");
+	});
+
+	it("BLOCK: a handler whose only mechanism is inside a string literal in its body reads unguarded", () => {
+		const text = mutate(
+			"get_memory",
+			memoryFilterSpan,
+			`const filtered = memory;\n\t\t\t\tconst note = "${REASON_TEXT}";\n\t\t\t\tvoid note;`,
+		);
+		expect(classifyMutated(text, "get_memory")).toBe("unguarded");
+	});
+
+	it("BLOCK: the same, inside a template literal", () => {
+		const text = mutate(
+			"get_memory",
+			memoryFilterSpan,
+			"const filtered = memory;\n\t\t\t\tconst note = `scopeFilterGet(oauthCtx, ${memoryId})`;\n\t\t\t\tvoid note;",
+		);
+		expect(classifyMutated(text, "get_memory")).toBe("unguarded");
 	});
 });
