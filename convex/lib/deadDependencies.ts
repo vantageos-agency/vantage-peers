@@ -12,9 +12,10 @@
 
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { actorIdResolver } from "./actorIds";
+import { resolveAgentRef } from "./agentIdentity";
+import { isHumanActorName } from "./humanActor";
 import type { InboxReader } from "./inboxReader";
-import { OPERATOR_MAPPING_READ_CAP } from "./operatorOrg";
+import { fleetOperatorSlug } from "./operatorOrg";
 import { MATCH_ENTRY_CAP } from "./taskClosureGate";
 
 export type DeadDependencyStatus = "cancelled" | "failed" | "missing";
@@ -38,8 +39,8 @@ export type DeadDependencyBlock = {
 };
 
 /**
- * Documents one by_assignee / by_status walk may visit. There is no by_createdBy
- * index, so the creator walk filters inside the stream; hitting the budget sets
+ * Documents one by_assigneeId_status / by_orgId_status walk may visit. There is no created-by-ID
+ * index, so the creator walk reads each visible tenant's live rows and filters inside the stream; hitting the budget sets
  * `truncated`, and `total` is then a lower bound. Smaller than STATUS_SCAN_BUDGET
  * because this block shares one query execution with the stuck blocks and the
  * unread receipts.
@@ -78,28 +79,41 @@ export async function deadDependenciesOf(
 	return { dead, exhausted: false };
 }
 
+export type ReaderActorScope = {
+	/** The agents-row (or person) IDs this reader answers to, one per tenant it may see. */
+	actorIds: string[];
+	/** The task `orgId` stamps this reader may see (`undefined` = the unstamped fleet). */
+	orgs: Array<string | undefined>;
+};
+
 /**
- * The agents-row IDs this reader answers to. A verified agent reader IS one ID.
- * A reader that holds only a name (fleet station, legacy service account, member,
- * org-name) has its label resolved to an ID INSIDE each tenant it may see, through
- * the one name -> ID resolver (actorIds.ts); a name that resolves to no agents row
- * names nobody. Tasks are then selected and judged on these IDs, never on a name.
+ * Who this reader IS, by ID, and in which tenants. A verified agent reader is one
+ * ID. A reader that holds only a name (fleet station, legacy service account,
+ * member, org-name) has its label resolved to an ID INSIDE each tenant it may see
+ * (resolveAgentRef: an agents row of that org only; a name with no row there names
+ * nobody). The legacy "every tenant" reader is confined to the unstamped fleet and
+ * the operator org: a name selects nothing in a client organisation.
  */
-export async function readerActorIds(ctx: QueryCtx, reader: InboxReader): Promise<string[]> {
-	if (reader.agentId !== undefined) return [reader.agentId];
-	let slugs: ReadonlyArray<string | undefined>;
-	if (reader.tenants === "all") {
-		const orgs = await ctx.db.query("client_org_mapping").take(OPERATOR_MAPPING_READ_CAP);
-		slugs = [undefined, ...orgs.filter((o) => o.isActive).map((o) => o.clerkOrgSlug)];
-	} else {
-		slugs = reader.tenants;
-	}
+export async function readerActorScope(ctx: QueryCtx, reader: InboxReader): Promise<ReaderActorScope> {
+	const operator = await fleetOperatorSlug(ctx.db);
+	const orgs: Array<string | undefined> =
+		reader.tenants === "all" ? [undefined, ...(operator !== undefined ? [operator] : [])] : [...reader.tenants];
+	if (reader.agentId !== undefined) return { actorIds: [reader.agentId], orgs };
 	const ids = new Set<string>();
-	for (const slug of slugs) {
-		const id = await actorIdResolver(ctx, slug)(reader.label);
-		if (id !== undefined) ids.add(id);
+	if (isHumanActorName(reader.label)) ids.add(reader.label);
+	for (const org of orgs) {
+		const slug = org ?? operator;
+		if (slug === undefined) continue;
+		const row = await resolveAgentRef(ctx, {
+			label: reader.label,
+			orgSlug: slug,
+			door: "deadDependencies:readerActorScope",
+			arg: "label",
+			measure: false,
+		});
+		if (row !== null) ids.add(row._id);
 	}
-	return [...ids];
+	return { actorIds: [...ids], orgs };
 }
 
 /**
@@ -112,7 +126,7 @@ export async function readerActorIds(ctx: QueryCtx, reader: InboxReader): Promis
  */
 export async function computeDeadDependencies(
 	ctx: Pick<QueryCtx, "db">,
-	actorIds: readonly string[],
+	scope: ReaderActorScope,
 	visibleAs: (task: Doc<"tasks">, role: "assignee" | "creator") => boolean,
 ): Promise<DeadDependencyBlock> {
 	const entries: DeadDependencyEntry[] = [];
@@ -134,7 +148,7 @@ export async function computeDeadDependencies(
 		}
 	};
 
-	const mine = new Set<string>(actorIds);
+	const mine = new Set<string>(scope.actorIds);
 	for (const actorId of mine) {
 		for (const status of FROZEN_STATUSES) {
 			let scanned = 0;
@@ -149,19 +163,21 @@ export async function computeDeadDependencies(
 			}
 		}
 	}
-	for (const status of FROZEN_STATUSES) {
-		let scanned = 0;
-		for await (const task of ctx.db
-			.query("tasks")
-			.withIndex("by_status", (q) => q.eq("status", status))) {
-			if (++scanned > DEAD_DEP_SCAN_BUDGET) {
-				truncated = true;
-				break;
-			}
-			const createdByMe = task.createdById !== undefined && mine.has(task.createdById);
-			const heldByMe = task.assignedToId !== undefined && mine.has(task.assignedToId);
-			if (createdByMe && !heldByMe && visibleAs(task, "creator")) {
-				await consider(task, "creator");
+	for (const org of scope.orgs) {
+		for (const status of FROZEN_STATUSES) {
+			let scanned = 0;
+			for await (const task of ctx.db
+				.query("tasks")
+				.withIndex("by_orgId_status", (q) => q.eq("orgId", org).eq("status", status))) {
+				if (++scanned > DEAD_DEP_SCAN_BUDGET) {
+					truncated = true;
+					break;
+				}
+				const createdByMe = task.createdById !== undefined && mine.has(task.createdById);
+				const heldByMe = task.assignedToId !== undefined && mine.has(task.assignedToId);
+				if (createdByMe && !heldByMe && visibleAs(task, "creator")) {
+					await consider(task, "creator");
+				}
 			}
 		}
 	}
