@@ -44,7 +44,7 @@ const seedMapping = async (t: T) => {
 	});
 };
 
-const post = (t: T, delivery = crypto.randomUUID()) => {
+const post = (t: T, delivery: string = crypto.randomUUID()) => {
 	const body = JSON.stringify({
 		action: "opened",
 		pull_request: {
