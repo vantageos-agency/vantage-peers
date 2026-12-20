@@ -29,11 +29,14 @@ import {
 	assertTargetBelongsTo,
 	hasFleetRead,
 	sameOrg,
+	sameTenantStamp,
 } from "@vantageos/cloud-identity";
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { assigneeNotInOrgRefusal } from "./actingPrincipal";
+import { orgRefOfRow } from "./authOrgMapping";
+import { fleetOperatorRef } from "./operatorOrg";
 import type { OrgScope } from "./auth";
 import { requireId } from "./ids";
 import { orgByIdPrincipalLookups } from "./orgIdLookups";
@@ -78,18 +81,28 @@ type Ctx = QueryCtx | MutationCtx;
  * The first task of `rows` in queue order whose dependsOn are ALL done: the ONE rule
  * behind `tasks:nextForAssignee` and the order gate of `tasks:start`, so the task a
  * queue hands out and the task a queue admits can never disagree. A dependency that no
- * longer exists is not done: the task is skipped. `rows` is not reordered.
+ * longer exists is not done: the task is skipped, and so is one that names a task of
+ * ANOTHER organisation (a legacy cross-org pointer), which reads as a missing one: a
+ * foreign row's status never decides whether this row is ready. `rows` is not reordered.
  */
-export async function firstReadyInQueue<R extends QueueSortable & { dependsOn?: Id<"tasks">[] }>(
-	ctx: Ctx,
-	rows: readonly R[],
-): Promise<R | undefined> {
+export async function firstReadyInQueue<
+	R extends QueueSortable & {
+		dependsOn?: Id<"tasks">[];
+		orgId?: string;
+		clerkOrgId?: string;
+	},
+>(ctx: Ctx, rows: readonly R[]): Promise<R | undefined> {
 	const ordered = [...rows].sort(compareQueueOrder);
+	const operatorRef = await fleetOperatorRef(ctx.db);
 	for (const row of ordered) {
 		let ready = true;
 		for (const depId of row.dependsOn ?? []) {
 			const dep = await ctx.db.get(depId);
-			if (dep === null || dep.status !== "done") {
+			if (
+				dep === null ||
+				!sameTenantStamp(orgRefOfRow(dep), orgRefOfRow(row), operatorRef) ||
+				dep.status !== "done"
+			) {
 				ready = false;
 				break;
 			}
