@@ -8,6 +8,7 @@ import {
 } from "./actingPrincipal";
 import { sameOrg } from "@vantageos/cloud-identity";
 import { resolveAgentRef } from "./agentIdentity";
+import { assigneeIdForRead } from "./taskActors";
 import type { OrgScope, VerifiedActor } from "./auth";
 import { fleetTenantOrgIds, rowInTenantOrgs } from "./messageTenant";
 import { fleetOperatorRef, fleetOperatorSlug } from "./operatorOrg";
@@ -113,6 +114,10 @@ export type InboxReader = {
 	names: readonly string[];
 	// Set for an agent reader: the agents row `_id`.
 	agentId?: string;
+	// Set for a reader that holds only a NAME, when that label names an agent (or a
+	// person) in the caller's own org (the operator org for the fleet master): the
+	// ID the task read doors select rows by. Absent when the name names nobody.
+	nameActorIds?: string[];
 };
 
 /**
@@ -285,6 +290,16 @@ export async function resolveInboxReader(
 		);
 	}
 
+	// A reader that holds only a name: the read-door resolver (the one every task
+	// read uses) says which agent that label names in the caller's own org, so a
+	// door that selects task rows can select them by ID. A name that names nobody
+	// leaves the list empty; a caller with no organisation resolves nothing.
+	const nameId =
+		scope.isMaster || (scope.orgSlug !== null && scope.orgSlug !== undefined)
+			? await assigneeIdForRead(ctx, scope, claims.recipient)
+			: undefined;
+	const nameActorIds = nameId === undefined ? {} : { nameActorIds: [nameId] };
+
 	if (scope.isMaster) {
 		if (scope.masterSource === "operator-admin") {
 			return {
@@ -293,6 +308,7 @@ export async function resolveInboxReader(
 				tenantOrgs: "all",
 				label: claims.recipient,
 				names: [claims.recipient],
+				...nameActorIds,
 			};
 		}
 		// EXPAND: the claimless service account, as production served it (see
@@ -304,6 +320,7 @@ export async function resolveInboxReader(
 				tenantOrgs: "all",
 				label: claims.recipient,
 				names: [claims.recipient],
+				...nameActorIds,
 			};
 		}
 		// The fleet service account, no claim: the FLEET's tenant, by exact name.
@@ -323,6 +340,7 @@ export async function resolveInboxReader(
 			tenantOrgs: await fleetTenantOrgIds(ctx.db),
 			label: claims.recipient,
 			names: [claims.recipient],
+			...nameActorIds,
 		};
 	}
 
@@ -339,6 +357,7 @@ export async function resolveInboxReader(
 		tenantOrgs: scope.orgClerkId !== undefined ? [scope.orgClerkId] : [],
 		label: claims.recipient,
 		names: [claims.recipient],
+		...nameActorIds,
 	};
 }
 
