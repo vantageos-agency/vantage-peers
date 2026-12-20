@@ -6659,9 +6659,16 @@ export const getBulkCompleteRun = query({
 // A task's span is its work segments; a task with none contributes its single
 // startedAt -> completedAt span. A task is placed on the clock only when its
 // span AGREES with its minutes: round(sum of span ms / 60000) === actualMinutes
-// (the closure gate's own rounding, taskClosureGate.ts closeSegmentsForCompletion).
+// (the closure gate's own rounding, taskClosureGate.ts closeSegmentsForCompletion),
+// and it was never reassigned: a work segment stores no actor, so every segment
+// of a reassigned task would land in its FINAL assignee's union and a review
+// ping-pong (sigma 09:00-09:30, then minos 09:30-10:00, beside a minos task
+// 09:00-09:30) would read as parallel work. The only stored trace of a reassignment
+// is lastAssignedTo / lastAssignedToId (written by tasks:update alone, no
+// timestamp), so ANY reassigned task is routed out, including one reassigned
+// before it was ever started: conservative, it only hides overlap, never invents it.
 // Otherwise (no known span, an attested session whose billed minutes are below
-// its raw span, a typed actualMinutes) it counts in wallClockUnmeasuredTaskCount,
+// its raw span, a typed actualMinutes, a reassigned task) it counts in wallClockUnmeasuredTaskCount,
 // its minutes stay in totalMinutes and wallClockMinutes as they are, and it
 // takes no part in overlapMinutes.
 // The union is taken per project; parallel work ACROSS projects is not merged.
@@ -6704,7 +6711,16 @@ function taskSpans(task: {
 	startedAt?: number;
 	completedAt?: number;
 	actualMinutes: number;
+	lastAssignedTo?: string;
+	lastAssignedToId?: string;
 }): SpanMs[] | null {
+	// A segment records no actor, so a reassigned task cannot be split among the
+	// people who worked it. tasks:update writes lastAssignedTo / lastAssignedToId
+	// on every assignee change and nothing else does: either one present means
+	// more than one actor may have worked this task.
+	if (task.lastAssignedTo !== undefined || task.lastAssignedToId !== undefined) {
+		return null;
+	}
 	const spans = rawTaskSpans(task);
 	if (spans === null) return null;
 	let spanMs = 0;
