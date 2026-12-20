@@ -390,6 +390,85 @@ describe("Minos REVISE #1909 B1/B2 — overlap is parallelism only, never roundi
 	});
 });
 
+describe("Minos REVISE #1909 B3 — a review ping-pong is not parallel work", () => {
+	const seedRow = async (
+		t: T,
+		row: {
+			title: string;
+			assignedTo: string;
+			lastAssignedTo?: string;
+			segments: Array<{ start: number; end: number }>;
+			minutes: number;
+		},
+	) =>
+		await t.run(async (ctx) =>
+			insertTaskRow(ctx, {
+				title: row.title,
+				project: PROJECT,
+				assignedTo: row.assignedTo,
+				...(row.lastAssignedTo !== undefined
+					? { lastAssignedTo: row.lastAssignedTo }
+					: {}),
+				priority: "medium" as const,
+				status: "done" as const,
+				createdBy: "sigma",
+				startedAt: row.segments[0].start,
+				completedAt: row.segments[row.segments.length - 1].end,
+				actualMinutes: row.minutes,
+				durationSource: "segments" as const,
+				workSegments: row.segments,
+				createdAt: T0,
+				updatedAt: T0 + 60 * MIN,
+			}),
+		);
+
+	test("P3: X worked by sigma 09:00-09:30 then reassigned to minos 09:30-10:00, minos Y 09:00-09:30: overlapMinutes is 0", async () => {
+		const t = createT();
+		await seedFleetAgents(t, ["sigma", "minos"]);
+		await seedRow(t, {
+			title: "X ping-pong",
+			assignedTo: "minos",
+			lastAssignedTo: "sigma",
+			segments: [
+				{ start: T0, end: T0 + 30 * MIN },
+				{ start: T0 + 30 * MIN, end: T0 + 60 * MIN },
+			],
+			minutes: 60,
+		});
+		await seedRow(t, {
+			title: "Y minos",
+			assignedTo: "minos",
+			segments: [{ start: T0, end: T0 + 30 * MIN }],
+			minutes: 30,
+		});
+		const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+		const row = summary.byProject.find((r) => r.project === PROJECT);
+		expect(row?.totalMinutes).toBe(90);
+		expect(row?.overlapMinutes).toBe(0);
+		expect(row?.wallClockMinutes).toBe(90);
+		expect(row?.wallClockUnmeasuredTaskCount).toBe(1);
+	});
+
+	test("P4 control: two never-reassigned tasks of one assignee really in parallel still show overlapMinutes 40", async () => {
+		const t = createT();
+		await seedFleetAgents(t, ["minos"]);
+		for (const title of ["Y1", "Y2"]) {
+			await seedRow(t, {
+				title,
+				assignedTo: "minos",
+				segments: [{ start: T0, end: T0 + 40 * MIN }],
+				minutes: 40,
+			});
+		}
+		const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+		const row = summary.byProject.find((r) => r.project === PROJECT);
+		expect(row?.totalMinutes).toBe(80);
+		expect(row?.overlapMinutes).toBe(40);
+		expect(row?.wallClockMinutes).toBe(40);
+		expect(row?.wallClockUnmeasuredTaskCount).toBe(0);
+	});
+});
+
 describe("a hand-typed duration on the close path is still refused", () => {
 	test("complete takes no duration argument: a typed actualMinutes is refused, the derived 30 stands", async () => {
 		vi.useFakeTimers();
