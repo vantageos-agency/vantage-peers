@@ -10,6 +10,7 @@ import {
 	sameOrg,
 	sameTenantStamp,
 } from "@vantageos/cloud-identity";
+import type { OrgRef } from "@vantageos/cloud-identity";
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
 import {
@@ -835,6 +836,25 @@ async function insertTask(
 		if (problem !== null) {
 			throw new ConvexError(
 				`INVALID_DELIVERABLE: ${problem} — ${JSON.stringify({ door: "tasks:create" })}`,
+			);
+		}
+	}
+	// dependsOn names tasks of the NEW row's own tenant, or none: judged on the
+	// stamp the row is about to carry, before anything is written.
+	if (args.dependsOn !== undefined && args.dependsOn.length > 0) {
+		const owner: OrgRef = {
+			id: (await clerkOrgIdForSlug(ctx, orgId)) ?? fleetClerkOrgId,
+			label: orgId,
+		};
+		const operatorRef = await fleetOperatorRef(ctx.db);
+		for (const depId of new Set(args.dependsOn)) {
+			await requireDependencyInTenant(
+				ctx,
+				depId,
+				owner,
+				operatorRef,
+				{ door: "tasks:create" },
+				"the new task's",
 			);
 		}
 	}
@@ -2521,6 +2541,30 @@ async function assigneeIsRepoOwnerAgent(
 	return ownerId !== undefined && ownerId === (await resolveInTaskOrg(assignee));
 }
 
+/**
+ * A dependency the task's own organisation may name: the row exists AND carries
+ * the same tenant stamp as the dependent (compared by ID, the operator org
+ * counting as its own fleet). A row of another tenant is refused with the very
+ * same words as a missing one, so the refusal says nothing about whether the id
+ * exists elsewhere. The ONE check of every door that stores a dependency
+ * (`appendDependencies`, the `dependsOn` replace of `update`, `create`).
+ */
+async function requireDependencyInTenant(
+	ctx: MutationCtx,
+	depId: Id<"tasks">,
+	owner: OrgRef,
+	operatorRef: OrgRef | undefined,
+	payload: Record<string, unknown>,
+	subject: string,
+): Promise<void> {
+	const dep = await ctx.db.get(depId);
+	if (dep === null || !sameTenantStamp(orgRefOfRow(dep), owner, operatorRef)) {
+		throw new ConvexError(
+			`DEPENDENCY_NOT_FOUND: task ${depId} does not exist in ${subject} organisation — ${JSON.stringify({ ...payload, dependency: depId })}`,
+		);
+	}
+}
+
 /** Most ids one `addDependsOn` may carry. */
 export const ADD_DEPENDENCIES_MAX_IDS = 100;
 /** Most tasks the cycle walk may visit before the call is refused. */
@@ -2554,15 +2598,14 @@ async function appendDependencies(
 				`DEPENDENCY_SELF: task ${task._id} cannot depend on itself — ${JSON.stringify({ taskId: task._id })}`,
 			);
 		}
-		const dep = await ctx.db.get(depId);
-		if (
-			dep === null ||
-			!sameTenantStamp(orgRefOfRow(dep), orgRefOfRow(task), operatorRef)
-		) {
-			throw new ConvexError(
-				`DEPENDENCY_NOT_FOUND: task ${depId} does not exist in this task's organisation — ${JSON.stringify({ taskId: task._id, dependency: depId })}`,
-			);
-		}
+		await requireDependencyInTenant(
+			ctx,
+			depId,
+			orgRefOfRow(task),
+			operatorRef,
+			{ taskId: task._id },
+			"this task's",
+		);
 		seen.add(depId);
 		added.push(depId);
 	}
@@ -2830,6 +2873,26 @@ export const update = mutation({
 				);
 			}
 			patch.dependsOn = await appendDependencies(ctx, task, fields.addDependsOn);
+		}
+
+		// dependsOn REPLACES the list: every id it adds must be a task of THIS
+		// task's organisation (exists, same tenant), judged after authorisation like
+		// addDependsOn. Ids the row already holds are not re-judged (a legacy row's
+		// own list is read masked by tasks:start).
+		if (fields.dependsOn !== undefined) {
+			const held = new Set<string>(task.dependsOn ?? []);
+			const operatorRef = await fleetOperatorRef(ctx.db);
+			for (const depId of new Set(fields.dependsOn)) {
+				if (held.has(depId)) continue;
+				await requireDependencyInTenant(
+					ctx,
+					depId,
+					orgRefOfRow(task),
+					operatorRef,
+					{ taskId },
+					"this task's",
+				);
+			}
 		}
 
 		// The deliverable: validated AFTER authorisation (a refused caller learns
@@ -4669,8 +4732,17 @@ export const start = mutation({
 			const depDocs = await Promise.all(
 				task.dependsOn.map((depId) => ctx.db.get(depId)),
 			);
+			// A dependency of another tenant (a legacy pointer that crosses orgs) is read
+			// as a MISSING one: it is neither a blocker nor named, so its title and
+			// status never leave its own organisation.
+			const operatorRef = await fleetOperatorRef(ctx.db);
 			const blockers = depDocs
-				.filter((d): d is NonNullable<typeof d> => d !== null && d.status !== "done")
+				.filter(
+					(d): d is NonNullable<typeof d> =>
+						d !== null &&
+						sameTenantStamp(orgRefOfRow(d), orgRefOfRow(task), operatorRef) &&
+						d.status !== "done",
+				)
 				.map((d) => ({ taskId: d._id, title: d.title, status: d.status }));
 			if (blockers.length > 0) {
 				throw new ConvexError(

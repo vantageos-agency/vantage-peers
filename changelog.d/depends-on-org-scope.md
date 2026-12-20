@@ -1,0 +1,4 @@
+---
+section: Security
+---
+- **A task's `dependsOn` is bound to its own organisation on every door (task k174jdcxhzghg14rhbmz7wfrn18mbcjb).** `tasks:update` (the `dependsOn` replace) and `tasks:create` copied the ids raw, and `tasks:start` then returned the dependency's title and status inside `DEPENDENCY_NOT_DONE`, so a member of one organisation could read a task of another. A new id naming a task of another organisation is now refused exactly like a missing one (`DEPENDENCY_NOT_FOUND`, data byte-equal once the id is masked), through the one check `append`/`addDependsOn` already used. `tasks:start` and the queue (`nextForAssignee`, the order gate) read a legacy cross-organisation pointer as a missing dependency: no title, no status, and a foreign `done` no longer makes a task ready. Tests: `convex/__tests__/dependsOnOrgScope.test.ts`.
