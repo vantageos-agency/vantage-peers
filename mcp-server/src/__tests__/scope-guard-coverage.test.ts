@@ -85,9 +85,10 @@ function reasonNamedMechanisms(reason: string): string[] {
 	return [...seen];
 }
 
-function mechanismInHandler(mechanism: string, body: string): boolean {
+/** `maskedBody` is a handler slice of `maskSource` output, never raw text. */
+function mechanismInHandler(mechanism: string, maskedBody: string): boolean {
 	const escaped = mechanism.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-	return new RegExp(`(?<![\\w$])${escaped}\\(`).test(body);
+	return new RegExp(`(?<![\\w$])${escaped}\\(`).test(maskedBody);
 }
 
 // ── IDENTITY-BOUND `filtered` doors (task k1735h1xs805q1dwh3xd3vhzw98gygdy) ──
@@ -318,12 +319,16 @@ function classifyIn(door: DerivedDoor, src: string, masked: string): Bucket {
 	if (ENVELOPE_GUARANTEED_KINDS.has(door.kind)) return "guarded";
 	// kind === "filtered": per-door declared-and-verified rule (no central
 	// marker list). The reason must NAME a mechanism AND that mechanism must
-	// be present, call-shaped, in this door's own handler slice.
+	// be present, call-shaped, in this door's own handler slice, read on the
+	// MASKED slice: a call surviving only in a comment or inside a string or
+	// template literal is no call (Minos #1914, task k175awsgcw9zqde0gm19m5hjen8maf4k).
 	const [start, end] = door.range;
 	const body = src.slice(start, end);
 	const maskedBody = masked.slice(start, end);
 	const mechanisms = reasonNamedMechanisms(extractReason(door));
-	const verified = mechanisms.some((mech) => mechanismInHandler(mech, body));
+	const verified = mechanisms.some((mech) =>
+		mechanismInHandler(mech, maskedBody),
+	);
 	if (verified) return "guarded";
 	// The caller gate lives in the Convex door (IDENTITY-BOUND above).
 	return identityBoundDoorsOf(body, maskedBody, REAL_IDENTITY).length > 0

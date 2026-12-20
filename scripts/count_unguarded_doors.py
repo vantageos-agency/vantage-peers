@@ -457,8 +457,9 @@ def _reason_named_mechanisms(reason: str) -> tuple[str, ...]:
 
 def _mechanism_in_handler(mechanism: str, handler_text: str) -> bool:
     """True iff `mechanism` appears CALL-SHAPED (identifier immediately
-    followed by `(`) in the handler slice — a bare mention in a comment string
-    without the call parens does not count as running it."""
+    followed by `(`) in the handler slice. The caller passes the MASKED slice
+    (`_masked`), so a call-shaped mention in a comment or a string literal is
+    blanked before this reads it."""
     pat = re.compile(r"(?<![\w$])" + re.escape(mechanism) + r"\(")
     return bool(pat.search(handler_text))
 
@@ -548,16 +549,20 @@ def _classify_filtered(
     RESULT CONSUMED (see `_mechanism_result_consumed`), so a dead call whose
     return value is discarded reads as UNGUARDED."""
     mechanisms = _reason_named_mechanisms(reason)
+    # Presence (and consumption) is read on the MASKED handler: a call that
+    # survives only in a comment or inside a string/template literal is no
+    # call (Minos #1914, task k175awsgcw9zqde0gm19m5hjen8maf4k). `handler_text`
+    # is the handler argument alone, so the defineTool `reason:` string, which
+    # names the same mechanisms, is outside it either way.
+    code = _masked(handler_text)
     if dataflow:
         verified = any(
-            _mechanism_in_handler(m, handler_text)
-            and _mechanism_result_consumed(m, handler_text)
+            _mechanism_in_handler(m, code)
+            and _mechanism_result_consumed(m, code)
             for m in mechanisms
         )
     else:
-        verified = any(
-            _mechanism_in_handler(m, handler_text) for m in mechanisms
-        )
+        verified = any(_mechanism_in_handler(m, code) for m in mechanisms)
     return verified, mechanisms
 
 
