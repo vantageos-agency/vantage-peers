@@ -1,0 +1,4 @@
+---
+section: Security
+---
+- **The client-identity guard now refuses a plaintext vocabulary that sits under a git work tree (task k17dxq8eyrb9m5p0ebdj0k2qm58b5qmf).** `scripts/client_identity_config.py` documented that the vocabulary must live outside any repo but honoured any path, so a schema-valid file inside the repo was read and used (Eta, PR #1120 comment 5073177204). `load_raw_config` now walks the resolved path's parents for a `.git` entry (directory or worktree/submodule file), checks it before the schema, raises `PlaintextLocationError` without reading the file, and the refusal does not fall through to `VANTAGE_CLIENT_HASHES`. The guard exits 2 and prints `REFUSED[location]`, distinct from `REFUSED[schema]` and `REFUSED[no-source]`. Pinned by 10 tests in `tests/plugin/test_source_prose_identity_guard.py`.

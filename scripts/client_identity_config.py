@@ -13,7 +13,20 @@ THE FIX: the client-data vocabulary is RESOLVED at run time from a config
 file that lives OUTSIDE any repo and OUTSIDE any packaged artifact --
 `VANTAGE_CLIENT_IDENTITIES` env var, defaulting to
 `~/.claude/vantage-client-identities.json`. This module never ships that
-file's content anywhere -- it only reads it. If the config is missing,
+file's content anywhere -- it only reads it.
+
+THE LOCATION IS ENFORCED, NOT ADVISED: if the resolved plaintext path (env or
+default) is an existing file under a git work tree -- any parent, after
+`.resolve()` so a symlink cannot hide it, holding a `.git` entry (directory,
+or the `.git` FILE of a worktree/submodule) -- `load_raw_config` raises
+`PlaintextLocationError` and the file is NOT read. The location is checked
+BEFORE the schema, and the refusal does NOT fall through to the salted-hash
+source (`resolve_vocabulary_or_fail` re-raises it): a plaintext vocabulary
+under a repo is the leak itself, whether or not hashes are also set. The
+check is structural (walk the parents), never a list of paths. Three refusals
+are distinguishable by `ClientIdentityConfigError.reason`, which `main()` of
+the guards prints as `REFUSED[location]`, `REFUSED[schema]` or
+`REFUSED[no-source]`. If the config is missing,
 unreadable, malformed, or resolves to zero identities, resolution FAILS
 LOUDLY (raises `ClientIdentityConfigError`, naming exactly what could not be
 resolved). The caller (`leak_guard.main()`) MUST treat that as a hard,
@@ -264,6 +277,8 @@ def resolve_vocabulary_or_fail() -> tuple[str, object]:
     try:
         patterns = resolve_client_data_patterns()
         return ("plaintext-patterns", patterns)
+    except PlaintextLocationError:
+        raise  # never fall through to hashes: the plaintext file under a repo is the leak
     except ClientIdentityConfigError as exc:
         plaintext_error = exc
 
@@ -277,7 +292,12 @@ def resolve_vocabulary_or_fail() -> tuple[str, object]:
     if vocab is not None:
         return ("hashes", vocab)
 
-    raise ClientIdentityConfigError(
+    error_cls = (
+        ClientIdentitySchemaError
+        if isinstance(plaintext_error, ClientIdentitySchemaError)
+        else ClientIdentityConfigError
+    )
+    raise error_cls(
         "could not resolve a client-identity vocabulary from EITHER source: "
         f"(1) plaintext host config ({CLIENT_IDENTITIES_ENV} / "
         f"{DEFAULT_CLIENT_IDENTITIES_PATH}): {plaintext_error}; "
@@ -311,6 +331,35 @@ class ClientIdentityConfigError(RuntimeError):
     outcomes (see module docstring).
     """
 
+    #: Why resolution was refused: "no-source" (nothing resolved), "schema"
+    #: (a plaintext file was found but is invalid), "location" (a plaintext
+    #: file was found under a git work tree). Printed by the guards' main().
+    reason: str = "no-source"
+
+
+class ClientIdentitySchemaError(ClientIdentityConfigError):
+    """A plaintext config file exists (outside any repo) but is unreadable,
+    empty, malformed or schema-invalid."""
+
+    reason = "schema"
+
+
+class PlaintextLocationError(ClientIdentityConfigError):
+    """The plaintext vocabulary file sits under a git work tree. Never read."""
+
+    reason = "location"
+
+
+def find_git_ancestor(path: Path) -> Path | None:
+    """Return the first parent directory of `path` (after `.resolve()`) that
+    holds a `.git` entry -- a directory, or a file (worktree / submodule) --
+    else None. Structural: no list of paths."""
+    resolved = path.resolve()
+    for parent in resolved.parents:
+        if (parent / ".git").exists():
+            return parent
+    return None
+
 
 def resolve_config_path() -> Path:
     """Path to the host-side config: env override, else the out-of-repo default."""
@@ -328,15 +377,24 @@ def load_raw_config(path: Path) -> dict:
             f"the default at {DEFAULT_CLIENT_IDENTITIES_PATH}. Refusing to report "
             "PASSED without a resolved client vocabulary."
         )
+    git_root = find_git_ancestor(path)
+    if git_root is not None:
+        raise PlaintextLocationError(
+            f"client identity config at {path.resolve()} is under a git work tree "
+            f"({git_root / '.git'} exists). A plaintext client vocabulary inside a "
+            "repo is the leak itself: move it outside any repo (default "
+            f"{DEFAULT_CLIENT_IDENTITIES_PATH}). Refusing to read it, and refusing "
+            f"to fall back to {CLIENT_HASHES_ENV} while it sits there."
+        )
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
-        raise ClientIdentityConfigError(
+        raise ClientIdentitySchemaError(
             f"client identity config at {path} exists but is unreadable: {exc}"
         ) from exc
 
     if not text.strip():
-        raise ClientIdentityConfigError(
+        raise ClientIdentitySchemaError(
             f"client identity config at {path} is EMPTY. An empty file is "
             "indistinguishable from a broken one and is rejected the same way "
             "as a missing file."
@@ -345,38 +403,38 @@ def load_raw_config(path: Path) -> dict:
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
-        raise ClientIdentityConfigError(
+        raise ClientIdentitySchemaError(
             f"client identity config at {path} is not valid JSON: {exc}"
         ) from exc
 
     if not isinstance(data, dict):
-        raise ClientIdentityConfigError(
+        raise ClientIdentitySchemaError(
             f"client identity config at {path} must be a JSON object with keys "
             f"{REQUIRED_LIST_KEYS}, got a {type(data).__name__}."
         )
 
     for key in REQUIRED_LIST_KEYS:
         if key not in data:
-            raise ClientIdentityConfigError(
+            raise ClientIdentitySchemaError(
                 f"client identity config at {path} is missing required key "
                 f"{key!r}. Schema requires all of {REQUIRED_LIST_KEYS} (each a "
                 "list of strings, may be empty individually)."
             )
         if not isinstance(data[key], list):
-            raise ClientIdentityConfigError(
+            raise ClientIdentitySchemaError(
                 f"client identity config key {key!r} at {path} must be a list, "
                 f"got {type(data[key]).__name__}."
             )
         for i, entry in enumerate(data[key]):
             if not isinstance(entry, str) or not entry.strip():
-                raise ClientIdentityConfigError(
+                raise ClientIdentitySchemaError(
                     f"client identity config key {key!r}[{i}] at {path} must be "
                     f"a non-empty string, got {entry!r}."
                 )
 
     total = sum(len(data[k]) for k in REQUIRED_LIST_KEYS)
     if total == 0:
-        raise ClientIdentityConfigError(
+        raise ClientIdentitySchemaError(
             f"client identity config at {path} resolved to ZERO identities "
             f"across {REQUIRED_LIST_KEYS}. An empty vocabulary must never be "
             "reported as PASSED -- fix the config or point "

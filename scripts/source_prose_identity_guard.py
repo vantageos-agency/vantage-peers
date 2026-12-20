@@ -381,7 +381,7 @@ def main() -> int:
         vocab_mode, vocab = resolve_vocabulary_or_fail()
     except ClientIdentityConfigError as exc:
         print(
-            "FAIL: could not resolve the client-identity vocabulary -- refusing "
+            f"FAIL REFUSED[{exc.reason}]: could not resolve the client-identity vocabulary -- refusing "
             "to report the source-prose perimeter as clean without one.\n"
             f"  {exc}",
             file=sys.stderr,
