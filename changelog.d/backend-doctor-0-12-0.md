@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **The backend-doctor gate moves from 0.10.2 to 0.12.0, the published latest (task k1725q2yks17m8gbs3wa3czdn98kr0fp).** `.backend-doctor/ratchet.json` and `.claude/config/backend-doctor-baseline.json` are re-baselined on `@vantageos/backend-doctor@0.12.0` (gitHead 4082d474, Eta publish gate k174hz216ecnfdppybbv30edf18mfwkk), measured on the Boat at `1f6d8f476d44da0c82c9e6844158400c813e5561` with deps installed, 0 FALLBACK. 0.11.0 (R-48 authority totality) and 0.12.0 (R-5 judged from the source) add no mechanical rule count: every count is identical to 0.10.2 (CR-2 235, CR-3 13, CR-4 1, R-4 33, R-5 62, R-53 311, R-54 105, R-55 21, R-60 11, R-61 13). Without this, `scripts/doctor-ratchet.mjs` refuses every PR, because the baseline names a version older than npm latest. Reproduce with `npx -y @vantageos/backend-doctor@0.12.0 . --json-evidence <dir>` at that commit.

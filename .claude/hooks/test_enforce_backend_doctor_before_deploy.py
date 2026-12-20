@@ -567,14 +567,14 @@ def test_ratchet_baseline_values_carry_their_command():
 
 def test_ratchet_live_baseline_carries_its_command_and_never_rose():
     live = json.loads(REAL_BASELINE.read_text())
-    # the ceilings below were measured with the published latest (0.10.2), and the file says so
-    assert live["doctor_version"] == "0.10.2"
+    # the ceilings below were measured with the published latest (0.12.0), and the file says so
+    assert live["doctor_version"] == "0.12.0"
     assert set(live["rules"]) <= set(LIVE_CEILINGS)
     for rule, entry in live["rules"].items():
         assert entry["command"].startswith(
             f"npx -y @vantageos/backend-doctor@{live['doctor_version']} ")
-        # 0.10.2 was published from backend-doctor 5d36d755 (npm gitHead; task k17575ttb1yyrtxtbmp9bz35md8k9dyw)
-        assert entry["cli_commit"] == "5d36d755ab96df61967c6438e4958c89ba4fd8bf"
+        # 0.12.0 was published from backend-doctor 4082d474 (npm gitHead; task k1725q2yks17m8gbs3wa3czdn98kr0fp)
+        assert entry["cli_commit"] == "4082d47448e77ed98f0b80e9c3d67af83cb3f48c"
         # R-53 was lowered by slice 1 of the deletion series, measured at 6058f82
         assert entry["measured_tree_sha"] in {
             "226067389ad98f0f56eccfad38d5f39ea6908542",
@@ -643,9 +643,14 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "cd80257d1867839101ac168dab61d1c5495ef54f",
             # R-55 22 -> 21, missions.list / briefingNotes.list page by createdBefore before the bound (task k17fyg55yee3mrxegwq13an69x8cg8em)
             "a44bc6551517f1485953f9185f850dfb90b7c63f",
+            # re-baselined on 0.12.0, the published latest: every count identical to 0.10.2 (task k1725q2yks17m8gbs3wa3czdn98kr0fp)
+            "1f6d8f476d44da0c82c9e6844158400c813e5561",
         }
         line = entry["output_line"]
-        assert line.startswith((f"{rule}: ", f"{rule} VERDICT: ")), rule
+        # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as
+        # `R-x (two halves, worst wins): [...]`
+        assert line.startswith((f"{rule}: ", f"{rule} VERDICT: ",
+                                f"{rule} (two halves, worst wins): ")), rule
         # the 0.4.7/0.4.8/0.4.9/0.5.0 doctor prints the count as `N site(s) VIOLATE`, `N violation(s)`
         # or inside its `[... non-conforming=N ...]` bracket, never as a bare prefix
         # (0.9.0 prints R-60 / R-61 as `[... violations=N conform=M ...]`)
