@@ -17,6 +17,7 @@ import {
 	deliveryTestSeam,
 } from "../deliveryLedger";
 import schema from "../schema";
+import { expectWebhookProcessed, expectWebhookShortCircuit } from "./helpers/webhookResponse";
 import {
 	TEST_WEBHOOK_SECRET,
 	signGithubBody,
@@ -130,6 +131,8 @@ describe("github webhook delivery idempotency", () => {
 		const second = await post(t, commentPayload, "issue_comment", { delivery: "d-1" });
 		expect(first.status).toBe(200);
 		expect(second.status).toBe(200);
+		await expectWebhookProcessed(first);
+		await expectWebhookShortCircuit(second, "duplicate delivery");
 		const titles = await taskTitles(t);
 		expect(titles.filter((x) => x.startsWith("[Bridge #7]"))).toHaveLength(1);
 		expect(titles.filter((x) => x.includes("Mentioned"))).toHaveLength(1);
@@ -138,16 +141,16 @@ describe("github webhook delivery idempotency", () => {
 
 	test("issues.assigned: same delivery twice -> one task", async () => {
 		const t = await makeT();
-		await post(t, assignedPayload, "issues", { delivery: "d-2" });
-		await post(t, assignedPayload, "issues", { delivery: "d-2" });
+		await expectWebhookProcessed(await post(t, assignedPayload, "issues", { delivery: "d-2" }));
+		await expectWebhookShortCircuit(await post(t, assignedPayload, "issues", { delivery: "d-2" }), "duplicate delivery");
 		const titles = await taskTitles(t);
 		expect(titles.filter((x) => x.includes("Assigned: Assigned thing"))).toHaveLength(1);
 	});
 
 	test("keyed on the delivery id: a DIFFERENT delivery of the same body is a new event", async () => {
 		const t = await makeT();
-		await post(t, assignedPayload, "issues", { delivery: "d-3a" });
-		await post(t, assignedPayload, "issues", { delivery: "d-3b" });
+		await expectWebhookProcessed(await post(t, assignedPayload, "issues", { delivery: "d-3a" }));
+		await expectWebhookProcessed(await post(t, assignedPayload, "issues", { delivery: "d-3b" }));
 		const titles = await taskTitles(t);
 		expect(titles.filter((x) => x.includes("Assigned:"))).toHaveLength(2);
 		expect(await ledgerDeliveries(t)).toEqual(new Set(["d-3a", "d-3b"]));
@@ -155,10 +158,14 @@ describe("github webhook delivery idempotency", () => {
 
 	test("two concurrent redeliveries cannot both pass", async () => {
 		const t = await makeT();
-		await Promise.all([
+		const [a, b] = await Promise.all([
 			post(t, assignedPayload, "issues", { delivery: "d-4" }),
 			post(t, assignedPayload, "issues", { delivery: "d-4" }),
 		]);
+		// exactly one wins; the other is the NAMED duplicate short-circuit
+		const [won, lost] = (await a.clone().text()) === "OK" ? [a, b] : [b, a];
+		await expectWebhookProcessed(won);
+		await expectWebhookShortCircuit(lost, "duplicate delivery");
 		const titles = await taskTitles(t);
 		expect(titles.filter((x) => x.includes("Assigned:"))).toHaveLength(1);
 		// one row per creating step (task + notice), never two for the same step

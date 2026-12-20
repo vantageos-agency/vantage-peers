@@ -18,6 +18,7 @@ import { describe, expect, test } from "vitest";
 import { api, internal } from "../_generated/api";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
+import { expectWebhookShortCircuit } from "./helpers/webhookResponse";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
@@ -240,6 +241,7 @@ describe("server-side path: internal twins serve with NO identity", () => {
 			body: payload,
 		});
 		// Mapped (not "unmapped repo"), then reached the template read (none seeded).
+		await expectWebhookShortCircuit(res, "no template");
 		expect(await res.text()).toBe("OK - no template");
 		const issue = await t.run(async (ctx) =>
 			ctx.db

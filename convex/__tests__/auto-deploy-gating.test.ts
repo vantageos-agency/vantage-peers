@@ -37,6 +37,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
+import { expectWebhookProcessed } from "./helpers/webhookResponse";
 
 // Exclude RAG/search/backfill modules (same pattern as sibling tests)
 const modules = Object.fromEntries(
@@ -189,6 +190,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -213,6 +215,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -230,6 +233,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -250,6 +254,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -267,6 +272,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -291,6 +297,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -315,6 +322,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -335,6 +343,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -355,6 +364,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 		const response = await postWebhook(t, buildMergedPRPayload());
 
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 		const countAfter = await countDeployTasks(t);
 		expect(countAfter).toBe(countBefore);
 	});
@@ -376,6 +386,7 @@ describe("auto-deploy-on-merge gating (http.ts) — generator removed", () => {
 
 		const response = await postWebhook(t, buildMergedPRPayload());
 		expect(response.status).toBe(200);
+		await expectWebhookProcessed(response);
 
 		const taskCountAfter = await countDeployTasks(t);
 		const notifyCountAfter = await countDeployNotifyMessages(t);

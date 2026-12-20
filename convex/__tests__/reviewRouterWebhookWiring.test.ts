@@ -8,6 +8,7 @@ import {
 	TEST_WEBHOOK_SECRET,
 } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
+import { expectWebhookProcessed } from "./helpers/webhookResponse";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -102,6 +103,7 @@ describe("webhook -> shadow router wiring", () => {
 		const t = await createT();
 		const res = await post(t, "opened", 77);
 		expect(res.status).toBe(200);
+		await expectWebhookProcessed(res);
 
 		const tasks = await reviewTasks(t);
 		expect(tasks).toHaveLength(1);
@@ -121,8 +123,8 @@ describe("webhook -> shadow router wiring", () => {
 
 	test("synchronize schedules a job per push; the review task stays one", async () => {
 		const t = await createT();
-		await post(t, "opened", 78);
-		await post(t, "synchronize", 78);
+		await expectWebhookProcessed(await post(t, "opened", 78));
+		await expectWebhookProcessed(await post(t, "synchronize", 78));
 		expect(await reviewTasks(t)).toHaveLength(1);
 		expect(await shadowJobs(t)).toHaveLength(2);
 	});
@@ -152,6 +154,7 @@ describe("webhook -> shadow router wiring", () => {
 			body,
 		});
 		expect(res.status).toBe(200);
+		await expectWebhookProcessed(res);
 		const jobs = await shadowJobs(t);
 		expect(jobs).toHaveLength(1);
 		expect(jobs[0].args[0]).toMatchObject({ body: "" });

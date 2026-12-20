@@ -28,6 +28,7 @@ import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { internal } from "../_generated/api";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
+import { expectWebhookProcessed, expectWebhookShortCircuit } from "./helpers/webhookResponse";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -143,6 +144,7 @@ describe("F4.1 — issue_comment on true issue spawns Bridge task, never T0-T12 
 
 		const resp = await postWebhook(t, buildIssueCommentPayload(), "issue_comment");
 		expect(resp.status).toBe(200);
+		await expectWebhookProcessed(resp);
 
 		const tasksAfter = await t.run(async (ctx) =>
 			ctx.db.query("tasks").collect(),
@@ -159,7 +161,7 @@ describe("F4.1 — issue_comment on true issue spawns Bridge task, never T0-T12 
 		const t = makeConvex();
 		await seedTemplateAndMapping(t);
 
-		await postWebhook(t, buildIssueCommentPayload(), "issue_comment");
+		await expectWebhookProcessed(await postWebhook(t, buildIssueCommentPayload(), "issue_comment"));
 
 		const missions = await t.run(async (ctx) =>
 			ctx.db.query("missions").collect(),
@@ -171,7 +173,7 @@ describe("F4.1 — issue_comment on true issue spawns Bridge task, never T0-T12 
 		const t = makeConvex();
 		await seedTemplateAndMapping(t);
 
-		await postWebhook(t, buildIssueCommentPayload(), "issue_comment");
+		await expectWebhookProcessed(await postWebhook(t, buildIssueCommentPayload(), "issue_comment"));
 
 		const tasks = await t.run(async (ctx) =>
 			ctx.db.query("tasks").collect(),
@@ -189,7 +191,7 @@ describe("F4.1 — issue_comment on true issue spawns Bridge task, never T0-T12 
 		await seedTemplateAndMapping(t);
 
 		// First comment → creates Bridge
-		await postWebhook(t, buildIssueCommentPayload(), "issue_comment");
+		await expectWebhookProcessed(await postWebhook(t, buildIssueCommentPayload(), "issue_comment"));
 		const after1 = await t.run(async (ctx) =>
 			ctx.db.query("tasks").collect(),
 		);
@@ -199,7 +201,7 @@ describe("F4.1 — issue_comment on true issue spawns Bridge task, never T0-T12 
 		// In this test, we're checking no cascade: task count stays stable or
 		// the Bridge-only path fires again (whichever implementation chooses).
 		// Either way: NEVER > ~1 tasks (not 14 per cascade).
-		await postWebhook(t, buildIssueCommentPayload({ commentBody: "Another comment" }), "issue_comment");
+		await expectWebhookProcessed(await postWebhook(t, buildIssueCommentPayload({ commentBody: "Another comment" }), "issue_comment"));
 		const after2 = await t.run(async (ctx) =>
 			ctx.db.query("tasks").collect(),
 		);
@@ -221,6 +223,7 @@ describe("F4.2 — PR comment (issue_comment on issue with pull_request field) r
 			"issue_comment",
 		);
 		expect(resp.status).toBe(200);
+		await expectWebhookShortCircuit(resp, "PR comment skipped");
 
 		const tasks = await t.run(async (ctx) =>
 			ctx.db.query("tasks").collect(),
@@ -232,11 +235,11 @@ describe("F4.2 — PR comment (issue_comment on issue with pull_request field) r
 		const t = makeConvex();
 		await seedTemplateAndMapping(t);
 
-		await postWebhook(
+		await expectWebhookShortCircuit(await postWebhook(
 			t,
 			buildIssueCommentPayload({ isPRComment: true }),
 			"issue_comment",
-		);
+		), "PR comment skipped");
 
 		const missions = await t.run(async (ctx) =>
 			ctx.db.query("missions").collect(),
@@ -272,6 +275,7 @@ describe("F4.3 — pull_request_review.submitted spawns 0 cascade tasks (message
 
 		const resp = await postWebhook(t, reviewPayload, "pull_request_review");
 		expect(resp.status).toBe(200);
+		await expectWebhookProcessed(resp);
 
 		const tasks = await t.run(async (ctx) =>
 			ctx.db.query("tasks").collect(),
@@ -300,7 +304,7 @@ describe("F4.3 — pull_request_review.submitted spawns 0 cascade tasks (message
 			},
 		});
 
-		await postWebhook(t, reviewPayload, "pull_request_review");
+		await expectWebhookProcessed(await postWebhook(t, reviewPayload, "pull_request_review"));
 
 		const missions = await t.run(async (ctx) =>
 			ctx.db.query("missions").collect(),
@@ -316,11 +320,11 @@ describe("F4.4 — closed issue comment is silently ignored (no Bridge spawned)"
 		const t = makeConvex();
 		await seedTemplateAndMapping(t);
 
-		await postWebhook(
+		await expectWebhookProcessed(await postWebhook(
 			t,
 			buildIssueCommentPayload({ issueState: "closed" }),
 			"issue_comment",
-		);
+		));
 
 		const tasks = await t.run(async (ctx) =>
 			ctx.db.query("tasks").collect(),
