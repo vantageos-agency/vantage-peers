@@ -839,9 +839,22 @@ def first_nonempty_line(body: str) -> str:
 # The refusal words are matched in CAPITALS ONLY, because prose about this guard
 # routinely contains `verdict-says-revise` in lower case and that is a sentence,
 # not a verdict.
+#
+# The line must also be SHAPED like a verdict announcement, the shape
+# VERDICT_OPENER_RE gives an approval: a markdown header or a bold/underline
+# opener (MANDATORY), the reviewer's name, a dash (em, en or hyphen), then the
+# refusal word in that verdict slot. The opener used to be optional, so any
+# prose line with a capitalised refusal word in its first 80 characters counted
+# as a refusal. Measured on elpiarthera/vantage-registry #467, issue comment
+# 7894807884: Eta's "### Eta — APPROVED — PR #467 @ 70418b32..." cites "my
+# REVISE at `2728c61`" in prose on body line 5, and the guard refused that
+# approval as verdict-says-revise (task k17e1m025p8p8npxcv1a2b9vs98mf004). A
+# line that MENTIONS a refusal is not a refusal; a line that ANNOUNCES one is.
+# The word ends at a non-word character or at a `__` closer (`_` is a word
+# character, so `\b` would miss "__Eta - BLOCKED__").
 REFUSAL_LINE_RE = re.compile(
-    r"^\s{0,3}(?:#{1,6}|\*\*|__)?[^\n]{0,80}?"
-    r"\b(?P<verdict>REVISE|REJECTED|BLOCKED|CHANGES_REQUESTED)\b"
+    r"^\s{0,3}(?:#{1,6}|\*\*|__)\s*[^\n\u2014\u2013-]{1,60}?\s*[\u2014\u2013-]\s*"
+    r"(?P<verdict>REVISE|REJECTED|BLOCKED|CHANGES_REQUESTED)(?=__|\W|$)"
 )
 
 
