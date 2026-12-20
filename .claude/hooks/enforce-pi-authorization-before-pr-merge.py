@@ -75,7 +75,11 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _lib.command_predicate import carries_command_words, scan_invocations  # noqa: E402
+from _lib.command_predicate import (  # noqa: E402
+    _skip_gh_repo_flag,
+    carries_command_words,
+    scan_invocations,
+)
 
 # Patterns that indicate client-facing fleet repo merge
 # Hors scope: Pi-workspace internes (CLAUDE.md, .claude/), docs-only PRs
@@ -150,6 +154,7 @@ GH_BUILTINS = frozenset({
     "search", "secret", "ssh-key", "status", "variable", "version", "workflow",
 })
 GH_API_VALUE_FLAGS = frozenset({
+    "-R", "--repo",  # gh's persistent repo flag; gh api refuses it, never read it as the endpoint
     "-H", "--header", "-X", "--method", "-f", "--raw-field", "-F", "--field", "--input",
     "-q", "--jq", "-t", "--template", "-p", "--preview", "--cache", "--hostname",
 })
@@ -222,12 +227,136 @@ def _basename(word: str) -> str:
     return os.path.basename(word).split("@", 1)[0]
 
 
+def _skip_repo_flags(argv, j: int):
+    """(index, flag tokens): every gh persistent repo flag (`-R v`, `--repo v`, `--repo=v`,
+    `-Rv`) starting at argv[j] is stepped over, and its tokens are returned."""
+    flags = []
+    nxt = _skip_gh_repo_flag(argv, j)
+    while nxt != j:
+        flags += list(argv[j:nxt])
+        j = nxt
+        nxt = _skip_gh_repo_flag(argv, j)
+    return j, flags
+
+
 def _argv_at(argv, words):
-    """The argv from the position where `words` is the command, or None."""
+    """The argv from the position where `words` is the command, or None.
+
+    When the head is gh, its persistent repo flag may sit between the words: gh runs
+    `gh -R o/r pr merge 2` as `gh pr merge 2 -R o/r` (task k179qnff6th27ghq77mnn8yzrd8m12we).
+    The tail returned is then the words, the flag tokens, and the rest, so tail[len(words):]
+    are still the arguments and the repository the flag names stays readable."""
+    argv = list(argv)
     for i, tok in enumerate(argv):
-        if _basename(tok) == words[0] and list(argv[i + 1:i + len(words)]) == list(words[1:]):
-            return argv[i:]
+        if _basename(tok) != words[0]:
+            continue
+        if words[0] != "gh":
+            if argv[i + 1:i + len(words)] == list(words[1:]):
+                return argv[i:]
+            continue
+        j, flags = i + 1, []
+        for word in words[1:]:
+            j, skipped = _skip_repo_flags(argv, j)
+            flags += skipped
+            if j >= len(argv) or argv[j] != word:
+                break
+            j += 1
+        else:
+            return [argv[i], *words[1:], *flags, *argv[j:]]
     return None
+
+
+# Shorthands of `gh pr merge` (gh 2.107.0, `gh pr merge --help`), read as pflag reads them.
+_SHORT_BOOL = frozenset("dmrs")
+_SHORT_VALUE = frozenset("AbFtR")
+
+
+def _walk_merge_args(args):
+    """(repo, positionals, derivable): the ONE reader of the arguments after `gh pr merge`.
+
+    Every token is read as pflag does. A long value flag (`--body v`) takes the next word,
+    `--flag=v` carries its own. A token `-xyz` is a GROUP of shorthands read letter by letter:
+    a boolean (d, m, r, s) is stepped over; the first value shorthand (A, b, F, t, R) takes the
+    rest of the token if any (`-sAfoo` is A=foo), otherwise the NEXT word (`-dA 2` is d plus
+    A=2, so 2 is not the pull request). `-R` / `--repo` names the repository (last one wins).
+    A letter in a group that gh does not define makes the argv underivable: derivable is False
+    and the caller refuses, never guesses."""
+    repo, positionals, derivable = "", [], True
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        i += 1
+        if tok.startswith("--repo="):
+            repo = tok[len("--repo="):]
+        elif tok.startswith("--"):
+            if tok in _VALUE_FLAGS:
+                value = args[i] if i < len(args) else ""
+                i += 1
+                if tok == "--repo":
+                    repo = value
+        elif tok == "-":
+            continue
+        elif tok.startswith("-"):
+            for k, letter in enumerate(tok[1:], 1):
+                if letter in _SHORT_BOOL:
+                    if tok[k + 1:k + 2] == "=":
+                        break
+                    continue
+                if letter not in _SHORT_VALUE:
+                    derivable = False
+                    break
+                value = tok[k + 1:].removeprefix("=")
+                if not value:
+                    value = args[i] if i < len(args) else ""
+                    i += 1
+                if letter == "R":
+                    repo = value
+                break
+        else:
+            positionals.append(tok)
+    return repo, positionals, derivable
+
+
+def _first_pull_request(positionals) -> str:
+    """The pull request among positionals: a number or a /pull/<n> URL, else ""."""
+    for tok in positionals:
+        if tok.isdigit():
+            return tok
+        url = PR_URL_RE.search(tok)
+        if url:
+            return url.group("pr")
+    return ""
+
+
+def _pr_merge_target(argv):
+    """(repo, pr) of one `gh pr merge` argv, read off the argv itself: the repo from a repo
+    flag anywhere in it (before `pr` included), the pull request from the first positional
+    after `merge` that is not the value of a value flag, as a number or a /pull/<n> URL.
+    "" for what cannot be derived; the caller refuses an empty pull request."""
+    tail = _argv_at(argv, ("gh", "pr", "merge"))
+    if tail is None:
+        # A wrapper carries the command as ONE string token (`bash -c 'gh -R o/r pr merge 2'`,
+        # `eval '...'`): split each such payload and read the gh argv inside it.
+        for tok in argv:
+            if " " not in tok:
+                continue
+            try:
+                inner = shlex.split(tok)
+            except ValueError:
+                continue
+            repo, pr = _pr_merge_target(inner)
+            if repo or pr:
+                return repo, pr
+        # Nothing readable in the argv: the text of the whole invocation, as before. The
+        # text path derives a repo or a pull request only from what the command says.
+        text = shlex.join(argv)
+        repo_m = PR_REPO_RE.search(text)
+        return (repo_m.group("repo") if repo_m else ""), extract_pr_number(text) or ""
+    repo, positionals, derivable = _walk_merge_args(tail[3:])
+    if not derivable:
+        return repo, ""
+    # The first positional is the pull request; a branch name there is not derivable.
+    return repo, _first_pull_request(positionals[:1])
 
 
 def _invocations(command, words):
@@ -418,8 +547,13 @@ def _aliases_defined_here(command: str):
     for tail in _invocations(command, ("gh", "alias", "set")):
         shell = False
         positional = []
+        skip_next = False
         for tok in tail[3:]:
-            if tok in ("-s", "--shell"):
+            if skip_next:
+                skip_next = False
+            elif tok in ("-R", "--repo"):
+                skip_next = True
+            elif tok in ("-s", "--shell"):
                 shell = True
             elif not tok.startswith("-"):
                 positional.append(tok)
@@ -488,10 +622,8 @@ def _alias_targets(tail, expansion: str, depth: int):
     except ValueError as exc:
         return [], [f"the alias expansion cannot be read ({exc}): {expansion[:80]}"]
     if carries_command_words(expanded, ("gh", "pr", "merge")):
-        text = shlex.join(expanded)
-        repo_m = PR_REPO_RE.search(text)
-        pr = extract_pr_number(text) or ""
-        return [((repo_m.group("repo") if repo_m else ""), pr, "gh alias")], []
+        repo, pr = _pr_merge_target(expanded)
+        return [(repo, pr, "gh alias")], []
     if expanded[1:2] == ["api"]:
         target, residue = _gh_api_route(expanded[2:])
         return ([(target[0], target[1], "gh alias")] if target else []), residue
@@ -515,7 +647,11 @@ def _route_targets(command: str, depth: int):
                 targets.append((target[0], target[1], client))
     defined = _aliases_defined_here(command)
     configured = _gh_config_aliases(command)
-    for tail in _invocations(command, ("gh",)):
+    for argv in _invocations(command, ("gh",)):
+        # gh accepts its repo flag before an alias too (`gh -R o/r mm 2`); the alias word is
+        # the first word past it, and the flag travels with the arguments.
+        sub, flags = _skip_repo_flags(argv, 1)
+        tail = [argv[0], *argv[sub:sub + 1], *flags, *argv[sub + 1:]]
         if len(tail) < 2 or tail[1].startswith("-") or tail[1] in GH_BUILTINS:
             continue
         for expansion in defined.get(tail[1], []) + configured.get(tail[1], []):
@@ -536,10 +672,13 @@ def _merge_routes(command: str, depth: int = 0):
         argv for argv in push_hits if any(re.search(r"\bmain\b", tok) for tok in argv)
     ]
     targets = []
-    if gh_hits or pushes_main:
+    for argv in gh_hits:
+        repo, pr = _pr_merge_target(argv)
+        targets.append((repo, pr, "gh pr merge"))
+    if pushes_main:
         repo_m = PR_REPO_RE.search(command)
         pr = extract_pr_number(command) or ""
-        targets.append((repo_m.group("repo") if repo_m else "", pr, "gh pr merge"))
+        targets.append((repo_m.group("repo") if repo_m else "", pr, "git push"))
     routed, route_unresolved = _route_targets(command, depth)
     return targets + routed, gh_unresolved + push_unresolved + route_unresolved
 
@@ -633,11 +772,12 @@ PR_REPO_RE = re.compile(r"(?:-R|--repo)[=\s]+(?P<repo>[\w.-]+/[\w.-]+)")
 # The pull request as a URL, which `gh pr merge` accepts in place of a number.
 PR_URL_RE = re.compile(r"https?://[^\s\"']*/pull/(?P<pr>\d+)\b")
 
-# Flags of `gh pr merge` that TAKE A VALUE. Their value is not the pull request,
-# and `--body 215` must never be read as one.
+# Flags of `gh pr merge` that TAKE A VALUE (gh 2.107.0). Their value is not the pull request,
+# and `--body 215` must never be read as one. `-A` is `--author-email`; `-m` is `--merge`, a
+# BOOLEAN, and is deliberately absent: listing it swallowed the number after `gh pr merge -m 2`.
 _VALUE_FLAGS = {
     "-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--subject",
-    "-m", "--match-head-commit", "--author-email",
+    "-A", "--author-email", "--match-head-commit",
 }
 
 
@@ -675,22 +815,10 @@ def extract_pr_number(command: str):
     except ValueError:
         tokens = command[head.end():].split()
 
-    skip_next = False
-    for tok in tokens:
-        if skip_next:
-            skip_next = False
-            continue
-        if tok in _VALUE_FLAGS:
-            skip_next = True
-            continue
-        if tok.startswith("-"):
-            continue  # `--flag=value` and valueless flags alike
-        if tok.isdigit():
-            return tok
-        m = PR_URL_RE.search(tok)
-        if m:
-            return m.group("pr")
-    return None
+    _repo, positionals, derivable = _walk_merge_args(tokens)
+    if not derivable:
+        return None
+    return _first_pull_request(positionals) or None
 
 
 def first_nonempty_line(body: str) -> str:
