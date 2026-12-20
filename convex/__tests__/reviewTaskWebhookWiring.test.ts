@@ -24,6 +24,7 @@ import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import schema from "../schema";
+import { expectWebhookProcessed } from "./helpers/webhookResponse";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -98,7 +99,7 @@ const prPayload = (overrides: Record<string, unknown> = {}) => ({
 	...overrides,
 });
 
-const post = (
+const post = async (
 	t: Awaited<ReturnType<typeof createT>>,
 	action: string,
 	pull_request: Record<string, unknown>,
@@ -108,7 +109,7 @@ const post = (
 		pull_request,
 		repository: { full_name: REPO },
 	});
-	return t.fetch("/github/webhook", {
+	const res = await t.fetch("/github/webhook", {
 		method: "POST",
 		headers: {
 			"Content-Type": "application/json",
@@ -118,6 +119,10 @@ const post = (
 		},
 		body,
 	});
+	// Every delivery in this suite expects processing: an early return (the
+	// unmapped-repo no-op above) would leave the assertions below measuring nothing.
+	await expectWebhookProcessed(res);
+	return res;
 };
 
 const reviewTasks = (t: Awaited<ReturnType<typeof createT>>) =>

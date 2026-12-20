@@ -14,6 +14,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
+import { expectWebhookShortCircuit } from "./helpers/webhookResponse";
 import {
 	TEST_WEBHOOK_SECRET,
 	signGithubBody,
@@ -137,6 +138,8 @@ describe("github webhook fails closed", () => {
 		const t = await makeT();
 		const res = await post(t, signGithubBody(payload));
 		expect(res.status).toBe(200);
+		// The issue is upserted BEFORE the template read, which is absent here: named, not exempt.
+		await expectWebhookShortCircuit(res, "no template");
 		expect(await issueCount(t)).toBe(1);
 	});
 });

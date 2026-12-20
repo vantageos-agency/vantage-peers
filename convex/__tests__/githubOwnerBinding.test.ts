@@ -17,6 +17,7 @@ import {
 	pageSize,
 } from "../githubOwnerBinding";
 import schema from "../schema";
+import { expectWebhookShortCircuit } from "./helpers/webhookResponse";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { actingWith, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
@@ -187,6 +188,7 @@ describe("installation webhook (HMAC-verified)", () => {
 		await seed(t);
 		const res = await post(t, { action: "deleted", installation: { id: 11 } });
 		expect(res.status).toBe(200);
+		await expectWebhookShortCircuit(res, "installation deleted");
 		denied(await addMapping(member(t, "org-a"), "org-a/after"), "github-owner-not-bound");
 		// other org untouched
 		expect(await addMapping(member(t, "org-b"), "org-b/still")).not.toBeInstanceOf(Error);
@@ -431,7 +433,9 @@ describe("a revoked binding stops routing (it stays REPORTED)", () => {
 		expect((await issueOf(t, 9))?.orgId).toBe("org-a");
 
 		// the installation is deleted (HMAC-verified webhook)
-		expect((await webhook(t, "installation", { action: "deleted", installation: { id: 11 } })).status).toBe(200);
+		const deleted = await webhook(t, "installation", { action: "deleted", installation: { id: 11 } });
+		expect(deleted.status).toBe(200);
+		await expectWebhookShortCircuit(deleted, "installation deleted");
 		await t.run(async (ctx) => {
 			const i = await ctx.db
 				.query("issues")
@@ -452,6 +456,7 @@ describe("a revoked binding stops routing (it stays REPORTED)", () => {
 			repository: { full_name: "org-a/repo" },
 			issue: { number: 11, title: "t", body: "b", html_url: "https://example.test/11", labels: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z", user: { login: "u" } },
 		});
+		await expectWebhookShortCircuit(res, "unproven repo mapping");
 		expect(await res.text()).toContain("unproven");
 		expect(await issueOf(t, 11)).toBeNull();
 		expect(await t.run(async (ctx) => (await ctx.db.query("tasks").collect()).length)).toBe(tasksBefore);
@@ -492,8 +497,13 @@ describe("a revoked binding stops routing (it stays REPORTED)", () => {
 		vi.stubEnv("GITHUB_WEBHOOK_SECRET", TEST_WEBHOOK_SECRET);
 		const t = makeT();
 		await setup(t);
-		await webhook(t, "installation", { action: "suspend", installation: { id: 11 } });
-		expect((await webhook(t, "installation", { action: "unsuspend", installation: { id: 11 } })).status).toBe(200);
+		await expectWebhookShortCircuit(
+			await webhook(t, "installation", { action: "suspend", installation: { id: 11 } }),
+			"installation suspend",
+		);
+		const unsuspended = await webhook(t, "installation", { action: "unsuspend", installation: { id: 11 } });
+		expect(unsuspended.status).toBe(200);
+		await expectWebhookShortCircuit(unsuspended, "installation event ignored");
 		denied(await addMapping(member(t, "org-a"), "org-a/second"), "github-owner-not-bound");
 		expect((await bind(t, 11)).ok).toBe(true);
 		expect(await addMapping(member(t, "org-a"), "org-a/second")).not.toBeInstanceOf(Error);

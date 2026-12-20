@@ -18,6 +18,7 @@ import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebho
 import { internal } from "../_generated/api";
 import { api } from "../_generated/api";
 import schema from "../schema";
+import { expectWebhookProcessed, expectWebhookShortCircuit } from "./helpers/webhookResponse";
 import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 
 const FILE_LABELS = ["argus", "eta", "omega", "pi", "sigma"];
@@ -132,7 +133,7 @@ describe("review routing — reviewer is data, a stopped reviewer falls back", (
 		const t = await createT();
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedConfig(t, { reviewer: "eta", fallback: "argus", stopped: ["eta"] });
-		await postPrOpened(t);
+		await expectWebhookProcessed(await postPrOpened(t));
 		const tasks = await t.run((ctx) => ctx.db.query("tasks").collect());
 		const review = tasks.filter((x) => x.title.startsWith("[Review] "));
 		expect(review).toHaveLength(1);
@@ -172,7 +173,7 @@ describe("review routing — reviewer is data, a stopped reviewer falls back", (
 		const t = await createT();
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedConfig(t, { reviewer: "eta", fallback: "argus", stopped: ["eta"] });
-		await postPrOpened(t);
+		await expectWebhookProcessed(await postPrOpened(t));
 		const msgs = await t.run((ctx) => ctx.db.query("messages").collect());
 		const channels = msgs.filter((m) => m.content.includes("PR #374")).map((m) => m.channel);
 		expect(channels).toContain("argus");
@@ -196,7 +197,7 @@ describe("review routing — reviewer is data, a stopped reviewer falls back", (
 		const t = await createT();
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedConfig(t, { coordinators: ["pi"] });
-		await postPrOpened(t);
+		await expectWebhookShortCircuit(await postPrOpened(t), "reviewer unresolved");
 		expect(await reviewTasksOf(t)).toHaveLength(0);
 		const msgs = await t.run((ctx) => ctx.db.query("messages").collect());
 		const hit = msgs.filter((m) => m.content.includes("REVIEWER_UNRESOLVED"));
@@ -214,6 +215,7 @@ describe("review routing — reviewer is data, a stopped reviewer falls back", (
 		const err = vi.spyOn(console, "error").mockImplementation(() => {});
 		const res = await postPrOpened(t);
 		expect(res.status).toBe(200);
+		await expectWebhookShortCircuit(res, "reviewer unresolved");
 		expect(err.mock.calls.some((c) => String(c[0]).includes("REVIEWER_UNRESOLVED"))).toBe(true);
 		expect(await reviewTasksOf(t)).toHaveLength(0);
 		expect(await t.run((ctx) => ctx.db.query("messages").collect())).toHaveLength(0);
