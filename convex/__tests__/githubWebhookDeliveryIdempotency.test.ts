@@ -17,7 +17,7 @@ import {
 	deliveryTestSeam,
 } from "../deliveryLedger";
 import schema from "../schema";
-import { expectWebhookProcessed, expectWebhookShortCircuit } from "./helpers/webhookResponse";
+import { expectWebhookProcessed } from "./helpers/webhookResponse";
 import {
 	TEST_WEBHOOK_SECRET,
 	signGithubBody,
@@ -132,7 +132,8 @@ describe("github webhook delivery idempotency", () => {
 		expect(first.status).toBe(200);
 		expect(second.status).toBe(200);
 		await expectWebhookProcessed(first);
-		await expectWebhookShortCircuit(second, "duplicate delivery");
+		// a redelivered issue_comment skips its creating steps via the ledger and still answers OK
+		await expectWebhookProcessed(second);
 		const titles = await taskTitles(t);
 		expect(titles.filter((x) => x.startsWith("[Bridge #7]"))).toHaveLength(1);
 		expect(titles.filter((x) => x.includes("Mentioned"))).toHaveLength(1);
@@ -142,7 +143,7 @@ describe("github webhook delivery idempotency", () => {
 	test("issues.assigned: same delivery twice -> one task", async () => {
 		const t = await makeT();
 		await expectWebhookProcessed(await post(t, assignedPayload, "issues", { delivery: "d-2" }));
-		await expectWebhookShortCircuit(await post(t, assignedPayload, "issues", { delivery: "d-2" }), "duplicate delivery");
+		await expectWebhookProcessed(await post(t, assignedPayload, "issues", { delivery: "d-2" }));
 		const titles = await taskTitles(t);
 		expect(titles.filter((x) => x.includes("Assigned: Assigned thing"))).toHaveLength(1);
 	});
@@ -162,10 +163,9 @@ describe("github webhook delivery idempotency", () => {
 			post(t, assignedPayload, "issues", { delivery: "d-4" }),
 			post(t, assignedPayload, "issues", { delivery: "d-4" }),
 		]);
-		// exactly one wins; the other is the NAMED duplicate short-circuit
-		const [won, lost] = (await a.clone().text()) === "OK" ? [a, b] : [b, a];
-		await expectWebhookProcessed(won);
-		await expectWebhookShortCircuit(lost, "duplicate delivery");
+		// both answer OK: the loser skips its creating steps via the ledger (no early return)
+		await expectWebhookProcessed(a);
+		await expectWebhookProcessed(b);
 		const titles = await taskTitles(t);
 		expect(titles.filter((x) => x.includes("Assigned:"))).toHaveLength(1);
 		// one row per creating step (task + notice), never two for the same step
