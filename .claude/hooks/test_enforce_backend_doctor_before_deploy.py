@@ -567,14 +567,14 @@ def test_ratchet_baseline_values_carry_their_command():
 
 def test_ratchet_live_baseline_carries_its_command_and_never_rose():
     live = json.loads(REAL_BASELINE.read_text())
-    # the ceilings below were measured with the published latest (0.12.0), and the file says so
-    assert live["doctor_version"] == "0.12.0"
+    # the ceilings below were measured with the published latest (0.13.0), and the file says so
+    assert live["doctor_version"] == "0.13.0"
     assert set(live["rules"]) <= set(LIVE_CEILINGS)
     for rule, entry in live["rules"].items():
         assert entry["command"].startswith(
             f"npx -y @vantageos/backend-doctor@{live['doctor_version']} ")
-        # 0.12.0 was published from backend-doctor 4082d474 (npm gitHead; task k1725q2yks17m8gbs3wa3czdn98kr0fp)
-        assert entry["cli_commit"] == "4082d47448e77ed98f0b80e9c3d67af83cb3f48c"
+        # 0.13.0 was packed from backend-doctor main 93786718 (the tarball carries no gitHead; task k174q4en47jw3ertz4bye0g1ps8meywb)
+        assert entry["cli_commit"] == "9378671859ae737fcc5bdcdd0abe36e7f0435c1a"
         # R-53 was lowered by slice 1 of the deletion series, measured at 6058f82
         assert entry["measured_tree_sha"] in {
             "226067389ad98f0f56eccfad38d5f39ea6908542",
@@ -645,6 +645,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "a44bc6551517f1485953f9185f850dfb90b7c63f",
             # re-baselined on 0.12.0, the published latest: every count identical to 0.10.2 (task k1725q2yks17m8gbs3wa3czdn98kr0fp)
             "1f6d8f476d44da0c82c9e6844158400c813e5561",
+            # re-baselined on 0.13.0, the published latest: every count identical to 0.12.0 (task k174q4en47jw3ertz4bye0g1ps8meywb)
+            "50d0f5ab20d8264b4fcda8810b44e0d607eb8089",
         }
         line = entry["output_line"]
         # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as
