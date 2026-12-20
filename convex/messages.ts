@@ -59,7 +59,7 @@ import {
 	computeStaleInProgress,
 	computeStuckInProgress,
 } from "./lib/taskClosureGate";
-import { computeDeadDependencies, readerActorIds } from "./lib/deadDependencies";
+import { computeDeadDependencies, readerActorScope } from "./lib/deadDependencies";
 import { actorIdResolver, actorOrgFor } from "./lib/actorIds";
 import { resolveAgentIdArg } from "./lib/agentIdArgs";
 import { recordNameOnlyCall } from "./lib/nameOnlyCalls";
@@ -1890,8 +1890,8 @@ export const checkNewMessagesEnvelope = query({
 				computePeersStuckOnYou(ctx, reader.label, now, (task) =>
 					taskVisibleTo(reader, task, "creator"),
 				),
-				readerActorIds(ctx, reader).then((actorIds) =>
-					computeDeadDependencies(ctx, actorIds, (task, role) =>
+				readerActorScope(ctx, reader).then((actorScope) =>
+					computeDeadDependencies(ctx, actorScope, (task, role) =>
 						taskVisibleTo(reader, task, role),
 					),
 				),
