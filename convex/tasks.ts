@@ -6969,7 +6969,7 @@ export const billingSummaryByProject = query({
 				existing.legacyTaskCount += 1;
 				existing.legacyMinutes += task.actualMinutes;
 			}
-			const spans = taskSpans(task);
+			const spans = taskSpans({ ...task, actualMinutes: task.actualMinutes });
 			if (spans === null) {
 				existing.wallClockUnmeasuredTaskCount += 1;
 			} else {
