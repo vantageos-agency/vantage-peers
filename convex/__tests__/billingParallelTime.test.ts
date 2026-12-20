@@ -235,6 +235,161 @@ describe("billingSummaryByProject — wall-clock beside agent run time", () => {
 	});
 });
 
+describe("Minos REVISE #1909 B1/B2 — overlap is parallelism only, never rounding or an attested session", () => {
+	test("B1: cap 1, 10 strictly sequential 30 s tasks through start/complete: overlapMinutes is exactly 0", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = createT();
+			await seedFleetAgents(t, ["sigma"]);
+			await seedConfig(t, 1);
+			let now = T0;
+			for (let i = 0; i < 10; i++) {
+				vi.setSystemTime(now);
+				const id = await newTask(t, `Sequential ${i}`);
+				await t.mutation(api.tasks.start, { taskId: id, callerOrchestrator: "sigma" });
+				now += 30_000;
+				vi.setSystemTime(now);
+				await t.mutation(api.tasks.complete, {
+					taskId: id,
+					callerOrchestrator: "sigma",
+					completionNote: `Sequential ${i} finished, PR #92${i} merged`,
+				});
+				now += 1_000;
+			}
+			vi.useRealTimers();
+			const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+			const row = summary.byProject.find((r) => r.project === PROJECT);
+			expect(row?.totalMinutes).toBe(10);
+			expect(row?.overlapMinutes).toBe(0);
+			expect(row?.wallClockMinutes).toBe(10);
+			expect(row?.wallClockUnmeasuredTaskCount).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("B2: one 540-minute segment closed with an attested 60 minutes is unmeasured, not on the clock at its raw span", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = createT();
+			await seedFleetAgents(t, ["sigma"]);
+			await seedConfig(t, 1);
+			vi.setSystemTime(T0);
+			const id = await newTask(t, "Attested session");
+			await t.mutation(api.tasks.start, { taskId: id, callerOrchestrator: "sigma" });
+			vi.setSystemTime(T0 + 540 * MIN);
+			await t.mutation(api.tasks.complete, {
+				taskId: id,
+				callerOrchestrator: "sigma",
+				completionNote:
+					"Attested session closed, PR #9301 merged // attest-session-minutes: 60 \u2014 laptop slept during the afternoon",
+			});
+			vi.useRealTimers();
+			expect((await t.query(api.tasks.get, { taskId: id }))?.actualMinutes).toBe(60);
+			const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+			const row = summary.byProject.find((r) => r.project === PROJECT);
+			expect(row?.totalMinutes).toBe(60);
+			expect(row?.wallClockMinutes).toBe(60);
+			expect(row?.overlapMinutes).toBe(0);
+			expect(row?.wallClockUnmeasuredTaskCount).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("B2: an attested task beside two really parallel tasks does not swallow their overlap", async () => {
+		vi.useFakeTimers();
+		try {
+			const t = createT();
+			await seedFleetAgents(t, ["sigma"]);
+			await seedConfig(t, 3);
+			vi.setSystemTime(T0);
+			const a = await newTask(t, "Attested long");
+			const b = await newTask(t, "Parallel B");
+			const c = await newTask(t, "Parallel C");
+			await t.mutation(api.tasks.start, { taskId: a, callerOrchestrator: "sigma" });
+			vi.setSystemTime(T0 + 100 * MIN);
+			await t.mutation(api.tasks.start, { taskId: b, callerOrchestrator: "sigma" });
+			vi.setSystemTime(T0 + 110 * MIN);
+			await t.mutation(api.tasks.start, { taskId: c, callerOrchestrator: "sigma" });
+			vi.setSystemTime(T0 + 130 * MIN);
+			await t.mutation(api.tasks.complete, {
+				taskId: b,
+				callerOrchestrator: "sigma",
+				completionNote: "Parallel B finished, PR #9302 merged",
+			});
+			vi.setSystemTime(T0 + 140 * MIN);
+			await t.mutation(api.tasks.complete, {
+				taskId: c,
+				callerOrchestrator: "sigma",
+				completionNote: "Parallel C finished, PR #9303 merged",
+			});
+			vi.setSystemTime(T0 + 540 * MIN);
+			await t.mutation(api.tasks.complete, {
+				taskId: a,
+				callerOrchestrator: "sigma",
+				completionNote:
+					"Attested long closed, PR #9304 merged // attest-session-minutes: 60 \u2014 laptop slept during the afternoon",
+			});
+			vi.useRealTimers();
+			const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+			const row = summary.byProject.find((r) => r.project === PROJECT);
+			expect(row?.totalMinutes).toBe(120);
+			expect(row?.overlapMinutes).toBe(20);
+			expect(row?.wallClockMinutes).toBe(100);
+			expect(row?.wallClockUnmeasuredTaskCount).toBe(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("a typed actualMinutes that disagrees with the segments is unmeasured; overlapMinutes is never negative", async () => {
+		const t = createT();
+		await seedFleetAgents(t, ["sigma"]);
+		await t.run(async (ctx) => {
+			await insertTaskRow(ctx, {
+				title: "typed 90 over a 30 minute segment",
+				project: PROJECT,
+				assignedTo: "sigma",
+				priority: "medium" as const,
+				status: "done" as const,
+				createdBy: "sigma",
+				startedAt: T0,
+				completedAt: T0 + 30 * MIN,
+				actualMinutes: 90,
+				durationSource: "segments" as const,
+				workSegments: [{ start: T0, end: T0 + 30 * MIN }],
+				createdAt: T0,
+				updatedAt: T0 + 30 * MIN,
+			});
+			await insertTaskRow(ctx, {
+				title: "typed 5 over a 30 minute segment",
+				project: PROJECT,
+				assignedTo: "sigma",
+				priority: "medium" as const,
+				status: "done" as const,
+				createdBy: "sigma",
+				startedAt: T0 + 60 * MIN,
+				completedAt: T0 + 90 * MIN,
+				actualMinutes: 5,
+				durationSource: "segments" as const,
+				workSegments: [{ start: T0 + 60 * MIN, end: T0 + 90 * MIN }],
+				createdAt: T0,
+				updatedAt: T0 + 90 * MIN,
+			});
+		});
+		const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
+		const row = summary.byProject.find((r) => r.project === PROJECT);
+		expect(row?.totalMinutes).toBe(95);
+		expect(row?.wallClockUnmeasuredTaskCount).toBe(2);
+		expect(row?.overlapMinutes).toBe(0);
+		expect(row?.wallClockMinutes).toBe(95);
+		for (const r of summary.byProject) {
+			expect(r.overlapMinutes).toBeGreaterThanOrEqual(0);
+		}
+	});
+});
+
 describe("a hand-typed duration on the close path is still refused", () => {
 	test("complete takes no duration argument: a typed actualMinutes is refused, the derived 30 stands", async () => {
 		vi.useFakeTimers();
