@@ -21,7 +21,10 @@ const modules = Object.fromEntries(
 
 const REPO = "vantageos-agency/canary-repo";
 
-const seedMapping = async (t: ReturnType<typeof convexTest>) => {
+const makeT = () => convexTest(schema, modules);
+type T = ReturnType<typeof makeT>;
+
+const seedMapping = async (t: T) => {
 	await t.run(async (ctx) => {
 		await ctx.db.insert("githubRepoMapping", {
 			repo: REPO,
@@ -41,7 +44,7 @@ const seedMapping = async (t: ReturnType<typeof convexTest>) => {
 	});
 };
 
-const post = (t: ReturnType<typeof convexTest>, delivery = crypto.randomUUID()) => {
+const post = (t: T, delivery = crypto.randomUUID()) => {
 	const body = JSON.stringify({
 		action: "opened",
 		pull_request: {
@@ -140,18 +143,18 @@ describe("expectWebhookShortCircuit", () => {
 
 describe("through the real route", () => {
 	test("pass pole: a mapped repo's pull_request.opened runs to the end", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		await seedMapping(t);
 		await expectWebhookProcessed(await post(t));
 	});
 	test("block pole: no githubRepoMapping row -> OK - unmapped repo, and the helper fails on it", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		const r = await post(t);
 		expect(await r.clone().text()).toBe("OK - unmapped repo");
 		expect(await failure(expectWebhookProcessed(r))).toContain('webhook short-circuited ("OK - unmapped repo")');
 	});
 	test("named pole: a redelivery answers OK - duplicate delivery, asserted by name", async () => {
-		const t = convexTest(schema, modules);
+		const t = makeT();
 		await seedMapping(t);
 		await expectWebhookProcessed(await post(t, "same-delivery"));
 		await expectWebhookShortCircuit(await post(t, "same-delivery"), "duplicate delivery");
