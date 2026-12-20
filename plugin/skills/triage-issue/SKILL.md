@@ -6,9 +6,9 @@ description: >
   "handle this issue", "treat this issue", shares a GitHub issue URL,
   or when a new issue needs to be assigned to an orchestrator --
   even if they don't say "triage-issue" explicitly.
-allowed-tools: Bash mcp__vantage-peers__*
+allowed-tools: mcp__vantage-peers__*
 metadata:
-  version: "1.0.0"
+  version: "1.1.0"
   user-invocable: true
 license: Proprietary
 ---
@@ -31,11 +31,22 @@ Examples:
 
 **Step 1 — Read the issue**
 
-```bash
-gh issue view <number> --repo <repo> --json title,labels,body,comments,author
+```
+mcp__vantage-peers__get_issue:
+  repo: <owner/name>
+  issueNumber: <number>
 ```
 
-Extract: title, priority (from labels: P0-CRITICAL=urgent, P1-High=high, P2-Medium=medium), body content.
+Extract: title, priority (from labels: P0-CRITICAL=urgent, P1-High=high, P2-Medium=medium), body content, htmlUrl.
+
+The skill reads issues through VantagePeers only; it never shells out to the `gh` CLI, so it runs where `gh` is absent or unauthenticated and every read is traced in VantagePeers.
+
+Three outcomes, never collapsed into one:
+- **Found**: continue with the fields above.
+- **Not found** (`get_issue` answers `{ "error": "Issue not found" }`, structuredContent `{ issue: null }`): VantagePeers only knows issues that reached it through the GitHub webhook of a mapped repo (`list_repo_mappings`), and a row outside the caller's scope is answered the same way. STOP and tell the user the issue is not readable here, naming the repo and number; do not invent a title or a priority.
+- **Refused** (`RBAC_DENIED` / `REFUSED`): the caller may not read that repo's issues. STOP and say so; a refusal is not an absence.
+
+Not covered by the MCP read, stated rather than guessed: the issue's comments and author are not stored by VantagePeers, so the mission brief carries the body only.
 
 **Step 2 — Identify the orchestrator**
 
@@ -83,7 +94,7 @@ Search VantagePeers memory for similar issues/patterns.
 
 **T1 — Previous issues search**
 Check if this issue or similar has been reported before.
-`gh issue list --repo <repo> --search '<keywords>' --state all`
+`mcp__vantage-peers__list_issues project='<project from repo>' limit=200`, then compare the returned titles and bodies with the issue's keywords (the tool filters by project, status and assignee; it has no keyword search, so the match is done on the returned rows). Also `search_fix_patterns query='<keywords>'` for a known fix.
 
 **T2 — Investigate root cause**
 Delegate to specialist agent. Read the code. Find file:line. Document root cause.
