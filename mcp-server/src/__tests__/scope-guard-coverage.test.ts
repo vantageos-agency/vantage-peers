@@ -685,7 +685,13 @@ describe("a filtered door's mechanism is read on masked handler code only", () =
 		const text = mutate(
 			"get_memory",
 			memoryFilterSpan,
-			"const filtered = memory;\n\t\t\t\tconst note = `scopeFilterGet(oauthCtx, ${memoryId})`;\n\t\t\t\tvoid note;",
+			[
+				"const filtered = memory;",
+				// The `${...}` substitution is built from two halves so this
+				// fixture is not a placeholder inside a plain string.
+				"\t\t\t\tconst note = `scopeFilterGet(oauthCtx, $" + "{memoryId})`;",
+				"\t\t\t\tvoid note;",
+			].join("\n"),
 		);
 		expect(classifyMutated(text, "get_memory")).toBe("unguarded");
 	});
