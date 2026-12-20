@@ -338,3 +338,72 @@ describe("D3: the fleet-wide inventory", () => {
 		expect(entries.find((e) => e.taskId === b)?.deadDependencies).toEqual([{ taskId: failed, status: "failed" }]);
 	});
 });
+
+// A dependency that belongs to ANOTHER organisation reads as MISSING, never its own
+// status: a foreign row neither leaks its status nor decides the result (Minos, #1926).
+// The tenant judgement is firstReadyInQueue's: sameTenantStamp over orgRefOfRow.
+describe("D4: a foreign-organisation dependency reads as missing", () => {
+	type Block = {
+		deadDependencies?: {
+			entries: Array<{ taskId: string; deadDependencies: Array<{ taskId: string; status: string }> }>;
+			total: number;
+		};
+	};
+	const deadOf = async (t: T, recipient: string, taskId: string) =>
+		(((await envelope(t, recipient)) as never as Block).deadDependencies?.entries ?? []).find(
+			(e) => e.taskId === taskId,
+		)?.deadDependencies;
+
+	test("(a) a CANCELLED task of another org is listed as missing, never cancelled", async () => {
+		const t = makeT();
+		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
+		const foreign = await seedTask(t, { title: "foreign cancelled", status: "cancelled", orgId: "other-org" });
+		const mine = await seedTask(t, { title: "waits on foreign", status: "todo", dependsOn: [foreign] });
+		expect(await deadOf(t, "sigma", mine)).toEqual([{ taskId: foreign, status: "missing" }]);
+	});
+
+	test("(b) a FAILED task of another org is listed as missing", async () => {
+		const t = makeT();
+		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
+		const foreign = await seedTask(t, { title: "foreign failed", status: "failed", orgId: "other-org" });
+		const mine = await seedTask(t, { title: "waits on foreign", status: "blocked", dependsOn: [foreign] });
+		expect(await deadOf(t, "sigma", mine)).toEqual([{ taskId: foreign, status: "missing" }]);
+	});
+
+	test("(c) an ALIVE task (todo, done) of another org is missing too: it can never be satisfied", async () => {
+		const t = makeT();
+		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
+		const todo = await seedTask(t, { title: "foreign todo", status: "todo", orgId: "other-org" });
+		const done = await seedTask(t, { title: "foreign done", status: "done", orgId: "other-org" });
+		const mine = await seedTask(t, { title: "waits on foreign", status: "todo", dependsOn: [todo, done] });
+		expect(await deadOf(t, "sigma", mine)).toEqual([
+			{ taskId: todo, status: "missing" },
+			{ taskId: done, status: "missing" },
+		]);
+	});
+
+	test("(d) control: a same-org cancelled dependency stays cancelled, a same-org alive one is not listed", async () => {
+		const t = makeT();
+		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
+		const cancelled = await seedTask(t, { title: "same-org cancelled", status: "cancelled" });
+		const alive = await seedTask(t, { title: "same-org alive", status: "in_progress" });
+		const mine = await seedTask(t, { title: "waits", status: "todo", dependsOn: [cancelled, alive] });
+		expect(await deadOf(t, "sigma", mine)).toEqual([{ taskId: cancelled, status: "cancelled" }]);
+	});
+
+	test("(e) the fleet-wide inventory gives the same answer as the envelope", async () => {
+		const t = makeT();
+		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
+		const foreign = await seedTask(t, { title: "foreign cancelled", status: "cancelled", orgId: "other-org" });
+		const mine = await seedTask(t, { title: "waits on foreign", status: "todo", dependsOn: [foreign] });
+		const page = (await t.query(internal.migrations.deadDependencies.inventory, {
+			status: "todo",
+			numItems: 50,
+		} as never)) as never as {
+			entries: Array<{ taskId: string; deadDependencies: Array<{ taskId: string; status: string }> }>;
+		};
+		expect(page.entries.find((e) => e.taskId === mine)?.deadDependencies).toEqual([
+			{ taskId: foreign, status: "missing" },
+		]);
+	});
+});
