@@ -12,6 +12,9 @@
 
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
+import { actorIdResolver } from "./actorIds";
+import type { InboxReader } from "./inboxReader";
+import { OPERATOR_MAPPING_READ_CAP } from "./operatorOrg";
 import { MATCH_ENTRY_CAP } from "./taskClosureGate";
 
 export type DeadDependencyStatus = "cancelled" | "failed" | "missing";
@@ -76,16 +79,40 @@ export async function deadDependenciesOf(
 }
 
 /**
- * The todo / blocked tasks `recipient` holds (role "assignee") or created for
- * someone else (role "creator") whose dependsOn names a dead task. `visibleAs`
- * is the reader's tenant and agent-ID gate (inboxReader.taskVisibleTo). Oldest
- * first: a frozen chain is old, and the newest rows are the ones least likely to
- * be stuck. A task the recipient both holds and created is listed once, as
- * "assignee".
+ * The agents-row IDs this reader answers to. A verified agent reader IS one ID.
+ * A reader that holds only a name (fleet station, legacy service account, member,
+ * org-name) has its label resolved to an ID INSIDE each tenant it may see, through
+ * the one name -> ID resolver (actorIds.ts); a name that resolves to no agents row
+ * names nobody. Tasks are then selected and judged on these IDs, never on a name.
+ */
+export async function readerActorIds(ctx: QueryCtx, reader: InboxReader): Promise<string[]> {
+	if (reader.agentId !== undefined) return [reader.agentId];
+	let slugs: ReadonlyArray<string | undefined>;
+	if (reader.tenants === "all") {
+		const orgs = await ctx.db.query("client_org_mapping").take(OPERATOR_MAPPING_READ_CAP);
+		slugs = [undefined, ...orgs.filter((o) => o.isActive).map((o) => o.clerkOrgSlug)];
+	} else {
+		slugs = reader.tenants;
+	}
+	const ids = new Set<string>();
+	for (const slug of slugs) {
+		const id = await actorIdResolver(ctx, slug)(reader.label);
+		if (id !== undefined) ids.add(id);
+	}
+	return [...ids];
+}
+
+/**
+ * The todo / blocked tasks held by one of `actorIds` (role "assignee") or created
+ * by one of them for someone else (role "creator") whose dependsOn names a dead
+ * task. `visibleAs` is the reader's tenant and agent-ID gate
+ * (inboxReader.taskVisibleTo). Oldest first: a frozen chain is old, and the newest
+ * rows are the ones least likely to be stuck. A task the reader both holds and
+ * created is listed once, as "assignee".
  */
 export async function computeDeadDependencies(
 	ctx: Pick<QueryCtx, "db">,
-	recipient: string,
+	actorIds: readonly string[],
 	visibleAs: (task: Doc<"tasks">, role: "assignee" | "creator") => boolean,
 ): Promise<DeadDependencyBlock> {
 	const entries: DeadDependencyEntry[] = [];
@@ -107,16 +134,19 @@ export async function computeDeadDependencies(
 		}
 	};
 
-	for (const status of FROZEN_STATUSES) {
-		let scanned = 0;
-		for await (const task of ctx.db
-			.query("tasks")
-			.withIndex("by_assignee", (q) => q.eq("assignedTo", recipient).eq("status", status))) {
-			if (++scanned > DEAD_DEP_SCAN_BUDGET) {
-				truncated = true;
-				break;
+	const mine = new Set<string>(actorIds);
+	for (const actorId of mine) {
+		for (const status of FROZEN_STATUSES) {
+			let scanned = 0;
+			for await (const task of ctx.db
+				.query("tasks")
+				.withIndex("by_assigneeId_status", (q) => q.eq("assignedToId", actorId).eq("status", status))) {
+				if (++scanned > DEAD_DEP_SCAN_BUDGET) {
+					truncated = true;
+					break;
+				}
+				if (visibleAs(task, "assignee")) await consider(task, "assignee");
 			}
-			if (visibleAs(task, "assignee")) await consider(task, "assignee");
 		}
 	}
 	for (const status of FROZEN_STATUSES) {
@@ -128,7 +158,9 @@ export async function computeDeadDependencies(
 				truncated = true;
 				break;
 			}
-			if (task.createdBy === recipient && task.assignedTo !== recipient && visibleAs(task, "creator")) {
+			const createdByMe = task.createdById !== undefined && mine.has(task.createdById);
+			const heldByMe = task.assignedToId !== undefined && mine.has(task.assignedToId);
+			if (createdByMe && !heldByMe && visibleAs(task, "creator")) {
 				await consider(task, "creator");
 			}
 		}

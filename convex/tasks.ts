@@ -538,6 +538,31 @@ function assertTaskCallerAuthorized(
 	return undefined;
 }
 
+// The right to edit a dependent's dependsOn (dependentsAction="unlink"), decided
+// by the SAME gate every task door uses (assertTaskCallerAuthorized: creator or
+// assignee BY ID inside the caller's tenant, or the verified fleet system), and
+// never by an inline field compare. The reviewer-reclaim branch is switched off
+// (the dependent is not being reclaimed), so the gate admits nothing it did not
+// admit before. A refusal of the gate reads as "no right".
+function mayEditDependentAsActor(
+	dep: Doc<"tasks">,
+	callerOrchestrator: string | undefined,
+	callerScope: CallerScope,
+): boolean {
+	if (callerOrchestrator === undefined) return false;
+	try {
+		assertTaskCallerAuthorized(
+			{ ...dep, lastAssignedToId: undefined },
+			callerOrchestrator,
+			dep._id,
+			callerScope,
+		);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 function expandTaskStatuses(
 	status: string | string[] | undefined,
 ): TaskStatus[] | undefined {
@@ -3033,8 +3058,7 @@ export const update = mutation({
 				canCancel: mayRetire,
 				canUnlink: (dep) =>
 					mayRetire(dep) ||
-					(callerScope.callerActorId !== undefined &&
-						dep.assignedToId === callerScope.callerActorId),
+					mayEditDependentAsActor(dep, callerOrchestrator, callerScope),
 				cancelledBy: patch.cancelledBy,
 				cancelledById: patch.cancelledById,
 			});
@@ -4566,8 +4590,7 @@ export const failTask = mutation({
 			canCancel: mayRetireOnFail,
 			canUnlink: (dep) =>
 				mayRetireOnFail(dep) ||
-				(callerScope.callerActorId !== undefined &&
-					dep.assignedToId === callerScope.callerActorId),
+				mayEditDependentAsActor(dep, args.callerOrchestrator, callerScope),
 			cancelledBy: memberActor ?? failActingName,
 			cancelledById: memberActor ?? callerScope.callerActorId,
 		});
