@@ -243,3 +243,22 @@ describe("tasks:start never shows a foreign dependency", () => {
 		expect(err).not.toContain(foreign);
 	});
 });
+
+describe("tasks:nextForAssignee never lets a foreign dependency's status decide readiness", () => {
+	test("(D4) a LEGACY cross-org dependsOn that is done reads as a missing one: the task is skipped", async () => {
+		const { t, a } = await setup();
+		const foreignDone = await seed(t, "B", { title: SECRET_TITLE, status: "done" });
+		await seed(t, "A", { dependsOn: [foreignDone] });
+		const withForeign = await a.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		// A done foreign row must not make the task ready: a missing dependency is not done.
+		expect(withForeign.found).toBe(false);
+	});
+
+	test("PASS: a done same-org dependency makes the task ready", async () => {
+		const { t, a } = await setup();
+		const dep = await seed(t, "A", { status: "done" });
+		await seed(t, "A", { dependsOn: [dep], title: "ready" });
+		const r = await a.query(api.tasks.nextForAssignee, { assignedTo: "sigma" });
+		expect(r.found).toBe(true);
+	});
+});
