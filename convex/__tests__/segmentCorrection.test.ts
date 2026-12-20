@@ -27,9 +27,12 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
+import { findAgentId } from "../../tests/lib/agentIdOf";
 import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 
-const FILE_LABELS = ["eta", "sigma", "sigma-g1", "sigma-g2", "sigma-r1", "sigma-r2", "sigma-r3", "sigma-r4", "sigma-r5", "sigma-r7", "sigma-red"];
+const FILE_LABELS = ["eta", "sigma", "sigma-g1", "sigma-g2", "sigma-r1", "sigma-r2", "sigma-r3", "sigma-r4", "sigma-r5", "sigma-r7", "sigma-red", "sigma-d1", "sigma-d2", "sigma-d3", "sigma-d4", "sigma-d5", "sigma-d6", "sigma-d-coord", "sigma-d-worker"];
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -322,43 +325,198 @@ describe("segment correction — GREEN", () => {
 			}),
 		).rejects.toThrow(/RBAC_DENIED/);
 	});
+});
 
-	test("(REFUSAL) a done task's segments cannot be corrected", async () => {
-		const t = convexTest(schema, modules).withIdentity({
-			subject: "test-service-account-user-id",
-		});
+// Task k170j2ywx4pc9deyqrk8k6ak8x8m0wvw — a DONE task's segment is correctable
+// (billing corrections), completedAt untouched, actualMinutes re-derived with
+// the closure gate's own derivation. cancelled stays refused.
+describe("segment correction on a CLOSED task — task k170j2ywx4pc9deyqrk8k6ak8x8m0wvw", () => {
+	const START = Date.parse("2026-03-07T09:00:00.000Z");
+	const END = START + 100 * 60_000;
+	const WINDOW = { startDate: START - 86_400_000, endDate: END + 86_400_000 };
+
+	// eslint-disable-next-line @typescript-eslint/no-explicit-any
+	async function seedClosed(t: any, who: string, status: "done" | "cancelled", extra: Record<string, unknown> = {}) {
+		return await t.run(async (ctx: any) =>
+			insertTaskRow(ctx, {
+				title: "Closed task whose segment needs a billing correction",
+				project: BILLABLE_PROJECT,
+				assignedTo: who,
+				priority: "high" as const,
+				status,
+				createdBy: who,
+				startedAt: START,
+				completedAt: END,
+				...(status === "done" ? { actualMinutes: 100, durationSource: "segments" as const } : {}),
+				workSegments: [{ start: START, end: END }],
+				createdAt: START,
+				updatedAt: END,
+				...extra,
+			}),
+		);
+	}
+	const service = () =>
+		convexTest(schema, modules).withIdentity({ subject: "test-service-account-user-id" });
+
+	test("(a) a done task's segment is corrected, completedAt is byte-identical, the original is kept", async () => {
+		const t = service();
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-
-		const start = Date.parse("2026-03-07T09:00:00.000Z");
-		const end = start + 100 * 60_000;
-		const taskId = await t.run(async (ctx: any) => {
-			return await insertTaskRow(ctx, {
-				title: "Already done, correction should be refused",
-				project: BILLABLE_PROJECT,
-				assignedTo: "sigma-r7",
-				priority: "high" as const,
-				status: "done" as const,
-				createdBy: "sigma-r7",
-				startedAt: start,
-				completedAt: end,
-				actualMinutes: 100,
-				durationSource: "segments" as const,
-				workSegments: [{ start, end }],
-				createdAt: start,
-				updatedAt: end,
-			});
+		const taskId = await seedClosed(t, "sigma-d1", "done");
+		await t.mutation(api.tasks.correctSegment, {
+			taskId,
+			segmentIndex: 0,
+			start: START,
+			end: START + 60 * 60_000,
+			reason: "billing correction: real work was one hour",
+			callerOrchestrator: "sigma-d1",
 		});
+		const task = await t.run(async (ctx: any) => ctx.db.get(taskId));
+		expect(task.status).toBe("done");
+		expect(task.completedAt).toBe(END);
+		expect(task.workSegments[0].end).toBe(START + 60 * 60_000);
+		expect(task.workSegments[0].correction).toMatchObject({
+			originalStart: START,
+			originalEnd: END,
+			reason: "billing correction: real work was one hour",
+			by: "sigma-d1",
+		});
+	});
 
+	test("(b) an extension of a done task's segment is refused and the row is unchanged", async () => {
+		const t = service();
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedMaxSegmentMinutes(t, CAP_MINUTES);
+		const taskId = await seedClosed(t, "sigma-d2", "done");
 		await expect(
 			t.mutation(api.tasks.correctSegment, {
 				taskId,
 				segmentIndex: 0,
-				start,
-				end: start + 50 * 60_000,
-				reason: "trying to correct a done task's segment",
-				callerOrchestrator: "sigma-r7",
+				start: START,
+				end: END + 30 * 60_000,
+				reason: "billing correction: trying to extend it",
+				callerOrchestrator: "sigma-d2",
 			}),
-		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED/);
+		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED.*must lie inside the recorded span/s);
+		const task = await t.run(async (ctx: any) => ctx.db.get(taskId));
+		expect(task.actualMinutes).toBe(100);
+		expect(task.workSegments[0].correction).toBeUndefined();
+	});
+
+	test("(c) actualMinutes moves by the correction and the billing summary moves by the same amount", async () => {
+		const t = service();
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedMaxSegmentMinutes(t, CAP_MINUTES);
+		const taskId = await seedClosed(t, "sigma-d3", "done");
+		const before = await t.query(api.tasks.billingSummaryByProject, WINDOW);
+		const totalOf = (r: typeof before) =>
+			r.byProject.find((p) => p.project === BILLABLE_PROJECT)?.totalMinutes;
+		expect(totalOf(before)).toBe(100);
+		await t.mutation(api.tasks.correctSegment, {
+			taskId,
+			segmentIndex: 0,
+			start: START + 10 * 60_000,
+			end: START + 70 * 60_000, // 60 min: shrinks by 40
+			reason: "billing correction: real work was one hour",
+			callerOrchestrator: "sigma-d3",
+		});
+		const task = await t.run(async (ctx: any) => ctx.db.get(taskId));
+		expect(task.actualMinutes).toBe(60);
+		expect(task.durationSource).toBe("segments");
+		expect(task.completedAt).toBe(END);
+		const after = await t.query(api.tasks.billingSummaryByProject, WINDOW);
+		expect(totalOf(after)).toBe(60);
+		expect(totalOf(before)! - totalOf(after)!).toBe(40);
+	});
+
+	test("(d) a cancelled task's segment is still refused, explicitly", async () => {
+		const t = service();
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedMaxSegmentMinutes(t, CAP_MINUTES);
+		const taskId = await seedClosed(t, "sigma-d4", "cancelled");
+		await expect(
+			t.mutation(api.tasks.correctSegment, {
+				taskId,
+				segmentIndex: 0,
+				start: START,
+				end: START + 50 * 60_000,
+				reason: "billing correction on a cancelled task",
+				callerOrchestrator: "sigma-d4",
+			}),
+		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED.*cancelled/s);
+	});
+
+	test("(e) a same-org caller that is neither assignee nor creator is refused RBAC_DENIED on a done task", async () => {
+		const t = service();
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedMaxSegmentMinutes(t, CAP_MINUTES);
+		const taskId = await seedClosed(t, "sigma-d5", "done");
+		await expect(
+			t.mutation(api.tasks.correctSegment, {
+				taskId,
+				segmentIndex: 0,
+				start: START,
+				end: START + 50 * 60_000,
+				reason: "billing correction by a bystander",
+				callerOrchestrator: "sigma-d6",
+			}),
+		).rejects.toThrow(/RBAC_DENIED/);
+		const task = await t.run(async (ctx: any) => ctx.db.get(taskId));
+		expect(task.actualMinutes).toBe(100);
+	});
+
+	test("(e2) the creator (coordinator) who dispatched the task may correct it although another agent was the assignee", async () => {
+		const t = service();
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedMaxSegmentMinutes(t, CAP_MINUTES);
+		const taskId = await seedClosed(t, "sigma-d-worker", "done", { createdBy: "sigma-d-coord" });
+		await t.mutation(api.tasks.correctSegment, {
+			taskId,
+			segmentIndex: 0,
+			start: START,
+			end: START + 45 * 60_000,
+			reason: "billing correction by the dispatching coordinator",
+			callerOrchestrator: "sigma-d-coord",
+		});
+		const task = await t.run(async (ctx: any) => ctx.db.get(taskId));
+		expect(task.actualMinutes).toBe(45);
+	});
+
+	test("(f) a caller from another org is refused and the row is unchanged", async () => {
+		const t = convexTest(schema, modules);
+		const SEAT = "seat-x";
+		await t.run(async (ctx: any) => {
+			for (const slug of ["org-a", "org-b"]) {
+				await ctx.db.insert("client_org_mapping", {
+					clerkOrgSlug: slug,
+					clerkOrgId: testClerkOrgId(slug),
+					allowedOrchestrators: [SEAT],
+					scopes: ["view-own-tasks", "view-own-missions"],
+					displayName: slug,
+					isActive: true,
+					createdAt: Date.now(),
+				});
+				await seedRosterAgent(ctx, slug, SEAT);
+			}
+			await ctx.db.insert("taskClosureConfig", { key: "maxSegmentMinutes", value: [String(CAP_MINUTES)], updatedAt: 0 });
+		});
+		// The transport verified org-b's own agent of the same name: only the tenant differs.
+		const agentB = await findAgentId(t, "org-b", SEAT);
+		const taskId = await seedClosed(t, SEAT, "done", { orgId: "org-a", clerkOrgId: testClerkOrgId("org-a") });
+		const asB = t.withIdentity({ subject: "test-service-account-user-id" } as never);
+		await expect(
+			asB.mutation(api.tasks.correctSegment, {
+				taskId,
+				segmentIndex: 0,
+				start: START,
+				end: START + 50 * 60_000,
+				reason: "billing correction from a foreign org",
+				callerOrchestrator: SEAT,
+				verifiedActor: { agentId: agentB as never, orgSlug: "org-b" },
+			}),
+		).rejects.toThrow(/RBAC_DENIED/);
+		const task = await t.run(async (ctx: any) => ctx.db.get(taskId));
+		expect(task.actualMinutes).toBe(100);
+		expect(task.workSegments[0].correction).toBeUndefined();
 	});
 });
