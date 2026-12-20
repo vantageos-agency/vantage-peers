@@ -23,10 +23,10 @@ import { describe, expect, it } from "vitest";
  *    nested lib/, migrations/, _helpers/ included) has its `"../<path>.js"` import in
  *    convex/_generated/api.d.ts. Same exclusions as the workflow: *.test.ts, *.spec.ts, and the
  *    config-only modules schema.ts, auth.config.ts, convex.config.ts.
- *    NOT ported (declared here, where the reader sees it): the workflow's full drift check,
- *    `npx convex codegen && git diff --exit-code convex/_generated`. Codegen talks to a live
- *    deployment and needs CONVEX_DEPLOY_KEY; the full suite holds no secret. It stays tied to the
- *    workflow header and to task k178k1e07c9tq1k2vb2wgxzw0x8jvx5d.
+ *    The workflow's full drift check (regenerate, then diff convex/_generated) IS now ported, in
+ *    scripts/__tests__/convex-generated-drift.test.mjs. It needs no CONVEX_DEPLOY_KEY: codegen
+ *    runs against an anonymous local deployment in a scratch copy (task
+ *    k17806wa6fm9hpqxjfacsmhe8n8ag1bw; the gap was first declared by k178k1e07c9tq1k2vb2wgxzw0x8jvx5d).
  *
  * 2. mcp-server-lockfile-isolated.yml: Railway builds mcp-server with rootDirectory=/mcp-server,
  *    copying only mcp-server/package.json and mcp-server/bun.lock, then runs
