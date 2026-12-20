@@ -6645,12 +6645,25 @@ export const getBulkCompleteRun = query({
 //   wallClockMinutes   ORCHESTRATOR WALL-CLOCK: per assignee, the UNION of the
 //                      spans their tasks were worked (overlaps merged), summed
 //                      over assignees. The same two tasks are 30.
-//   overlapMinutes     totalMinutes - wallClockMinutes: time billed more than
-//                      once because tasks ran in parallel. Never clamped.
+//   overlapMinutes     time billed more than once because tasks ran in
+//                      parallel, and nothing else.
+// Invariants (pinned in convex/__tests__/billingParallelTime.test.ts):
+//   overlapMinutes = round(sum of measured span ms / 60000)
+//                  - round(union of measured span ms / 60000)
+//   wallClockMinutes = totalMinutes - overlapMinutes
+// Both rounded figures come from the same measured spans, so a rounding
+// difference between the per-task minutes in totalMinutes and the union can
+// never show up as an overlap. Because a union is never longer than the sum of
+// its spans, overlapMinutes >= 0, and it is exactly 0 when no two spans of one
+// assignee intersect (10 sequential 30 s tasks: total 10, overlap 0, wall 10).
 // A task's span is its work segments; a task with none contributes its single
-// startedAt -> completedAt span. A task with minutes but no known span cannot
-// be placed on the clock: it counts in wallClockUnmeasuredTaskCount and adds
-// its own minutes to wallClockMinutes, so it never fabricates an overlap.
+// startedAt -> completedAt span. A task is placed on the clock only when its
+// span AGREES with its minutes: round(sum of span ms / 60000) === actualMinutes
+// (the closure gate's own rounding, taskClosureGate.ts closeSegmentsForCompletion).
+// Otherwise (no known span, an attested session whose billed minutes are below
+// its raw span, a typed actualMinutes) it counts in wallClockUnmeasuredTaskCount,
+// its minutes stay in totalMinutes and wallClockMinutes as they are, and it
+// takes no part in overlapMinutes.
 // The union is taken per project; parallel work ACROSS projects is not merged.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -6687,6 +6700,21 @@ function unionLengthMs(spans: SpanMs[]): number {
  * clock. An open segment (no end) on a done task is closed at completedAt.
  */
 function taskSpans(task: {
+	workSegments?: Array<{ start: number; end?: number }>;
+	startedAt?: number;
+	completedAt?: number;
+	actualMinutes: number;
+}): SpanMs[] | null {
+	const spans = rawTaskSpans(task);
+	if (spans === null) return null;
+	let spanMs = 0;
+	for (const s of spans) spanMs += Math.max(0, s.end - s.start);
+	// Same rounding as the closure gate: the span must reproduce the minutes.
+	if (Math.round(spanMs / 60_000) !== task.actualMinutes) return null;
+	return spans;
+}
+
+function rawTaskSpans(task: {
 	workSegments?: Array<{ start: number; end?: number }>;
 	startedAt?: number;
 	completedAt?: number;
@@ -6878,8 +6906,9 @@ export const billingSummaryByProject = query({
 				taskCount: number;
 				legacyTaskCount: number;
 				legacyMinutes: number;
-				unmeasuredMinutes: number;
 				wallClockUnmeasuredTaskCount: number;
+				// sum of the measured spans' lengths, overlaps counted every time
+				measuredSpanMs: number;
 				// assignee -> spans of that assignee's counted tasks in this project
 				spansByAssignee: Map<string, SpanMs[]>;
 			}
@@ -6930,8 +6959,8 @@ export const billingSummaryByProject = query({
 				taskCount: 0,
 				legacyTaskCount: 0,
 				legacyMinutes: 0,
-				unmeasuredMinutes: 0,
 				wallClockUnmeasuredTaskCount: 0,
+				measuredSpanMs: 0,
 				spansByAssignee: new Map<string, SpanMs[]>(),
 			};
 			existing.totalMinutes += task.actualMinutes;
@@ -6942,9 +6971,9 @@ export const billingSummaryByProject = query({
 			}
 			const spans = taskSpans(task);
 			if (spans === null) {
-				existing.unmeasuredMinutes += task.actualMinutes;
 				existing.wallClockUnmeasuredTaskCount += 1;
 			} else {
+				for (const s of spans) existing.measuredSpanMs += Math.max(0, s.end - s.start);
 				const bucket = existing.spansByAssignee.get(task.assignedTo) ?? [];
 				bucket.push(...spans);
 				existing.spansByAssignee.set(task.assignedTo, bucket);
@@ -6956,15 +6985,16 @@ export const billingSummaryByProject = query({
 			.map(([proj, agg]) => {
 				let unionMs = 0;
 				for (const spans of agg.spansByAssignee.values()) unionMs += unionLengthMs(spans);
-				const wallClockMinutes = Math.round(unionMs / 60_000) + agg.unmeasuredMinutes;
+				const overlapMinutes =
+					Math.round(agg.measuredSpanMs / 60_000) - Math.round(unionMs / 60_000);
 				return {
 					project: proj,
 					totalMinutes: agg.totalMinutes,
 					taskCount: agg.taskCount,
 					legacyTaskCount: agg.legacyTaskCount,
 					legacyMinutes: agg.legacyMinutes,
-					wallClockMinutes,
-					overlapMinutes: agg.totalMinutes - wallClockMinutes,
+					wallClockMinutes: agg.totalMinutes - overlapMinutes,
+					overlapMinutes,
 					wallClockUnmeasuredTaskCount: agg.wallClockUnmeasuredTaskCount,
 				};
 			})
