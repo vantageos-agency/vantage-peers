@@ -792,3 +792,135 @@ def test_real_slice_list_blocked_on_me_reads_identity_bound():
     assert classify_door(door) == "guarded"
     assert by_name["check_messages"].identity_bound_doors == ()
     assert classify_door(by_name["check_messages"]) == "unguarded"
+
+
+# ── A mechanism present only in a comment or a string reads ABSENT ────────────
+#
+# Minos #1914 probe 5d38c006 (task k175awsgcw9zqde0gm19m5hjen8maf4k): the
+# get_mandate filter replaced by `// was: scopeFilterGet(oauthCtx, row)` and
+# `const filtered = row;` still read guarded in default AND --dataflow mode,
+# because presence was read on the raw handler text. Each mutation is applied
+# to an in-memory copy of the real tools.ts, inside the named door's own
+# registration; the tracked file is never edited.
+
+_MANDATE_FILTER_HEAD = (
+    "const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, row, ["
+)
+_MEMORY_FILTER = (
+    "const filtered = scopeFilterGet(oauthCtx ?? DENIED_SCOPE_CTX, memory);"
+)
+_REASON_TEXT = "scopeFilterList(oauthCtx,...)/scopeFilterGet(oauthCtx,...)"
+
+
+def _registration_start(text: str, name: str) -> int:
+    """Offset of the `"<name>",` positional argument of its defineTool call."""
+    marker = f'\n\t\t"{name}",\n'
+    assert text.count(marker) == 1, f"{name} registration not unique"
+    return text.index(marker)
+
+
+def _mutate_mandate(text: str, replacement: str) -> str:
+    at = _registration_start(text, "get_mandate")
+    start = text.index(_MANDATE_FILTER_HEAD, at)
+    end = text.index("]);", start) + len("]);")
+    return text[:start] + replacement + text[end:]
+
+
+def _mutate_memory(text: str, replacement: str) -> str:
+    at = _registration_start(text, "get_memory")
+    start = text.index(_MEMORY_FILTER, at)
+    return text[:start] + replacement + text[start + len(_MEMORY_FILTER) :]
+
+
+def _bucket(text: str, name: str, dataflow: bool) -> str:
+    result = scan_source(text, dataflow=dataflow, identity=REAL_IDENTITY)
+    assert result.unreadable == []
+    doors = [d for d in result.doors if d.name == name]
+    assert len(doors) == 1, f"{name} derived {len(doors)} times"
+    return classify_door(doors[0])
+
+
+def test_masked_pass_get_mandate_and_get_memory_real_tree_guarded():
+    text = REAL_TOOLS_TS.read_text(encoding="utf-8")
+    for dataflow in (False, True):
+        assert _bucket(text, "get_mandate", dataflow) == "guarded", dataflow
+        assert _bucket(text, "get_memory", dataflow) == "guarded", dataflow
+
+
+def test_masked_block_get_mandate_filter_only_in_comment():
+    text = _mutate_mandate(
+        REAL_TOOLS_TS.read_text(encoding="utf-8"),
+        "// was: scopeFilterGet(oauthCtx, row)\n\t\t\t\tconst filtered = row;",
+    )
+    assert "// was: scopeFilterGet(oauthCtx, row)" in text
+    for dataflow in (False, True):
+        assert _bucket(text, "get_mandate", dataflow) == "unguarded", dataflow
+
+
+def test_masked_block_get_memory_filter_only_in_block_comment():
+    text = _mutate_memory(
+        REAL_TOOLS_TS.read_text(encoding="utf-8"),
+        "/* scopeFilterGet(oauthCtx, memory) */ const filtered = memory;",
+    )
+    for dataflow in (False, True):
+        assert _bucket(text, "get_memory", dataflow) == "unguarded", dataflow
+
+
+def test_masked_block_only_the_reason_string_names_the_mechanism():
+    """Filter deleted outright: the registration's one remaining occurrence is
+    the defineTool `reason:` string, which the handler span must not reach."""
+    text = _mutate_memory(
+        REAL_TOOLS_TS.read_text(encoding="utf-8"), "const filtered = memory;"
+    )
+    at = _registration_start(text, "get_memory")
+    assert _REASON_TEXT in text[text.rindex("defineTool(", 0, at) : at]
+    for dataflow in (False, True):
+        assert _bucket(text, "get_memory", dataflow) == "unguarded", dataflow
+
+
+def test_masked_block_mechanism_only_inside_a_string_literal_in_the_handler():
+    text = _mutate_memory(
+        REAL_TOOLS_TS.read_text(encoding="utf-8"),
+        f'const filtered = memory;\n\t\t\t\tconst note = "{_REASON_TEXT}";'
+        "\n\t\t\t\tvoid note;",
+    )
+    for dataflow in (False, True):
+        assert _bucket(text, "get_memory", dataflow) == "unguarded", dataflow
+
+
+def test_masked_block_mechanism_only_inside_a_template_literal():
+    text = _mutate_memory(
+        REAL_TOOLS_TS.read_text(encoding="utf-8"),
+        "const filtered = memory;\n\t\t\t\t"
+        "const note = `scopeFilterGet(oauthCtx, ${memoryId})`;\n\t\t\t\tvoid note;",
+    )
+    for dataflow in (False, True):
+        assert _bucket(text, "get_memory", dataflow) == "unguarded", dataflow
+
+
+def test_masked_block_cli_names_get_mandate_over_baseline(tmp_path):
+    """The script itself, both modes, on the Minos mutation: one more
+    unguarded door than the baseline, exit 1, get_mandate named."""
+    baseline = int(BASELINE_FILE.read_text(encoding="utf-8").strip())
+    mutated = tmp_path / "tools.ts"
+    mutated.write_text(
+        _mutate_mandate(
+            REAL_TOOLS_TS.read_text(encoding="utf-8"),
+            "// was: scopeFilterGet(oauthCtx, row)\n\t\t\t\tconst filtered = row;",
+        ),
+        encoding="utf-8",
+    )
+    for extra in ([], ["--dataflow"]):
+        proc = run(
+            [
+                str(mutated),
+                "--baseline",
+                str(baseline),
+                "--repo-root",
+                str(REPO_ROOT),
+                *extra,
+            ]
+        )
+        assert proc.returncode == 1, (extra, proc.stdout)
+        assert parse_counts(proc.stdout)["unguarded"] == baseline + 1, proc.stdout
+        assert "get_mandate" in proc.stdout.split("unguarded doors:")[1]
