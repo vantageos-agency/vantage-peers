@@ -25,6 +25,7 @@
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { rbacDenied } from "./inboxReader";
 import { closeTrailingSegmentOnExit } from "./taskClosureGate";
 
 export const dependentsActionValidator = v.union(v.literal("cancel"), v.literal("unlink"));
@@ -151,7 +152,11 @@ export async function settleDependents(
 }
 
 function dependentDenied(args: SettleDependentsArgs, dep: Doc<"tasks">, verb: string): ConvexError<string> {
-	return new ConvexError(
-		`RBAC_DENIED: dependentsAction="${verb}" on ${args.parent._id} needs the right to ${verb === "cancel" ? "cancel" : "edit"} its dependent ${dep._id} ("${dep.title}"), which this caller does not hold — nothing was changed — ${JSON.stringify({ taskId: args.parent._id, dependent: dep._id })}`,
+	// The one RBAC_DENIED constructor of the inbox/task readers (inboxReader.rbacDenied),
+	// never an open-coded refusal string.
+	return rbacDenied(
+		args.door,
+		"dependents-right-missing",
+		`dependentsAction="${verb}" on ${args.parent._id} needs the right to ${verb === "cancel" ? "cancel" : "edit"} its dependent ${dep._id} ("${dep.title}"), which this caller does not hold — nothing was changed`,
 	);
 }
