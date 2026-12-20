@@ -124,6 +124,7 @@ import { orgByIdLookups, orgByIdPrincipalLookups, serviceAccountIdentityLookups 
 import { fleetOperatorRef, fleetWriteClerkOrgId } from "./lib/operatorOrg";
 import { orgRefOfRow } from "./lib/authOrgMapping";
 import {
+	closeSegmentsForCompletion,
 	enforceClosureGate,
 	closeTrailingSegmentOnExit,
 	getMaxSegmentMinutes,
@@ -5045,7 +5046,10 @@ export const resume = mutation({
 // correction can only SHRINK a span to lie inside what the machine
 // recorded — it can never extend it or move it outside that span, and the
 // cap (getMaxSegmentMinutes) still applies to the corrected duration. One
-// correction per segment; a segment already corrected is refused.
+// correction per segment; a segment already corrected is refused. A DONE
+// task is correctable too (billing corrections): completedAt is untouched and
+// actualMinutes/durationSource are re-derived from the corrected segments by
+// the closure gate's own derivation. A cancelled task is refused.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const correctSegment = mutation({
@@ -5095,9 +5099,13 @@ export const correctSegment = mutation({
 			);
 		}
 
-		if (task.status === "done" || task.status === "cancelled") {
+		// A cancelled task is not billed: its segments stay frozen. A DONE task is
+		// billed, so its segments MUST be correctable (task
+		// k170j2ywx4pc9deyqrk8k6ak8x8m0wvw) — without reopening it, which would
+		// re-stamp completedAt and move the billing month.
+		if (task.status === "cancelled") {
 			throw new ConvexError(
-				`SEGMENT_CORRECTION_REFUSED: task ${args.taskId} is ${task.status} — a closed task's work segments cannot be corrected — ${JSON.stringify({ taskId: args.taskId, status: task.status })}`,
+				`SEGMENT_CORRECTION_REFUSED: task ${args.taskId} is cancelled — a cancelled task is not billed, so its work segments cannot be corrected — ${JSON.stringify({ taskId: args.taskId, status: task.status })}`,
 			);
 		}
 
@@ -5163,8 +5171,29 @@ export const correctSegment = mutation({
 			...segments.slice(args.segmentIndex + 1),
 		];
 
+		// A done task's billed total is derived from its segments at closure, so it
+		// is re-derived here with the closure gate's OWN derivation
+		// (closeSegmentsForCompletion — no second formula). The original
+		// completionNote is passed so an attested over-cap session is derived the
+		// same way it was at closure. completedAt is never in this patch.
+		const rederived =
+			task.status === "done"
+				? await closeSegmentsForCompletion(
+						ctx,
+						{ _id: task._id, workSegments: newSegments },
+						now,
+						task.completionNote,
+					)
+				: undefined;
+
 		await ctx.db.patch(args.taskId, {
 			workSegments: newSegments,
+			...(rederived !== undefined
+				? {
+						actualMinutes: rederived.actualMinutes,
+						durationSource: rederived.durationSource,
+					}
+				: {}),
 			updatedAt: now,
 		});
 

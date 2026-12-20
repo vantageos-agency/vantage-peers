@@ -7857,6 +7857,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			"The original machine-recorded span is kept, never overwritten: the corrected segment stores the original bounds, the reason and who corrected it, and get_task shows them in workSegments. " +
 			"A correction can only SHRINK a span to lie inside what the machine recorded; it can never extend it or move it outside that span, and the configured segment-duration cap still applies. " +
 			"One correction per segment. Returns { taskId, segmentIndex, corrected: true }. " +
+			"A DONE task is correctable too (billing corrections), without reopening it: completedAt is left untouched and actualMinutes (and durationSource) are re-derived from the corrected segments by the same derivation the closure gate uses, so the billing summary moves by exactly the correction. Only the task's assignee or its creator may correct it (same organisation); a cancelled task is refused (it is not billed). " +
 			"WHEN: call when complete_task/pause_task refuse a task because its trailing segment spans an implausible duration and the over-cap attestation marker doesn't fit (span exceeds 2x the cap, or the segment is still open) — correct the segment first, then complete_task or pause_task normally. " +
 			"EXAMPLE: correct_task_segment taskId='k178d3ns...' segmentIndex=0 start=1767250800000 end=1767268800000 reason='unrecorded break, real work was 5 hours' callerOrchestrator='gamma'.",
 		{
