@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **The backend-doctor gate moves from 0.13.0 to 0.14.0, the published latest (task k177yc0fm5jthv27zvf8jaq2xh8mgyw8).** `.backend-doctor/ratchet.json` and `.claude/config/backend-doctor-baseline.json` are re-baselined on `@vantageos/backend-doctor@0.14.0` (shasum 1890c83d6e08f102e52b2d6911d6358aac194b73, npm gitHead 0239e4aecec1e0be253a80549ccbb04d295e8b64), measured on the Boat at `c9bef30532fa79b01724a0f21721d3624362d5a1` with deps installed, 0 FALLBACK. Every mechanical count is identical to 0.13.0 (CR-2 231, CR-3 13, CR-4 1, R-4 31, R-5 62, R-53 311, R-54 105, R-55 20, R-60 11, R-61 13); no count rose. Without this, `scripts/doctor-ratchet.mjs` refuses every PR, because the baseline names a version older than npm latest. Reproduce with `npx -y @vantageos/backend-doctor@0.14.0 ./convex --json-evidence <dir>` at that commit.

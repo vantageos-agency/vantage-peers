@@ -567,14 +567,14 @@ def test_ratchet_baseline_values_carry_their_command():
 
 def test_ratchet_live_baseline_carries_its_command_and_never_rose():
     live = json.loads(REAL_BASELINE.read_text())
-    # the ceilings below were measured with the published latest (0.13.0), and the file says so
-    assert live["doctor_version"] == "0.13.0"
+    # the ceilings below were measured with the published latest (0.14.0), and the file says so
+    assert live["doctor_version"] == "0.14.0"
     assert set(live["rules"]) <= set(LIVE_CEILINGS)
     for rule, entry in live["rules"].items():
         assert entry["command"].startswith(
             f"npx -y @vantageos/backend-doctor@{live['doctor_version']} ")
-        # 0.13.0 was packed from backend-doctor main 93786718 (the tarball carries no gitHead; task k174q4en47jw3ertz4bye0g1ps8meywb)
-        assert entry["cli_commit"] == "9378671859ae737fcc5bdcdd0abe36e7f0435c1a"
+        # 0.14.0 npm gitHead 0239e4ae (`npm view @vantageos/backend-doctor@0.14.0 gitHead`; task k177yc0fm5jthv27zvf8jaq2xh8mgyw8)
+        assert entry["cli_commit"] == "0239e4aecec1e0be253a80549ccbb04d295e8b64"
         # R-53 was lowered by slice 1 of the deletion series, measured at 6058f82
         assert entry["measured_tree_sha"] in {
             "226067389ad98f0f56eccfad38d5f39ea6908542",
@@ -647,6 +647,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "1f6d8f476d44da0c82c9e6844158400c813e5561",
             # re-baselined on 0.13.0, the published latest: every count identical to 0.12.0 (task k174q4en47jw3ertz4bye0g1ps8meywb)
             "50d0f5ab20d8264b4fcda8810b44e0d607eb8089",
+            # re-baselined on 0.14.0, the published latest: every count identical to 0.13.0 (task k177yc0fm5jthv27zvf8jaq2xh8mgyw8)
+            "c9bef30532fa79b01724a0f21721d3624362d5a1",
             # CR-2 235 -> 231, R-4 33 -> 31, R-55 21 -> 20, M9 review routing by agent ID, re-measured with 0.13.0 at tree 8631fbca (task k17dzmdkc72paket9s64089f6n8fzad6)
             "8631fbcaee95a210d4890e4c36514de51111db0d",
         }
