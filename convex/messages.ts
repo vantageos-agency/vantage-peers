@@ -725,7 +725,16 @@ async function sendMessageCore(
 				!parts.some((p) => isHumanActorName(p) || isRecipientOnRoster(reach, p))
 			) {
 				const role = normalizeOrchestratorId(args.from);
-				const listing = (await ctx.db.query("client_org_mapping").collect()).filter(
+				// Index `by_isActive`: the predicate below already discards every
+				// inactive row, so reading only the active ones is the same set. It is
+				// still a scan of the active organisations (the coordinator list is an
+				// array field, which no index can key on), not a per-tenant bound.
+				const listing = (
+					await ctx.db
+						.query("client_org_mapping")
+						.withIndex("by_isActive", (q) => q.eq("isActive", true))
+						.collect()
+				).filter(
 					(m) =>
 						m.isActive &&
 						m._id !== own?._id &&
@@ -804,11 +813,9 @@ async function sendMessageCore(
 
 		let recipients: string[];
 		if (channel === "broadcast") {
-			// Dynamic: get all registered orchestrators from profiles
-			const profiles = await ctx.db.query("profiles").collect();
-			const orchestratorIds = [
-				...new Set(profiles.map((p) => p.orchestratorId)),
-			];
+			// Dynamic: the fleet-wide orchestrator list (from profiles) is read only
+			// by the internal-master branch below; a client-scoped emitter fans out
+			// to its own ID roster and never needs it.
 
 			// Cross-tenant leak fix (mission fix-broadcast-org-scoped-v1, T1):
 			// bound the broadcast fan-out to the EMITTER's own tenant, derived
@@ -855,6 +862,12 @@ async function sendMessageCore(
 				// authenticate (it can't — withOrgScope throws Forbidden on
 				// inactive orgs); the exclusion is about the identity of the
 				// orchestratorId, not the org's ability to log in.
+				// Fleet-wide by definition: the internal master's recipient set IS every
+				// profile that is not client-bound, so this read has no tenant bound.
+				const profiles = await ctx.db.query("profiles").collect();
+				const orchestratorIds = [
+					...new Set(profiles.map((p) => p.orchestratorId)),
+				];
 				const mappings = await ctx.db.query("client_org_mapping").collect();
 				const clientBound = new Set<string>();
 				for (const mapping of mappings) {
@@ -919,29 +932,21 @@ async function sendMessageCore(
 				);
 			}
 		} else {
-			const profiles = await ctx.db.query("profiles").collect();
-			const knownRoles = new Set(profiles.map((p) => p.orchestratorId));
-			const knownInstances = new Set(
-				profiles
-					.map((p) => p.instanceId)
-					.filter((id): id is string => id !== undefined),
-			);
-
+			// Profiles are read per named part in the loop below, never as a whole
+			// table (task k179vjhm4skpnn21p4sf8mdb758mgcnh): a part is a known role when a profile carries it as `orchestratorId`
+			// (index by_orchestrator), a known instance when one carries it as
+			// `instanceId` (index by_instance). The instance's owner is the role of
+			// the LAST such profile in table order, as the former whole-table map
+			// kept (a later row overwrote an earlier one): `order("desc").first()`.
 			// Cross-tenant DIRECT-message fix (task
 			// k17axar1dx4k6grekykm9tzz098frfm3): `profiles` carries no tenant, so
-			// the sets above span every org. Mirror the broadcast branch: only the
+			// the known roles and instances span every org. Mirror the broadcast branch: only the
 			// true internal master (isMaster && orgSlug === null) reaches
 			// fleet-wide; any client-scoped caller (including a client org whose
 			// roster is the ["*"] read sentinel, which names nobody) may reach only
 			// orchestrators on its OWN roster, directly or via one of their
 			// instances. Enforced here, in Convex, so no transport can bypass it.
 			const fleetWide = reach.isMaster && reach.orgSlug === null;
-			const instanceOwner = new Map<string, string>();
-			for (const p of profiles) {
-				if (p.instanceId !== undefined) {
-					instanceOwner.set(p.instanceId, p.orchestratorId);
-				}
-			}
 			// Pi ruling (b): the org's own roster PLUS its explicit allow-list of
 			// fleet coordinators (client_org_mapping.addressableFleetCoordinators,
 			// empty by default). Never inferred; "*" is never a grant. This is the
@@ -966,12 +971,15 @@ async function sendMessageCore(
 			// On the reply path the roster judged is the client organisation's.
 			const rosterReach: Pick<OrgScope, "allowedOrchestrators"> =
 				replyScope ?? reach;
-			const admittedVia = (part: string): "roster" | "coordinator" | "none" => {
+			const admittedVia = (
+				part: string,
+				facts: { isRole: boolean; instanceOwner: string | undefined },
+			): "roster" | "coordinator" | "none" => {
 				if (fleetWide) return "roster";
 				let via: "coordinator" | "none" = "none";
 				for (const role of [
-					knownRoles.has(part) ? part : undefined,
-					instanceOwner.get(part),
+					facts.isRole ? part : undefined,
+					facts.instanceOwner,
 				]) {
 					if (role === undefined) continue;
 					if (isOrchestratorOnOrgRoster(rosterReach, role)) return "roster";
@@ -1013,9 +1021,23 @@ async function sendMessageCore(
 					await requirePersonRecipientInOrg(ctx, reach, part);
 					continue;
 				}
-				const isKnown = knownRoles.has(part) || knownInstances.has(part);
+				const roleRow = await ctx.db
+					.query("profiles")
+					.withIndex("by_orchestrator", (q) => q.eq("orchestratorId", part))
+					.first();
+				const instanceRow = await ctx.db
+					.query("profiles")
+					.withIndex("by_instance", (q) => q.eq("instanceId", part))
+					.order("desc")
+					.first();
+				const facts = {
+					isRole: roleRow !== null,
+					isInstance: instanceRow !== null,
+					instanceOwner: instanceRow?.orchestratorId,
+				};
+				const isKnown = facts.isRole || facts.isInstance;
 				// One foreign or unknown part refuses the WHOLE send (same bounce).
-				const via = isKnown ? admittedVia(part) : "none";
+				const via = isKnown ? admittedVia(part, facts) : "none";
 				if (via === "none") {
 					bounce();
 				}
