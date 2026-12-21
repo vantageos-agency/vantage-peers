@@ -6926,7 +6926,7 @@ export const bulkDelete = mutation({
 			);
 			if (assignee === null) {
 				throw new ConvexError(
-					`ASSIGNEE_NOT_FOUND: agent ${args.filter.assignedToAgentId} does not exist — ${JSON.stringify({ code: "ASSIGNEE_NOT_FOUND" })}`,
+					`AGENT_NOT_FOUND: agent ${args.filter.assignedToAgentId} does not exist — ${JSON.stringify({ code: "AGENT_NOT_FOUND" })}`,
 				);
 			}
 		}
@@ -6976,7 +6976,10 @@ export const bulkDelete = mutation({
 			};
 		}
 
-		await deleteBulkDeleteBatch(ctx, batch);
+		for (const task of batch) {
+			await removeEdgesOfChild(ctx, task._id);
+			await ctx.db.delete(task._id);
+		}
 
 		if (exceeded) {
 			await ctx.scheduler.runAfter(0, internal.tasks.bulkDeleteContinue, {
