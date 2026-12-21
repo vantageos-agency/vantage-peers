@@ -7,7 +7,6 @@ package-lock.json
 .DS_Store
 *.tsbuildinfo
 **/convex.json
-convex/_generated/
 apps/
 
 # Claude Code — ALL of .claude is version-controlled (Laurent directive, task k170vg5r).
