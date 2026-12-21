@@ -246,7 +246,7 @@ describe("through a public door: tasks:create by org B stamps no foreign agent I
 });
 
 describe("a waiter task stamped before the takeover is notified by ITS org's ID", () => {
-	test("UNBLOCK: A's blocked task (old slug, clerkOrgId A, no assignedToId) names A's nadia, never B's", async () => {
+	test("UNBLOCK: A's blocked task (old slug, clerkOrgId A, no assignedToId) is released with no receipt, so never B's nadia (R-53: no recipient guessed from a name)", async () => {
 		const w = await takeover();
 		await seedFleetAgents(w.t, ["eta"]);
 		// B has its OWN agent labelled "nadia" under the slug B now holds.
@@ -314,8 +314,10 @@ describe("a waiter task stamped before the takeover is notified by ITS org's ID"
 			const all = await ctx.db.query("messageReceipts").collect();
 			return all.filter((r) => mine.some((m) => m._id === r.messageId));
 		});
-		expect(receipts).toHaveLength(1);
-		expect(receipts[0]?.recipientId).toBe(w.agentA);
-		expect(receipts[0]?.recipientId).not.toBe(agentBNadia);
+		const released = await w.t.run(async (ctx) => await ctx.db.get(waiter));
+		expect(released?.status).toBe("todo");
+		expect(released?.blockedOnTaskId).toBeUndefined();
+		expect(receipts).toHaveLength(0);
+		expect(receipts.some((r) => r.recipientId === agentBNadia)).toBe(false);
 	});
 });

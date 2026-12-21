@@ -18,13 +18,11 @@ erase_memory,agents+client_org_mapping+memories+oauth_access_tokens+oauth_denied
 reorder_queue,agents+client_org_mapping+queue_coordinators+tasks,UPDATE,org-member,orgResolver,tasks:reorderQueue=orgResolver
 unpark_task,agents+client_org_mapping+tasks,TRANSITION,org-member,orgResolver,tasks:unpark=orgResolver
 write_diary,agents+diary,UPSERT,org-member,orgResolver,diary:write=orgResolver
-complete_task,agents+fixPatterns+githubOwnerBindings+githubRepoMapping+issues+memberWriterRoles+messageReceipts+messages+taskClosureConfig+tasks,UPSERT,org-member,orgResolver,tasks:complete=orgResolver
 update_task,agents+githubOwnerBindings+githubRepoMapping+memberWriterRoles+messageReceipts+messages+missions+nameOnlyCalls+oauth_access_tokens+oauth_denied_document_clients+taskClosureConfig+tasks,UPSERT,org-member,orgResolver,tasks:update=orgResolver
 add_task_dependency,agents+githubOwnerBindings+githubRepoMapping+memberWriterRoles+messageReceipts+messages+missions+nameOnlyCalls+taskClosureConfig+tasks,UPSERT,org-member,orgResolver,tasks:update=orgResolver
 block_task,agents+githubOwnerBindings+githubRepoMapping+memberWriterRoles+messageReceipts+messages+missions+nameOnlyCalls+taskClosureConfig+tasks,UPSERT,org-member,orgResolver,tasks:blockTask=orgResolver; tasks:update=orgResolver
 add_repo_mapping,agents+githubOwnerBindings+githubRepoMapping+taskClosureConfig,UPSERT,org-member,orgResolver,githubRepoMapping:add=orgResolver
 delete_message,agents+memberWriterRoles+messageReceipts+messages,DELETE,org-member,orgResolver,messages:deleteMessage=orgResolver
-fail_task,agents+memberWriterRoles+messageReceipts+messages+tasks,UPSERT,org-member,orgResolver,tasks:failTask=orgResolver
 create_mission,agents+memberWriterRoles+missions+oauth_access_tokens+oauth_denied_document_clients,CREATE,org-member,orgResolver,missions:create=orgResolver
 update_mission,agents+memberWriterRoles+missions+oauth_access_tokens+oauth_denied_document_clients,TRANSITION,org-member,orgResolver,missions:update=orgResolver
 update_recurring_task,agents+memberWriterRoles+oauth_access_tokens+oauth_denied_document_clients,UPDATE,org-member,orgResolver,recurringTasks:update=orgResolver
@@ -39,6 +37,7 @@ add_fix_attempt,fixAttempts+fixPatterns,UPSERT,master,masterOnly,fixPatterns:add
 create_fix_pattern,fixPatterns,CREATE,master,masterOnly,fixPatterns:create=masterOnly
 link_issue_to_pattern,fixPatterns,UPDATE,master,masterOnly,fixPatterns:linkIssue=masterOnly
 validate_fix,fixPatterns,UPDATE,master,masterOnly,fixPatterns:validate=masterOnly
+complete_task,fixPatterns+githubOwnerBindings+githubRepoMapping+issues+memberWriterRoles+messageReceipts+messages+taskClosureConfig+tasks,UPSERT,org-member,orgResolver,tasks:complete=orgResolver
 remove_repo_mapping,githubRepoMapping,DELETE,org-member,orgResolver,githubRepoMapping:remove=orgResolver
 link_commit_to_issue,issues,UPDATE,org-member,orgResolver,issues:linkCommit=orgResolver
 update_issue_status,issues,TRANSITION,org-member,orgResolver,issues:updateStatus=orgResolver
@@ -50,6 +49,7 @@ update_mandate,mandates+tasks,TRANSITION,master,masterOnly,mandates:update=maste
 delete_recurring_task,memberWriterRoles,DELETE,org-member,orgResolver,recurringTasks:remove=orgResolver
 pause_recurring_task,memberWriterRoles,UPDATE,org-member,orgResolver,recurringTasks:pause=orgResolver
 resume_recurring_task,memberWriterRoles,UPDATE,org-member,orgResolver,recurringTasks:resume=orgResolver
+fail_task,memberWriterRoles+messageReceipts+messages+tasks,UPSERT,org-member,orgResolver,tasks:failTask=orgResolver
 update_mission_status,memberWriterRoles+missions,TRANSITION,org-member,orgResolver,missions:updateStatus=orgResolver
 start_task,memberWriterRoles+queue_coordinators+taskClosureConfig+tasks,TRANSITION,org-member,orgResolver,tasks:start=orgResolver
 resume_task,memberWriterRoles+taskClosureConfig+tasks,TRANSITION,org-member,orgResolver,tasks:resume=orgResolver

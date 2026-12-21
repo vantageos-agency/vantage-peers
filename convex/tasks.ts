@@ -3807,6 +3807,11 @@ export async function unblockWaitersOn(
 			!isFleetStamp(waiterOrg, operatorRef)
 				? { tenantId: waiter.orgId, tenantOrgId: waiter.clerkOrgId }
 				: {};
+		// R-53: a waiter is addressed by its stored assignee ID and by nothing else. A waiter
+		// with no assignedToId (a row written before the actor IDs existed, or one the
+		// backfill listed as unknown/ambiguous) is still released above, but no notice and no
+		// receipt are written: a recipient is never guessed from a name.
+		if (waiter.assignedToId === undefined) continue;
 		const messageId = await ctx.db.insert("messages", {
 			// erase-author-exempt: a system notification has no author; only an org admin may erase it
 			from: "system",
@@ -3815,15 +3820,10 @@ export async function unblockWaitersOn(
 			createdAt: now,
 			...clientStamp,
 		});
-		// R-53: the target BY ID — the waiter's own stored assignee ID, else the
-		// name resolved within the waiter's own org (never another org's agent).
-		const recipientId =
-			waiter.assignedToId ??
-			(await actorIdResolver(ctx, waiter.orgId, waiter.clerkOrgId)(waiter.assignedTo));
 		await ctx.db.insert("messageReceipts", {
 			messageId,
 			recipient: waiter.assignedTo,
-			...(recipientId !== undefined ? { recipientId } : {}),
+			recipientId: waiter.assignedToId,
 			readAt: undefined,
 			...clientStamp,
 		});
