@@ -7838,6 +7838,14 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 
 	// ── checkout_task ───────────────────────────────────────────────────────────
 
+	// oracle-justified: the only tool of this table that moves a row (todo -> in_progress, a TRANSITION) where
+	//   list_tasks_by_mission and search_tasks_by_keyword only read it, so it is bounded by the acting agent and
+	//   not by a tenant filter on a result set. Its door tasks:checkout resolves the claimer through
+	//   requireAuthenticatedCaller (a different callerOrchestrator than the credential's agent is refused,
+	//   AGENT_IDENTITY_MISMATCH), checks the one target row against the verified organisation
+	//   (assertRowInVerifiedOrg, assertTaskVisibleToCaller) before it patches, and records the claim as that
+	//   agent's (claimedByInstance); the two readers instead filter many rows after the read with
+	//   filterByOrgScope and are keyed on orgId/allowedOrchestrators.
 	defineTool(
 		server,
 		authCtx,
@@ -8353,6 +8361,12 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 
 	// ── list_tasks_by_mission ───────────────────────────────────────────────────
 
+	// oracle-justified: retrieves by mission, not by text: tasks:listByMission walks the by_mission index
+	//   (missionId, status) newest-first and pages with a createdBefore cursor, so it returns the ordered,
+	//   resumable list of every task of one mission; search_tasks_by_keyword ranks task titles by BM25 relevance
+	//   through the search_title searchIndex and has no cursor, because a relevance ranking has no stable
+	//   position to resume from. What is in this mission and which tasks match these words are two questions,
+	//   so the two tools cannot share one retrieval mechanism.
 	defineTool(
 		server,
 		authCtx,
