@@ -211,6 +211,7 @@ export const BACKEND_FUNCTIONS: readonly string[] = [
 	"tasks:billingSummaryByProject",
 	"tasks:blockTask",
 	"tasks:bulkComplete",
+	"tasks:bulkDelete",
 	"tasks:checkout",
 	"tasks:complete",
 	"tasks:correctSegment",
