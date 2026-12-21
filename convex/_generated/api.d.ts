@@ -76,6 +76,7 @@ import type * as lib_codeWorkTask from "../lib/codeWorkTask.js";
 import type * as lib_commitSha from "../lib/commitSha.js";
 import type * as lib_deadDependencies from "../lib/deadDependencies.js";
 import type * as lib_debateTemplate from "../lib/debateTemplate.js";
+import type * as lib_dependencyEdges from "../lib/dependencyEdges.js";
 import type * as lib_dependents from "../lib/dependents.js";
 import type * as lib_documentClientDenial from "../lib/documentClientDenial.js";
 import type * as lib_eraseFixPattern from "../lib/eraseFixPattern.js";
@@ -167,6 +168,7 @@ import type * as migrations_c2_normalize_orchestrator_ids from "../migrations/c2
 import type * as migrations_clerkOrgIdCoverage from "../migrations/clerkOrgIdCoverage.js";
 import type * as migrations_deadDependencies from "../migrations/deadDependencies.js";
 import type * as migrations_dedup_stale_deploy_tasks from "../migrations/dedup_stale_deploy_tasks.js";
+import type * as migrations_dependencyEdges from "../migrations/dependencyEdges.js";
 import type * as migrations_diary_backfill_createdBy from "../migrations/diary_backfill_createdBy.js";
 import type * as migrations_drop_orphan_tables from "../migrations/drop_orphan_tables.js";
 import type * as migrations_fleetOrgStamp from "../migrations/fleetOrgStamp.js";
@@ -297,6 +299,7 @@ declare const fullApi: ApiFromModules<{
   "lib/commitSha": typeof lib_commitSha;
   "lib/deadDependencies": typeof lib_deadDependencies;
   "lib/debateTemplate": typeof lib_debateTemplate;
+  "lib/dependencyEdges": typeof lib_dependencyEdges;
   "lib/dependents": typeof lib_dependents;
   "lib/documentClientDenial": typeof lib_documentClientDenial;
   "lib/eraseFixPattern": typeof lib_eraseFixPattern;
@@ -388,6 +391,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/clerkOrgIdCoverage": typeof migrations_clerkOrgIdCoverage;
   "migrations/deadDependencies": typeof migrations_deadDependencies;
   "migrations/dedup_stale_deploy_tasks": typeof migrations_dedup_stale_deploy_tasks;
+  "migrations/dependencyEdges": typeof migrations_dependencyEdges;
   "migrations/diary_backfill_createdBy": typeof migrations_diary_backfill_createdBy;
   "migrations/drop_orphan_tables": typeof migrations_drop_orphan_tables;
   "migrations/fleetOrgStamp": typeof migrations_fleetOrgStamp;

@@ -52,6 +52,7 @@ import {
 	type VerifiedActor,
 	refusalError,
 } from "./auth";
+import { removeEdgesOfChild, syncEdgesOfChild } from "./dependencyEdges";
 import { wireIdentityRefusal } from "./identityRefusalWire";
 import { orgByIdPrincipalLookups } from "./orgIdLookups";
 import { personPrincipalLookups, requireVerifiedActorPrincipal } from "./actingPrincipal";
@@ -573,6 +574,8 @@ async function eraseTableRow(
 			//    another organisation is never touched (a cross-tenant reference cannot be
 			//    created by the same-tenant rules; if one exists it is left and not reported).
 			const taskId = id as Id<"tasks">;
+			// dependency edges: the erased task's own dependsOn goes with the row
+			await removeEdgesOfChild(ctx, taskId);
 			const orgId = typeof row.clerkOrgId === "string" ? row.clerkOrgId : undefined;
 			if (orgId !== undefined) {
 				const dependents: Doc<"tasks">[] = [];
@@ -594,10 +597,9 @@ async function eraseTableRow(
 				}
 				const now = Date.now();
 				for (const task of dependents) {
-					await ctx.db.patch(task._id, {
-						dependsOn: (task.dependsOn ?? []).filter((dep) => dep !== taskId),
-						updatedAt: now,
-					});
+					const remaining = (task.dependsOn ?? []).filter((dep) => dep !== taskId);
+					await ctx.db.patch(task._id, { dependsOn: remaining, updatedAt: now });
+					await syncEdgesOfChild(ctx, task._id, remaining);
 				}
 				cascaded.dependentsUnlinked = dependents.length;
 				// before the door deletes the row: the helper reads the row it is releasing waiters of
