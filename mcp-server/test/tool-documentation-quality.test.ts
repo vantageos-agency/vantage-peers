@@ -112,6 +112,7 @@ const WRITE_IDEMPOTENCY: Record<string, boolean> = {
 	send_message: false, // messages:sendMessage inserts a message + receipts each call
 	create_task: false, // tasks:create inserts
 	bulk_complete_tasks: false, // a live call inserts a bulk_complete_runs row each call
+	bulk_delete_tasks: false, // a live call inserts a bulk_complete_runs row each call
 	update_task: false, // status='done' re-stamps completedAt (no already-done guard in tasks:update)
 	complete_task: false, // re-stamps completedAt; may insert a fixPattern and post a GitHub comment again
 	create_mission: false, // missions:create inserts
