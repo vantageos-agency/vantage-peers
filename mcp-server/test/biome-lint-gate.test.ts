@@ -187,7 +187,11 @@ describe("biome lint gate (mcp-server)", () => {
 		// scripts/__tests__/convex-generated-drift.test.mjs, so it no longer sits in
 		// .gitignore; the override is now the only thing keeping it out of the linter.
 		const rootConvexGeneratedGlob = "convex/_generated/**";
-		const allowed = [generatedApiFile, convexGeneratedGlob, rootConvexGeneratedGlob].sort();
+		const allowed = [
+			generatedApiFile,
+			convexGeneratedGlob,
+			rootConvexGeneratedGlob,
+		].sort();
 
 		const biomeJsonPath = join(repoRoot, "biome.json");
 		const rawConfig = readFileSync(biomeJsonPath, "utf8");
