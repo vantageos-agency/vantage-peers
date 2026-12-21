@@ -270,7 +270,6 @@ async function connectAs(
 	return client;
 }
 
-
 type DoorCall = { name: string; args: Record<string, unknown> };
 
 function doorCalls(name: string): DoorCall[] {
@@ -279,9 +278,9 @@ function doorCalls(name: string): DoorCall[] {
 
 const MASTER_BEARER = "test-master-token"; // vitest.config.ts BEARER_SECRET_MASTER
 
-describe.each(ERAS)("ui:// briefing-note read on the real /mcp route ($era era)", ({
-	era,
-}) => {
+describe.each(
+	ERAS,
+)("ui:// briefing-note read on the real /mcp route ($era era)", ({ era }) => {
 	it("get: a scoped person's read forwards master=false and callerIdentities=fromAllowList", async () => {
 		const client = await connectAs(
 			await personToken("user_editor"),
