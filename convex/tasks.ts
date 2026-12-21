@@ -130,7 +130,7 @@ import {
 	getStartTaskInProgressCap,
 } from "./lib/taskClosureGate";
 import type { WorkSegment } from "./lib/taskClosureGate";
-import { insertEdgesFor, removeEdgesOfChild, syncEdgesOfChild } from "./lib/dependencyEdges";
+import { insertEdgesFor, removeEdgesOfChild, syncEdgesDeferred } from "./lib/dependencyEdges";
 import { dependentsActionValidator, settleDependents } from "./lib/dependents";
 import { actorIdResolver, actorOrgFor, taskActorIdFields } from "./lib/actorIds";
 import { resolveAgentIdArg } from "./lib/agentIdArgs";
@@ -3138,7 +3138,7 @@ export const update = mutation({
 
 		await ctx.db.patch(taskId, patch);
 		// dependency edges follow dependsOn (replace and append both land in `patch.dependsOn`)
-		if (patch.dependsOn !== undefined) await syncEdgesOfChild(ctx, taskId, patch.dependsOn);
+		if (patch.dependsOn !== undefined) await syncEdgesDeferred(ctx, taskId, patch.dependsOn);
 		// A reassignment is judged against the route of the task's STORED repo, in the
 		// same transaction: a refusal rolls the patch back. A task with no stored repo
 		// (a row from before it was stored) is not judged; an org that did not adopt
