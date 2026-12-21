@@ -494,7 +494,6 @@ DOORS.push({
 			await as(seatA, "bulk_delete_tasks", {
 				filter: { status: "todo" },
 				dryRun: false,
-				callerOrchestrator: "mimir",
 			}),
 		);
 		expect(await readRow(own)).toBeNull();
@@ -507,7 +506,6 @@ DOORS.push({
 		await as(seatA, "bulk_delete_tasks", {
 			filter: { status: "todo" },
 			dryRun: false,
-			callerOrchestrator: "mimir",
 		});
 		expect(JSON.stringify(await readRow(foreign))).toBe(before);
 		expect((await readRow(foreign))?.status).toBe("todo");

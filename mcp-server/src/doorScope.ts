@@ -84,7 +84,6 @@ export const DOOR_SCOPE: Readonly<Record<string, DoorScopeRule>> = {
 	"fixPatterns:get": { verifiedOrg: "always" },
 	"tasks:searchTasksByKeyword": { verifiedOrg: "always" },
 	"tasks:bulkComplete": { verifiedOrg: "always" },
-	"tasks:bulkDelete": { verifiedOrg: "always" },
 	"tasks:update": { verifiedPerson: true, verifiedOrg: "always" },
 	"tasks:complete": { verifiedPerson: true, verifiedOrg: "always" },
 	"tasks:start": { verifiedPerson: true, verifiedOrg: "always" },
