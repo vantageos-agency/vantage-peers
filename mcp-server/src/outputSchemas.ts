@@ -796,12 +796,12 @@ export const billingSummaryByProjectServedOutputSchema = z.looseObject({
 				legacyTaskCount: z
 					.number()
 					.describe(
-						"How many done tasks completed in the period have no closed segment and a stored legacy duration; reported apart, not billed.",
+						"How many done tasks were billed from their stored actualMinutes because they have no closed segment (legacy fallback).",
 					),
 				legacyMinutes: z
 					.number()
 					.describe(
-						"The stored span of those legacy tasks. It is NOT part of totalMinutes.",
+						"The part of totalMinutes billed from stored actualMinutes (legacy fallback).",
 					),
 				wallClockMinutes: z
 					.number()

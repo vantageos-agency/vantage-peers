@@ -1033,16 +1033,17 @@ export const BILLING_SUMMARY_BY_PROJECT_TOOL_NAME =
 	"billing_summary_by_project";
 
 export const BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION =
-	"Billing base: sums the CLOSED work segments of done tasks per project, clipped to the period [from, to]. Only minutes worked inside the period count: a task's start-to-end span and its stored actualMinutes are never used, so a task opened in July and closed in September bills only its September segments. An open segment is not summed. " +
-	"WHEN: refacturation base for a client or period, or billed-time audit before invoicing. " +
-	"project is optional (omit for every project). from/to are the period the segments are clipped to (omit both to count up to now); a task completed after `to` still counts for its segments inside the period. " +
-	"NEVER hides truncation: truncated: true means the scan hit its cap, so narrow the period and re-query. " +
+	"Billing base per project for done tasks, in minutes. Each task bills its CLOSED work segments, clipped to the period [from, to]; the start-to-end span of a task is never used, so a July-to-September task bills only September. " +
+	"A task with no closed segment bills its actualMinutes (legacy fallback, counted in legacyTaskCount/legacyMinutes). An actualMinutes LOWER than the clipped segment sum caps it; a higher one never raises it. An open segment is not work. " +
+	"WHEN: refacturation base or billed-time audit. " +
+	"project optional. from/to clip the segments (omit both for all up to now); a task completed after `to` still bills its segments inside the period. " +
+	"truncated: true means the scan hit its cap: narrow the period. " +
 	"EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149. " +
-	"A single closed segment longer than the configured ceiling is NOT summed: it is listed in toCorrect (at most 200). segmentCeilingMinutes is the ceiling in force, or null when none is configured (then nothing is flagged). " +
-	"A done task completed in the period with a project and no closed segment is never billed and never summed as zero: it is counted in noTimeCount and listed in noTimeTasks (at most 200). " +
-	"unattributedTaskCount = noProjectCount (no project) + noDurationCount (a project, no stored duration); listNoDuration=true also returns noDurationTasks (at most 200; noDurationTasksTruncated). " +
-	"Per project, totalMinutes is AGENT RUN TIME; wallClockMinutes is the ORCHESTRATOR WALL-CLOCK (per assignee, overlapping billed spans merged); overlapMinutes = parallel double-billing (>= 0) = totalMinutes - wallClockMinutes; a task whose stored minutes mismatch its segments, or that was reassigned, only counts in wallClockUnmeasuredTaskCount. " +
-	"Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes, wallClockMinutes, overlapMinutes, wallClockUnmeasuredTaskCount}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{taskId, assignedTo, project, completedAt}], noDurationTasksTruncated?, invalidDurationTaskCount, truncated, segmentCeilingMinutes?, toCorrect?[{taskId, project, segmentStart, segmentEnd, rawMinutes}], toCorrectTruncated?, noTimeCount?, noTimeTasks?[{taskId, assignedTo, project, completedAt}], noTimeTasksTruncated? }: taskCount counts the tasks that contributed minutes; legacyMinutes is reported apart and is NOT part of totalMinutes.";
+	"A closed segment longer than the ceiling is not summed but listed in toCorrect (max 200); segmentCeilingMinutes is null when none is configured (nothing flagged). " +
+	"A done task completed in the period with no closed segment and no actualMinutes bills nothing and is listed in noTimeTasks (max 200), never summed as 0. " +
+	"unattributedTaskCount = noProjectCount + noDurationCount; listNoDuration=true adds noDurationTasks. " +
+	"totalMinutes is agent run time; wallClockMinutes merges one assignee's overlapping spans; overlapMinutes = totalMinutes - wallClockMinutes; a capped, mismatched or reassigned task counts in wallClockUnmeasuredTaskCount. " +
+	"Returns { byProject: [{project, totalMinutes, taskCount, legacyTaskCount, legacyMinutes, wallClockMinutes, overlapMinutes, wallClockUnmeasuredTaskCount}], unattributedTaskCount, noProjectCount, noDurationCount, noDurationTasks?[{taskId, assignedTo, project, completedAt}], noDurationTasksTruncated?, invalidDurationTaskCount, truncated, segmentCeilingMinutes, toCorrect[{taskId, project, segmentStart, segmentEnd, rawMinutes}], toCorrectTruncated, noTimeCount, noTimeTasks[{taskId, assignedTo, project, completedAt}], noTimeTasksTruncated }.";
 
 export const billingSummaryByProjectArgsSchema = z.object({
 	project: z
