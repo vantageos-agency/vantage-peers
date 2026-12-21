@@ -6977,6 +6977,19 @@ export const bulkDelete = mutation({
 		}
 
 		for (const task of batch) {
+			// The row's stored tenant must be the principal's own before it is deleted
+			// (the scan already read by that organisation's index; a row stamped with
+			// no tenant is nobody's and is never deleted).
+			if (
+				task.clerkOrgId === undefined ||
+				!sameOrg({ id: task.clerkOrgId }, { id: principal.orgId })
+			) {
+				throw rbacDenied(
+					door,
+					"bulk-delete-other-organisation",
+					`task ${task._id} belongs to another organisation`,
+				);
+			}
 			await removeEdgesOfChild(ctx, task._id);
 			await ctx.db.delete(task._id);
 		}
