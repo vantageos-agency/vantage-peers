@@ -231,10 +231,11 @@ _Applies to: Cloud and Self-host._
 - `resume_recurring_task` (write) — Resume a paused recurring task template and recalculate its next scheduled run time.
 - `update_recurring_task` (write) — Update a recurring task template's fields; cronExpression change auto-recalculates nextRunAt.
 
-### Tasks (18)
+### Tasks (19)
 - `add_task_dependency` (write) — Add dependency task IDs to a task so it cannot start until all listed tasks complete.
 - `block_task` (write, destructive) — Mark a task as blocked with an optional reason and blocking task IDs, setting status to blocked.
 - `bulk_complete_tasks` (write) — Bulk-close the open tasks matching a filter, in one atomic mutation.
+- `bulk_delete_tasks` (write) — Permanently delete the tasks matching a filter, in one mutation; only the creator of every matched task may.
 - `checkout_task` (write) — Atomically claim a todo task, preventing race conditions when multiple orchestrators compete.
 - `complete_task` (write) — Mark a task as done with a mandatory completionNote; always notify the creator via send_message after.
 - `correct_task_segment` (write) — Restate the real boundaries of ONE recorded work segment, when it grew across an unrecorded break (e.g. a station's session ended without pause_task and the segment stayed open for days).
@@ -309,7 +310,6 @@ _Applies to: Cloud and Self-host._
 - `debate_post_turn` (write) — Post your answer to the debate-room turn you were asked for; the only way a turn enters a room.
 - `erase_row` (write, destructive) — Permanently erase one row you or your organisation own: the row is DELETED (and, for a memory, its search entry is purged), unlike the soft deletes that leave the body readable.
 - `generate_upload_url` (write) — Mint a Convex storage upload URL for the Knowledge Base ingest flow.
-- `bulk_delete_tasks` (write) — Permanently delete the tasks matching a filter, in one mutation; only the creator of every matched task may.
 - `get_bulk_complete_run` (read) — Read the status of one live bulk_complete_tasks run by the `bulkRunId` its first call returned.
 - `get_github_owner_bindings` (read) — List the GitHub owners bound to your organisation (master: all), and for master the org-owned repo mappings that have no proof.
 - `get_owner_tool_usage` (read) — List which MCP tools a person has used across all the agents it owns (one per AI client) and its own direct calls, summed per tool with the earliest first call and the latest last call.
