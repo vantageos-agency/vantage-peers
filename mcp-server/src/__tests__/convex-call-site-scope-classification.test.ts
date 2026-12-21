@@ -366,7 +366,7 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		severity: null,
 		basis: "args+gate",
 		reason:
-			"doorScopeArgs verifiedOrg always + unresolvedOrgDenial; tasks:bulkDelete refuses any row whose creator ID is not the verified caller",
+			"decided by the door (convex/tasks.ts bulkDelete): the caller is the verified agent ID added by the wrapped client (VERIFIED_ACTOR_DOORS), deleting only rows it created by agent ID; the scan reads only the principal's own organisation by its permanent ID; a claimless service-account call resolves no organisation and is refused; unresolvedOrgDenial refuses an unresolved bearer first",
 	},
 	"get_bulk_complete_run|tasks:getBulkCompleteRun": {
 		class: "traced",
