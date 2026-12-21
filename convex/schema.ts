@@ -391,6 +391,30 @@ export default defineSchema({
 		.index("by_orgId_pilot_status", ["orgId", "pilot", "status"])
 		.index("by_orgId_pilot_status_clerk_id", ["clerkOrgId", "pilot", "status"]),
 
+	// ── task_dependency_edges ──────────────────────────────────────────────────
+	// One row per (parent, child) pair of a task's `dependsOn` array: `childId` lists
+	// `parentId` in its dependsOn. The dependents of a closing task are read here
+	// (by_parent) instead of by scanning the organisation's live rows, so the cost is
+	// the fan-out of ONE task, never the size of the organisation. It carries no tenant
+	// stamp of its own: the tenant is read from the two task rows it joins. Kept equal
+	// to dependsOn by every writer (lib/dependencyEdges.ts); a parent that was deleted
+	// keeps its edges while a child still lists it, exactly as dependsOn does.
+	// Built for rows that predate it by migrations/dependencyEdges.
+	task_dependency_edges: defineTable({
+		parentId: v.id("tasks"),
+		childId: v.id("tasks"),
+	})
+		.index("by_parent", ["parentId", "childId"])
+		.index("by_child", ["childId", "parentId"]),
+
+	// ── task_dependency_edge_backfill ──────────────────────────────────────────
+	// The marker that migrations/dependencyEdges:markComplete writes once every
+	// existing dependsOn has its edges. While it is absent the dependents lookup falls
+	// back to the organisation scan, so a dependent is never silently missed.
+	task_dependency_edge_backfill: defineTable({
+		completedAt: v.number(),
+	}),
+
 	// ── bulk_complete_runs ─────────────────────────────────────────────────────
 	// One row per LIVE tasks:bulkComplete run, keyed by the bulkRunId the first
 	// call returns. bulkComplete closes its first batch in the call and drains

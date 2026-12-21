@@ -28,6 +28,7 @@ import { clerkOrgIdForSlug } from "./lib/orgClerkId";
 import { requireLabelOnScopeRoster } from "./lib/rosterLabels";
 import { requireMemberWriterRole } from "./memberWriterRoles";
 import { RETIREMENT, liveOrNull } from "./lib/retired";
+import { syncEdgesOfChild } from "./lib/dependencyEdges";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fail-closed multi-tenant fix (defect class: authority attached to an
@@ -683,6 +684,7 @@ export const instantiateTemplateIntoMission = mutation({
 
 			const resolvedDeps = step.dependsOn.map((idx) => taskIds[idx]);
 			await ctx.db.patch(taskIds[i], { dependsOn: resolvedDeps });
+			await syncEdgesOfChild(ctx, taskIds[i], resolvedDeps);
 		}
 
 		return { taskIds, count: taskIds.length };

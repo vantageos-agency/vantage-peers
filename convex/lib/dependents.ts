@@ -11,33 +11,52 @@
 //   dependentsAction "cancel"  each dependent is cancelled too, and its own
 //                              dependents after it (breadth first)
 //
+// Where the dependents come from (task k171kw957rhj6yda2b72bvwrp58mh4na): the table
+// `task_dependency_edges` (lib/dependencyEdges.ts), read by_parent. One edge per
+// (parent, child) of a dependsOn array; each child is loaded and kept when it is live,
+// of the parent's tenant, and still lists the parent. The cost is the fan-out of ONE
+// task, never the size of the organisation, and the lookup is keyed on the task id, so a
+// dependent stamped with clerkOrgId only is found like any other.
+//
+// Until migrations/dependencyEdges:markComplete has run, the edge set may be incomplete
+// and the lookup falls back to the old read of the parent's organisation (below), so a
+// dependent is never silently missed.
+//
 // Bounds, all fail-closed (a refusal rolls the whole transaction back):
-//   DEPENDENTS_SCAN_BUDGET   live rows read per status, in the PARENT's own
-//                            organisation only. tasks has no index on dependsOn,
-//                            so the dependents are found by reading the org's live
-//                            rows once; over the budget the door refuses
-//                            (DEPENDENTS_SCAN_TOO_LARGE) and never decides on part
-//                            of the table.
+//   DEPENDENTS_EDGE_CAP      edges of ONE parent the lookup reads; over it the door
+//                            refuses (DEPENDENTS_FANOUT_TOO_LARGE).
+//   DEPENDENTS_SCAN_BUDGET   FALLBACK ONLY (marker absent): live rows read per status,
+//                            in the PARENT's own organisation; over it the door refuses
+//                            (DEPENDENTS_SCAN_TOO_LARGE) and never decides on part of
+//                            the table.
 //   DEPENDENTS_NAMED_CAP     ids named in the refusal text.
 //   DEPENDENTS_CASCADE_CAP   dependents one "cancel" may retire in total.
-// Another organisation's rows are never read, named or written.
+// Another organisation's rows are never read for a decision, named or written.
 
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
+import { sameTenantStamp } from "@vantageos/cloud-identity";
+import { orgRefOfRow } from "./authOrgMapping";
+import { edgeBackfillComplete, syncEdgesOfChild } from "./dependencyEdges";
 import { rbacDenied } from "./inboxReader";
+import { fleetOperatorRef } from "./operatorOrg";
 import { closeTrailingSegmentOnExit } from "./taskClosureGate";
 
 export const dependentsActionValidator = v.union(v.literal("cancel"), v.literal("unlink"));
 export type DependentsAction = "cancel" | "unlink";
 
 export const DEPENDENTS_SCAN_BUDGET = 3000;
+export const DEPENDENTS_EDGE_CAP = 1000;
 export const DEPENDENTS_NAMED_CAP = 20;
 export const DEPENDENTS_CASCADE_CAP = 50;
 
 const LIVE_STATUSES = ["todo", "in_progress", "blocked", "review"] as const;
 
-/** parent task id -> the live tasks of ONE organisation that list it in dependsOn. */
+/**
+ * FALLBACK (the edge backfill has not completed): parent task id -> the live tasks of
+ * ONE organisation that list it in dependsOn, by reading the organisation's live rows.
+ */
 async function loadLiveDependents(
 	ctx: MutationCtx,
 	orgId: Doc<"tasks">["orgId"],
@@ -61,6 +80,40 @@ async function loadLiveDependents(
 		}
 	}
 	return byParent;
+}
+
+/** The live dependents of a task, of the tenant the closing task belongs to. */
+type DependentsLookup = (parentId: Doc<"tasks">["_id"]) => Promise<Doc<"tasks">[]>;
+
+/** Reads the dependents of a task from its edges, one parent at a time. */
+function edgeLookup(
+	ctx: MutationCtx,
+	root: Doc<"tasks">,
+	operatorRef: Awaited<ReturnType<typeof fleetOperatorRef>>,
+): DependentsLookup {
+	const owner = orgRefOfRow(root);
+	return async (parentId) => {
+		const edges = await ctx.db
+			.query("task_dependency_edges")
+			.withIndex("by_parent", (q) => q.eq("parentId", parentId))
+			.take(DEPENDENTS_EDGE_CAP + 1);
+		if (edges.length > DEPENDENTS_EDGE_CAP) {
+			throw new ConvexError(
+				`DEPENDENTS_FANOUT_TOO_LARGE: more than ${DEPENDENTS_EDGE_CAP} tasks depend on ${parentId}, so its dependents cannot be listed in one transaction — the close is refused rather than decided on part of them — ${JSON.stringify({ taskId: parentId, cap: DEPENDENTS_EDGE_CAP })}`,
+			);
+		}
+		const live: Doc<"tasks">[] = [];
+		for (const edge of edges) {
+			const child = await ctx.db.get(edge.childId);
+			if (child === null || !(LIVE_STATUSES as readonly string[]).includes(child.status)) continue;
+			// An edge is a pointer, dependsOn is the fact: a stale edge names no dependent.
+			if (!(child.dependsOn ?? []).includes(parentId)) continue;
+			// Another organisation's row is never named, decided on or written.
+			if (!sameTenantStamp(orgRefOfRow(child), owner, operatorRef)) continue;
+			live.push(child);
+		}
+		return live;
+	};
 }
 
 export type SettleDependentsArgs = {
@@ -91,8 +144,14 @@ export async function settleDependents(
 	args: SettleDependentsArgs,
 ): Promise<{ affected: number }> {
 	const { parent, action } = args;
-	const byParent = await loadLiveDependents(ctx, parent.orgId);
-	const direct = byParent.get(parent._id) ?? [];
+	let lookup: DependentsLookup;
+	if (await edgeBackfillComplete(ctx.db)) {
+		lookup = edgeLookup(ctx, parent, await fleetOperatorRef(ctx.db));
+	} else {
+		const byParent = await loadLiveDependents(ctx, parent.orgId);
+		lookup = async (id) => byParent.get(id) ?? [];
+	}
+	const direct = await lookup(parent._id);
 	if (direct.length === 0) return { affected: 0 };
 
 	if (action === undefined) {
@@ -109,10 +168,9 @@ export async function settleDependents(
 			if (!args.canUnlink(dep)) throw dependentDenied(args, dep, "unlink");
 		}
 		for (const dep of direct) {
-			await ctx.db.patch(dep._id, {
-				dependsOn: (dep.dependsOn ?? []).filter((id) => id !== parent._id),
-				updatedAt: args.now,
-			});
+			const remaining = (dep.dependsOn ?? []).filter((id) => id !== parent._id);
+			await ctx.db.patch(dep._id, { dependsOn: remaining, updatedAt: args.now });
+			await syncEdgesOfChild(ctx, dep._id, remaining);
 		}
 		return { affected: direct.length };
 	}
@@ -132,7 +190,7 @@ export async function settleDependents(
 		}
 		retired.add(dep._id);
 		order.push(dep);
-		for (const next of byParent.get(dep._id) ?? []) queue.push(next);
+		for (const next of await lookup(dep._id)) queue.push(next);
 	}
 	const reason = `Cascade: dependency ${parent._id} was ${args.outcome} (${args.reason})`;
 	for (const dep of order) {
