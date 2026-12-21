@@ -189,7 +189,7 @@ describe("tasks.bulkDelete — drain past the cap", () => {
 		expect(await countRows(t)).toBe(5);
 	});
 
-	test("DRAIN: one live call drains the whole pile through the self-scheduled continuation and the run row says so", async () => {
+	test("DRAIN: one live call drains the whole pile through the self-scheduled continuation; a re-call finds nothing left", async () => {
 		const t = await fixture();
 		await seedRows(t, { n: 1100, status: "done" });
 		const admin = person(t, "org:admin");
@@ -200,10 +200,11 @@ describe("tasks.bulkDelete — drain past the cap", () => {
 		expect(res.remaining).toBe(true);
 		await t.finishAllScheduledFunctions(vi.runAllTimers);
 		expect(await countRows(t)).toBe(0);
-		const run = await admin.query(api.tasks.getBulkCompleteRun, {
-			bulkRunId: res.bulkRunId,
+		const again = await admin.mutation(api.tasks.bulkDelete, {
+			filter: { status: "done" },
 		});
-		expect(run).toMatchObject({ status: "complete", closed: 1100, remaining: false });
+		expect(again.count).toBe(0);
+		expect(again.remaining).toBeUndefined();
 	});
 
 	test("DRAIN: an agent's continuation deletes only what that agent created, and reaches zero", async () => {

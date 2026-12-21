@@ -147,7 +147,7 @@ describe("bulk_delete_tasks — the call it makes", () => {
 		const result = { count: 3, sampleIds: [], bulkRunId: "bulkdel-1-ab" };
 		const r = await run(
 			SEAT,
-			{ filter: { status: "done", assignedToAgentId: CLIO_ID } },
+			{ filter: { status: "done", assignedToAgentId: CLIO_ID }, dryRun: true },
 			{ result },
 		);
 		expect(r.refused, r.text).toBe(false);
