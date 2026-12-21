@@ -26,7 +26,7 @@ Pass `listNoDuration: true` to also get `noDurationTasks: [{ taskId, assignedTo,
 
 ## `billing_summary_by_project`: billing is closed segments clipped to the period
 
-`totalMinutes` is the sum, per project, of the overlap between each CLOSED work segment (`workSegments[]`, `end` set) and `[from, to]`. The start-to-end span of a task (`completedAt - startedAt`) is never summed, so a task opened in July and closed in September bills only the minutes worked in September. An open segment is never summed. Two rules on `actualMinutes`: a task with NO closed segment, completed inside the period, bills its `actualMinutes` (legacy fallback); and an `actualMinutes` LOWER than the task's clipped segment sum caps it, while a higher one never raises it. A task closed after `to` still counts for the segments it holds inside the period.
+`totalMinutes` is the sum, per project, of the overlap between each CLOSED work segment (`workSegments[]`, `end` set) and `[from, to]`. The start-to-end span of a task (`completedAt - startedAt`) is never summed, so a task opened in July and closed in September bills only the minutes worked in September. An open segment is never summed. Two rules on `actualMinutes`: a task with NO closed segment, completed inside the period, bills its `actualMinutes` (legacy fallback); and an `actualMinutes` LOWER than the task's WHOLE closed-segment sum (all time, unclipped) caps the task as a whole: each period then bills its clipped minutes x `actualMinutes` / whole sum, so a task's periods never sum above its `actualMinutes`. A higher `actualMinutes` never raises it. Prorated minutes are fractional, not rounded. A task closed after `to` still counts for the segments it holds inside the period.
 
 | Field | Meaning |
 |---|---|

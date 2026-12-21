@@ -1034,7 +1034,7 @@ export const BILLING_SUMMARY_BY_PROJECT_TOOL_NAME =
 
 export const BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION =
 	"Billing base per project for done tasks, in minutes. Each task bills its CLOSED work segments, clipped to the period [from, to]; the start-to-end span of a task is never used, so a July-to-September task bills only September. " +
-	"A task with no closed segment bills its actualMinutes (legacy fallback, counted in legacyTaskCount/legacyMinutes). An actualMinutes LOWER than the clipped segment sum caps it; a higher one never raises it. An open segment is not work. " +
+	"A task with no closed segment bills its actualMinutes (legacy fallback, counted in legacyTaskCount/legacyMinutes). An actualMinutes LOWER than the task's whole segment sum caps the whole task, split across periods pro rata; a higher one never raises it. An open segment is not work. " +
 	"WHEN: refacturation base or billed-time audit. " +
 	"project optional. from/to clip the segments (omit both for all up to now); a task completed after `to` still bills its segments inside the period. " +
 	"truncated: true means the scan hit its cap: narrow the period. " +
