@@ -293,7 +293,9 @@ describe("tasks.bulkDelete — who may delete", () => {
 				dryRun: false,
 				callerOrchestrator: "system",
 			}),
-		).rejects.toThrow(/RBAC_DENIED/);
+			// refused upstream by the caller gate (a typed "system" is outside the
+			// org's roster); either refusal code leaves every row in place
+		).rejects.toThrow(/RBAC_DENIED|CALLER_IDENTITY_MISMATCH/);
 		expect(await countRows(t)).toBe(3);
 		const res = await asAgent(t, MEMBER_A, "org-a", "sigma").mutation(
 			api.tasks.bulkDelete,
