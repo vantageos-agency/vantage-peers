@@ -6981,7 +6981,7 @@ export const bulkDelete = mutation({
 			// (the scan already read by that organisation's index; a row stamped with
 			// no tenant is nobody's and is never deleted).
 			if (
-				task.clerkOrgId === undefined ||
+				(task.orgId === undefined && task.clerkOrgId === undefined) ||
 				!sameOrg({ id: task.clerkOrgId }, { id: principal.orgId })
 			) {
 				throw rbacDenied(
