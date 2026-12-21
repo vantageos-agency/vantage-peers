@@ -222,13 +222,25 @@ describe("billingSummaryByProject bills closed segments clipped to the period", 
 		expect(minutesOf(r, "p") ?? 0).toBe(0);
 	});
 
-	test("(d) a legacy task with actualMinutes and no segment contributes 0 and is listed in noTime", async () => {
+	test("(d) a legacy task with actualMinutes and no segment bills its actualMinutes (contract c)", async () => {
 		const t = createT();
-		const id = await seedDone(t, {
+		await seedDone(t, {
 			project: "legacy-p",
 			completedAt: at(9, 10),
 			startedAt: at(9, 10) - 300 * MIN,
 			actualMinutes: 300,
+			durationSource: "legacy",
+		});
+		const r = await summary(t);
+		expect(minutesOf(r, "legacy-p")).toBe(300);
+		expect(r.noTimeCount).toBe(0);
+	});
+
+	test("(d1) a done task with no segment and no actualMinutes is listed in noTime, never summed as 0", async () => {
+		const t = createT();
+		const id = await seedDone(t, {
+			project: "legacy-p",
+			completedAt: at(9, 10),
 			durationSource: "legacy",
 		});
 		const r = await summary(t);
@@ -240,7 +252,7 @@ describe("billingSummaryByProject bills closed segments clipped to the period", 
 		expect(r.noTimeTasksTruncated).toBe(false);
 	});
 
-	test("(d2) legacy minutes are reported apart and are no part of totalMinutes", async () => {
+	test("(d2) legacy minutes are billed beside the segment minutes and reported as their part", async () => {
 		const t = createT();
 		await seedDone(t, {
 			completedAt: at(9, 10),
@@ -255,8 +267,8 @@ describe("billingSummaryByProject bills closed segments clipped to the period", 
 		});
 		const r = await summary(t);
 		const row = r.byProject.find((x) => x.project === "p");
-		expect(row?.totalMinutes).toBe(15);
-		expect(row?.taskCount).toBe(1);
+		expect(row?.totalMinutes).toBe(315);
+		expect(row?.taskCount).toBe(2);
 		expect(row?.legacyTaskCount).toBe(1);
 		expect(row?.legacyMinutes).toBe(300);
 	});
@@ -412,12 +424,11 @@ describe("billingSummaryByProject open segments and tenants", () => {
 		expect(minutesOf(r, "p")).toBe(30);
 	});
 
-	test("(h2) a done task whose only segment is open is a noTime task", async () => {
+	test("(h2) a done task whose only segment is open and has no actualMinutes is a noTime task", async () => {
 		const t = createT();
 		const id = await seedDone(t, {
 			completedAt: at(9, 12),
 			durationSource: "segments",
-			actualMinutes: 500,
 			workSegments: [{ start: at(9, 12, 8) }],
 		});
 		const r = await summary(t);

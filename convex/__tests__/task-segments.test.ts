@@ -256,7 +256,7 @@ describe("task-segments — pause/resume accumulate, never span", () => {
 		expect(task?.durationSource).toBe("legacy");
 	});
 
-	test("(e) billing consolidation sums closed segments and reports legacy rows apart, never summed", async () => {
+	test("(e) billing consolidation sums closed segments and bills a no-segment legacy row from its actualMinutes", async () => {
 		const t = convexTest(schema, modules).withIdentity({
 			subject: "test-service-account-user-id",
 		});
@@ -315,11 +315,12 @@ describe("task-segments — pause/resume accumulate, never span", () => {
 
 		const row = summary.byProject.find((r) => r.project === BILLABLE_PROJECT);
 		expect(row).toBeDefined();
-		// Sums the closed segments (10 + 15 min) — never a start-to-end diff, and
-		// the legacy row (no segment) adds nothing.
-		expect(row?.totalMinutes).toBe(25);
-		expect(row?.taskCount).toBe(1);
-		// Legacy rows are reported apart (their stored span), never folded into the total.
+		// Contract (c): the closed segments (10 + 15 min) bill, never a
+		// start-to-end diff; the legacy row (no segment) bills its stored
+		// actualMinutes (30) as the fallback.
+		expect(row?.totalMinutes).toBe(55);
+		expect(row?.taskCount).toBe(2);
+		// The legacy fallback is reported as the part of the total it supplies.
 		expect(row?.legacyTaskCount).toBe(1);
 		expect(row?.legacyMinutes).toBe(30);
 
