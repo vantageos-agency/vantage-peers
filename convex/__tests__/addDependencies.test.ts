@@ -11,7 +11,7 @@
  */
 
 import { ConvexError } from "convex/values";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
@@ -173,6 +173,8 @@ describe("tasks:update addDependsOn refuses", () => {
 	});
 
 	test("dependsOn still REPLACES (the explicit replace path is unchanged)", async () => {
+		// the replace drops an id, so the door schedules dependencyEdges:reconcile: it is run, not left pending
+		vi.useFakeTimers();
 		const t = createT();
 		await seedFleetAgents(t, ["sigma"]);
 		const a = await makeTask(t, "A");
@@ -180,6 +182,8 @@ describe("tasks:update addDependsOn refuses", () => {
 		const task = await makeTask(t, "T", [a]);
 		await t.mutation(api.tasks.update, { taskId: task, dependsOn: [b], callerOrchestrator: "sigma" });
 		expect(await depsOf(t, task)).toEqual([b]);
+		await t.finishAllScheduledFunctions(vi.runAllTimers);
+		vi.useRealTimers();
 	});
 
 	test("a cycle (A depends on T; adding A to T)", async () => {
