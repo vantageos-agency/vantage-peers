@@ -9590,9 +9590,6 @@ EXAMPLE: list_diaries orchestrator='beta' limit=10.`,
 
 	// ── update_briefing_note ────────────────────────────────────────────────────
 
-	// oracle-justified: the boundary key differs from create_briefing_note only in the name of the actor argument:
-	//   update binds the editing caller (callerOrchestrator), create binds the note's author
-	//   (createdBy); both are `from` scope checked by decideActingClaim.
 	defineTool(
 		server,
 		authCtx,
