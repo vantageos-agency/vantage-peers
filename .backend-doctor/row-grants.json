@@ -1,0 +1,11 @@
+{
+  "tables": {
+    "missions": {
+      "creator": "createdById",
+      "grants": [
+        { "field": "pilotId", "read": true, "write": true, "delete": false, "share": "creator" }
+      ],
+      "tierReach": "none"
+    }
+  }
+}
