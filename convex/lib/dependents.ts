@@ -43,7 +43,10 @@ import { rbacDenied } from "./inboxReader";
 import { fleetOperatorRef } from "./operatorOrg";
 import { closeTrailingSegmentOnExit } from "./taskClosureGate";
 
-export const dependentsActionValidator = v.union(v.literal("cancel"), v.literal("unlink"));
+export const dependentsActionValidator = v.union(
+	v.literal("cancel"),
+	v.literal("unlink"),
+);
 export type DependentsAction = "cancel" | "unlink";
 
 export const DEPENDENTS_SCAN_BUDGET = 3000;
@@ -66,7 +69,9 @@ async function loadLiveDependents(
 		let scanned = 0;
 		for await (const row of ctx.db
 			.query("tasks")
-			.withIndex("by_orgId_status", (q) => q.eq("orgId", orgId).eq("status", status))) {
+			.withIndex("by_orgId_status", (q) =>
+				q.eq("orgId", orgId).eq("status", status),
+			)) {
 			if (++scanned > DEPENDENTS_SCAN_BUDGET) {
 				throw new ConvexError(
 					`DEPENDENTS_SCAN_TOO_LARGE: more than ${DEPENDENTS_SCAN_BUDGET} ${status} tasks in this organisation — the dependents cannot be listed in one transaction, so the close is refused rather than decided on part of the table — ${JSON.stringify({ status, budget: DEPENDENTS_SCAN_BUDGET })}`,
@@ -83,7 +88,9 @@ async function loadLiveDependents(
 }
 
 /** The live dependents of a task, of the tenant the closing task belongs to. */
-type DependentsLookup = (parentId: Doc<"tasks">["_id"]) => Promise<Doc<"tasks">[]>;
+type DependentsLookup = (
+	parentId: Doc<"tasks">["_id"],
+) => Promise<Doc<"tasks">[]>;
 
 /** Reads the dependents of a task from its edges, one parent at a time. */
 function edgeLookup(
@@ -105,7 +112,11 @@ function edgeLookup(
 		const live: Doc<"tasks">[] = [];
 		for (const edge of edges) {
 			const child = await ctx.db.get(edge.childId);
-			if (child === null || !(LIVE_STATUSES as readonly string[]).includes(child.status)) continue;
+			if (
+				child === null ||
+				!(LIVE_STATUSES as readonly string[]).includes(child.status)
+			)
+				continue;
 			// An edge is a pointer, dependsOn is the fact: a stale edge names no dependent.
 			if (!(child.dependsOn ?? []).includes(parentId)) continue;
 			// Another organisation's row is never named, decided on or written.
@@ -156,8 +167,13 @@ export async function settleDependents(
 
 	if (action === undefined) {
 		const named = direct.slice(0, DEPENDENTS_NAMED_CAP);
-		const list = named.map((d) => `${d._id} ("${d.title}", ${d.status})`).join("; ");
-		const more = direct.length > named.length ? ` and ${direct.length - named.length} more` : "";
+		const list = named
+			.map((d) => `${d._id} ("${d.title}", ${d.status})`)
+			.join("; ");
+		const more =
+			direct.length > named.length
+				? ` and ${direct.length - named.length} more`
+				: "";
 		throw new ConvexError(
 			`DEPENDENTS_REQUIRE_DECISION: task ${parent._id} is being ${args.outcome} and ${direct.length} live task(s) depend on it: ${list}${more}. A task that depends on a ${args.outcome} task never becomes startable. Say what happens to them: dependentsAction="unlink" removes this id from their dependsOn, dependentsAction="cancel" cancels them too. If the work was in fact delivered, close the task done (complete_task), never cancelled — ${JSON.stringify({ door: args.door, taskId: parent._id, dependents: named.map((d) => d._id), count: direct.length })}`,
 		);
@@ -169,7 +185,10 @@ export async function settleDependents(
 		}
 		for (const dep of direct) {
 			const remaining = (dep.dependsOn ?? []).filter((id) => id !== parent._id);
-			await ctx.db.patch(dep._id, { dependsOn: remaining, updatedAt: args.now });
+			await ctx.db.patch(dep._id, {
+				dependsOn: remaining,
+				updatedAt: args.now,
+			});
 			await syncEdgesOfChild(ctx, dep._id, remaining);
 		}
 		return { affected: direct.length };
@@ -202,14 +221,23 @@ export async function settleDependents(
 			updatedAt: args.now,
 			queueRank: undefined,
 		};
-		const closed = closeTrailingSegmentOnExit(dep, dep.status, "cancelled", args.now);
+		const closed = closeTrailingSegmentOnExit(
+			dep,
+			dep.status,
+			"cancelled",
+			args.now,
+		);
 		if (closed !== undefined) patch.workSegments = closed;
 		await ctx.db.patch(dep._id, patch);
 	}
 	return { affected: order.length };
 }
 
-function dependentDenied(args: SettleDependentsArgs, dep: Doc<"tasks">, verb: string): ConvexError<string> {
+function dependentDenied(
+	args: SettleDependentsArgs,
+	dep: Doc<"tasks">,
+	verb: string,
+): ConvexError<string> {
 	// The one RBAC_DENIED constructor of the inbox/task readers (inboxReader.rbacDenied),
 	// never an open-coded refusal string.
 	return rbacDenied(
