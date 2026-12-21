@@ -94,17 +94,20 @@ async function seedFillers(t: T, n: number): Promise<void> {
 }
 
 /**
- * Declares the edge backfill complete. At the pre-fix tree the door does not exist and the
- * helper does nothing, so the RED run fails on the defect itself, not on a missing helper.
+ * Declares the edge backfill complete. The pre-fix tree has no such module (the api object
+ * answers for any path, the call itself raises "Could not find module"); the helper then does
+ * nothing, so the RED run fails on the defect itself and not on a missing door.
  */
 async function markEdgesBackfilled(t: T): Promise<void> {
-	const door = (
-		internal as unknown as {
-			migrations?: { dependencyEdges?: { markComplete?: unknown } };
-		}
-	).migrations?.dependencyEdges?.markComplete;
-	if (door === undefined) return;
-	await t.mutation(door as never, {} as never);
+	try {
+		await t.mutation(
+			(internal as unknown as { migrations: { dependencyEdges: { markComplete: never } } }).migrations
+				.dependencyEdges.markComplete,
+			{} as never,
+		);
+	} catch (e) {
+		if (!String((e as Error).message).includes("Could not find module")) throw e;
+	}
 }
 
 /** Inserts an edge directly (a legacy-shaped row the migration or a writer would have made); a tree without the table skips it. */
@@ -354,7 +357,7 @@ describe("W: every writer of dependsOn keeps the edges equal to it", () => {
 		const keep = await create(t, "keep");
 		const parent = await create(t, "parent");
 		const child = await create(t, "child", [parent, keep]);
-		expect(await cancel(t, parent, { dependentsAction: "unlink" })).toBeNull();
+		expect(await cancel(t, parent, { dependentsAction: "unlink", callerOrchestrator: "sigma" })).toBeNull();
 		expect(await dependsOnOf(t, child)).toEqual([keep]);
 		expect(await edgePairs(t)).toEqual([`${keep}>${child}`]);
 	});
