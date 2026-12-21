@@ -6867,7 +6867,7 @@ export const getBulkCompleteRun = query({
 //     never summed.
 //   - A task with NO closed segment completed inside the period bills its
 //     actualMinutes (legacy fallback).
-//   - An actualMinutes LOWER than the task's clipped segment sum caps it; one
+//   - An actualMinutes LOWER than the task's WHOLE closed-segment sum caps the task as a whole, split across periods pro rata; one
 //     at or above it never raises it. Nothing is rounded up to be safe.
 //   - A single closed segment longer than the configured ceiling (RAW length,
 //     before clipping) is not summed; it is listed in `toCorrect`. The ceiling
@@ -7003,8 +7003,13 @@ function rawTaskSpans(task: {
  *    longer than the ceiling is held back (heldBack), not summed;
  *  - no closed segment at all: its stored actualMinutes (legacy fallback),
  *    when the task completed inside the period;
- *  - an actualMinutes attestation LOWER than the clipped segment sum caps it;
- *    one at or above it never raises it. An open segment is never work.
+ *  - an actualMinutes attestation LOWER than the task's WHOLE closed-segment
+ *    sum (unclipped, all time, ceiling-held segments left out) caps the task as
+ *    a whole; each period then bills its clipped minutes x attested / whole, so
+ *    the periods of one task never sum above the attestation. One at or above
+ *    the whole sum never raises it. An open segment is never work.
+ * The prorated minutes are NOT rounded: totalMinutes is already a fractional
+ * figure, and rounding each period could push the sum above the attestation.
  * Pure: reads only the row it is given.
  */
 function billTaskForPeriod(
@@ -7027,10 +7032,12 @@ function billTaskForPeriod(
 	const heldBack: Array<{ segmentStart: number; segmentEnd: number; rawMinutes: number }> = [];
 	const billedSpans: SpanMs[] = [];
 	let segmentMs = 0;
+	let wholeMs = 0;
 	for (const seg of segments) {
 		const overlapMs = clippedOverlapMs(seg.start, seg.end, from, to);
 		const rawMinutes = minutesBetween(seg.start, seg.end);
 		const aberrant = ceilingMinutes !== null && rawMinutes > ceilingMinutes;
+		if (!aberrant) wholeMs += seg.end - seg.start;
 		if (overlapMs > 0 && aberrant) {
 			heldBack.push({ segmentStart: seg.start, segmentEnd: seg.end, rawMinutes });
 		}
@@ -7046,8 +7053,11 @@ function billTaskForPeriod(
 	const hasClosed = segments.length > 0;
 
 	const fallback = !hasClosed && completedInPeriod && attested !== undefined && attested > 0;
-	const capped = attested !== undefined && hasClosed && attested * 60_000 < segmentMs;
-	const billedMs = fallback ? (attested ?? 0) * 60_000 : capped ? (attested ?? 0) * 60_000 : segmentMs;
+	const attestedMs = (attested ?? 0) * 60_000;
+	const capped = attested !== undefined && hasClosed && wholeMs > 0 && attestedMs < wholeMs;
+	// capped: this period's share of the attested total, multiplied before it
+	// is divided so a whole-number split stays exact.
+	const billedMs = fallback ? attestedMs : capped ? (segmentMs * attestedMs) / wholeMs : segmentMs;
 	const contributes = billedMs > 0;
 	// On the clock only when the spans reproduce the billed minutes. A capped
 	// task's segments say more than was billed, so it is never placed.
