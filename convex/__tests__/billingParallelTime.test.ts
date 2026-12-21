@@ -259,9 +259,12 @@ describe("Minos REVISE #1909 B1/B2 — overlap is parallelism only, never roundi
 			vi.useRealTimers();
 			const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
 			const row = summary.byProject.find((r) => r.project === PROJECT);
-			expect(row?.totalMinutes).toBe(10);
+			// Contract (c): the segments bill (10 x 30 s = 5 min); each task's
+			// attested actualMinutes rounds up to 1, and an attestation above the
+			// segment sum never raises it.
+			expect(row?.totalMinutes).toBe(5);
 			expect(row?.overlapMinutes).toBe(0);
-			expect(row?.wallClockMinutes).toBe(10);
+			expect(row?.wallClockMinutes).toBe(5);
 			expect(row?.wallClockUnmeasuredTaskCount).toBe(0);
 		} finally {
 			vi.useRealTimers();
@@ -380,10 +383,12 @@ describe("Minos REVISE #1909 B1/B2 — overlap is parallelism only, never roundi
 		});
 		const summary = await t.query(api.tasks.billingSummaryByProject, PERIOD);
 		const row = summary.byProject.find((r) => r.project === PROJECT);
-		expect(row?.totalMinutes).toBe(95);
+		// Contract (c): the typed 90 sits ABOVE its 30 minute segment and never
+		// raises it (30 bills); the typed 5 sits below its segment and caps it (5).
+		expect(row?.totalMinutes).toBe(35);
 		expect(row?.wallClockUnmeasuredTaskCount).toBe(2);
 		expect(row?.overlapMinutes).toBe(0);
-		expect(row?.wallClockMinutes).toBe(95);
+		expect(row?.wallClockMinutes).toBe(35);
 		for (const r of summary.byProject) {
 			expect(r.overlapMinutes).toBeGreaterThanOrEqual(0);
 		}
