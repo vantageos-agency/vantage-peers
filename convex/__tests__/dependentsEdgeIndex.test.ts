@@ -184,14 +184,14 @@ const fail = (t: T, id: string, extra: Record<string, unknown> = {}) =>
 		.then(() => null)
 		.catch((e: unknown) => e);
 
-const create = (t: T, title: string, dependsOn?: Id<"tasks">[]) =>
+const create = (t: T, title: string, dependsOn?: Id<"tasks">[], createdBy = "sigma") =>
 	svc(t).mutation(api.tasks.create, {
 		project: "test-project",
 		title,
 		assignedTo: "sigma",
 		priority: "medium",
 		status: "todo",
-		createdBy: "sigma",
+		createdBy,
 		...(dependsOn === undefined ? {} : { dependsOn }),
 	} as never) as Promise<Id<"tasks">>;
 
@@ -203,7 +203,7 @@ describe("D1/D2: an organisation with 3001 todo tasks can still cancel and fail"
 			await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 			await seedFillers(t, BIG);
 			const parent = await seedTask(t, { title: "parent", status: "todo" });
-			const child = await create(t, "child", [parent]);
+			const child = await create(t, "child", [parent], "pi");
 			await markEdgesBackfilled(t);
 
 			const refused = refusalText(await cancel(t, parent));
@@ -226,8 +226,8 @@ describe("D1/D2: an organisation with 3001 todo tasks can still cancel and fail"
 			await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 			await seedFillers(t, BIG);
 			const parent = await seedTask(t, { title: "parent", status: "todo" });
-			const child = await create(t, "child", [parent]);
-			const grand = await create(t, "grandchild", [child]);
+			const child = await create(t, "child", [parent], "pi");
+			const grand = await create(t, "grandchild", [child], "pi");
 			await markEdgesBackfilled(t);
 
 			expect(await cancel(t, parent, { dependentsAction: "cancel" })).toBeNull();
