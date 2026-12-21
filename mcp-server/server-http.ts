@@ -52,6 +52,7 @@ import {
 	resolveClerkSessionForFormPost,
 	resolveClerkSessionFromRequest,
 } from "@vantageos/cloud-identity/clerk-handshake";
+import { buildProtectedResourceMetadata } from "@vantageos/mcp-auth-kit/protected-resource-metadata";
 import { ConvexHttpClient } from "convex/browser";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
@@ -67,8 +68,6 @@ import {
 	unattributedClaimSummary,
 } from "./src/auth.js";
 import { selectConvexClientForRequest } from "./src/authenticatedConvexClient.js";
-import { createDoorClient, verifiedCallerOf } from "./src/doorCall.js";
-import { registerEventsWire } from "./src/events/adapter.js";
 import {
 	type AuthorizeRuntime,
 	buildAuthorizeRuntime,
@@ -95,6 +94,8 @@ import {
 } from "./src/brand.js";
 import { buildCommit } from "./src/buildIdentity.js";
 import { isClientMetadataUrl } from "./src/clientMetadataDocument.js";
+import { createDoorClient, verifiedCallerOf } from "./src/doorCall.js";
+import { registerEventsWire } from "./src/events/adapter.js";
 import {
 	isBrowserLandingRequest,
 	landingPageResponse,
@@ -374,14 +375,20 @@ export const OFFLINE_ACCESS_SCOPE = "offline_access";
 const OAUTH_AS_SCOPES_SUPPORTED = ["mcp:full", OFFLINE_ACCESS_SCOPE];
 const RESOURCE_SCOPES_SUPPORTED = ["mcp:full"];
 
+// The document is built by the fleet kit (@vantageos/mcp-auth-kit), PER
+// REQUEST from the host-derived issuer (Day-107, PR #875): never static config.
 function protectedResourceMetadata(req: Request) {
 	const issuer = resolveIssuer(req);
-	return {
+	const { bearer_methods_supported, ...rest } = buildProtectedResourceMetadata({
 		resource: `${issuer}${MCP_RESOURCE_PATH}`,
-		authorization_servers: [issuer],
-		scopes_supported: RESOURCE_SCOPES_SUPPORTED,
-		bearer_methods_supported: ["header"],
-	};
+		authorizationServers: [issuer],
+		scopesSupported: RESOURCE_SCOPES_SUPPORTED,
+		bearerMethodsSupported: ["header"],
+	});
+	// The kit (0.2.0) serialises bearer_methods_supported before
+	// scopes_supported; production has always served it last. Moving that one
+	// key keeps the response byte-identical to the live document.
+	return { ...rest, bearer_methods_supported };
 }
 
 app.get("/.well-known/oauth-protected-resource", (c) =>
