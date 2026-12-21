@@ -33,10 +33,10 @@
 //   DEPENDENTS_CASCADE_CAP   dependents one "cancel" may retire in total.
 // Another organisation's rows are never read for a decision, named or written.
 
+import { sameTenantStamp } from "@vantageos/cloud-identity";
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { sameTenantStamp } from "@vantageos/cloud-identity";
 import { orgRefOfRow } from "./authOrgMapping";
 import { edgeBackfillComplete, syncEdgesOfChild } from "./dependencyEdges";
 import { rbacDenied } from "./inboxReader";

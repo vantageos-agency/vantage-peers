@@ -21,7 +21,9 @@ import type { DatabaseReader, MutationCtx } from "../_generated/server";
 const EDGES_OF_CHILD_CAP = 8192;
 
 /** The distinct ids of a dependsOn array, first occurrence first. */
-export function distinctIds(ids: ReadonlyArray<Id<"tasks">> | undefined): Id<"tasks">[] {
+export function distinctIds(
+	ids: ReadonlyArray<Id<"tasks">> | undefined,
+): Id<"tasks">[] {
 	return [...new Set(ids ?? [])];
 }
 
@@ -43,12 +45,16 @@ export async function syncEdgesOfChild(
 	}
 	const kept = new Set<string>();
 	for (const edge of present) {
-		if (wanted.has(edge.parentId) && !kept.has(edge.parentId)) kept.add(edge.parentId);
+		if (wanted.has(edge.parentId) && !kept.has(edge.parentId))
+			kept.add(edge.parentId);
 		else await ctx.db.delete(edge._id);
 	}
 	for (const parentId of wanted) {
 		if (!kept.has(parentId)) {
-			await ctx.db.insert("task_dependency_edges", { parentId: parentId as Id<"tasks">, childId });
+			await ctx.db.insert("task_dependency_edges", {
+				parentId: parentId as Id<"tasks">,
+				childId,
+			});
 		}
 	}
 }
@@ -65,11 +71,16 @@ export async function insertEdgesFor(
 }
 
 /** Deletes the edges of a task that is being deleted (its own dependsOn goes with the row). */
-export async function removeEdgesOfChild(ctx: MutationCtx, childId: Id<"tasks">): Promise<void> {
+export async function removeEdgesOfChild(
+	ctx: MutationCtx,
+	childId: Id<"tasks">,
+): Promise<void> {
 	await syncEdgesOfChild(ctx, childId, []);
 }
 
 /** Has the backfill marker been written? While it has not, the edge set may be incomplete. */
-export async function edgeBackfillComplete(db: DatabaseReader): Promise<boolean> {
+export async function edgeBackfillComplete(
+	db: DatabaseReader,
+): Promise<boolean> {
 	return (await db.query("task_dependency_edge_backfill").first()) !== null;
 }

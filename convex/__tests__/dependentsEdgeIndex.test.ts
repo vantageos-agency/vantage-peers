@@ -22,7 +22,10 @@ import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import {
+	insertTaskRow,
+	seedFleetAgents,
+} from "../../tests/lib/seedFleetAgents";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -38,12 +41,20 @@ const modules = Object.fromEntries(
 
 const makeT = () => convexTest(schema, modules);
 type T = ReturnType<typeof makeT>;
-const svc = (t: T) => t.withIdentity({ subject: "test-service-account-user-id" });
+const svc = (t: T) =>
+	t.withIdentity({ subject: "test-service-account-user-id" });
 
 const BIG = 3001;
 const SLOW = 120_000;
 
-type Status = "todo" | "in_progress" | "blocked" | "review" | "done" | "cancelled" | "failed";
+type Status =
+	| "todo"
+	| "in_progress"
+	| "blocked"
+	| "review"
+	| "done"
+	| "cancelled"
+	| "failed";
 
 async function seedTask(
 	t: T,
@@ -101,23 +112,32 @@ async function seedFillers(t: T, n: number): Promise<void> {
 async function markEdgesBackfilled(t: T): Promise<void> {
 	try {
 		await t.mutation(
-			(internal as unknown as { migrations: { dependencyEdges: { markComplete: never } } }).migrations
-				.dependencyEdges.markComplete,
+			(
+				internal as unknown as {
+					migrations: { dependencyEdges: { markComplete: never } };
+				}
+			).migrations.dependencyEdges.markComplete,
 			{} as never,
 		);
 	} catch (e) {
-		if (!String((e as Error).message).includes("Could not find module")) throw e;
+		if (!String((e as Error).message).includes("Could not find module"))
+			throw e;
 	}
 }
 
 /** Inserts an edge directly (a legacy-shaped row the migration or a writer would have made); a tree without the table skips it. */
-async function seedEdge(t: T, parentId: string, childId: string): Promise<void> {
+async function seedEdge(
+	t: T,
+	parentId: string,
+	childId: string,
+): Promise<void> {
 	await t
 		.run(async (ctx) => {
-			await (ctx.db as unknown as { insert: (table: string, doc: unknown) => Promise<unknown> }).insert(
-				"task_dependency_edges",
-				{ parentId, childId },
-			);
+			await (
+				ctx.db as unknown as {
+					insert: (table: string, doc: unknown) => Promise<unknown>;
+				}
+			).insert("task_dependency_edges", { parentId, childId });
 		})
 		.catch(() => undefined);
 }
@@ -126,7 +146,9 @@ async function edgePairs(t: T): Promise<string[]> {
 	return await t.run(async (ctx) => {
 		const rows = await (
 			ctx.db as unknown as {
-				query: (table: string) => { collect: () => Promise<Array<{ parentId: string; childId: string }>> };
+				query: (table: string) => {
+					collect: () => Promise<Array<{ parentId: string; childId: string }>>;
+				};
 			}
 		)
 			.query("task_dependency_edges")
@@ -151,9 +173,15 @@ async function expectEdgesEqualDependsOn(t: T): Promise<void> {
 }
 
 const dependsOnOf = (t: T, id: string) =>
-	t.run(async (ctx) => ((await ctx.db.get(id as never)) as { dependsOn?: string[] }).dependsOn);
+	t.run(
+		async (ctx) =>
+			((await ctx.db.get(id as never)) as { dependsOn?: string[] }).dependsOn,
+	);
 const statusOf = (t: T, id: string) =>
-	t.run(async (ctx) => ((await ctx.db.get(id as never)) as { status: string }).status);
+	t.run(
+		async (ctx) =>
+			((await ctx.db.get(id as never)) as { status: string }).status,
+	);
 
 const refusalText = (err: unknown): string => {
 	expect(err).toBeInstanceOf(ConvexError);
@@ -184,7 +212,12 @@ const fail = (t: T, id: string, extra: Record<string, unknown> = {}) =>
 		.then(() => null)
 		.catch((e: unknown) => e);
 
-const create = (t: T, title: string, dependsOn?: Id<"tasks">[], createdBy = "sigma") =>
+const create = (
+	t: T,
+	title: string,
+	dependsOn?: Id<"tasks">[],
+	createdBy = "sigma",
+) =>
 	svc(t).mutation(api.tasks.create, {
 		project: "test-project",
 		title,
@@ -211,7 +244,9 @@ describe("D1/D2: an organisation with 3001 todo tasks can still cancel and fail"
 			expect(refused).toContain(child);
 			expect(await statusOf(t, parent)).toBe("todo");
 
-			expect(await cancel(t, parent, { dependentsAction: "unlink" })).toBeNull();
+			expect(
+				await cancel(t, parent, { dependentsAction: "unlink" }),
+			).toBeNull();
 			expect(await statusOf(t, parent)).toBe("cancelled");
 			expect(await dependsOnOf(t, child)).toEqual([]);
 			expect(await edgePairs(t)).toEqual([]);
@@ -230,7 +265,9 @@ describe("D1/D2: an organisation with 3001 todo tasks can still cancel and fail"
 			const grand = await create(t, "grandchild", [child], "pi");
 			await markEdgesBackfilled(t);
 
-			expect(await cancel(t, parent, { dependentsAction: "cancel" })).toBeNull();
+			expect(
+				await cancel(t, parent, { dependentsAction: "cancel" }),
+			).toBeNull();
 			expect(await statusOf(t, child)).toBe("cancelled");
 			expect(await statusOf(t, grand)).toBe("cancelled");
 		},
@@ -243,7 +280,11 @@ describe("D1/D2: an organisation with 3001 todo tasks can still cancel and fail"
 			const t = makeT();
 			await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 			await seedFillers(t, BIG);
-			const parent = await seedTask(t, { title: "parent", status: "in_progress", assignedTo: "sigma" });
+			const parent = await seedTask(t, {
+				title: "parent",
+				status: "in_progress",
+				assignedTo: "sigma",
+			});
 			const child = await create(t, "child", [parent]);
 			await markEdgesBackfilled(t);
 
@@ -264,7 +305,11 @@ describe("D1/D2: an organisation with 3001 todo tasks can still cancel and fail"
 		const t = makeT();
 		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 		const parent = await seedTask(t, { title: "parent", status: "todo" });
-		const closed = await seedTask(t, { title: "closed", status: "done", dependsOn: [parent] });
+		const closed = await seedTask(t, {
+			title: "closed",
+			status: "done",
+			dependsOn: [parent],
+		});
 		const foreign = await seedTask(t, {
 			title: "foreign",
 			status: "todo",
@@ -286,7 +331,11 @@ describe("D1/D2: an organisation with 3001 todo tasks can still cancel and fail"
 	test("(e) a decision-less fail names the dependent the lookup found through its edge", async () => {
 		const t = makeT();
 		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
-		const parent = await seedTask(t, { title: "parent", status: "in_progress", assignedTo: "sigma" });
+		const parent = await seedTask(t, {
+			title: "parent",
+			status: "in_progress",
+			assignedTo: "sigma",
+		});
 		const child = await create(t, "child", [parent]);
 		await markEdgesBackfilled(t);
 		expect(refusalText(await fail(t, parent))).toContain(child);
@@ -300,8 +349,18 @@ describe("D4: a dependent without orgId is surfaced", () => {
 		// The parent carries slug AND id of the operator organisation (where the seeded agents live);
 		// the child carries the id only, the shape measured on prod (k17ec84vz0vs6zmegw3vszqmj98mhf1p).
 		const clerkOrgId = testClerkOrgId("fleet-operator");
-		const parent = await seedTask(t, { title: "parent", status: "todo", orgId: "fleet-operator", clerkOrgId });
-		const child = await seedTask(t, { title: "no orgId", status: "todo", clerkOrgId, dependsOn: [parent] });
+		const parent = await seedTask(t, {
+			title: "parent",
+			status: "todo",
+			orgId: "fleet-operator",
+			clerkOrgId,
+		});
+		const child = await seedTask(t, {
+			title: "no orgId",
+			status: "todo",
+			clerkOrgId,
+			dependsOn: [parent],
+		});
 		await seedEdge(t, parent, child);
 		await markEdgesBackfilled(t);
 
@@ -334,7 +393,9 @@ describe("W: every writer of dependsOn keeps the edges equal to it", () => {
 			callerOrchestrator: "sigma",
 			addDependsOn: [c, b],
 		} as never);
-		expect(await edgePairs(t)).toEqual([`${b}>${child}`, `${c}>${child}`].sort());
+		expect(await edgePairs(t)).toEqual(
+			[`${b}>${child}`, `${c}>${child}`].sort(),
+		);
 		await expectEdgesEqualDependsOn(t);
 
 		await svc(t).mutation(api.tasks.update, {
@@ -359,7 +420,12 @@ describe("W: every writer of dependsOn keeps the edges equal to it", () => {
 		const keep = await create(t, "keep");
 		const parent = await create(t, "parent");
 		const child = await create(t, "child", [parent, keep]);
-		expect(await cancel(t, parent, { dependentsAction: "unlink", callerOrchestrator: "sigma" })).toBeNull();
+		expect(
+			await cancel(t, parent, {
+				dependentsAction: "unlink",
+				callerOrchestrator: "sigma",
+			}),
+		).toBeNull();
 		expect(await dependsOnOf(t, child)).toEqual([keep]);
 		expect(await edgePairs(t)).toEqual([`${keep}>${child}`]);
 	});
@@ -369,7 +435,10 @@ describe("W: every writer of dependsOn keeps the edges equal to it", () => {
 		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 		const parent = await create(t, "parent");
 		const child = await create(t, "child", [parent]);
-		await svc(t).mutation(api.tasks.deleteTask, { taskId: child, callerOrchestrator: "sigma" } as never);
+		await svc(t).mutation(api.tasks.deleteTask, {
+			taskId: child,
+			callerOrchestrator: "sigma",
+		} as never);
 		expect(await edgePairs(t)).toEqual([]);
 	});
 
@@ -379,7 +448,10 @@ describe("W: every writer of dependsOn keeps the edges equal to it", () => {
 		const root = await create(t, "root");
 		const middle = await create(t, "middle", [root]);
 		const leaf = await create(t, "leaf", [middle]);
-		await t.mutation(internal.erase.eraseRowFleet, { table: "tasks", rowId: middle } as never);
+		await t.mutation(internal.erase.eraseRowFleet, {
+			table: "tasks",
+			rowId: middle,
+		} as never);
 		expect(await dependsOnOf(t, leaf)).toEqual([]);
 		await expectEdgesEqualDependsOn(t);
 		expect(await edgePairs(t)).toEqual([]);
@@ -405,11 +477,16 @@ describe("W: every writer of dependsOn keeps the edges equal to it", () => {
 			],
 			createdBy: "pi",
 		} as never);
-		const { taskIds } = (await svc(t).mutation(api.missionTemplates.instantiateTemplateIntoMission, {
-			templateName: "edge-template",
-			missionId,
-		} as never)) as { taskIds: string[] };
-		expect(await edgePairs(t)).toEqual([`${taskIds[0]}>${taskIds[2]}`, `${taskIds[1]}>${taskIds[2]}`].sort());
+		const { taskIds } = (await svc(t).mutation(
+			api.missionTemplates.instantiateTemplateIntoMission,
+			{
+				templateName: "edge-template",
+				missionId,
+			} as never,
+		)) as { taskIds: string[] };
+		expect(await edgePairs(t)).toEqual(
+			[`${taskIds[0]}>${taskIds[2]}`, `${taskIds[1]}>${taskIds[2]}`].sort(),
+		);
 		await expectEdgesEqualDependsOn(t);
 	});
 });
@@ -425,18 +502,36 @@ type InventoryPage = {
 	isDone: boolean;
 	continueCursor: string;
 };
-type BackfillPage = { scanned: number; inserted: number; isDone: boolean; continueCursor: string };
+type BackfillPage = {
+	scanned: number;
+	inserted: number;
+	isDone: boolean;
+	continueCursor: string;
+};
 
 const migration = (name: string) =>
-	(internal as unknown as { migrations: { dependencyEdges: Record<string, never> } }).migrations
-		.dependencyEdges[name];
+	(
+		internal as unknown as {
+			migrations: { dependencyEdges: Record<string, never> };
+		}
+	).migrations.dependencyEdges[name];
 
 async function inventoryTotals(t: T) {
-	const total = { scanned: 0, tasksWithDependsOn: 0, expectedEdges: 0, presentEdges: 0, missingEdges: 0, staleEdges: 0 };
+	const total = {
+		scanned: 0,
+		tasksWithDependsOn: 0,
+		expectedEdges: 0,
+		presentEdges: 0,
+		missingEdges: 0,
+		staleEdges: 0,
+	};
 	const missing: Array<{ childId: string; parentId: string }> = [];
 	let cursor: string | null = null;
 	for (let guard = 0; guard < 50; guard++) {
-		const page = (await t.query(migration("inventory"), { cursor, numItems: 2 } as never)) as InventoryPage;
+		const page = (await t.query(migration("inventory"), {
+			cursor,
+			numItems: 2,
+		} as never)) as InventoryPage;
 		total.scanned += page.scanned;
 		total.tasksWithDependsOn += page.tasksWithDependsOn;
 		total.expectedEdges += page.expectedEdges;
@@ -454,7 +549,10 @@ async function backfillAll(t: T): Promise<number> {
 	let inserted = 0;
 	let cursor: string | null = null;
 	for (let guard = 0; guard < 50; guard++) {
-		const page = (await t.mutation(migration("backfill"), { cursor, numItems: 2 } as never)) as BackfillPage;
+		const page = (await t.mutation(migration("backfill"), {
+			cursor,
+			numItems: 2,
+		} as never)) as BackfillPage;
 		inserted += page.inserted;
 		if (page.isDone) return inserted;
 		cursor = page.continueCursor;
@@ -467,8 +565,16 @@ describe("M: the edge backfill", () => {
 		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 		const p1 = await seedTask(t, { title: "p1", status: "todo" });
 		const p2 = await seedTask(t, { title: "p2", status: "todo" });
-		const c1 = await seedTask(t, { title: "c1", status: "todo", dependsOn: [p1, p2] });
-		const c2 = await seedTask(t, { title: "c2", status: "blocked", dependsOn: [p1] });
+		const c1 = await seedTask(t, {
+			title: "c1",
+			status: "todo",
+			dependsOn: [p1, p2],
+		});
+		const c2 = await seedTask(t, {
+			title: "c2",
+			status: "blocked",
+			dependsOn: [p1],
+		});
 		await seedTask(t, { title: "plain", status: "todo" });
 		return { p1, p2, c1, c2 };
 	}
@@ -521,7 +627,9 @@ describe("M: the edge backfill", () => {
 		await t.mutation(migration("markComplete"), {} as never);
 		let guard = 0;
 		for (; guard < 50; guard++) {
-			const r = (await t.mutation(migration("rollback"), { numItems: 2 } as never)) as { deleted: number; isDone: boolean };
+			const r = (await t.mutation(migration("rollback"), {
+				numItems: 2,
+			} as never)) as { deleted: number; isDone: boolean };
 			if (r.isDone) break;
 		}
 		expect(await edgePairs(t)).toEqual([]);
@@ -532,7 +640,10 @@ describe("M: the edge backfill", () => {
 		const t = makeT();
 		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 		const parent = await seedTask(t, { title: "parent", status: "todo" });
-		const notDependent = await seedTask(t, { title: "not a dependent", status: "todo" });
+		const notDependent = await seedTask(t, {
+			title: "not a dependent",
+			status: "todo",
+		});
 		await seedEdge(t, parent, notDependent);
 		await markEdgesBackfilled(t);
 		const inv = await inventoryTotals(t);
@@ -548,8 +659,14 @@ describe("M: the edge backfill", () => {
 			await seedFleetAgents(t, ["sigma", "pi", "eta"]);
 			await seedFillers(t, BIG);
 			const parent = await seedTask(t, { title: "parent", status: "todo" });
-			await seedTask(t, { title: "child", status: "todo", dependsOn: [parent] });
-			expect(refusalText(await cancel(t, parent))).toContain("DEPENDENTS_SCAN_TOO_LARGE");
+			await seedTask(t, {
+				title: "child",
+				status: "todo",
+				dependsOn: [parent],
+			});
+			expect(refusalText(await cancel(t, parent))).toContain(
+				"DEPENDENTS_SCAN_TOO_LARGE",
+			);
 		},
 		SLOW,
 	);
