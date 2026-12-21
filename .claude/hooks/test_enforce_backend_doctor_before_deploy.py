@@ -653,6 +653,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "8631fbcaee95a210d4890e4c36514de51111db0d",
             # R-5 62 -> 61, the tasks-table R-37 justifications re-derived into the oracle (list_tasks_by_mission), re-measured with 0.14.0 at tree 671ecb5d (task k172jz96vktrm75ad6sh8936bh8mh0kc)
             "671ecb5d23a6804ae1244f26ae226a26955c3697",
+            # CR-2 231 -> 230, CR-3 13 -> 12, no argument-borne agent credential, PR #1905, re-measured with 0.14.0 at tree bd9c7af1 (task k176mdst6cm8ybvmgymrajc97x8m9acj)
+            "bd9c7af1bf9f1acab9acb43bb5c50bc80eadcba3",
         }
         line = entry["output_line"]
         # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as

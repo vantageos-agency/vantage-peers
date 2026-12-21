@@ -70,11 +70,11 @@
 			"modules": {}
 		},
 		"CR-2": {
-			"count": 231,
-			"measured_tree_sha": "c9bef30532fa79b01724a0f21721d3624362d5a1",
+			"count": 230,
+			"measured_tree_sha": "bd9c7af1bf9f1acab9acb43bb5c50bc80eadcba3",
 			"cli_commit": "0239e4aecec1e0be253a80549ccbb04d295e8b64",
-			"command": "npx -y @vantageos/backend-doctor@0.14.0 <vantage-peers clean full checkout @c9bef305 on Boat (task k177yc0fm5jthv27zvf8jaq2xh8mgyw8), deps installed> --json-evidence <dir>/",
-			"output_line": "CR-2 VERDICT: 231 violation(s) — MECHANICAL, the gate refuses; 7 exempt; 4 could-not-judge.; MECHANICAL RULE COUNTS: CR-2 231, CR-3 13, CR-4 1, R-4 31, R-5 62, R-53 311, R-54 105, R-55 20, R-60 11, R-61 13",
+			"command": "npx -y @vantageos/backend-doctor@0.14.0 <vantage-peers clean full checkout @04da397a (tree bd9c7af1, rebased on ef7b649e) on Boat (task k176mdst6cm8ybvmgymrajc97x8m9acj), deps installed> --json-evidence <dir>/",
+			"output_line": "CR-2 VERDICT: 230 violation(s) — MECHANICAL, the gate refuses; 7 exempt; 4 could-not-judge.; MECHANICAL RULE COUNTS: CR-2 230, CR-3 12, CR-4 1, R-4 31, R-5 61, R-53 311, R-54 105, R-55 20, R-60 11, R-61 13",
 			"modules": {}
 		},
 		"R-54": {
@@ -110,11 +110,11 @@
 			"modules": {}
 		},
 		"CR-3": {
-			"count": 13,
-			"measured_tree_sha": "c9bef30532fa79b01724a0f21721d3624362d5a1",
+			"count": 12,
+			"measured_tree_sha": "bd9c7af1bf9f1acab9acb43bb5c50bc80eadcba3",
 			"cli_commit": "0239e4aecec1e0be253a80549ccbb04d295e8b64",
-			"command": "npx -y @vantageos/backend-doctor@0.14.0 <vantage-peers clean full checkout @c9bef305 on Boat (task k177yc0fm5jthv27zvf8jaq2xh8mgyw8), deps installed> --json-evidence <dir>/",
-			"output_line": "CR-3 VERDICT: 13 violation(s) — MECHANICAL, the gate refuses; 0 exempt; 24 could-not-judge.; MECHANICAL RULE COUNTS: CR-2 231, CR-3 13, CR-4 1, R-4 31, R-5 62, R-53 311, R-54 105, R-55 20, R-60 11, R-61 13",
+			"command": "npx -y @vantageos/backend-doctor@0.14.0 <vantage-peers clean full checkout @04da397a (tree bd9c7af1, rebased on ef7b649e) on Boat (task k176mdst6cm8ybvmgymrajc97x8m9acj), deps installed> --json-evidence <dir>/",
+			"output_line": "CR-3 VERDICT: 12 violation(s) — MECHANICAL, the gate refuses; 0 exempt; 24 could-not-judge.; MECHANICAL RULE COUNTS: CR-2 230, CR-3 12, CR-4 1, R-4 31, R-5 61, R-53 311, R-54 105, R-55 20, R-60 11, R-61 13",
 			"modules": {}
 		},
 		"R-4": {
