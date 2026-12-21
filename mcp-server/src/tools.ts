@@ -6851,7 +6851,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			kind: "filtered",
 			reason:
-				"claimed callerOrchestrator identity is bound to the credential (bindActingNames) and narrowed by the roster (passesScopeFilter) MCP-side before dispatch; tasks:bulkDelete then scopes matched tasks against that verified identity and refuses any row its creator ID does not match",
+				"a named callerOrchestrator is bound to the credential (bindActingNames) and narrowed by the roster via passesScopeFilter() and the org gate via unresolvedOrgDenial() MCP-side before dispatch; tasks:bulkDelete then scopes matched tasks against that verified identity and refuses any row its creator ID does not match",
 		},
 		BULK_DELETE_TASKS_TOOL_NAME,
 		BULK_DELETE_TASKS_TOOL_DESCRIPTION,
@@ -6859,7 +6859,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 		{
 			outputSchema: bulkDeleteTasksServedOutputSchema,
 			readOnlyHint: false,
-			idempotentHint: true,
+			idempotentHint: false,
 			openWorldHint: false,
 			destructiveHint: true,
 			title: "Bulk delete tasks",

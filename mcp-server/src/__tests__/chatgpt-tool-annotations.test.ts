@@ -195,6 +195,7 @@ const DESTRUCTIVE_TOOLS = new Set([
 	"soft_delete_mission_template",
 	"delete_message",
 	"delete_task",
+	"bulk_delete_tasks",
 	"block_task",
 	"delete_recurring_task",
 	"delete_bu",

@@ -361,6 +361,13 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		reason:
 			"doorScopeArgs verifiedOrg always + unresolvedOrgDenial (tools.ts:5043-5069)",
 	},
+	"bulk_delete_tasks|tasks:bulkDelete": {
+		class: "safe",
+		severity: null,
+		basis: "args+gate",
+		reason:
+			"doorScopeArgs verifiedOrg always + unresolvedOrgDenial; tasks:bulkDelete refuses any row whose creator ID is not the verified caller",
+	},
 	"get_bulk_complete_run|tasks:getBulkCompleteRun": {
 		class: "traced",
 		severity: null,

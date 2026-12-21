@@ -112,7 +112,8 @@ beforeEach(async () => {
 	});
 });
 
-const rowCount = () => t.run(async (ctx) => (await ctx.db.query("tasks").collect()).length);
+const rowCount = () =>
+	t.run(async (ctx) => (await ctx.db.query("tasks").collect()).length);
 
 describe("bulk_delete_tasks — registration and args schema", () => {
 	it("is named bulk_delete_tasks and its description says it is permanent and creator-only", () => {
@@ -131,8 +132,10 @@ describe("bulk_delete_tasks — registration and args schema", () => {
 	it("filter is required, dryRun defaults to true, status takes every task state", () => {
 		expect(bulkDeleteTasksArgsSchema.parse({ filter: {} }).dryRun).toBe(true);
 		expect(
-			bulkDeleteTasksArgsSchema.parse({ filter: { status: "todo" }, dryRun: false })
-				.dryRun,
+			bulkDeleteTasksArgsSchema.parse({
+				filter: { status: "todo" },
+				dryRun: false,
+			}).dryRun,
 		).toBe(false);
 		for (const status of [
 			"todo",
@@ -144,9 +147,9 @@ describe("bulk_delete_tasks — registration and args schema", () => {
 			"failed",
 			"parked",
 		]) {
-			expect(bulkDeleteTasksArgsSchema.parse({ filter: { status } }).filter.status).toBe(
-				status,
-			);
+			expect(
+				bulkDeleteTasksArgsSchema.parse({ filter: { status } }).filter.status,
+			).toBe(status);
 		}
 		expect(() => bulkDeleteTasksArgsSchema.parse({})).toThrow();
 		expect(() =>

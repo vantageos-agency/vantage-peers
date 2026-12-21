@@ -2154,6 +2154,77 @@
 			"source": "src/registerTool.ts:464"
 		},
 		{
+			"id": "bulk_delete_tasks.dry-run",
+			"tool": "bulk_delete_tasks",
+			"op": "callTool",
+			"caller": "seat",
+			"runner": "live",
+			"prompt": "Preview deleting all the finished tasks I created.",
+			"args": {
+				"filter": {
+					"status": "done"
+				}
+			},
+			"expect": {
+				"isError": false
+			},
+			"expectations": [
+				"dryRun defaults to true: nothing is deleted",
+				"tasks:bulkDelete is called and its {count, sampleIds, bulkRunId} result returned as JSON"
+			],
+			"source": "src/tools.ts:6856"
+		},
+		{
+			"id": "bulk_delete_tasks.typed-name-without-agent-credential",
+			"tool": "bulk_delete_tasks",
+			"op": "callTool",
+			"caller": "master",
+			"runner": "offline",
+			"prompt": "Do this as 'pi' (the client types the acting name in `callerOrchestrator`).",
+			"args": {
+				"filter": {
+					"status": "done"
+				},
+				"callerOrchestrator": "pi"
+			},
+			"expect": {
+				"isError": true,
+				"textIncludes": ["AGENT_CREDENTIAL_REQUIRED"]
+			},
+			"expectations": [
+				"`callerOrchestrator` is a claim, not an identity: with no per-agent credential on the request, strict mode (the default when VANTAGE_ACTOR_CREDENTIAL_MODE is unset) refuses it",
+				"refused in defineTool (bindActingNames) before the handler and before any backend call",
+				"isError=true, text starts 'AGENT_CREDENTIAL_REQUIRED:' and names the x-vantage-agent-credential header"
+			],
+			"source": "src/registerTool.ts:367"
+		},
+		{
+			"id": "bulk_delete_tasks.unknown-status",
+			"tool": "bulk_delete_tasks",
+			"op": "callTool",
+			"caller": "master",
+			"runner": "offline",
+			"prompt": "Delete my archived tasks.",
+			"args": {
+				"filter": {
+					"status": "archived"
+				}
+			},
+			"expect": {
+				"isError": true,
+				"textIncludes": [
+					"Input validation error: Invalid arguments for tool bulk_delete_tasks",
+					"filter"
+				]
+			},
+			"expectations": [
+				"filter.status is the task-status enum (todo|in_progress|review|blocked|done|cancelled|failed|parked); 'archived' is not one",
+				"the SDK refuses before the handler runs (validateToolInput), so no backend call is made",
+				"result is isError=true with text 'Input validation error: Invalid arguments for tool bulk_delete_tasks: ...'"
+			],
+			"source": "src/registerTool.ts:464"
+		},
+		{
 			"id": "get_bulk_complete_run.status",
 			"tool": "get_bulk_complete_run",
 			"op": "callTool",

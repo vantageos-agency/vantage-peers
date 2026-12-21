@@ -485,6 +485,35 @@ DOORS.push({
 	},
 });
 
+// bulk_delete_tasks: a filter deletes the seat's OWN org's rows (it created) only.
+DOORS.push({
+	tool: "bulk_delete_tasks",
+	allow: async () => {
+		const own = await seedTask(A, "todo");
+		served(
+			await as(seatA, "bulk_delete_tasks", {
+				filter: { status: "todo" },
+				dryRun: false,
+				callerOrchestrator: "mimir",
+			}),
+		);
+		expect(await readRow(own)).toBeNull();
+	},
+	cross: async () => {
+		const foreign = await seedTask(B, "todo");
+		const before = JSON.stringify(await readRow(foreign));
+		// The sweep itself is served (the seat has no rows to delete); org B's row
+		// is neither deleted nor touched: a filter door's cross pole is isolation.
+		await as(seatA, "bulk_delete_tasks", {
+			filter: { status: "todo" },
+			dryRun: false,
+			callerOrchestrator: "mimir",
+		});
+		expect(JSON.stringify(await readRow(foreign))).toBe(before);
+		expect((await readRow(foreign))?.status).toBe("todo");
+	},
+});
+
 // create_task: ALLOW lands in org A; CROSS assigns it to an org-B agent BY ID.
 const missionArgs = (name: string) => ({
 	name,

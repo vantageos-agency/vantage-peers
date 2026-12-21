@@ -194,6 +194,7 @@ export const STRUCTURED_TOOLS = [
 	"erase_row",
 	"erase_fix_pattern",
 	"bulk_complete_tasks",
+	"bulk_delete_tasks",
 	"create_fix_pattern",
 	"add_fix_attempt",
 	"update_mission_template",

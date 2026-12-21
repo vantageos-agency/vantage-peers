@@ -372,6 +372,7 @@ const SITES: [string, string, Legacy, boolean][] = [
 	["get_recurring_task", "recurringTasks:getById", org, false],
 	["search_tasks_by_keyword", "tasks:searchTasksByKeyword", org, false],
 	["bulk_complete_tasks", "tasks:bulkComplete", org, false],
+	["bulk_delete_tasks", "tasks:bulkDelete", org, false],
 	["update_task", "tasks:update", personAndOrg, true],
 	["complete_task", "tasks:complete", personAndOrg, true],
 	["start_task", "tasks:start", personAndOrg, true],

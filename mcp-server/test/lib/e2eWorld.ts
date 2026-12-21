@@ -365,6 +365,12 @@ export const CALLS: Call[] = [
 		as: "person",
 		args: () => ({ filter: { assignedTo: "ulysse", status: "todo" } }),
 	},
+	// a dry-run preview of the finished tasks of the person's agent: writes nothing
+	{
+		tool: "bulk_delete_tasks",
+		as: "person",
+		args: () => ({ filter: { assignedTo: "ulysse", status: "done" } }),
+	},
 	// the erase tools, on rows written for them
 	{
 		tool: "erase_memory",
