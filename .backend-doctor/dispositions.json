@@ -150,6 +150,14 @@
 			"disposition": "CONSERVER",
 			"reason": "live: served by MCP-public tool(s) add_task_dependency, block_task, bulk_complete_tasks, check_messages …"
 		},
+		"task_dependency_edge_backfill": {
+			"disposition": "CONSERVER",
+			"reason": "CONSERVER migration marker read by lib/dependents (edge lookup vs organisation-scan fallback); written only by migrations/dependencyEdges:markComplete"
+		},
+		"task_dependency_edges": {
+			"disposition": "CONSERVER",
+			"reason": "live: read by lib/dependents when tasks:update (cancelled) and tasks:failTask settle the dependents of a task (MCP-public tools update_task, fail_task); kept equal to tasks.dependsOn by every writer"
+		},
 		"tasks": {
 			"disposition": "CONSERVER",
 			"reason": "live: served by MCP-public tool(s) add_task_dependency, billing_summary_by_project, block_task, bulk_complete_tasks …",

@@ -33,7 +33,9 @@ const MISSING_LIST_CAP = 200;
 function pageSize(raw: number | undefined): number {
 	const numItems = raw ?? DEFAULT_PAGE_SIZE;
 	if (!Number.isInteger(numItems) || numItems < 1 || numItems > MAX_PAGE_SIZE) {
-		throw new ConvexError(`BAD_ARGS: numItems = ${numItems} is out of expected range 1-${MAX_PAGE_SIZE}.`);
+		throw new ConvexError(
+			`BAD_ARGS: numItems = ${numItems} is out of expected range 1-${MAX_PAGE_SIZE}.`,
+		);
 	}
 	return numItems;
 }
@@ -74,14 +76,17 @@ export const inventory = internalQuery({
 		presentEdges: v.number(),
 		missingEdges: v.number(),
 		staleEdges: v.number(),
-		missing: v.array(v.object({ childId: v.id("tasks"), parentId: v.id("tasks") })),
+		missing: v.array(
+			v.object({ childId: v.id("tasks"), parentId: v.id("tasks") }),
+		),
 		isDone: v.boolean(),
 		continueCursor: v.string(),
 	}),
 	handler: async (ctx, args) => {
-		const page = await ctx.db
-			.query("tasks")
-			.paginate({ numItems: pageSize(args.numItems), cursor: args.cursor ?? null });
+		const page = await ctx.db.query("tasks").paginate({
+			numItems: pageSize(args.numItems),
+			cursor: args.cursor ?? null,
+		});
 		const edgesOf = (id: Id<"tasks">) =>
 			ctx.db
 				.query("task_dependency_edges")
@@ -101,7 +106,8 @@ export const inventory = internalQuery({
 			missingEdges += c.missing.length;
 			staleEdges += c.stale;
 			for (const parentId of c.missing) {
-				if (missing.length < MISSING_LIST_CAP) missing.push({ childId: task._id, parentId });
+				if (missing.length < MISSING_LIST_CAP)
+					missing.push({ childId: task._id, parentId });
 			}
 		}
 		return {
@@ -130,9 +136,10 @@ export const backfill = internalMutation({
 		continueCursor: v.string(),
 	}),
 	handler: async (ctx, args) => {
-		const page = await ctx.db
-			.query("tasks")
-			.paginate({ numItems: pageSize(args.numItems), cursor: args.cursor ?? null });
+		const page = await ctx.db.query("tasks").paginate({
+			numItems: pageSize(args.numItems),
+			cursor: args.cursor ?? null,
+		});
 		const edgesOf = (id: Id<"tasks">) =>
 			ctx.db
 				.query("task_dependency_edges")
@@ -143,7 +150,10 @@ export const backfill = internalMutation({
 			if ((task.dependsOn?.length ?? 0) === 0) continue;
 			const c = await compare(task, edgesOf);
 			for (const parentId of c.missing) {
-				await ctx.db.insert("task_dependency_edges", { parentId, childId: task._id });
+				await ctx.db.insert("task_dependency_edges", {
+					parentId,
+					childId: task._id,
+				});
 				inserted++;
 			}
 		}
@@ -160,25 +170,39 @@ export const markComplete = internalMutation({
 	args: {},
 	returns: v.object({ marked: v.boolean() }),
 	handler: async (ctx) => {
-		const existing = await ctx.db.query("task_dependency_edge_backfill").first();
+		const existing = await ctx.db
+			.query("task_dependency_edge_backfill")
+			.first();
 		if (existing !== null) return { marked: false };
-		await ctx.db.insert("task_dependency_edge_backfill", { completedAt: Date.now() });
+		await ctx.db.insert("task_dependency_edge_backfill", {
+			completedAt: Date.now(),
+		});
 		return { marked: true };
 	},
 });
 
 export const rollback = internalMutation({
 	args: { numItems: v.optional(v.number()) },
-	returns: v.object({ markerRemoved: v.boolean(), deleted: v.number(), isDone: v.boolean() }),
+	returns: v.object({
+		markerRemoved: v.boolean(),
+		deleted: v.number(),
+		isDone: v.boolean(),
+	}),
 	handler: async (ctx, args) => {
 		const limit = pageSize(args.numItems);
 		let markerRemoved = false;
-		for (const marker of await ctx.db.query("task_dependency_edge_backfill").take(10)) {
+		for (const marker of await ctx.db
+			.query("task_dependency_edge_backfill")
+			.take(10)) {
 			await ctx.db.delete(marker._id);
 			markerRemoved = true;
 		}
 		const edges = await ctx.db.query("task_dependency_edges").take(limit);
 		for (const edge of edges) await ctx.db.delete(edge._id);
-		return { markerRemoved, deleted: edges.length, isDone: edges.length < limit };
+		return {
+			markerRemoved,
+			deleted: edges.length,
+			isDone: edges.length < limit,
+		};
 	},
 });
