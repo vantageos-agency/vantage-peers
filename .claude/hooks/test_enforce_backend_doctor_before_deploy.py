@@ -647,8 +647,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "1f6d8f476d44da0c82c9e6844158400c813e5561",
             # re-baselined on 0.13.0, the published latest: every count identical to 0.12.0 (task k174q4en47jw3ertz4bye0g1ps8meywb)
             "50d0f5ab20d8264b4fcda8810b44e0d607eb8089",
-            # CR-2 235 -> 231, R-4 33 -> 31, R-55 21 -> 20, M9 review routing by agent ID (task k17dzmdkc72paket9s64089f6n8fzad6)
-            "2f8357426ba5d8a1ca8b25744d86547cd1310c8b",
+            # CR-2 235 -> 231, R-4 33 -> 31, R-55 21 -> 20, M9 review routing by agent ID, re-measured with 0.13.0 at tree 8631fbca (task k17dzmdkc72paket9s64089f6n8fzad6)
+            "8631fbcaee95a210d4890e4c36514de51111db0d",
         }
         line = entry["output_line"]
         # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as
