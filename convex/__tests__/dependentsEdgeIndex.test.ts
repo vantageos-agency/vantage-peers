@@ -297,8 +297,10 @@ describe("D4: a dependent without orgId is surfaced", () => {
 	test("(f) a dependent stamped with clerkOrgId only is named by its parent's cancel", async () => {
 		const t = makeT();
 		await seedFleetAgents(t, ["sigma", "pi", "eta"]);
-		const clerkOrgId = testClerkOrgId("acme-edge");
-		const parent = await seedTask(t, { title: "parent", status: "todo", orgId: "acme-edge", clerkOrgId });
+		// The parent carries slug AND id of the operator organisation (where the seeded agents live);
+		// the child carries the id only, the shape measured on prod (k17ec84vz0vs6zmegw3vszqmj98mhf1p).
+		const clerkOrgId = testClerkOrgId("fleet-operator");
+		const parent = await seedTask(t, { title: "parent", status: "todo", orgId: "fleet-operator", clerkOrgId });
 		const child = await seedTask(t, { title: "no orgId", status: "todo", clerkOrgId, dependsOn: [parent] });
 		await seedEdge(t, parent, child);
 		await markEdgesBackfilled(t);
