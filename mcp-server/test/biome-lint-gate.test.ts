@@ -183,7 +183,11 @@ describe("biome lint gate (mcp-server)", () => {
 		// Convex codegen output directory, mcp-server's convex/ functions root.
 		const convexGeneratedDir = "mcp-server/convex/_generated";
 		const convexGeneratedGlob = `${convexGeneratedDir}/**`;
-		const allowed = [generatedApiFile, convexGeneratedGlob].sort();
+		// Root Convex codegen output. It is tracked and proved fresh by
+		// scripts/__tests__/convex-generated-drift.test.mjs, so it no longer sits in
+		// .gitignore; the override is now the only thing keeping it out of the linter.
+		const rootConvexGeneratedGlob = "convex/_generated/**";
+		const allowed = [generatedApiFile, convexGeneratedGlob, rootConvexGeneratedGlob].sort();
 
 		const biomeJsonPath = join(repoRoot, "biome.json");
 		const rawConfig = readFileSync(biomeJsonPath, "utf8");
