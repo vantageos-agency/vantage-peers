@@ -6859,16 +6859,22 @@ export const getBulkCompleteRun = query({
 // span of a task. A task opened in July and closed in September bills only the
 // minutes actually worked inside the period asked for.
 //
-// Rules, each pinned by convex/__tests__/billingSummarySegments.test.ts:
+// Contract (c) (Pi ruling on #1921), pinned by
+// convex/__tests__/billingAttestationContract.test.ts and
+// convex/__tests__/billingSummarySegments.test.ts:
 //   - totalMinutes = sum over closed segments of the overlap with the period.
-//     `actualMinutes` and `startedAt`→`completedAt` are never summed. An open
-//     segment (no `end`) is never summed.
+//     `startedAt`→`completedAt` is never summed. An open segment (no `end`) is
+//     never summed.
+//   - A task with NO closed segment completed inside the period bills its
+//     actualMinutes (legacy fallback).
+//   - An actualMinutes LOWER than the task's clipped segment sum caps it; one
+//     at or above it never raises it. Nothing is rounded up to be safe.
 //   - A single closed segment longer than the configured ceiling (RAW length,
 //     before clipping) is not summed; it is listed in `toCorrect`. The ceiling
 //     is one row of `taskClosureConfig` (convex/lib/billingSegments.ts); with no
 //     row nothing is flagged and `segmentCeilingMinutes` is null.
-//   - A done task completed inside the period with a project and no closed
-//     segment is listed in `noTime`, never silently summed as zero.
+//   - A done task completed inside the period with a project, no closed
+//     segment and no actualMinutes is listed in `noTime`, never summed as zero.
 //
 // Population: done tasks with completedAt >= startDate and NO upper bound (a
 // task closed after endDate can still hold segments inside the period). The
@@ -6894,7 +6900,7 @@ export const getBulkCompleteRun = query({
 // difference between the per-task minutes in totalMinutes and the union can
 // never show up as an overlap. Because a union is never longer than the sum of
 // its spans, overlapMinutes >= 0, and it is exactly 0 when no two spans of one
-// assignee intersect (10 sequential 30 s tasks: total 10, overlap 0, wall 10).
+// assignee intersect (10 sequential 30 s tasks: total 5, overlap 0, wall 5).
 // A task's billed spans are its closed work segments clipped to the period and
 // not held back by the ceiling (the same ms that make up totalMinutes). A task is placed on the clock only when its
 // span AGREES with its minutes: round(sum of span ms / 60000) === actualMinutes
@@ -6991,6 +6997,78 @@ function rawTaskSpans(task: {
 	return null;
 }
 
+/**
+ * What one done task bills for the period [from, to], contract (c):
+ *  - its CLOSED work segments, each clipped to the period; a single segment
+ *    longer than the ceiling is held back (heldBack), not summed;
+ *  - no closed segment at all: its stored actualMinutes (legacy fallback),
+ *    when the task completed inside the period;
+ *  - an actualMinutes attestation LOWER than the clipped segment sum caps it;
+ *    one at or above it never raises it. An open segment is never work.
+ * Pure: reads only the row it is given.
+ */
+function billTaskForPeriod(
+	task: Doc<"tasks">,
+	from: number,
+	to: number,
+	ceilingMinutes: number | null,
+): {
+	billedMs: number;
+	contributes: boolean;
+	fallback: boolean;
+	noTime: boolean;
+	completedAt: number;
+	spans: SpanMs[] | null;
+	heldBack: Array<{ segmentStart: number; segmentEnd: number; rawMinutes: number }>;
+} {
+	const segments = (task.workSegments ?? []).filter(
+		(seg): seg is { start: number; end: number } => seg.end !== undefined,
+	);
+	const heldBack: Array<{ segmentStart: number; segmentEnd: number; rawMinutes: number }> = [];
+	const billedSpans: SpanMs[] = [];
+	let segmentMs = 0;
+	for (const seg of segments) {
+		const overlapMs = clippedOverlapMs(seg.start, seg.end, from, to);
+		const rawMinutes = minutesBetween(seg.start, seg.end);
+		const aberrant = ceilingMinutes !== null && rawMinutes > ceilingMinutes;
+		if (overlapMs > 0 && aberrant) {
+			heldBack.push({ segmentStart: seg.start, segmentEnd: seg.end, rawMinutes });
+		}
+		if (overlapMs > 0 && !aberrant) {
+			segmentMs += overlapMs;
+			billedSpans.push({ start: Math.max(seg.start, from), end: Math.min(seg.end, to) });
+		}
+	}
+	const completedAt = task.completedAt ?? 0;
+	const completedInPeriod = task.completedAt !== undefined && completedAt >= from && completedAt <= to;
+	const attested =
+		task.actualMinutes !== undefined && task.actualMinutes >= 0 ? task.actualMinutes : undefined;
+	const hasClosed = segments.length > 0;
+
+	const fallback = !hasClosed && completedInPeriod && attested !== undefined && attested > 0;
+	const capped = attested !== undefined && hasClosed && attested * 60_000 < segmentMs;
+	const billedMs = fallback ? (attested ?? 0) * 60_000 : capped ? (attested ?? 0) * 60_000 : segmentMs;
+	const contributes = billedMs > 0;
+	// On the clock only when the spans reproduce the billed minutes. A capped
+	// task's segments say more than was billed, so it is never placed.
+	const spans = !contributes || capped || task.actualMinutes === undefined
+		? null
+		: fallback
+			? taskSpans({ ...task, actualMinutes: task.actualMinutes })
+			: taskSpans({ ...task, actualMinutes: task.actualMinutes }) === null
+				? null
+				: billedSpans;
+	return {
+		billedMs,
+		contributes,
+		fallback,
+		noTime: !hasClosed && completedInPeriod && !fallback,
+		completedAt,
+		spans,
+		heldBack,
+	};
+}
+
 const BILLING_SUMMARY_SCAN_CAP = 5000;
 // listNoDuration returns at most this many rows; the rest is reported as
 // noDurationTasksTruncated: true, never silently dropped.
@@ -7022,16 +7100,14 @@ export const billingSummaryByProject = query({
 			v.object({
 				project: v.string(),
 				// Sum of closed segments clipped to the period, in minutes (not
-				// rounded). Legacy rows contribute nothing here.
+				// rounded), capped per task by a lower actualMinutes; a task with no
+				// closed segment contributes its actualMinutes.
 				totalMinutes: v.number(),
 				// Tasks that contributed at least one clipped minute above zero.
 				taskCount: v.number(),
-				// REPORTED APART, never part of totalMinutes: done tasks completed in
-				// the period with NO closed segment, durationSource not "segments"
-				// (legacy diff-based or pre-migration) and a non-negative
-				// actualMinutes. legacyMinutes is the sum of those actualMinutes
-				// (their start-to-end span), so an invoice can see what the old rule
-				// would have billed and that it was not.
+				// The legacy fallback: done tasks completed in the period with NO
+				// closed segment and a positive actualMinutes. legacyMinutes is the
+				// part of totalMinutes they supply.
 				legacyTaskCount: v.number(),
 				legacyMinutes: v.number(),
 				// Orchestrator wall-clock: per assignee the union of their task spans
@@ -7285,83 +7361,36 @@ export const billingSummaryByProject = query({
 				invalidDurationTaskCount++;
 			}
 
-			// Billing source: closed segments only, clipped to the period.
-			let closedSegments = 0;
-			let clippedMs = 0;
-			const billedSpans: SpanMs[] = [];
-			for (const seg of task.workSegments ?? []) {
-				if (seg.end === undefined) continue; // the open segment is never summed
-				closedSegments++;
-				const overlapMs = clippedOverlapMs(seg.start, seg.end, args.startDate, args.endDate);
-				if (overlapMs <= 0) continue;
-				const rawMinutes = minutesBetween(seg.start, seg.end);
-				if (segmentCeilingMinutes !== null && rawMinutes > segmentCeilingMinutes) {
-					if (toCorrect.length < BILLING_TO_CORRECT_LIST_CAP) {
-						toCorrect.push({
-							taskId: task._id,
-							project: task.project,
-							segmentStart: seg.start,
-							segmentEnd: seg.end,
-							rawMinutes,
-						});
-					} else {
-						toCorrectCut = true;
-					}
-					continue;
-				}
-				clippedMs += overlapMs;
-				billedSpans.push({
-					start: Math.max(seg.start, args.startDate),
-					end: Math.min(seg.end, args.endDate),
-				});
-			}
-			if (clippedMs > 0) {
-				const agg = aggOf(task.project);
-				agg.clippedMs += clippedMs;
-				agg.taskCount += 1;
-				// Parallel-time split (k172aqp10zxfzedqg3gbc25jv58fq3k9): a task is
-				// placed on the clock only when its raw segments reproduce its
-				// stored minutes and it was never reassigned (taskSpans); the spans
-				// placed are the billed ones, so the figures describe totalMinutes.
-				const placeable =
-					task.actualMinutes !== undefined &&
-					taskSpans({ ...task, actualMinutes: task.actualMinutes }) !== null;
-				if (!placeable) {
-					agg.wallClockUnmeasuredTaskCount += 1;
+			const bill = billTaskForPeriod(task, args.startDate, args.endDate, segmentCeilingMinutes);
+			for (const flagged of bill.heldBack) {
+				if (toCorrect.length < BILLING_TO_CORRECT_LIST_CAP) {
+					toCorrect.push({ taskId: task._id, project: task.project, ...flagged });
 				} else {
-					for (const s of billedSpans) agg.measuredSpanMs += s.end - s.start;
-					const bucket = agg.spansByAssignee.get(task.assignedTo) ?? [];
-					bucket.push(...billedSpans);
-					agg.spansByAssignee.set(task.assignedTo, bucket);
+					toCorrectCut = true;
 				}
 			}
-
-			// A done task completed inside the period with no closed segment says
-			// nothing billable; a task completed after the period says nothing
-			// about this period at all.
-			const completedInPeriod =
-				task.completedAt !== undefined &&
-				task.completedAt >= args.startDate &&
-				task.completedAt <= args.endDate;
-			if (closedSegments === 0 && completedInPeriod && task.completedAt !== undefined) {
-				noTimeCount++;
-				if (noTimeTasks.length < BILLING_NO_TIME_LIST_CAP) {
-					noTimeTasks.push({
-						taskId: task._id,
-						assignedTo: task.assignedTo,
-						project: task.project,
-						completedAt: task.completedAt,
-					});
-				}
-				if (
-					task.durationSource !== "segments" &&
-					task.actualMinutes !== undefined &&
-					task.actualMinutes >= 0
-				) {
-					const agg = aggOf(task.project);
-					agg.legacyTaskCount += 1;
-					agg.legacyMinutes += task.actualMinutes;
-				}
+			const agg = aggOf(task.project);
+			agg.clippedMs += bill.billedMs;
+			agg.taskCount += bill.contributes ? 1 : 0;
+			agg.legacyTaskCount += bill.fallback ? 1 : 0;
+			agg.legacyMinutes += bill.fallback ? bill.billedMs / 60_000 : 0;
+			// Parallel-time split (k172aqp10zxfzedqg3gbc25jv58fq3k9): a billed task
+			// is placed on the clock only when its spans reproduce its minutes.
+			agg.wallClockUnmeasuredTaskCount += bill.contributes && bill.spans === null ? 1 : 0;
+			for (const sp of bill.spans ?? []) agg.measuredSpanMs += sp.end - sp.start;
+			if (bill.spans !== null) {
+				const bucket = agg.spansByAssignee.get(task.assignedTo) ?? [];
+				bucket.push(...bill.spans);
+				agg.spansByAssignee.set(task.assignedTo, bucket);
+			}
+			noTimeCount += bill.noTime ? 1 : 0;
+			if (bill.noTime && noTimeTasks.length < BILLING_NO_TIME_LIST_CAP) {
+				noTimeTasks.push({
+					taskId: task._id,
+					assignedTo: task.assignedTo,
+					project: task.project,
+					completedAt: bill.completedAt,
+				});
 			}
 		}
 
