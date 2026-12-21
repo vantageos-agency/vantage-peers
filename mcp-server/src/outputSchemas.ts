@@ -2873,6 +2873,41 @@ export const eraseFixPatternServedOutputSchema = z.looseObject({
 		),
 });
 
+/** bulk_delete_tasks: tasks:bulkDelete `returns:` (dry run and live run). */
+export const bulkDeleteTasksServedOutputSchema = z.looseObject({
+	count: z
+		.number()
+		.describe(
+			"How many tasks match (dry run) or were deleted (live run); a lower bound when remaining is true.",
+		),
+	sampleIds: z
+		.array(z.string())
+		.describe("Up to 10 of those tasks, by ID; empty when none matched."),
+	bulkRunId: z
+		.string()
+		.describe(
+			"The run's ID, the evidence of the call; get_bulk_complete_run reads a live delete run too.",
+		),
+	executedAt: z
+		.number()
+		.optional()
+		.describe(
+			"When the live run deleted the tasks (milliseconds since the Unix epoch); absent on a dry run.",
+		),
+	cappedAt: z
+		.number()
+		.optional()
+		.describe(
+			"The per-call cap (500) when more tasks matched than one call deletes; absent otherwise.",
+		),
+	remaining: z
+		.boolean()
+		.optional()
+		.describe(
+			"True when matching tasks are left beyond the cap (a live run drains them in the background); absent otherwise.",
+		),
+});
+
 /** bulk_complete_tasks: tasks:bulkComplete `returns:` (dry run and live run). */
 export const bulkCompleteTasksServedOutputSchema = z.looseObject({
 	count: z

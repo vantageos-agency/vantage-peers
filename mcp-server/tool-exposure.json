@@ -6,6 +6,7 @@
 		"billing_summary_by_project",
 		"block_task",
 		"bulk_complete_tasks",
+		"bulk_delete_tasks",
 		"check_messages",
 		"check_repo_routing",
 		"checkout_task",

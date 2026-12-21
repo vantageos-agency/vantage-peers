@@ -42,6 +42,7 @@ export const VERIFIED_ACTOR_DOORS: ReadonlySet<string> = new Set([
 	// The queue write door: the caller is judged by its verified agent ID.
 	"tasks:reorderQueue",
 	"tasks:bulkComplete",
+	"tasks:bulkDelete",
 	// The briefing-note doors (module M10c): the author of a note, and the editor
 	// of one, are agents judged by ID. `deleteBriefingNote` has no MCP tool.
 	"briefingNotes:create",
