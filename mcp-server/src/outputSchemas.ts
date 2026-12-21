@@ -2886,7 +2886,7 @@ export const bulkDeleteTasksServedOutputSchema = z.looseObject({
 	bulkRunId: z
 		.string()
 		.describe(
-			"The run's ID, the evidence of the call; get_bulk_complete_run reads a live delete run too.",
+			"The call's ID, the evidence of it; unlike bulk_complete_tasks no run status is stored for it.",
 		),
 	executedAt: z
 		.number()

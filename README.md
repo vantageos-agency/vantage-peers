@@ -393,7 +393,7 @@ See [Supported Tools](https://vantagepeers.com/docs/getting-started/supported-to
 |------|-------------|
 | `create_task` | Create a new task with assignee, priority, optional dependencies |
 | `get_task` | Fetch a single task by Convex document ID |
-| `bulk_delete_tasks` | Permanently delete the tasks matching a filter (dry-run by default, 500 per call, creator-only; same drain as `bulk_complete_tasks`) |
+| `bulk_delete_tasks` | Permanently delete the tasks matching a filter (dry-run by default, 500 per call, an agent deletes only what it created) |
 | `get_bulk_complete_run` | Status of a live `bulk_complete_tasks` run by its `bulkRunId` (running / complete / failed + reason) |
 | `list_tasks` | List tasks filtered by assignee, status, project, priority; `sort: "queue"` lists in the assignee's queue order (one page, no cursor), omitted `sort` keeps today's order |
 | `reorder_queue` | Set one agent's explicit work queue (Cloud and Self-host): listed tasks get ranks 1..N (1 = next), the agent's other open tasks lose their rank, `[]` clears it; all or nothing, at most 100 tasks; open to the assignee and a listed queue coordinator through MCP |

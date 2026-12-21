@@ -6750,9 +6750,8 @@ export const bulkCompleteContinue = internalMutation({
 // ─────────────────────────────────────────────────────────────────────────────
 // bulkDelete — hard-delete the tasks matching a filter (purge of test/cron rows)
 //
-// DESIGN: a new mutation, not a delete mode on bulkComplete. It reuses the cap,
-// the self-scheduled drain and the run row of bulkComplete (bulk_complete_runs,
-// polled through getBulkCompleteRun), but not its caller resolution: WHO acts is
+// DESIGN: a new mutation, not a delete mode on bulkComplete. It reuses the cap and
+// the self-scheduled drain of bulkComplete, but not its caller resolution: WHO acts is
 // decided the way tasks:reorderQueue and tasks:unpark decide it, by the package
 // from the transport's claim (an agent: `verifiedActor`, judged BY ID) or from
 // the verified session (a person, who must administer the organisation). The
@@ -6958,8 +6957,10 @@ export const bulkDelete = mutation({
 		const count = batch.length;
 		const sampleIds = batch.slice(0, 10).map((r) => r._id);
 		const now = Date.now();
-		// `bulkdel-` marks a delete run in the shared run table (getBulkCompleteRun
-		// reads it unchanged; `closed` counts rows deleted).
+		// The evidence token of the call. No run row is written: bulk_complete_runs is
+		// read by an org-slug door a principal-resolved write cannot stamp (CR-3), and
+		// the continuation only narrows, so it has no refusal to record; re-calling
+		// the same filter reports what is left.
 		const bulkRunId = `bulkdel-${now}-${randomHex(4)}`;
 		const capped = exceeded
 			? { cappedAt: BULK_COMPLETE_HARD_CAP, remaining: true }
@@ -6977,25 +6978,11 @@ export const bulkDelete = mutation({
 
 		await deleteBulkDeleteBatch(ctx, batch);
 
-		const runOrgSlug = batch[0]?.orgId;
-		await ctx.db.insert("bulk_complete_runs", {
-			bulkRunId,
-			...(runOrgSlug !== undefined ? { orgId: runOrgSlug } : {}),
-			clerkOrgId: principal.orgId,
-			createdBy: principal.principalId,
-			status: exceeded ? "running" : "complete",
-			closed: count,
-			remaining: exceeded,
-			startedAt: now,
-			updatedAt: now,
-		});
-
 		if (exceeded) {
 			await ctx.scheduler.runAfter(0, internal.tasks.bulkDeleteContinue, {
 				filter: args.filter,
 				orgId: principal.orgId,
 				...(creatorOnly !== undefined ? { onlyCreatorId: creatorOnly } : {}),
-				bulkRunId,
 			});
 		}
 
@@ -7017,15 +7004,9 @@ export const bulkDeleteContinue = internalMutation({
 		filter: bulkDeleteFilterValidator,
 		orgId: v.string(),
 		onlyCreatorId: v.optional(v.string()),
-		bulkRunId: v.string(),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		const run = await ctx.db
-			.query("bulk_complete_runs")
-			.withIndex("by_bulkRunId", (q) => q.eq("bulkRunId", args.bulkRunId))
-			.first();
-		const now = Date.now();
 		const matched = await scanBulkDeleteMatches(
 			ctx,
 			args.filter,
@@ -7035,14 +7016,6 @@ export const bulkDeleteContinue = internalMutation({
 		const exceeded = matched.length > BULK_COMPLETE_HARD_CAP;
 		const batch = matched.slice(0, BULK_COMPLETE_HARD_CAP);
 		await deleteBulkDeleteBatch(ctx, batch);
-		if (run !== null) {
-			await ctx.db.patch(run._id, {
-				status: exceeded ? ("running" as const) : ("complete" as const),
-				closed: run.closed + batch.length,
-				remaining: exceeded,
-				updatedAt: now,
-			});
-		}
 		if (exceeded) {
 			await ctx.scheduler.runAfter(0, internal.tasks.bulkDeleteContinue, args);
 		}
