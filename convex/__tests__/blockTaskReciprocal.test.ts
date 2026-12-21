@@ -202,6 +202,70 @@ describe("tasks — reciprocal unblock on complete", () => {
 		).toBe(true);
 	});
 
+	test("6c: R-53 — a waiter with assignedToId gets its notice addressed by that ID", async () => {
+		const t = createT();
+		await seedFleetAgents(t, FILE_LABELS);
+		const blockerId = await makeTask(t, { assignedTo: "eta", createdBy: "eta" });
+		const taskId = await makeTask(t, { assignedTo: "sigma", createdBy: "sigma" });
+		await t.mutation(api.tasks.blockTask, {
+			taskId,
+			callerOrchestrator: "sigma",
+			blockedOnTaskId: blockerId,
+			reason: "Waiting on eta's PR #668 merge",
+		});
+		const stored = await t.run(async (ctx) => await ctx.db.get(taskId));
+		expect(stored?.assignedToId).toBeDefined();
+
+		await t.mutation(api.tasks.complete, {
+			taskId: blockerId,
+			callerOrchestrator: "eta",
+			completionNote: "Merged PR #668, all tests pass 18/18",
+		});
+
+		const receipts = await t.run(async (ctx) => {
+			const msgs = (await ctx.db.query("messages").collect()).filter((m) =>
+				m.content.includes(`UNBLOCKED: task ${taskId}`),
+			);
+			const all = await ctx.db.query("messageReceipts").collect();
+			return all.filter((r) => msgs.some((m) => m._id === r.messageId));
+		});
+		expect(receipts).toHaveLength(1);
+		expect(receipts[0].recipientId).toBe(stored?.assignedToId);
+	});
+
+	test("6d: R-53 — a waiter WITHOUT assignedToId is released, and no notice or receipt is written", async () => {
+		const t = createT();
+		await seedFleetAgents(t, FILE_LABELS);
+		const blockerId = await makeTask(t, { assignedTo: "eta", createdBy: "eta" });
+		const taskId = await makeTask(t, { assignedTo: "sigma", createdBy: "sigma" });
+		await t.mutation(api.tasks.blockTask, {
+			taskId,
+			callerOrchestrator: "sigma",
+			blockedOnTaskId: blockerId,
+			reason: "Waiting on eta's PR #669 merge",
+		});
+		// a row written before the actor IDs existed: the stored ID is gone, the label stays
+		await t.run(async (ctx) => {
+			await ctx.db.patch(taskId, { assignedToId: undefined });
+		});
+
+		await t.mutation(api.tasks.complete, {
+			taskId: blockerId,
+			callerOrchestrator: "eta",
+			completionNote: "Merged PR #669, all tests pass 18/18",
+		});
+
+		const after = await t.run(async (ctx) => await ctx.db.get(taskId));
+		expect(after?.status).toBe("todo");
+		expect(after?.blockedOnTaskId).toBeUndefined();
+		const notices = await t.run(async (ctx) =>
+			(await ctx.db.query("messages").collect()).filter((m) =>
+				m.content.includes(`UNBLOCKED: task ${taskId}`),
+			),
+		);
+		expect(notices).toHaveLength(0);
+	});
+
 	test("6b: reciprocal unblock also fires when the blocker closes via tasks.update(status='done')", async () => {
 		const t = createT();
 		await seedFleetAgents(t, FILE_LABELS);
