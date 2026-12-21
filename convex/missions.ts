@@ -1006,6 +1006,24 @@ export const update = mutation({
 		// call is proven by ID, else the asserted string (unproven path unchanged).
 		const actingName = caller.label ?? callerOrchestrator;
 
+		// AGENT path owner rule (task k17fmc1xx0sm5484cs5m7tgyk18c5sbq): a write by an
+		// agent of any field is authorised only for the mission's creator or pilot,
+		// compared by agents-row ID (never by name), or for the fleet system caller.
+		// A caller that cannot be proven to an actor ID is refused, not name-matched.
+		// The human member path is gated above (resolveHumanActor) and is unchanged;
+		// the stricter creator-only rule for cancel is enforced below.
+		if (
+			callerOrchestrator !== undefined &&
+			!isCancel && // cancel keeps its own, stricter creator-only refusal below
+			!isFleetSystemCaller(scope, actingName) &&
+			(callerActorId === undefined ||
+				(mission.createdById !== callerActorId && mission.pilotId !== callerActorId))
+		) {
+			throw new ConvexError(
+				`RBAC_DENIED: caller may not update mission ${missionId} at missions:update — only its creator or pilot may — ${JSON.stringify({ caller: callerOrchestrator, missionId })}`,
+			);
+		}
+
 		// Build patch object with only provided fields
 		const patch: Record<string, any> = { updatedAt: Date.now() };
 		for (const [key, value] of Object.entries(fields)) {
