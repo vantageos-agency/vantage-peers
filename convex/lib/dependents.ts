@@ -38,7 +38,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
 import { orgRefOfRow } from "./authOrgMapping";
-import { edgeBackfillComplete, syncEdgesOfChild } from "./dependencyEdges";
+import { edgeBackfillComplete, syncEdgesDeferred } from "./dependencyEdges";
 import { rbacDenied } from "./inboxReader";
 import { fleetOperatorRef } from "./operatorOrg";
 import { closeTrailingSegmentOnExit } from "./taskClosureGate";
@@ -189,7 +189,7 @@ export async function settleDependents(
 				dependsOn: remaining,
 				updatedAt: args.now,
 			});
-			await syncEdgesOfChild(ctx, dep._id, remaining);
+			await syncEdgesDeferred(ctx, dep._id, remaining);
 		}
 		return { affected: direct.length };
 	}

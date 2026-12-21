@@ -22,6 +22,7 @@ import type * as crons from "../crons.js";
 import type * as dashboard from "../dashboard.js";
 import type * as debate from "../debate.js";
 import type * as deliveryLedger from "../deliveryLedger.js";
+import type * as dependencyEdges from "../dependencyEdges.js";
 import type * as diary from "../diary.js";
 import type * as episodes from "../episodes.js";
 import type * as erase from "../erase.js";
@@ -245,6 +246,7 @@ declare const fullApi: ApiFromModules<{
   dashboard: typeof dashboard;
   debate: typeof debate;
   deliveryLedger: typeof deliveryLedger;
+  dependencyEdges: typeof dependencyEdges;
   diary: typeof diary;
   episodes: typeof episodes;
   erase: typeof erase;

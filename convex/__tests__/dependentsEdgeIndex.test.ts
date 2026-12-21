@@ -19,7 +19,7 @@
 //   (M)  the migration: dry-run counts, idempotence, reversibility, fallback until it ran
 
 import { ConvexError } from "convex/values";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import {
@@ -40,6 +40,13 @@ const modules = Object.fromEntries(
 );
 
 const makeT = () => convexTest(schema, modules);
+
+beforeEach(() => {
+	vi.useFakeTimers();
+});
+afterEach(() => {
+	vi.useRealTimers();
+});
 type T = ReturnType<typeof makeT>;
 const svc = (t: T) =>
 	t.withIdentity({ subject: "test-service-account-user-id" });
@@ -143,6 +150,8 @@ async function seedEdge(
 }
 
 async function edgePairs(t: T): Promise<string[]> {
+	// stale edges are removed by dependencyEdges:reconcile, scheduled by the writing door
+	await t.finishAllScheduledFunctions(vi.runAllTimers);
 	return await t.run(async (ctx) => {
 		const rows = await (
 			ctx.db as unknown as {

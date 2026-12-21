@@ -14,6 +14,7 @@
 // dependsOn: the edge set stays equal to dependsOn, dangling ids included.
 
 import { ConvexError } from "convex/values";
+import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { DatabaseReader, MutationCtx } from "../_generated/server";
 
@@ -83,4 +84,50 @@ export async function edgeBackfillComplete(
 	db: DatabaseReader,
 ): Promise<boolean> {
 	return (await db.query("task_dependency_edge_backfill").first()) !== null;
+}
+
+/**
+ * The sync of a door that edits a task on behalf of a caller whose right is a
+ * predicate on the task's own fields (tasks:update, the unlink of settleDependents):
+ * the MISSING edges are inserted in the transaction, because a missing edge hides a
+ * dependent; the STALE ones are removed by `dependencyEdges:reconcile`, scheduled in
+ * the same transaction, which re-derives the edge set from the live row. A stale edge
+ * is harmless in between: the dependents lookup keeps a child only when its dependsOn
+ * still lists the parent. The deletion is a reconciliation of a derived index, not an
+ * act the caller is admitted to, so it does not run inside the caller's door.
+ */
+export async function syncEdgesDeferred(
+	ctx: MutationCtx,
+	childId: Id<"tasks">,
+	next: ReadonlyArray<Id<"tasks">> | undefined,
+): Promise<void> {
+	const wanted = new Set<string>(distinctIds(next));
+	const present = await ctx.db
+		.query("task_dependency_edges")
+		.withIndex("by_child", (q) => q.eq("childId", childId))
+		.take(EDGES_OF_CHILD_CAP + 1);
+	if (present.length > EDGES_OF_CHILD_CAP) {
+		throw new ConvexError(
+			`DEPENDENCY_EDGES_TOO_MANY: task ${childId} holds more than ${EDGES_OF_CHILD_CAP} dependency edges — ${JSON.stringify({ taskId: childId, cap: EDGES_OF_CHILD_CAP })}`,
+		);
+	}
+	const seen = new Set<string>();
+	let stale = false;
+	for (const edge of present) {
+		if (wanted.has(edge.parentId) && !seen.has(edge.parentId))
+			seen.add(edge.parentId);
+		else stale = true;
+	}
+	for (const parentId of wanted) {
+		if (!seen.has(parentId)) {
+			await ctx.db.insert("task_dependency_edges", {
+				parentId: parentId as Id<"tasks">,
+				childId,
+			});
+		}
+	}
+	if (stale)
+		await ctx.scheduler.runAfter(0, internal.dependencyEdges.reconcile, {
+			childId,
+		});
 }
