@@ -216,6 +216,16 @@ describe("tasks.bulkDelete — drain past the cap", () => {
 			assignedTo: "bob",
 			status: "done",
 		});
+		// Foreign rows: same assignee and status (so the filter matches them),
+		// created by another agent, seeded after the cap. Only the creator
+		// narrowing keeps them out of the continuation's scan.
+		await seedRows(t, {
+			n: 7,
+			createdBy: "alice",
+			assignedTo: "bob",
+			status: "done",
+			title: "foreign",
+		});
 		const res = await service(t).mutation(api.tasks.bulkDelete, {
 			filter: { assignedToAgentId: bob, status: "done" },
 			dryRun: false,
@@ -223,7 +233,12 @@ describe("tasks.bulkDelete — drain past the cap", () => {
 		});
 		expect(res.remaining).toBe(true);
 		await t.finishAllScheduledFunctions(vi.runAllTimers);
-		expect(await countRows(t)).toBe(0);
+		// bob's own rows reached zero; alice's seven survive.
+		expect(await countRows(t)).toBe(7);
+		const left = await t.run(async (ctx) =>
+			(await ctx.db.query("tasks").collect()).map((r) => r.createdBy),
+		);
+		expect(new Set(left)).toEqual(new Set(["alice"]));
 	});
 });
 
