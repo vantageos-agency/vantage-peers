@@ -111,17 +111,17 @@ describe("contract (c): the segments bill, the attestation only ever lowers", ()
 		expect(row?.totalMinutes).toBe(60);
 	});
 
-	test("P2 the cap compares against the CLIPPED sum, not the raw segment", async () => {
+	test("P2 the cap applies to the whole task, then is split: a clipped period bills its share", async () => {
 		const t = createT();
 		await seedDone(t, {
 			completedAt: at(9, 2),
 			actualMinutes: 100,
-			// 120 min raw, 90 inside September: 100 is below the raw sum but above
-			// the clipped one, so no cap applies.
+			// 120 min in all, 90 inside September: the whole task is capped to 100,
+			// September holds 90/120 of it = 75.
 			workSegments: [{ start: at(8, 31, 23, 30), end: at(9, 1, 1, 30) }],
 		});
 		const { row } = await rowOf(t);
-		expect(row?.totalMinutes).toBe(90);
+		expect(row?.totalMinutes).toBe(75);
 	});
 
 	test("P3 an attestation above the segment sum does not raise it", async () => {
@@ -154,5 +154,97 @@ describe("contract (c): the segments bill, the attestation only ever lowers", ()
 		});
 		const { row } = await rowOf(t);
 		expect(row?.totalMinutes).toBe(30);
+	});
+
+	test("P3 an attestation above the whole task's sum does not raise a clipped period", async () => {
+		const t = createT();
+		await seedDone(t, {
+			completedAt: at(9, 2),
+			actualMinutes: 500,
+			workSegments: [{ start: at(8, 31, 23, 30), end: at(9, 1, 1, 30) }],
+		});
+		const { row } = await rowOf(t);
+		expect(row?.totalMinutes).toBe(90);
+	});
+});
+
+const OCT = { startDate: at(10, 1), endDate: at(11, 1) - 1 };
+const NOV = { startDate: at(11, 1), endDate: at(12, 1) - 1 };
+
+async function minutesIn(t: T, period: { startDate: number; endDate: number }): Promise<number> {
+	const r = await t.query(api.tasks.billingSummaryByProject, period);
+	return r.byProject.find((x) => x.project === "p")?.totalMinutes ?? 0;
+}
+
+describe("contract (c): the attestation caps the task as a whole, then is split across periods", () => {
+	const twoMonths: Segment[] = [
+		{ start: at(9, 10, 10), end: at(9, 10, 11) }, // 60 min in September
+		{ start: at(10, 10, 10), end: at(10, 10, 11) }, // 60 min in October
+	];
+
+	test("XP1 Sep 60 + Oct 60 attested 90: September 45, October 45, sum 90", async () => {
+		const t = createT();
+		await seedDone(t, { completedAt: at(10, 11), actualMinutes: 90, workSegments: twoMonths });
+		const sep = await minutesIn(t, PERIOD);
+		const oct = await minutesIn(t, OCT);
+		expect(sep).toBe(45);
+		expect(oct).toBe(45);
+		expect(sep + oct).toBe(90);
+	});
+
+	test("XP2 the same task attested 150 (above 120): September 60, October 60, no raise", async () => {
+		const t = createT();
+		await seedDone(t, { completedAt: at(10, 11), actualMinutes: 150, workSegments: twoMonths });
+		expect(await minutesIn(t, PERIOD)).toBe(60);
+		expect(await minutesIn(t, OCT)).toBe(60);
+	});
+
+	test("XP1 mirror: no attestation, the factor is 1", async () => {
+		const t = createT();
+		await seedDone(t, { completedAt: at(10, 11), workSegments: twoMonths });
+		expect(await minutesIn(t, PERIOD)).toBe(60);
+		expect(await minutesIn(t, OCT)).toBe(60);
+	});
+
+	test("XP3 three uneven periods never sum above the attested total", async () => {
+		const t = createT();
+		await seedDone(t, {
+			completedAt: at(11, 11),
+			actualMinutes: 100,
+			workSegments: [
+				{ start: at(9, 10, 10), end: at(9, 10, 11) }, // 60
+				{ start: at(10, 10, 10), end: at(10, 10, 10, 30) }, // 30
+				{ start: at(11, 10, 10), end: at(11, 10, 10, 30) }, // 30
+			],
+		});
+		const parts = [
+			await minutesIn(t, PERIOD),
+			await minutesIn(t, OCT),
+			await minutesIn(t, NOV),
+		];
+		expect(parts).toEqual([50, 25, 25]);
+		expect(parts.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(100);
+	});
+
+	test("XP4 the whole sum leaves out a segment held back by the ceiling", async () => {
+		const t = createT();
+		await t.run(async (ctx) => {
+			await ctx.db.insert("taskClosureConfig", {
+				key: "billingSegmentCeilingMinutes",
+				value: ["300"],
+				updatedAt: at(9, 1),
+			});
+		});
+		await seedDone(t, {
+			completedAt: at(10, 11),
+			actualMinutes: 90,
+			workSegments: [
+				{ start: at(9, 10, 10), end: at(9, 10, 11) }, // 60, billed
+				{ start: at(9, 11, 0), end: at(9, 11, 12) }, // 720, held back
+				{ start: at(10, 10, 10), end: at(10, 10, 11) }, // 60, billed
+			],
+		});
+		expect(await minutesIn(t, PERIOD)).toBe(45);
+		expect(await minutesIn(t, OCT)).toBe(45);
 	});
 });
