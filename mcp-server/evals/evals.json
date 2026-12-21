@@ -2175,28 +2175,26 @@
 			"source": "src/tools.ts:6856"
 		},
 		{
-			"id": "bulk_delete_tasks.typed-name-without-agent-credential",
+			"id": "bulk_delete_tasks.missing-filter",
 			"tool": "bulk_delete_tasks",
 			"op": "callTool",
 			"caller": "master",
 			"runner": "offline",
-			"prompt": "Do this as 'pi' (the client types the acting name in `callerOrchestrator`).",
-			"args": {
-				"filter": {
-					"status": "done"
-				},
-				"callerOrchestrator": "pi"
-			},
+			"prompt": "Delete tasks.",
+			"args": {},
 			"expect": {
 				"isError": true,
-				"textIncludes": ["AGENT_CREDENTIAL_REQUIRED"]
+				"textIncludes": [
+					"Input validation error: Invalid arguments for tool bulk_delete_tasks",
+					"filter"
+				]
 			},
 			"expectations": [
-				"`callerOrchestrator` is a claim, not an identity: with no per-agent credential on the request, strict mode (the default when VANTAGE_ACTOR_CREDENTIAL_MODE is unset) refuses it",
-				"refused in defineTool (bindActingNames) before the handler and before any backend call",
-				"isError=true, text starts 'AGENT_CREDENTIAL_REQUIRED:' and names the x-vantage-agent-credential header"
+				"filter is required: a call that names none is refused",
+				"the SDK refuses before the handler runs (validateToolInput), so no backend call is made",
+				"result is isError=true with text 'Input validation error: Invalid arguments for tool bulk_delete_tasks: ...'"
 			],
-			"source": "src/registerTool.ts:367"
+			"source": "src/registerTool.ts:464"
 		},
 		{
 			"id": "bulk_delete_tasks.unknown-status",
