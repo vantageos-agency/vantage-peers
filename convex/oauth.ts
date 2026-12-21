@@ -4641,6 +4641,11 @@ export const listScopeProfiles = internalQuery({
 	args: {},
 	returns: v.array(listedScopeProfileShape),
 	handler: async (ctx) => {
+		// JUSTIFIED: R-32 bounded — internalQuery for operator scripts only (no client, no
+		// subscriber); cardinality source is one row per scope profile: the seeded
+		// templates plus one seat profile per provisioned seat agent
+		// (upsertScopeProfile), never one per OAuth client or per request. R-32 has no
+		// per-site marker; R-47 reads the JUSTIFIED: token, a written reason, not a proof.
 		const rows = await ctx.db
 			.query("oauth_scope_profiles")
 			.order("asc")

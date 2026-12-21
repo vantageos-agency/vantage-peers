@@ -532,6 +532,11 @@ export const _allClientOrgSlugs = internalQuery({
 		v.object({ clerkOrgSlug: v.string(), isActive: v.boolean() }),
 	),
 	handler: async (ctx) => {
+		// JUSTIFIED: R-32 bounded — internalQuery run by operator audits only (no client, no
+		// subscriber); cardinality source is one `client_org_mapping` row per
+		// provisioned organisation (provisionOrganization), a hand-onboarded
+		// registry, and it returns two fields per row. R-32 itself has no per-site marker
+		// (R-47 reads the JUSTIFIED: token); the token is a written reason, not a proof.
 		const rows = await ctx.db.query("client_org_mapping").collect();
 		return rows.map((r) => ({
 			clerkOrgSlug: r.clerkOrgSlug,
