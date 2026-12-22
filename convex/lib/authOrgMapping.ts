@@ -39,8 +39,16 @@ type MappingRead =
 	| { activeLimit: number }
 	| { allLimit: number };
 
-/** The ONLY read of `client_org_mapping` for org resolution. Answers raw rows. */
-async function readMappings(
+/**
+ * The ONLY read of `client_org_mapping` for org resolution. Answers raw rows and
+ * decides no identity: counting them is the caller's business.
+ *
+ * `slug` and `clerkOrgId` answer up to two rows as stored, so that a second
+ * claimant is seen (`lookupOrgMapping` answers null there instead);
+ * `activeLimit` answers active rows; `allLimit` rows active or not, in table
+ * order.
+ */
+export async function orgMappingRows(
 	db: DatabaseReader,
 	read: MappingRead,
 ): Promise<Doc<"client_org_mapping">[]> {
@@ -76,40 +84,11 @@ export async function lookupOrgMapping(
 	ctx: { db: DatabaseReader },
 	key: string | { clerkOrgId: string },
 ): Promise<OrgMappingView | null> {
-	const rows = await readMappings(
+	const rows = await orgMappingRows(
 		ctx.db,
 		typeof key === "string" ? { slug: key } : key,
 	);
 	return rows.length === 1 ? rows[0] : null;
-}
-
-/** Up to two rows carrying a label, as stored. Counting them is the caller's business. */
-export async function orgMappingRowsForLabel(
-	ctx: { db: DatabaseReader },
-	label: string,
-): Promise<Doc<"client_org_mapping">[]> {
-	return await readMappings(ctx.db, { slug: label });
-}
-
-/**
- * Up to two rows carrying a Clerk org ID, as stored. Unlike `lookupOrgMapping`
- * (which answers null when the ID is not settled to one row) this hands back the
- * rows themselves, for an instrument that must refuse because a second row holds
- * the ID. Counting them is the caller's business.
- */
-export async function orgMappingRowsForClerkOrgId(
-	ctx: { db: DatabaseReader },
-	clerkOrgId: string,
-): Promise<Doc<"client_org_mapping">[]> {
-	return await readMappings(ctx.db, { clerkOrgId });
-}
-
-/** Up to `limit` mapping rows, active or not, in table order. For the admin fill instruments. */
-export async function listOrgMappings(
-	ctx: { db: DatabaseReader },
-	limit: number,
-): Promise<Doc<"client_org_mapping">[]> {
-	return await readMappings(ctx.db, { allLimit: limit });
 }
 
 /** The row in the shape the package reads: its own field names beside the table's. */
@@ -132,6 +111,6 @@ export function orgMappingLookups(ctx: {
 			packageRow(await lookupOrgMapping(ctx, { clerkOrgId: orgId })),
 		orgByLabel: async (label) => packageRow(await lookupOrgMapping(ctx, label)),
 		activeOrganisations: async (limit) =>
-			(await readMappings(ctx.db, { activeLimit: limit })).map(packageRow),
+			(await orgMappingRows(ctx.db, { activeLimit: limit })).map(packageRow),
 	};
 }

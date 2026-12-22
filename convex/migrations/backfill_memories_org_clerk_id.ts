@@ -40,7 +40,7 @@ import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
 import {
-	orgMappingRowsForLabel,
+	orgMappingRows,
 	orgMappingLookups,
 } from "../lib/authOrgMapping";
 import { teamLabelOfNamespace } from "../lib/memoryTenant";
@@ -87,7 +87,7 @@ export const run = internalMutation({
 		const holdersOf = (label: string) => {
 			let rows = holders.get(label);
 			if (rows === undefined) {
-				rows = orgMappingRowsForLabel(ctx, label);
+				rows = orgMappingRows(ctx.db, { slug: label });
 				holders.set(label, rows);
 			}
 			return rows;
