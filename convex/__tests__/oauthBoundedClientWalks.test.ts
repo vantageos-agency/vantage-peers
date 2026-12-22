@@ -228,6 +228,32 @@ describe("oauth:patchClientScopeAndRefreshTokens", () => {
 		expect(audits.filter((a) => a.eventType === "patch_client_scope")).toHaveLength(1);
 	});
 
+	test("REFUSED: a profile whose organisation has no permanent ID; the client row is unchanged", async () => {
+		const t = createT();
+		await seedClient(t, "c1");
+		await t.run(async (ctx) => {
+			await ctx.db.insert("oauth_scope_profiles", {
+				profileId: "prof-unmapped",
+				description: "d",
+				fromAllowList: ["nova"],
+				namespaceReadPrefixes: ["team/x"],
+				namespaceWritePrefixes: ["team/x"],
+				clerkOrgSlug: "org-without-id",
+				createdAt: Date.now(),
+				updatedAt: Date.now(),
+			});
+		});
+		const before = await t.run((ctx) => ctx.db.query("oauth_clients").collect());
+		await expect(
+			asService(t).mutation(api.oauth.patchClientScopeAndRefreshTokens, {
+				clientId: "c1",
+				newScopeProfile: "prof-unmapped",
+				reason: REASON,
+			}),
+		).rejects.toThrow(/ORG_MAPPING_NOT_FOUND/);
+		expect(await t.run((ctx) => ctx.db.query("oauth_clients").collect())).toEqual(before);
+	});
+
 	test("REFUSED: short reason, unknown client, revoked client, unknown profile, non-service-account", async () => {
 		const t = createT();
 		await seedClient(t, "c1");
