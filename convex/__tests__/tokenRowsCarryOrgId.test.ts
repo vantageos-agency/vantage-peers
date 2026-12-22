@@ -88,7 +88,12 @@ const mint = (t: T, profileId: string, raw: string, extra: object = {}) =>
 		...extra,
 	});
 
-const newRefresh = (t: T, profileId: string, raw: string, clientId = "client-1") =>
+const newRefresh = (
+	t: T,
+	profileId: string,
+	raw: string,
+	clientId = "client-1",
+) =>
 	asService(t).mutation(api.oauth.createRefreshToken, {
 		tokenHash: sha(raw),
 		clientId,
@@ -152,7 +157,9 @@ async function rowsOf(t: T, raw: string) {
 	};
 }
 
-const orgOf = (r: { clerkOrgSlug?: string; clerkOrgId?: string } | undefined) => ({
+const orgOf = (
+	r: { clerkOrgSlug?: string; clerkOrgId?: string } | undefined,
+) => ({
 	clerkOrgSlug: r?.clerkOrgSlug,
 	clerkOrgId: r?.clerkOrgId,
 });
@@ -278,8 +285,12 @@ describe("rotation", () => {
 		await seedOldPair(t, "p-x");
 		const before = await rows(t);
 
-		await expect(rotate(t, "p-x", "r1")).rejects.toThrow(/MINT_ORG_ID_REQUIRED/);
-		await expect(newRefresh(t, "p-x", "r9")).rejects.toThrow(/MINT_ORG_ID_REQUIRED/);
+		await expect(rotate(t, "p-x", "r1")).rejects.toThrow(
+			/MINT_ORG_ID_REQUIRED/,
+		);
+		await expect(newRefresh(t, "p-x", "r9")).rejects.toThrow(
+			/MINT_ORG_ID_REQUIRED/,
+		);
 		await expect(mint(t, "p-x", "a9")).rejects.toThrow(/MINT_ORG_ID_REQUIRED/);
 
 		expect(await rows(t)).toEqual(before);
