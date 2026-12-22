@@ -2092,7 +2092,7 @@ admin.post("/organizations", async (c) => {
 	try {
 		const result = await internalClient().mutation(
 			// biome-ignore lint/suspicious/noExplicitAny: Convex string API
-			"oauth:provisionOrganization" as any,
+			"oauth:provisionOrganizationAsService" as any,
 			// No secret argument: the backend authorises this call from the service-account
 			// identity internalClient() carries, never from a secret in the argument.
 			{

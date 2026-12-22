@@ -1203,7 +1203,7 @@ const SCOPE_CLASSIFICATION: Readonly<Record<string, ScopeClassification>> = {
 		reason:
 			"client/org administration over HTTP; the route gate (admin credential) was not read in this sweep",
 	},
-	"server-http.ts|oauth:provisionOrganization": {
+	"server-http.ts|oauth:provisionOrganizationAsService": {
 		class: "unmeasured",
 		severity: null,
 		basis: "unread",

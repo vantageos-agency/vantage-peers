@@ -12,20 +12,20 @@
  * require the caller to be the recognised service account (the MCP server's
  * own Clerk user, whose stored agents row carries its subject); see
  * `requireServiceAccount`. No secret is carried in a request argument.
- * `provisionOrganization` authorises its fleet-master branch the same way (the
- * verified service account); its other branches are the operator-admin create
- * and the organisation-admin identity checks. Its `callerToken` argument is
- * accepted and IGNORED (expand/contract, task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy).
+ * The fleet master provisions an organisation through
+ * `provisionOrganizationAsService`, gated the same way; `provisionOrganization`
+ * carries the operator-admin create and the organisation-admin identity checks.
+ * During the expand step a call to it that carries `callerToken` is gated as the
+ * service account (the value is never read; task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy).
  */
 
 import {
 	IdentityRefusalError,
-	isServiceAccountScope,
 	requireServiceAccountStanding,
 	resolveActingPrincipal,
 	sha256Hex,
 } from "@vantageos/cloud-identity";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -740,435 +740,478 @@ export const canCreateOrganization = query({
 	},
 });
 
-// AUTHORIZATION comes from the VERIFIED caller, never from an argument
-// (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy). The fleet-master branch is taken
-// when the caller resolves, through `withOrgScope`, to the recognised service
-// account (the MCP server's own Clerk user); every other caller is judged by
-// the operator-admin create / `requireOrgAdmin` branches (convex/lib/auth.ts).
-// `callerToken` is CONTRACT STEP 1 of expand/contract (railway-mcp-redeploy
-// rule 4): the argument stays in the validator so the still-deployed MCP, which
-// sends it, is not refused at argument validation; it is IGNORED -- never
-// compared with any secret and never selects a branch. A follow-up removes it.
-// The mutation body below (idempotent replay / reserved-name refusal /
-// all-or-nothing insert) is UNTOUCHED past the authorization check.
-async function callerIsServiceAccount(
-	ctx: QueryCtx | MutationCtx,
-): Promise<boolean> {
-	try {
-		return isServiceAccountScope(await withOrgScope(ctx));
-	} catch (err: unknown) {
-		// A refusal (anonymous, no organisation, unmapped org) is "not the service
-		// account": the other branches then judge the caller. An infrastructure
-		// failure is not swallowed.
-		if (err instanceof ConvexError) return false;
-		throw err;
+// ─────────────────────────────────────────────────────────────────────────────
+// ORGANISATION PROVISIONING. Two doors, one writer.
+//
+// AUTHORIZATION comes from the VERIFIED caller, never from the value of an
+// argument (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy). Each door decides the
+// authority and hands it to `writeOrganization` as a value:
+//   provisionOrganizationAsService  the fleet service account only.
+//   provisionOrganization           operator-admin create of a new org, or the
+//                                   admin of THIS org (convex/lib/auth.ts).
+// ─────────────────────────────────────────────────────────────────────────────
+
+const provisionOrganizationFields = {
+	clerkOrgSlug: v.string(),
+	// M4 ruling 1: the permanent Clerk org ID is REQUIRED. It is declared
+	// optional only so a call without it reaches the handler and is refused by
+	// a typed error naming this door (CLERK_ORG_ID_REQUIRED), instead of a bare
+	// argument-validation failure. A call without it writes nothing.
+	clerkOrgId: v.optional(v.string()),
+	displayName: v.string(),
+	orchestrators: v.array(v.object({ name: v.string() })),
+	scopes: v.optional(v.array(v.string())),
+	// Agents of this organisation that already exist and belong on the roster,
+	// by ID (an agent is never picked up by its label; a seat name that
+	// collides with an existing agent is refused).
+	agentIds: v.optional(v.array(v.id("agents"))),
+};
+
+const provisionOrganizationReturns = v.object({
+	clerkOrgSlug: v.string(),
+	mappingId: v.id("client_org_mapping"),
+	replay: v.boolean(),
+	orchestrators: v.array(
+		v.object({
+			name: v.string(),
+			profileId: v.string(),
+			clientId: v.string(),
+			clientSecret: v.union(v.string(), v.null()),
+			accessToken: v.union(v.string(), v.null()),
+			// SEAT_REFRESH_TOKEN (k1784cq353qpmw9fmn8me551qs8ev2z9): a
+			// provisioned seat's OWN refresh token, minted alongside its
+			// access token, same 30-day life the HTTP authorization_code
+			// flow gives every other refresh token. Returned once, like
+			// clientSecret/accessToken -- null on replay, never re-shown.
+			refreshToken: v.union(v.string(), v.null()),
+		}),
+	),
+});
+
+type ProvisionAuthority =
+	| { kind: "fleet-master" }
+	| { kind: "operator-create"; subject: string }
+	| { kind: "org-admin"; subject: string | null };
+
+function requiredSlug(clerkOrgSlug: string): string {
+	const slug = clerkOrgSlug.trim();
+	if (!slug) {
+		throw new Error("clerkOrgSlug is required");
 	}
+	return slug;
 }
 
-export const provisionOrganization = mutation({
-	args: {
-		// DEPRECATED, accepted and ignored (contract step 1, task
-		// k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy): the secret no longer authorises anything.
-		callerToken: v.optional(v.string()),
-		clerkOrgSlug: v.string(),
-		// M4 ruling 1: the permanent Clerk org ID is REQUIRED. It is declared
-		// optional only so a call without it reaches the handler and is refused by
-		// a typed error naming this door (CLERK_ORG_ID_REQUIRED), instead of a bare
-		// argument-validation failure. A call without it writes nothing.
-		clerkOrgId: v.optional(v.string()),
-		displayName: v.string(),
-		orchestrators: v.array(v.object({ name: v.string() })),
-		scopes: v.optional(v.array(v.string())),
-		// Agents of this organisation that already exist and belong on the roster,
-		// by ID (an agent is never picked up by its label; a seat name that
-		// collides with an existing agent is refused).
-		agentIds: v.optional(v.array(v.id("agents"))),
-	},
-	returns: v.object({
-		clerkOrgSlug: v.string(),
-		mappingId: v.id("client_org_mapping"),
-		replay: v.boolean(),
-		orchestrators: v.array(
-			v.object({
-				name: v.string(),
-				profileId: v.string(),
-				clientId: v.string(),
-				clientSecret: v.union(v.string(), v.null()),
-				accessToken: v.union(v.string(), v.null()),
-				// SEAT_REFRESH_TOKEN (k1784cq353qpmw9fmn8me551qs8ev2z9): a
-				// provisioned seat's OWN refresh token, minted alongside its
-				// access token, same 30-day life the HTTP authorization_code
-				// flow gives every other refresh token. Returned once, like
-				// clientSecret/accessToken -- null on replay, never re-shown.
-				refreshToken: v.union(v.string(), v.null()),
-			}),
-		),
-	}),
-	handler: async (ctx, args) => {
-		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("oauth:provisionOrganization", …) at mcp-server/server-http.ts:1237, and from vantage-peers-dashboard components/organisations/new-organisation.tsx:118 via useMutation(api.oauth.provisionOrganization) (measured: `git grep -nE "api\.oauth\.provisionOrganization\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit). The page sits under /dashboard, behind the server-side gate on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts): a session with no organisation is refused before it renders. A mutation hook is not a subscription, and the no-org throw is a refusal at an imperative call, never at a render.
-		const slug = args.clerkOrgSlug.trim();
-		if (!slug) {
-			throw new Error("clerkOrgSlug is required");
-		}
+// Writes the organisation (idempotent replay / reserved-name refusal /
+// all-or-nothing insert). It decides NO authorization: the door that calls it
+// already has, and `door` names that door in the refusals raised here.
+async function writeOrganization(
+	ctx: MutationCtx,
+	args: ObjectType<typeof provisionOrganizationFields>,
+	slug: string,
+	authority: ProvisionAuthority,
+	door: string,
+): Promise<Infer<typeof provisionOrganizationReturns>> {
+	// orgMembership audit write (task k17a7t4a9d4hx11sgj2tcdf7kx8et4cp) —
+	// only a human path (org-admin / operator create) has a VERIFIED human
+	// subject to record here; the service account is not a person, so
+	// nothing is written for it. See convex/orgMembership.ts's table/function
+	// comments: this row is an AUDIT RECORD ONLY, never consulted by
+	// `requireOrgAdmin` or any other authorization decision.
+	const provisioningAdminSubject =
+		authority.kind === "fleet-master" ? null : authority.subject;
 
-		// AUTHORIZATION — the verified service account (fleet master), OR the
-		// operator admin creating a new org, OR the admin of THIS org. Decided by
-		// the caller's verified identity alone; `requireOrgAdmin` derives the
-		// caller's own org from that identity and asserts it equals `slug`.
-		const isFleetMaster = await callerIsServiceAccount(ctx);
-		let operatorCreate: { subject: string; operatorOrgSlug: string } | null =
-			null;
-		if (isFleetMaster) {
-			// Nothing further to check: the service account is the fleet master.
-		} else if (
-			// OPERATOR CREATE (task k17fbbq8z7rs1bgd06gmb88x8s8fkpm3): no mapping
-			// yet for this slug -> only the operator org's verified org:admin may
-			// create it (requireOperatorAdminToCreateOrg refuses everyone else with
-			// a reason). An EXISTING slug keeps the pre-existing requireOrgAdmin
-			// path byte-for-byte (admin of THIS org only; replay returns null
-			// secrets), so another org's slug can never be hijacked.
-			(await lookupOrgMapping(ctx, slug)) === null
-		) {
-			operatorCreate = await requireOperatorAdminToCreateOrg(ctx, slug);
-		} else {
-			await requireOrgAdmin(ctx, slug);
-		}
-
-		// orgMembership audit write (task k17a7t4a9d4hx11sgj2tcdf7kx8et4cp) —
-		// only a human path (org-admin / operator create) has a VERIFIED human
-		// subject to record here; the service account is not a person, so
-		// nothing is written for it. See convex/orgMembership.ts's table/function
-		// comments: this row is an AUDIT RECORD ONLY, never consulted by
-		// `requireOrgAdmin` or any other authorization decision.
-		const provisioningAdminSubject = isFleetMaster
-			? null
-				: ((await ctx.auth.getUserIdentity())?.subject ?? null);
-
-		// M4 ruling 1: an organisation is keyed by its permanent Clerk org ID from
-		// its first row. Refused (and nothing written) without it, or with a value
-		// that is not shaped like one. Checked after authorization, so an
-		// unauthorized caller learns nothing about this requirement.
-		const clerkOrgId = args.clerkOrgId;
-		const refuseOrgId = (code: string, reason: string, detail: string): never => {
-			throw new ConvexError(
-				`${code}: ${detail} -- ${JSON.stringify({ door: "oauth:provisionOrganization", reason, clerkOrgSlug: slug })}`,
-			);
-		};
-		if (clerkOrgId === undefined || clerkOrgId === "") {
-			refuseOrgId(
-				"CLERK_ORG_ID_REQUIRED",
-				"clerk-org-id-missing",
-				"clerkOrgId (the permanent Clerk org ID, org_...) is required to provision an organisation",
-			);
-		}
-		if (clerkOrgId === undefined || !CLERK_ORG_ID_PATTERN.test(clerkOrgId)) {
-			return refuseOrgId(
-				"CLERK_ORG_ID_INVALID",
-				"clerk-org-id-malformed",
-				"clerkOrgId is not a Clerk org ID (expected org_ followed by alphanumerics)",
-			);
-		}
-
-		if (args.displayName.trim().length === 0) {
-			throw new Error("displayName is required");
-		}
-		if (args.orchestrators.length === 0) {
-			throw new Error("orchestrators must be non-empty");
-		}
-
-		const names = args.orchestrators.map((o) => o.name.trim());
-		const seen = new Set<string>();
-		for (const name of names) {
-			if (
-				RESERVED_ORCH_NAMES.has(name) ||
-				name.toLowerCase() === "master" ||
-				isHumanActorName(name)
-			) {
-				throw new Error(`reserved orchestrator name: ${name}`);
-			}
-			// SEAT_NAME_NOT_CANONICAL — a stored seat name must already be its
-			// own `normalizeOrchestratorId` form (NFC + lowercase + trim).
-			// MCP's identity gates (`isInAllowList`, `listTasksGate`, etc.)
-			// normalize every comparison, so a non-canonical stored name (e.g.
-			// "SIGMA") is the SAME identity as its canonical form ("sigma") at
-			// every read site downstream — refusing to write anything but the
-			// canonical form here means the namespace this seat is granted
-			// (`orchestrator/<name>`) and the identity MCP resolves for it can
-			// never diverge by case or Unicode normalization form.
-			const canonical = normalizeOrchestratorId(name);
-			if (name !== canonical) {
-				throw new Error(
-					`SEAT_NAME_NOT_CANONICAL: seat name "${name}" must be provided in its canonical form "${canonical}"`,
-				);
-			}
-			if (seen.has(canonical)) {
-				throw new Error(`duplicate orchestrator name: ${name}`);
-			}
-			seen.add(canonical);
-		}
-
-		const existing = await ctx.db
-			.query("client_org_mapping")
-			.withIndex("by_clerk_slug", (q) => q.eq("clerkOrgSlug", slug))
-			.first();
-
-		if (existing && !existing.isActive) {
-			throw new Error(`Org "${slug}" exists and is inactive`);
-		}
-
-		// One ID, one organisation: an ID another mapping row holds is never
-		// shared, and a row that already carries a different ID is not re-keyed
-		// by a replay (a correction is setClerkOrgId with replace:true, on purpose).
-		const idOwners = await ctx.db
-			.query("client_org_mapping")
-			.withIndex("by_clerk_org_id", (q) => q.eq("clerkOrgId", clerkOrgId))
-			.take(2);
-		if (idOwners.some((o) => !existing || o._id !== existing._id)) {
-			refuseOrgId(
-				"CLERK_ORG_ID_TAKEN",
-				"clerk-org-id-taken",
-				`${clerkOrgId} already belongs to another organisation`,
-			);
-		}
-		if (
-			existing?.clerkOrgId !== undefined &&
-			existing.clerkOrgId !== clerkOrgId
-		) {
-			refuseOrgId(
-				"CLERK_ORG_ID_CONFLICT",
-				"clerk-org-id-conflict",
-				`"${slug}" already carries a different clerkOrgId`,
-			);
-		}
-
-		if (existing) {
-			const existingSet = [...existing.allowedOrchestrators].sort().join("\0");
-			const incomingSet = [...names].sort().join("\0");
-			if (existingSet !== incomingSet) {
-				throw new Error(
-					`clerkOrgSlug "${slug}" already mapped with a different name set`,
-				);
-			}
-			const seats = [];
-			for (const name of names) {
-				const profileId = `${name}-${slug}`;
-				const profile = await ctx.db
-					.query("oauth_scope_profiles")
-					.withIndex("by_profileId", (q) => q.eq("profileId", profileId))
-					.unique();
-				const client = profile
-					? await ctx.db
-							.query("oauth_clients")
-							.withIndex("by_scopeProfile", (q) =>
-								q.eq("scopeProfile", profileId),
-							)
-							.first()
-					: null;
-				seats.push({
-					name,
-					profileId,
-					clientId: client?.clientId ?? "",
-					clientSecret: null,
-					accessToken: null,
-					refreshToken: null,
-				});
-			}
-			// A replay never writes the mapping row: a row that carries no ID is
-			// filled by the fleet-master door `clientOrgMapping:setClerkOrgId`
-			// (runbook-org-clerk-id-expand), not by an org admin's replay.
-			if (provisioningAdminSubject) {
-				await upsertAdminMembership(ctx, slug, provisioningAdminSubject);
-			}
-			return {
-				clerkOrgSlug: slug,
-				mappingId: existing._id,
-				replay: true,
-				orchestrators: seats,
-			};
-		}
-
-		// Cross-org / fleet collision — checked for EVERY name before any row
-		// for this (brand-new) org is written, so the mutation stays
-		// all-or-nothing. Idempotent replay (the `existing` branch above) is
-		// unaffected — a same-org, same-name-set call never reaches here.
-		for (const name of names) {
-			if (await findSeatNameCollision(ctx, name, slug)) {
-				throw new Error(
-					`SEAT_NAME_TAKEN: seat name "${name}" is already in use`,
-				);
-			}
-		}
-
-		const now = Date.now();
-		// Default member scopes: own-org reads only; see lib/memberScopes.ts for
-		// the per-scope justification (no cross-tenant-read, no fleet aggregate).
-		const scopes = args.scopes ?? [...DEFAULT_MEMBER_SCOPES];
-		const mappingId = await ctx.db.insert("client_org_mapping", {
-			clerkOrgSlug: slug,
-			displayName: args.displayName.trim(),
-			allowedOrchestrators: names,
-			scopes,
-			isActive: true,
-			createdAt: now,
-			clerkOrgId,
-			// Operator-created orgs are ALWAYS "client", never "operator". The
-			// master path leaves the field unset exactly as before.
-			...(operatorCreate ? { orgKind: "client" as const } : {}),
-		});
-
-		// ROSTER BY AGENT ID (module M1). Each seat is an `agents` row of the
-		// organisation the mapping row just written names; the roster stores those
-		// IDs. The nested internal mutation runs in THIS transaction and takes the
-		// mapping row's ID, so the agents' org is read from that target resource and
-		// never from the argument (clientOrgMapping:seedSeatAgents). The name roster
-		// above is the expand-phase copy.
-		const rosterIds = await ctx.runMutation(
-			internal.clientOrgMapping.seedSeatAgents,
-			{
-				mappingId,
-				names,
-				...(args.agentIds !== undefined ? { agentIds: args.agentIds } : {}),
-			},
+	// M4 ruling 1: an organisation is keyed by its permanent Clerk org ID from
+	// its first row. Refused (and nothing written) without it, or with a value
+	// that is not shaped like one. Reached only after authorization, so an
+	// unauthorized caller learns nothing about this requirement.
+	const clerkOrgId = args.clerkOrgId;
+	const refuseOrgId = (code: string, reason: string, detail: string): never => {
+		throw new ConvexError(
+			`${code}: ${detail} -- ${JSON.stringify({ door, reason, clerkOrgSlug: slug })}`,
 		);
+	};
+	if (clerkOrgId === undefined || clerkOrgId === "") {
+		refuseOrgId(
+			"CLERK_ORG_ID_REQUIRED",
+			"clerk-org-id-missing",
+			"clerkOrgId (the permanent Clerk org ID, org_...) is required to provision an organisation",
+		);
+	}
+	if (clerkOrgId === undefined || !CLERK_ORG_ID_PATTERN.test(clerkOrgId)) {
+		return refuseOrgId(
+			"CLERK_ORG_ID_INVALID",
+			"clerk-org-id-malformed",
+			"clerkOrgId is not a Clerk org ID (expected org_ followed by alphanumerics)",
+		);
+	}
 
-		// Audit actor: a fixed label for the fleet master, else
-		// hash the caller's verified Clerk subject (org-admin path) so the
-		// audit trail still names an actor rather than an empty string.
-		// The master path records a FIXED label for the master credential, never a
-		// digest of the secret itself (an unsalted sha256 of the secret in a log row
-		// is an offline-guessing oracle for it).
-		const actorIdentitySource = isFleetMaster
-			? MASTER_ACTOR_LABEL
-				: ((await ctx.auth.getUserIdentity())?.subject ?? "org-admin:unknown");
-		const actorTokenHash = await sha256Hex(actorIdentitySource);
-		// The mapping row above carries the ID the caller presented, so the seat
-		// rows are stamped with that same ID from their first write.
-		const seatClerkOrgId = clerkOrgId;
+	if (args.displayName.trim().length === 0) {
+		throw new Error("displayName is required");
+	}
+	if (args.orchestrators.length === 0) {
+		throw new Error("orchestrators must be non-empty");
+	}
+
+	const names = args.orchestrators.map((o) => o.name.trim());
+	const seen = new Set<string>();
+	for (const name of names) {
+		if (
+			RESERVED_ORCH_NAMES.has(name) ||
+			name.toLowerCase() === "master" ||
+			isHumanActorName(name)
+		) {
+			throw new Error(`reserved orchestrator name: ${name}`);
+		}
+		// SEAT_NAME_NOT_CANONICAL — a stored seat name must already be its
+		// own `normalizeOrchestratorId` form (NFC + lowercase + trim).
+		// MCP's identity gates (`isInAllowList`, `listTasksGate`, etc.)
+		// normalize every comparison, so a non-canonical stored name (e.g.
+		// "SIGMA") is the SAME identity as its canonical form ("sigma") at
+		// every read site downstream — refusing to write anything but the
+		// canonical form here means the namespace this seat is granted
+		// (`orchestrator/<name>`) and the identity MCP resolves for it can
+		// never diverge by case or Unicode normalization form.
+		const canonical = normalizeOrchestratorId(name);
+		if (name !== canonical) {
+			throw new Error(
+				`SEAT_NAME_NOT_CANONICAL: seat name "${name}" must be provided in its canonical form "${canonical}"`,
+			);
+		}
+		if (seen.has(canonical)) {
+			throw new Error(`duplicate orchestrator name: ${name}`);
+		}
+		seen.add(canonical);
+	}
+
+	const existing = await ctx.db
+		.query("client_org_mapping")
+		.withIndex("by_clerk_slug", (q) => q.eq("clerkOrgSlug", slug))
+		.first();
+
+	if (existing && !existing.isActive) {
+		throw new Error(`Org "${slug}" exists and is inactive`);
+	}
+
+	// One ID, one organisation: an ID another mapping row holds is never
+	// shared, and a row that already carries a different ID is not re-keyed
+	// by a replay (a correction is setClerkOrgId with replace:true, on purpose).
+	const idOwners = await ctx.db
+		.query("client_org_mapping")
+		.withIndex("by_clerk_org_id", (q) => q.eq("clerkOrgId", clerkOrgId))
+		.take(2);
+	if (idOwners.some((o) => !existing || o._id !== existing._id)) {
+		refuseOrgId(
+			"CLERK_ORG_ID_TAKEN",
+			"clerk-org-id-taken",
+			`${clerkOrgId} already belongs to another organisation`,
+		);
+	}
+	if (
+		existing?.clerkOrgId !== undefined &&
+		existing.clerkOrgId !== clerkOrgId
+	) {
+		refuseOrgId(
+			"CLERK_ORG_ID_CONFLICT",
+			"clerk-org-id-conflict",
+			`"${slug}" already carries a different clerkOrgId`,
+		);
+	}
+
+	if (existing) {
+		const existingSet = [...existing.allowedOrchestrators].sort().join("\0");
+		const incomingSet = [...names].sort().join("\0");
+		if (existingSet !== incomingSet) {
+			throw new Error(
+				`clerkOrgSlug "${slug}" already mapped with a different name set`,
+			);
+		}
 		const seats = [];
-		for (const [seatIndex, name] of names.entries()) {
+		for (const name of names) {
 			const profileId = `${name}-${slug}`;
-			// seedSeatAgents returns the NEW seats' agent IDs first, in the order of
-			// `names`: the seat at this position is that row, and its ID is what the
-			// profile (and so every token minted from it) is bound to.
-			const seatAgentId = rosterIds[seatIndex];
-			await ctx.db.insert("oauth_scope_profiles", {
-				profileId,
-				description: `Seat ${name} in org ${slug}`,
-				fromAllowList: [name],
-				...(seatAgentId !== undefined ? { agentId: seatAgentId } : {}),
-				namespaceReadPrefixes: [`orchestrator/${name}`, `project/${slug}`],
-				namespaceWritePrefixes: [`orchestrator/${name}`, `project/${slug}`],
-				createdAt: now,
-				updatedAt: now,
-				clerkOrgSlug: slug,
-				clerkOrgId: seatClerkOrgId,
-			});
-
-			const clientId = randomOpaqueHex(16);
-			const clientSecret = randomOpaqueHex(32);
-			const clientSecretHash = await sha256Hex(clientSecret);
-			await ctx.db.insert("oauth_clients", {
-				clientId,
-				clientSecretHash,
-				name: profileId,
-				redirectUris: ["https://localhost/dev-null"],
-				scopeProfile: profileId,
-				createdAt: now,
-				tokenEndpointAuthMethod: "client_secret_basic",
-			});
-
-			// SEAT_REFRESH_TOKEN (k1784cq353qpmw9fmn8me551qs8ev2z9): mint the
-			// refresh token BEFORE the access token so the access-token row's
-			// `refreshTokenHash` can carry its hash, exactly like the /token
-			// authorization_code flow links the two. Life is 30 days — the
-			// same duration the HTTP path's REFRESH_TOKEN_TTL_SECONDS uses.
-			// The access token's own 7-day life is UNCHANGED: a provisioned
-			// seat's access token has always lived a week, and widening that
-			// here would be a silent behaviour change for seats already in
-			// the field. The two TTLs deliberately differ from the
-			// authorization_code flow's 1 hour / 30 days — see PR body.
-			const refreshToken = randomOpaqueHex(32);
-			const refreshTokenHash = await sha256Hex(refreshToken);
-			await ctx.db.insert("oauth_refresh_tokens", {
-				tokenHash: refreshTokenHash,
-				clientId,
-				userId: name,
-				scopeProfile: profileId,
-				expiresAt: now + 30 * 24 * 3600 * 1000,
-				createdAt: now,
-			});
-
-			const accessToken = randomOpaqueHex(32);
-			const tokenHash = await sha256Hex(accessToken);
-			// Seat identity by ID: the agent row seedSeatAgents just created for this
-			// seat in this transaction (the profile above carries the same ID); a seat
-			// with no agent row yet starts org-level and is stamped at its first
-			// refresh, once the agent is registered.
-			const seatAgentRow =
-				seatAgentId !== undefined ? await ctx.db.get(seatAgentId) : null;
-			const seatAgent =
-				seatAgentRow !== null && seatAgentRow.isActive ? seatAgentRow : null;
-			await ctx.db.insert("oauth_access_tokens", {
-				tokenHash,
-				clientId,
-				userId: name,
-				scopes: ["mcp:full"],
-				scopeProfile: profileId,
-				fromAllowList: [name],
-				namespaceReadPrefixes: [`orchestrator/${name}`, `project/${slug}`],
-				namespaceWritePrefixes: [`orchestrator/${name}`, `project/${slug}`],
-				expiresAt: now + 7 * 24 * 3600 * 1000,
-				refreshTokenHash,
-				createdAt: now,
-				clerkOrgSlug: slug,
-				...(seatAgent
-					? { agentId: seatAgent._id, agentOrgId: seatAgent.orgSlug }
-					: {}),
-				clerkOrgId: seatClerkOrgId,
-			});
-
+			const profile = await ctx.db
+				.query("oauth_scope_profiles")
+				.withIndex("by_profileId", (q) => q.eq("profileId", profileId))
+				.unique();
+			const client = profile
+				? await ctx.db
+						.query("oauth_clients")
+						.withIndex("by_scopeProfile", (q) =>
+							q.eq("scopeProfile", profileId),
+						)
+						.first()
+				: null;
 			seats.push({
 				name,
 				profileId,
-				clientId,
-				clientSecret,
-				accessToken,
-				refreshToken,
+				clientId: client?.clientId ?? "",
+				clientSecret: null,
+				accessToken: null,
+				refreshToken: null,
 			});
 		}
-
-		await ctx.db.insert("oauth_audit_log", {
-			eventType: "organization_provision",
-			actorTokenHash,
-			targetProfileId: slug,
-			previousState: {
-				profileId: "",
-				fromAllowList: [],
-				namespaceReadPrefixes: [],
-				namespaceWritePrefixes: [],
-			},
-			newState: {
-				profileId: slug,
-				fromAllowList: names,
-				namespaceReadPrefixes: names.map((n) => `orchestrator/${n}`),
-				namespaceWritePrefixes: names.map((n) => `orchestrator/${n}`),
-			},
-			reason: `provisionOrganization insert — org "${slug}" seats ${names.join(",")}`,
-			cascadeRevokedCount: 0,
-			clientsRetargeted: 0,
-			createdAt: now,
-		});
-
+		// A replay never writes the mapping row: a row that carries no ID is
+		// filled by the fleet-master door `clientOrgMapping:setClerkOrgId`
+		// (runbook-org-clerk-id-expand), not by an org admin's replay.
 		if (provisioningAdminSubject) {
 			await upsertAdminMembership(ctx, slug, provisioningAdminSubject);
 		}
-
 		return {
 			clerkOrgSlug: slug,
-			mappingId,
-			replay: false,
+			mappingId: existing._id,
+			replay: true,
 			orchestrators: seats,
 		};
+	}
+
+	// Cross-org / fleet collision — checked for EVERY name before any row
+	// for this (brand-new) org is written, so the mutation stays
+	// all-or-nothing. Idempotent replay (the `existing` branch above) is
+	// unaffected — a same-org, same-name-set call never reaches here.
+	for (const name of names) {
+		if (await findSeatNameCollision(ctx, name, slug)) {
+			throw new Error(
+				`SEAT_NAME_TAKEN: seat name "${name}" is already in use`,
+			);
+		}
+	}
+
+	const now = Date.now();
+	// Default member scopes: own-org reads only; see lib/memberScopes.ts for
+	// the per-scope justification (no cross-tenant-read, no fleet aggregate).
+	const scopes = args.scopes ?? [...DEFAULT_MEMBER_SCOPES];
+	const mappingId = await ctx.db.insert("client_org_mapping", {
+		clerkOrgSlug: slug,
+		displayName: args.displayName.trim(),
+		allowedOrchestrators: names,
+		scopes,
+		isActive: true,
+		createdAt: now,
+		clerkOrgId,
+		// Operator-created orgs are ALWAYS "client", never "operator". The
+		// master path leaves the field unset exactly as before.
+		...(authority.kind === "operator-create"
+			? { orgKind: "client" as const }
+			: {}),
+	});
+
+	// ROSTER BY AGENT ID (module M1). Each seat is an `agents` row of the
+	// organisation the mapping row just written names; the roster stores those
+	// IDs. The nested internal mutation runs in THIS transaction and takes the
+	// mapping row's ID, so the agents' org is read from that target resource and
+	// never from the argument (clientOrgMapping:seedSeatAgents). The name roster
+	// above is the expand-phase copy.
+	const rosterIds = await ctx.runMutation(
+		internal.clientOrgMapping.seedSeatAgents,
+		{
+			mappingId,
+			names,
+			...(args.agentIds !== undefined ? { agentIds: args.agentIds } : {}),
+		},
+	);
+
+	// Audit actor: a fixed label for the fleet master, else
+	// hash the caller's verified Clerk subject (org-admin path) so the
+	// audit trail still names an actor rather than an empty string.
+	// The master path records a FIXED label for the master credential, never a
+	// digest of the secret itself (an unsalted sha256 of the secret in a log row
+	// is an offline-guessing oracle for it).
+	const actorIdentitySource =
+		authority.kind === "fleet-master"
+			? MASTER_ACTOR_LABEL
+			: (authority.subject ?? "org-admin:unknown");
+	const actorTokenHash = await sha256Hex(actorIdentitySource);
+	// The mapping row above carries the ID the caller presented, so the seat
+	// rows are stamped with that same ID from their first write.
+	const seatClerkOrgId = clerkOrgId;
+	const seats = [];
+	for (const [seatIndex, name] of names.entries()) {
+		const profileId = `${name}-${slug}`;
+		// seedSeatAgents returns the NEW seats' agent IDs first, in the order of
+		// `names`: the seat at this position is that row, and its ID is what the
+		// profile (and so every token minted from it) is bound to.
+		const seatAgentId = rosterIds[seatIndex];
+		await ctx.db.insert("oauth_scope_profiles", {
+			profileId,
+			description: `Seat ${name} in org ${slug}`,
+			fromAllowList: [name],
+			...(seatAgentId !== undefined ? { agentId: seatAgentId } : {}),
+			namespaceReadPrefixes: [`orchestrator/${name}`, `project/${slug}`],
+			namespaceWritePrefixes: [`orchestrator/${name}`, `project/${slug}`],
+			createdAt: now,
+			updatedAt: now,
+			clerkOrgSlug: slug,
+			clerkOrgId: seatClerkOrgId,
+		});
+
+		const clientId = randomOpaqueHex(16);
+		const clientSecret = randomOpaqueHex(32);
+		const clientSecretHash = await sha256Hex(clientSecret);
+		await ctx.db.insert("oauth_clients", {
+			clientId,
+			clientSecretHash,
+			name: profileId,
+			redirectUris: ["https://localhost/dev-null"],
+			scopeProfile: profileId,
+			createdAt: now,
+			tokenEndpointAuthMethod: "client_secret_basic",
+		});
+
+		// SEAT_REFRESH_TOKEN (k1784cq353qpmw9fmn8me551qs8ev2z9): mint the
+		// refresh token BEFORE the access token so the access-token row's
+		// `refreshTokenHash` can carry its hash, exactly like the /token
+		// authorization_code flow links the two. Life is 30 days — the
+		// same duration the HTTP path's REFRESH_TOKEN_TTL_SECONDS uses.
+		// The access token's own 7-day life is UNCHANGED: a provisioned
+		// seat's access token has always lived a week, and widening that
+		// here would be a silent behaviour change for seats already in
+		// the field. The two TTLs deliberately differ from the
+		// authorization_code flow's 1 hour / 30 days — see PR body.
+		const refreshToken = randomOpaqueHex(32);
+		const refreshTokenHash = await sha256Hex(refreshToken);
+		await ctx.db.insert("oauth_refresh_tokens", {
+			tokenHash: refreshTokenHash,
+			clientId,
+			userId: name,
+			scopeProfile: profileId,
+			expiresAt: now + 30 * 24 * 3600 * 1000,
+			createdAt: now,
+		});
+
+		const accessToken = randomOpaqueHex(32);
+		const tokenHash = await sha256Hex(accessToken);
+		// Seat identity by ID: the agent row seedSeatAgents just created for this
+		// seat in this transaction (the profile above carries the same ID); a seat
+		// with no agent row yet starts org-level and is stamped at its first
+		// refresh, once the agent is registered.
+		const seatAgentRow =
+			seatAgentId !== undefined ? await ctx.db.get(seatAgentId) : null;
+		const seatAgent =
+			seatAgentRow !== null && seatAgentRow.isActive ? seatAgentRow : null;
+		await ctx.db.insert("oauth_access_tokens", {
+			tokenHash,
+			clientId,
+			userId: name,
+			scopes: ["mcp:full"],
+			scopeProfile: profileId,
+			fromAllowList: [name],
+			namespaceReadPrefixes: [`orchestrator/${name}`, `project/${slug}`],
+			namespaceWritePrefixes: [`orchestrator/${name}`, `project/${slug}`],
+			expiresAt: now + 7 * 24 * 3600 * 1000,
+			refreshTokenHash,
+			createdAt: now,
+			clerkOrgSlug: slug,
+			...(seatAgent
+				? { agentId: seatAgent._id, agentOrgId: seatAgent.orgSlug }
+				: {}),
+			clerkOrgId: seatClerkOrgId,
+		});
+
+		seats.push({
+			name,
+			profileId,
+			clientId,
+			clientSecret,
+			accessToken,
+			refreshToken,
+		});
+	}
+
+	await ctx.db.insert("oauth_audit_log", {
+		eventType: "organization_provision",
+		actorTokenHash,
+		targetProfileId: slug,
+		previousState: {
+			profileId: "",
+			fromAllowList: [],
+			namespaceReadPrefixes: [],
+			namespaceWritePrefixes: [],
+		},
+		newState: {
+			profileId: slug,
+			fromAllowList: names,
+			namespaceReadPrefixes: names.map((n) => `orchestrator/${n}`),
+			namespaceWritePrefixes: names.map((n) => `orchestrator/${n}`),
+		},
+		reason: `provisionOrganization insert — org "${slug}" seats ${names.join(",")}`,
+		cascadeRevokedCount: 0,
+		clientsRetargeted: 0,
+		createdAt: now,
+	});
+
+	if (provisioningAdminSubject) {
+		await upsertAdminMembership(ctx, slug, provisioningAdminSubject);
+	}
+
+	return {
+		clerkOrgSlug: slug,
+		mappingId,
+		replay: false,
+		orchestrators: seats,
+	};
+}
+
+export const provisionOrganizationAsService = mutation({
+	args: provisionOrganizationFields,
+	returns: provisionOrganizationReturns,
+	handler: async (ctx, args) => {
+		// write-contract: imperative, never a render — issued by the MCP server's admin route through client.mutation("oauth:provisionOrganizationAsService", …) (mcp-server/server-http.ts, POST /admin/organizations). No dashboard subscriber.
+		const door = "oauth:provisionOrganizationAsService";
+		await requireServiceAccount(ctx, door);
+		const slug = requiredSlug(args.clerkOrgSlug);
+		return await writeOrganization(
+			ctx,
+			args,
+			slug,
+			{ kind: "fleet-master" },
+			door,
+		);
+	},
+});
+
+export const provisionOrganization = mutation({
+	args: {
+		// EXPAND STEP (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy): the deployed MCP
+		// server still sends it. Only its PRESENCE is read, to gate the call as
+		// the service account; its value authorises nothing and is never compared.
+		// The contract step removes it.
+		callerToken: v.optional(v.string()),
+		...provisionOrganizationFields,
+	},
+	returns: provisionOrganizationReturns,
+	handler: async (ctx, args) => {
+		// write-contract: imperative at both transports, never a render — issued via the deployed mcp-server's client.mutation("oauth:provisionOrganization", …), and from vantage-peers-dashboard components/organisations/new-organisation.tsx:118 via useMutation(api.oauth.provisionOrganization) (measured: `git grep -nE "api\.oauth\.provisionOrganization\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit). The page sits under /dashboard, behind the server-side gate on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts): a session with no organisation is refused before it renders. A mutation hook is not a subscription, and the no-org throw is a refusal at an imperative call, never at a render.
+		const slug = requiredSlug(args.clerkOrgSlug);
+		const door = "oauth:provisionOrganization";
+
+		if (args.callerToken !== undefined) {
+			await requireServiceAccount(ctx, door);
+			return await writeOrganization(
+				ctx,
+				args,
+				slug,
+				{ kind: "fleet-master" },
+				door,
+			);
+		}
+
+		// OPERATOR CREATE (task k17fbbq8z7rs1bgd06gmb88x8s8fkpm3): no mapping
+		// yet for this slug -> only the operator org's verified org:admin may
+		// create it (requireOperatorAdminToCreateOrg refuses everyone else with
+		// a reason). An EXISTING slug keeps the requireOrgAdmin path (admin of
+		// THIS org only; replay returns null secrets), so another org's slug can
+		// never be hijacked.
+		let authority: ProvisionAuthority;
+		if ((await lookupOrgMapping(ctx, slug)) === null) {
+			const { subject } = await requireOperatorAdminToCreateOrg(ctx, slug);
+			authority = { kind: "operator-create", subject };
+		} else {
+			await requireOrgAdmin(ctx, slug);
+			authority = {
+				kind: "org-admin",
+				subject: (await ctx.auth.getUserIdentity())?.subject ?? null,
+			};
+		}
+		return await writeOrganization(ctx, args, slug, authority, door);
 	},
 });
 

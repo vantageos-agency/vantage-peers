@@ -109,8 +109,9 @@ describe("CI invariant — provisioned client org-binding", () => {
 		const here = dirname(fileURLToPath(import.meta.url));
 		const oauth = readFileSync(join(here, "../../convex/oauth.ts"), "utf8");
 		expect(oauth).toMatch(/export const provisionOrganization = mutation/);
-		const start = oauth.indexOf("export const provisionOrganization");
-		// The whole mutation body, up to the next export (it outgrew a fixed window).
+		// Both doors write through one helper; it holds the whole body.
+		const start = oauth.indexOf("async function writeOrganization(");
+		expect(start).toBeGreaterThan(-1);
 		const next = oauth.indexOf("\nexport const", start + 10);
 		const fn = oauth.slice(start, next === -1 ? undefined : next);
 		expect(fn).toMatch(/clerkOrgSlug: slug/);
@@ -121,7 +122,7 @@ describe("CI invariant — provisioned client org-binding", () => {
 		const here = dirname(fileURLToPath(import.meta.url));
 		const http = readFileSync(join(here, "../server-http.ts"), "utf8");
 		expect(http).toMatch(/admin\.post\("\/organizations"/);
-		expect(http).toMatch(/oauth:provisionOrganization/);
+		expect(http).toMatch(/oauth:provisionOrganizationAsService/);
 	});
 
 	it("admin POST /organizations requires clerkOrgId and forwards it to the mutation", () => {
