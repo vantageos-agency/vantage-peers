@@ -26,13 +26,13 @@ import {
 	internalMutation,
 	internalQuery,
 	type MutationCtx,
-	type QueryCtx,
 } from "./_generated/server";
 import { mutation } from "./lib/functions";
 import { assertOrgArgs } from "./kbShared";
 import { hasFleetRead, sameOrg, sha256Hex } from "@vantageos/cloud-identity";
 import {
 	actionOrgScopeValidator,
+	isNamespaceAllowedForScope,
 	type OrgScope,
 	projectActionOrgScope,
 	refuseStorageOwnership,
@@ -48,10 +48,6 @@ import {
 	verifiedOrgValidator,
 	requireVerifiedOrgFromServiceAccount,
 } from "./lib/verifiedOrg";
-import {
-	indexBySlug,
-	resolveSlugForRow,
-} from "./migrations/backfill_org_clerk_id";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // resolveKbCallerScope -- the scope bridge of the KB actions when the MCP
@@ -93,28 +89,20 @@ export const resolveKbCallerScope = internalQuery({
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Does an upload row (kbUploads, uploadTickets) belong to organisation
-// `callerId`? By the row's permanent ID, never the name beside it. A row with no
-// ID (empty counts as none) is read through its name only by the guarded resolve:
-// an active mapping with an ID, not newer than the row.
-// The name fallback goes away, in a later change, once no row is name-only:
+// Is an upload row (kbUploads, uploadTickets) the caller's? A row with a
+// permanent ID is decided by that ID only, never by the name beside it.
+// TEMPORARY: a row with no ID (empty counts as none) keeps the door's own name
+// comparison (`sameName`), so whoever takes a released name is served it. The
+// fallback goes, in a later change, once no row is name-only:
 // migrations/backfill_org_clerk_id:run stamps kbUploads; tickets expire.
 // ─────────────────────────────────────────────────────────────────────────────
-async function uploadRowBelongsTo(
-	ctx: QueryCtx | MutationCtx,
-	row: { orgId: string; clerkOrgId?: string; _creationTime: number },
+function uploadRowOwnedBy(
+	row: { clerkOrgId?: string },
 	callerId: string | undefined,
-): Promise<boolean> {
-	let ownerId = row.clerkOrgId || undefined;
-	if (ownerId === undefined) {
-		const mapping = await lookupOrgMapping(ctx, row.orgId);
-		const read = await resolveSlugForRow(
-			indexBySlug(mapping === null ? [] : [mapping]),
-			row.orgId,
-			row._creationTime,
-		);
-		if (read.kind === "id") ownerId = read.clerkOrgId;
-	}
+	sameName: boolean,
+): boolean {
+	const ownerId = row.clerkOrgId || undefined;
+	if (ownerId === undefined) return sameName;
 	return sameOrg({ id: ownerId }, { id: callerId });
 }
 
@@ -128,7 +116,7 @@ async function uploadRowBelongsTo(
 //
 // TOFU logic:
 //   No row exists → insert, with the organisation's permanent ID (none → refused).
-//   Row belongs to that ID (uploadRowBelongsTo) → OK, return.
+//   Row is the caller's (uploadRowOwnedBy) → OK, return.
 //   Otherwise → throw AUTH_STORAGE_NOT_OWNED.
 //
 // V8 runtime — no 'use node' directive.
@@ -162,7 +150,9 @@ export const bindOrAssertStorageOwnership = internalMutation({
 			return null;
 		}
 
-		if (await uploadRowBelongsTo(ctx, existing, args.clerkOrgId)) {
+		if (
+			uploadRowOwnedBy(existing, args.clerkOrgId, existing.orgId === args.orgId)
+		) {
 			// Same org — ownership confirmed.
 			return null;
 		}
@@ -207,7 +197,7 @@ export const assertStorageClaimedBy = internalMutation({
 			args.clerkOrgId || (await stampOfNamespace(ctx, `team/${args.orgId}`));
 		if (
 			existing !== null &&
-			(await uploadRowBelongsTo(ctx, existing, callerId))
+			uploadRowOwnedBy(existing, callerId, existing.orgId === args.orgId)
 		)
 			return null;
 		refuseStorageOwnership(
@@ -224,12 +214,13 @@ export const assertStorageClaimedBy = internalMutation({
 // For READ paths (okfBundleNode:validateOkfBundle) that must ASSERT ownership
 // and never claim it: the binding is written only by the upload/store paths
 // (claimUpload, and bindOrAssertStorageOwnership above, called by the
-// export path). Answers whether the binding is the caller's (`clerkOrgId`).
+// export path). Answers whether the binding is the caller's.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const getStorageOwner = internalQuery({
 	args: {
 		storageId: v.id("_storage"),
+		orgSlug: v.union(v.string(), v.null()),
 		clerkOrgId: v.optional(v.string()),
 	},
 	returns: v.union(
@@ -243,7 +234,7 @@ export const getStorageOwner = internalQuery({
 			.withIndex("by_storageId", (q) => q.eq("storageId", args.storageId))
 			.unique();
 		if (row === null) return "unbound";
-		return (await uploadRowBelongsTo(ctx, row, args.clerkOrgId))
+		return uploadRowOwnedBy(row, args.clerkOrgId, row.orgId === args.orgSlug)
 			? "owned"
 			: "not-owned";
 	},
@@ -672,7 +663,11 @@ export const claimUpload = mutation({
 		// cannot consume it.
 		if (
 			!hasFleetRead(scope) &&
-			!(await uploadRowBelongsTo(ctx, ticket, scope.orgClerkId))
+			!uploadRowOwnedBy(
+				ticket,
+				scope.orgClerkId,
+				isNamespaceAllowedForScope(scope, `team/${ticket.orgId}`),
+			)
 		)
 			throw new ConvexError(
 				"AUTH_UPLOAD_TICKET_NOT_YOURS: this upload ticket was issued to another organisation.",
@@ -714,7 +709,11 @@ export const claimUpload = mutation({
 			(scope.orgClerkId ?? ticket.clerkOrgId) || undefined;
 		if (
 			existing !== null &&
-			!(await uploadRowBelongsTo(ctx, existing, claimClerkOrgId))
+			!uploadRowOwnedBy(
+				existing,
+				claimClerkOrgId,
+				existing.orgId === claimOrgId,
+			)
 		)
 			refuseStorageOwnership(
 				"kbMutations:claimUpload",

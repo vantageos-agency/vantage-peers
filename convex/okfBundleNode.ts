@@ -796,7 +796,11 @@ export const validateOkfBundle = action({
 			if (!hasFleetRead(scope)) {
 				const owner = await ctx.runQuery(
 					internal.kbMutations.getStorageOwner,
-					{ storageId, clerkOrgId: scope.orgClerkId },
+					{
+					storageId,
+					orgSlug: scope.orgSlug,
+					clerkOrgId: scope.orgClerkId,
+				},
 				);
 				if (owner === "unbound")
 					refuseStorageOwnership(
@@ -1079,7 +1083,11 @@ export const importOkfBundle = action({
 			if (!hasFleetRead(scope)) {
 				const owner = await ctx.runQuery(
 					internal.kbMutations.getStorageOwner,
-					{ storageId: args.storageId, clerkOrgId: scope.orgClerkId },
+					{
+					storageId: args.storageId,
+					orgSlug: scope.orgSlug,
+					clerkOrgId: scope.orgClerkId,
+				},
 				);
 				if (owner === "unbound")
 					refuseStorageOwnership(
