@@ -22,7 +22,7 @@ import {
 	type OrgMappingView,
 	orgMappingLookups,
 	orgRefOfRow,
-	orgMappingRowsForLabel,
+	orgMappingRows,
 	orgRefOfScope,
 } from "./authOrgMapping";
 import { personPrincipalLookups } from "./actingPrincipal";
@@ -1017,7 +1017,7 @@ export async function requireOperatorAdminToCreateOrg(
 	if (!v.ok) return deny(v.reason, v.detail);
 	// Rows, not lookupOrgMapping: a slug two rows claim answers null there (fail
 	// closed), and "null" here would read as "free to create" and mint a third row.
-	const rows = await orgMappingRowsForLabel(ctx, targetOrgSlug);
+	const rows = await orgMappingRows(ctx.db, { slug: targetOrgSlug });
 	const existing = rows.length === 1 ? rows[0] : null;
 	if (rows.length > 1) {
 		return deny(

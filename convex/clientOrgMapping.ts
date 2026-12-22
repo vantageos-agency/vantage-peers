@@ -7,11 +7,7 @@ import { mutation, query } from "./lib/functions";
 import { lookupOrgMapping, ORG_ADMIN_ROLES, refusalError, withOrgScope } from "./lib/auth";
 import { requireServiceAccount } from "./lib/eraseRow";
 import { requireFleetDoor } from "./lib/fleetStanding";
-import {
-	listOrgMappings,
-	orgMappingRowsForClerkOrgId,
-	orgMappingRowsForLabel,
-} from "./lib/authOrgMapping";
+import { orgMappingRows } from "./lib/authOrgMapping";
 import { findOperatorOrg } from "./lib/operatorOrg";
 import {
 	REVIEW_ROUTING_ADOPTED_KEY,
@@ -218,7 +214,7 @@ export const setOrgKind = internalMutation({
 // org (the credential's org ID resolves no active org). Rows keyed by the org
 // (agents, tokens, ...) are NOT touched: they stay, unreachable.
 //
-// The row is read by label with `orgMappingRowsForLabel` (not
+// The row is read by label with `orgMappingRows` (not
 // `resolveProvisioningMapping`): re-activating an inactive org must find the row
 // the provisioning resolver may judge unusable. Two rows -> refuse, both _ids
 // named. Deactivating a row that carries a permanent Clerk org ID is a real
@@ -259,7 +255,7 @@ export const setActive = internalMutation({
 		after: mappingRowValidator,
 	}),
 	handler: async (ctx, args) => {
-		const rows = await orgMappingRowsForLabel(ctx, args.clerkOrgSlug);
+		const rows = await orgMappingRows(ctx.db, { slug: args.clerkOrgSlug });
 		if (rows.length > 1) {
 			throw new ConvexError(
 				`ORG_MAPPING_AMBIGUOUS: more than one client_org_mapping row carries the label "${args.clerkOrgSlug}": ${rows.map((r) => r._id).join(", ")}`,
@@ -562,7 +558,9 @@ export const listMappingsForClerkIdFill = internalQuery({
 		}),
 	),
 	handler: async (ctx) => {
-		const rows = await listOrgMappings(ctx, MAPPING_FILL_READ_CAP + 1);
+		const rows = await orgMappingRows(ctx.db, {
+			allLimit: MAPPING_FILL_READ_CAP + 1,
+		});
 		if (rows.length > MAPPING_FILL_READ_CAP) {
 			throw new ConvexError(
 				`MAPPING_FILL_OVER_CAP: client_org_mapping holds more than ${MAPPING_FILL_READ_CAP} rows; refusing to list a truncated set.`,
@@ -603,7 +601,9 @@ export const setClerkOrgId = internalMutation({
 				`ORG_MAPPING_NOT_FOUND: no client_org_mapping row for clerkOrgSlug "${args.clerkOrgSlug}"`,
 			);
 		}
-		const owners = await orgMappingRowsForClerkOrgId(ctx, args.clerkOrgId);
+		const owners = await orgMappingRows(ctx.db, {
+			clerkOrgId: args.clerkOrgId,
+		});
 		if (owners.some((o) => o._id !== row._id)) {
 			throw new ConvexError(
 				`CLERK_ORG_ID_TAKEN: ${args.clerkOrgId} already belongs to another client_org_mapping row; two organisations cannot share an id.`,
@@ -675,7 +675,7 @@ export const setReviewRoutingAdopted = internalMutation({
 		current: v.array(v.string()),
 	}),
 	handler: async (ctx, args) => {
-		const rows = await orgMappingRowsForLabel(ctx, args.clerkOrgSlug);
+		const rows = await orgMappingRows(ctx.db, { slug: args.clerkOrgSlug });
 		if (rows.length > 1) {
 			throw new ConvexError(
 				`ORG_MAPPING_AMBIGUOUS: more than one client_org_mapping row carries the label "${args.clerkOrgSlug}": ${rows.map((r) => r._id).join(", ")}`,

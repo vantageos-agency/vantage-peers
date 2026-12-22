@@ -16,7 +16,7 @@
 
 import { describe, expect, test } from "vitest";
 import { internal } from "../_generated/api";
-import { orgMappingRowsForClerkOrgId } from "../lib/authOrgMapping";
+import { orgMappingRows } from "../lib/authOrgMapping";
 import schema from "../schema";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 
@@ -119,7 +119,7 @@ describe("fill instruments keep their behaviour", () => {
 		const t = createT();
 		await seed(t);
 		const slugs = await t.run(async (ctx) =>
-			(await orgMappingRowsForClerkOrgId(ctx, "org_DUP1")).map(
+			(await orgMappingRows(ctx.db, { clerkOrgId: "org_DUP1" })).map(
 				(row) => row.clerkOrgSlug,
 			),
 		);
