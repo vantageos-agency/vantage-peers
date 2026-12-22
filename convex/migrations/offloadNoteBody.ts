@@ -40,7 +40,6 @@ import {
 } from "../briefingNoteBodies";
 import { internalMutation } from "../_generated/server";
 import { clerkOrgIdForSlug } from "../lib/orgClerkId";
-import { ORG_COLUMNS } from "./backfill_org_clerk_id";
 import { byAgent, loadResolver, stampOf } from "./backfill_org_stamp";
 
 const door = "offloadNoteBody:offloadOne";
@@ -69,6 +68,8 @@ export const offloadOne = internalMutation({
 			v.literal("org"),
 			v.literal("alreadyStamped"),
 			v.literal("undecidable"),
+			// Org decided but its mapping has no permanent ID: body handled, row left unstamped.
+			v.literal("skippedNoOrgId"),
 		),
 	}),
 	handler: async (ctx, args) => {
@@ -86,8 +87,12 @@ export const offloadOne = internalMutation({
 
 		// ── the org stamp: the same resolver and rule A as backfill_org_stamp ──
 		let stampedTo: string | null = null;
-		let stamp: "fleet" | "org" | "alreadyStamped" | "undecidable" =
-			"alreadyStamped";
+		let stamp:
+			| "fleet"
+			| "org"
+			| "alreadyStamped"
+			| "undecidable"
+			| "skippedNoOrgId" = "alreadyStamped";
 		if (row.orgId === undefined) {
 			const resolver = await loadResolver(ctx.db);
 			const verdict = byAgent(resolver, row.createdBy);
@@ -101,15 +106,14 @@ export const offloadOne = internalMutation({
 		}
 		const clerkOrgId =
 			stampedTo === null ? undefined : await clerkOrgIdForSlug(ctx, stampedTo);
+		if (stampedTo !== null && clerkOrgId === undefined) {
+			stampedTo = null;
+			stamp = "skippedNoOrgId";
+		}
 		const orgPatch =
-			stampedTo === null
+			stampedTo === null || clerkOrgId === undefined
 				? {}
-				: {
-						orgId: stampedTo,
-						...(clerkOrgId === undefined
-							? {}
-							: { [ORG_COLUMNS.briefingNotes.idField]: clerkOrgId }),
-					};
+				: { orgId: stampedTo, clerkOrgId };
 
 		// ── already offloaded: re-read the stored body, report, complete the stamp ──
 		if (row.bodyRef !== undefined) {

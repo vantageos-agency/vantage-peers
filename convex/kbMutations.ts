@@ -40,7 +40,8 @@ import {
 	requireTenantNamespace,
 	withOrgScope,
 } from "./lib/auth";
-import { stampOfNamespace } from "./lib/memoryTenant";
+import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
+import { refuseUnstampableTeamLabel } from "./lib/orgClerkId";
 import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
@@ -341,6 +342,11 @@ export const insertChunk = internalMutation({
 	handler: async (ctx, args) => {
 		const now = Date.now();
 		// M10a: a team chunk carries its org's permanent ID (convex/lib/memoryTenant.ts).
+		await refuseUnstampableTeamLabel(
+			ctx,
+			teamLabelOfNamespace(args.namespace),
+			"kbMutations:insertChunk",
+		);
 		const clerkOrgId = await stampOfNamespace(ctx, args.namespace);
 		return await ctx.db.insert("memories", {
 			namespace: args.namespace,

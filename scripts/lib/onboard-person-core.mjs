@@ -203,6 +203,7 @@ export async function onboardPerson(options, io) {
 			displayName: org.name,
 			allowedOrchestrators: agents.map((a) => a.label),
 			scopes: MAPPING_SCOPES,
+			clerkOrgId: clerkOrg.id,
 		});
 	}
 	if (mapping?.orgKind !== "client") {

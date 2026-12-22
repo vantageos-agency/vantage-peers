@@ -27,7 +27,7 @@
 
 import { ConvexError, v } from "convex/values";
 import { internalMutation } from "../_generated/server";
-import { clerkOrgIdForSlug } from "../lib/orgClerkId";
+import { CLERK_SLUG_COLUMNS, orgStampOrNull } from "../lib/orgClerkId";
 
 const GENERIC_CATALOG_IDS: ReadonlySet<string> = new Set([
 	"master",
@@ -59,6 +59,8 @@ const reportRow = v.object({
 		v.literal("would-patch"),
 		v.literal("patched"),
 		v.literal("drift-kept"),
+		// Not inserted: the profile names an org whose mapping has no permanent ID.
+		v.literal("skipped-no-org-id"),
 	),
 	driftedFields: v.array(v.string()),
 });
@@ -129,7 +131,8 @@ export const seedClientScopeProfiles = internalMutation({
 				| "inserted"
 				| "would-patch"
 				| "patched"
-				| "drift-kept";
+				| "drift-kept"
+				| "skipped-no-org-id";
 			driftedFields: string[];
 		}> = [];
 
@@ -140,6 +143,20 @@ export const seedClientScopeProfiles = internalMutation({
 				.unique();
 
 			if (!existing) {
+				const orgStamp = await orgStampOrNull(
+					ctx,
+					CLERK_SLUG_COLUMNS,
+					p.clerkOrgSlug,
+				);
+				if (orgStamp === null) {
+					report.push({
+						profileId: p.profileId,
+						status: "missing",
+						action: "skipped-no-org-id",
+						driftedFields: [],
+					});
+					continue;
+				}
 				if (apply) {
 					await ctx.db.insert("oauth_scope_profiles", {
 						profileId: p.profileId,
@@ -147,12 +164,7 @@ export const seedClientScopeProfiles = internalMutation({
 						fromAllowList: p.fromAllowList,
 						namespaceReadPrefixes: p.namespaceReadPrefixes,
 						namespaceWritePrefixes: p.namespaceWritePrefixes,
-						...(p.clerkOrgSlug !== undefined
-							? {
-									clerkOrgSlug: p.clerkOrgSlug,
-									clerkOrgId: await clerkOrgIdForSlug(ctx, p.clerkOrgSlug),
-								}
-							: {}),
+						...orgStamp,
 						createdAt: now,
 						updatedAt: now,
 					});

@@ -31,6 +31,7 @@ const modules = Object.fromEntries(
 const createT = () => convexTest(schema, modules);
 
 const FICTIONAL_ORG = {
+	clerkOrgId: "org_fictional",
 	clerkOrgSlug: "acme-fictional",
 	displayName: "Acme Fictional Corp",
 	allowedOrchestrators: ["victor"],
@@ -141,6 +142,7 @@ describe("seedClientOrgMapping — IDEMPOTENCE (the decisive test)", () => {
 		const t = createT();
 		const orgB = {
 			clerkOrgSlug: "widgetco-fictional",
+			clerkOrgId: "org_widgetco",
 			displayName: "WidgetCo Fictional",
 			allowedOrchestrators: ["phi"],
 			scopes: ["view-own-tasks"],

@@ -1,3 +1,4 @@
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { v, ConvexError } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
@@ -257,14 +258,13 @@ export const create = mutation({
 			updatedAt: now,
 			// R-52 tenant stamp, derived from the verified scope and never from an
 			// argument. A fleet write is fleet-owned (unstamped), as `tasks` does.
-			...(fleet || scope.orgSlug === null
-				? fleetClerkOrgId === undefined
-					? {}
-					: { clerkOrgId: fleetClerkOrgId }
-				: {
-						orgId: scope.orgSlug,
-						clerkOrgId: scope.orgClerkId,
-					}),
+			...(await requireOrgStamp(
+				ctx,
+				ORG_ID_COLUMNS,
+				fleet ? undefined : scope.orgSlug,
+				door,
+				fleet || scope.orgSlug === null ? fleetClerkOrgId : scope.orgClerkId,
+			)),
 		});
 	},
 });

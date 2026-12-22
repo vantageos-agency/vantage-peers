@@ -418,9 +418,10 @@ describe("a mapping with no id yet: a member is refused, and no id is ever inven
 	// M4 ruling 2: a member's org is resolved from its org_id claim BY ID only, so a
 	// mapping whose clerkOrgId is not filled serves no member (no label fallback).
 	// A write path that does not resolve a member (service account, internal)
-	// still writes the slug only. Either way no row carries an invented id.
+	// is refused too: a slug is never written without its ID. No row carries an
+	// invented id.
 	for (const table of WRITTEN_TABLES) {
-		test(`${table}: refused as a member, or slug only, while the mapping has no clerkOrgId`, async () => {
+		test(`${table}: refused while the mapping has no clerkOrgId, never slug only`, async () => {
 			const { slugField, idField } = ORG_COLUMNS[table];
 			const t = createT();
 			await seedWorld(t, undefined);
@@ -435,18 +436,21 @@ describe("a mapping with no id yet: a member is refused, and no id is ever inven
 			if (refusal !== "") {
 				expect(
 					refusal.includes("RBAC_DENIED") ||
-						refusal.includes("MINT_ORG_ID_REQUIRED"),
+						refusal.includes("MINT_ORG_ID_REQUIRED") ||
+						refusal.includes("ORG_MAPPING_NOT_FOUND"),
 				).toBe(true);
 				// The refusal is the org not being found, or - for a door that names an
 				// assignee first - the assignee not being an agent of an org that has no
 				// permanent ID yet (an agent is selected by that ID, never by the slug).
 				expect(
 					refusal.includes("MINT_ORG_ID_REQUIRED") ||
+						refusal.includes("ORG_MAPPING_NOT_FOUND") ||
 						refusal.includes("org-mapping-not-found") ||
 						refusal.includes("assignee-not-an-agent-of-org"),
 				).toBe(true);
 			} else {
-				expect(stamped.length).toBeGreaterThan(0);
+				// A door that did not refuse wrote no row naming the org.
+				expect(stamped).toHaveLength(0);
 			}
 			for (const r of stamped) expect(r[idField]).toBeUndefined();
 		});

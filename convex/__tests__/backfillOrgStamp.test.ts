@@ -89,6 +89,8 @@ async function seed(t: T) {
 		await mapping("fleet-org", true, true);
 		await mapping("acme-hr", true, false);
 		await mapping("dormant", false, false);
+		// The org the already-stamped rows name: its ID lets a child inherit it.
+		await mapping("keep-org", true, false);
 		const agent = (name: string, orgSlug: string) =>
 			ctx.db.insert("agents", {
 				orgSlug,

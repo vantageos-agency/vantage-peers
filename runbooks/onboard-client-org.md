@@ -21,10 +21,10 @@ Every write is on prod (`compassionate-goldfinch-737`). Run them from the vantag
 
 1. **Create the Clerk organisation, with our org admin as `org:admin`.** Use Clerk's Backend API, `POST /v1/organizations` with `{name, slug, created_by: $CLERK_ORG_ADMIN_USER_ID_VANTAGE_PEERS}`. Send the secret key from a 0600 curl config file (`curl -K`), never on the command line. Read back the memberships, and keep the returned `org_…` id for step 4.
 
-2. **Create the org mapping, then mark it as a client org.**
+2. **Create the org mapping, then mark it as a client org.** `clerkOrgId` is the `org_…` id from step 1: a new mapping without it is refused (`CLERK_ORG_ID_INVALID`).
    ```
    CONVEX_DEPLOY_KEY=<prod key> npx convex run tenantOrgSeed:seedClientOrgMapping \
-     '{"clerkOrgSlug":"<slug>","displayName":"<name>","allowedOrchestrators":["<a>","<b>"],"scopes":["view-own-tasks","view-own-missions"]}'
+     '{"clerkOrgSlug":"<slug>","displayName":"<name>","allowedOrchestrators":["<a>","<b>"],"scopes":["view-own-tasks","view-own-missions"],"clerkOrgId":"<org_…>"}'
    CONVEX_DEPLOY_KEY=<prod key> npx convex run clientOrgMapping:setOrgKind '{"clerkOrgSlug":"<slug>","orgKind":"client"}'
    ```
    Name every agent now (this is the label roster). The roster that decides is stored by agent ID (module M1): the agents are registered in step 4, so once step 4 is done, fill the ID roster with `CONVEX_DEPLOY_KEY=<prod key> npx convex run migrations/backfillRosterAgentIds:backfillRosterAgentIds` (a dry run: read the `unknown` and `ambiguous` lists, nothing is guessed), then again with `'{"dryRun":false}'`. To add an agent later, append its ID (append-only, client orgs only, an active agent of this org; never an operator agent): `CONVEX_DEPLOY_KEY=<prod key> npx convex run clientOrgMapping:addRosterMembers '{"clerkOrgSlug":"<slug>","agentIds":["<agents id>"]}'`. To let the client message an operator coordinator, store its ID: `npx convex run clientOrgMapping:setAddressableFleetCoordinators '{"clerkOrgSlug":"<slug>","agentIds":["<operator agent id>"]}'`.

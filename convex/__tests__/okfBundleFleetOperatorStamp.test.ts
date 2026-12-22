@@ -6,6 +6,7 @@
 // The operator slug is seeded as an orgKind "operator" mapping row; the code
 // derives it, the test never passes it to the code.
 
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { internal } from "../_generated/api";
@@ -25,6 +26,7 @@ async function seed(t: T) {
 	return await t.run(async (ctx) => {
 		await ctx.db.insert("client_org_mapping", {
 			clerkOrgSlug: OP,
+			clerkOrgId: testClerkOrgId(OP),
 			allowedOrchestrators: [],
 			scopes: [],
 			displayName: OP,

@@ -167,6 +167,9 @@ const tableCountsValidator = v.object({
 	parentUnstamped: v.number(),
 	orphan: v.number(),
 	unstampedMission: v.number(),
+	// Derivable tasks left unstamped because the parent's org mapping has no
+	// permanent ID. Present only when there is at least one.
+	skippedNoOrgId: v.optional(v.number()),
 });
 type TableCounts = Infer<typeof tableCountsValidator>;
 
@@ -211,6 +214,9 @@ const addCounts = (a: TableCounts, b: TableCounts): TableCounts => ({
 	parentUnstamped: a.parentUnstamped + b.parentUnstamped,
 	orphan: a.orphan + b.orphan,
 	unstampedMission: a.unstampedMission + b.unstampedMission,
+	...((a.skippedNoOrgId ?? 0) + (b.skippedNoOrgId ?? 0) > 0
+		? { skippedNoOrgId: (a.skippedNoOrgId ?? 0) + (b.skippedNoOrgId ?? 0) }
+		: {}),
 });
 
 const reportOf = (counts: Counts): Infer<typeof reportValidator> => ({
@@ -446,6 +452,11 @@ async function processPage(
 				continue;
 			}
 			delta.derivable++;
+			const orgClerkId = await clerkOrgIdForSlug(ctx, org);
+			if (orgClerkId === undefined) {
+				delta.skippedNoOrgId = (delta.skippedNoOrgId ?? 0) + 1;
+				continue;
+			}
 			if (apply) {
 				if (writes >= budgets.writeBudget) {
 					refuse(
@@ -453,10 +464,9 @@ async function processPage(
 						`table tasks, cursor ${cursor}: patch number ${writes + 1} against a write budget of ${budgets.writeBudget}. Nothing from this pass was written.`,
 					);
 				}
-				const orgClerkId = await clerkOrgIdForSlug(ctx, org);
 				await ctx.db.patch(task._id, {
 					orgId: org,
-					...(orgClerkId === undefined ? {} : { clerkOrgId: orgClerkId }),
+					clerkOrgId: orgClerkId,
 				});
 				delta.stamped++;
 				writes++;

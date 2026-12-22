@@ -73,7 +73,7 @@ import {
 	rowInOrg,
 	rowInTenantOrgs,
 } from "./lib/messageTenant";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { requireOrgStamp, TENANT_ID_COLUMNS } from "./lib/orgClerkId";
 import { fleetOperatorSlug } from "./lib/operatorOrg";
 import {
 	agentListedAsCoordinator,
@@ -780,7 +780,13 @@ async function sendMessageCore(
 
 		// Permanent Clerk org id of the derived tenant (Pi ruling (d)), read from the
 		// tenant's mapping row; the slug above stays the label.
-		const derivedTenantOrgId = await clerkOrgIdForSlug(ctx, derivedTenantId);
+		// A tenant named by slug is written with its permanent ID or not at all.
+		const tenantStamp = await requireOrgStamp(
+			ctx,
+			TENANT_ID_COLUMNS,
+			derivedTenantId,
+			SEND_DOOR,
+		);
 		const messageId = await ctx.db.insert("messages", {
 			from: args.from,
 			...(fromId !== undefined ? { fromId } : {}),
@@ -788,8 +794,7 @@ async function sendMessageCore(
 			channel,
 			content: args.content,
 			sessionDay: args.sessionDay,
-			tenantId: derivedTenantId,
-			tenantOrgId: derivedTenantOrgId,
+			...tenantStamp,
 			createdAt: Date.now(),
 		});
 
@@ -809,8 +814,7 @@ async function sendMessageCore(
 					messageId,
 					recipient: receiptLabelOf(row),
 					recipientId: row._id,
-					tenantId: derivedTenantId,
-					tenantOrgId: derivedTenantOrgId,
+					...tenantStamp,
 					readAt: undefined,
 				});
 			}
@@ -928,8 +932,7 @@ async function sendMessageCore(
 						messageId,
 						recipient: receiptLabelOf(row),
 						recipientId: row._id,
-						tenantId: derivedTenantId,
-						tenantOrgId: derivedTenantOrgId,
+						...tenantStamp,
 						readAt: undefined,
 					});
 				}
@@ -1108,8 +1111,7 @@ async function sendMessageCore(
 				recipient: role,
 				...(recipientId !== undefined ? { recipientId } : {}),
 				recipientInstanceId: isInstance ? recipient : undefined,
-				tenantId: derivedTenantId,
-				tenantOrgId: derivedTenantOrgId,
+				...tenantStamp,
 				readAt: undefined,
 			});
 		}

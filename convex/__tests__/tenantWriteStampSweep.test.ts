@@ -1,20 +1,26 @@
-// Every write to a tenant table stamps the permanent org ID, or is declared here with
-// a written reason (task k1768vhaqbsf7kvtb4z8xhx6818hg19t, deliverable 2). Nothing is
-// typed by hand that the code can say itself:
+// THE RULE: a row that carries an organisation's slug or label also carries its
+// permanent ID. A row with neither is a fleet row (task k1768vhaqbsf7kvtb4z8xhx6818hg19t).
+// Nothing is typed by hand that the code can say itself:
 //   - the tables and their ID / slug columns come from `deriveTenantTables(schema)`;
 //   - the sites come from the TypeScript AST and type checker over convex/**/*.ts
 //     (excluding _generated, __tests__ and *.test.ts).
 //
 // A SITE is `*.insert(<table>, doc)` or `*.replace(...)` on a tenant table, or a
 // `*.patch(...)` on a tenant table that sets its slug or ID column. A table or a
-// document the checker cannot name is a site too.
+// document the checker cannot name is a site too. A document is read as the set of
+// shapes it can take, so the slug and the ID are judged TOGETHER in each shape.
 //
-// CLASSES. STAMPED: the ID column is set from a value that cannot be undefined, by type
-// or by a preceding refusal (flow narrowing). MAYBE: the ID can be undefined (optional
-// value, conditional spread, `?? undefined`, a `!` or `as` over an optional value).
-// UNSTAMPED: no ID column in the document, or an explicit undefined. NO_COLUMN: the
-// table has no ID column in the schema. UNRESOLVED: the table or the document cannot be
-// read statically (`any`, `Record<string, unknown>`, a computed key); never STAMPED.
+// CLASSES.
+//   SPLIT       some shape can set the slug while the ID can be undefined, or a patch
+//               clears the ID alone. Always a failure: it cannot be declared.
+//   STAMPED     every shape sets the ID.
+//   PAIRED      every shape that sets a slug sets the ID; the others set no slug.
+//   NO_SLUG     no shape sets a slug, and the ID is not certain.
+//   NO_COLUMN   the table has no ID column in the schema.
+//   UNRESOLVED  the table or the document cannot be read statically (`any`, an open
+//               record, a computed key).
+// STAMPED and PAIRED pass. The other three pass only through DECLARED.
+// A slug typed `NamespaceLabel` (convex/lib/orgClerkId.ts) names no organisation.
 
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -28,7 +34,13 @@ import schema from "../schema";
 
 const CONVEX_DIR = join(__dirname, "..");
 
-type SiteClass = "STAMPED" | "MAYBE" | "UNSTAMPED" | "NO_COLUMN" | "UNRESOLVED";
+type SiteClass =
+	| "SPLIT"
+	| "STAMPED"
+	| "PAIRED"
+	| "NO_SLUG"
+	| "NO_COLUMN"
+	| "UNRESOLVED";
 
 type Site = {
 	file: string;
@@ -55,6 +67,24 @@ function over(prev: State, next: State): State {
 	return next === "absent" ? prev : next;
 }
 
+// One shape a document can take: what its slug and ID columns hold together.
+type Shape = { slug: State; id: State };
+type Columns = { slug: string | null; id: string | null };
+
+const NOTHING: Shape = { slug: "absent", id: "absent" };
+
+const distinct = (shapes: Shape[]): Shape[] => [
+	...new Map(shapes.map((x) => [`${x.slug}/${x.id}`, x])).values(),
+];
+
+// Every shape of `prev` with every shape of `next` spread over it.
+const spread = (prev: Shape[], next: Shape[]): Shape[] =>
+	distinct(
+		prev.flatMap((p) =>
+			next.map((n) => ({ slug: over(p.slug, n.slug), id: over(p.id, n.id) })),
+		),
+	);
+
 function unwrap(e: ts.Expression): ts.Expression {
 	while (
 		ts.isParenthesizedExpression(e) ||
@@ -79,7 +109,14 @@ function makeResolver(checker: ts.TypeChecker) {
 	function typeState(type: ts.Type): State {
 		if (type.flags & OPAQUE) return "unknown";
 		const members = type.isUnion() ? type.types : [type];
-		if (members.every((m) => m.flags & NULLISH)) return "undef";
+		// A `NamespaceLabel` names no organisation, so it is no slug.
+		if (
+			members.every(
+				(m) => m.flags & NULLISH || checker.getPropertyOfType(m, "__notAnOrg"),
+			)
+		) {
+			return "undef";
+		}
 		return members.some((m) => m.flags & (NULLISH | OPAQUE)) ? "maybe" : "sure";
 	}
 
@@ -102,13 +139,8 @@ function makeResolver(checker: ts.TypeChecker) {
 		return typeState(checker.getTypeAtLocation(e));
 	}
 
-	function fromType(type: ts.Type, col: string, at: ts.Node): State {
-		if (type.flags & OPAQUE) return "unknown";
-		if (type.isUnion()) {
-			const members = type.types.filter((m) => !(m.flags & NULLISH));
-			if (members.length === 0) return "absent";
-			return members.map((m) => fromType(m, col, at)).reduce(either);
-		}
+	function propState(type: ts.Type, col: string | null, at: ts.Node): State {
+		if (col === null) return "absent";
 		const prop = checker.getPropertyOfType(type, col);
 		if (!prop) {
 			return checker.getIndexInfoOfType(type, ts.IndexKind.String)
@@ -124,6 +156,21 @@ function makeResolver(checker: ts.TypeChecker) {
 		return state;
 	}
 
+	function fromType(type: ts.Type, cols: Columns, at: ts.Node): Shape[] {
+		if (type.flags & OPAQUE) return [{ slug: "unknown", id: "unknown" }];
+		if (type.isUnion()) {
+			const members = type.types.filter((m) => !(m.flags & NULLISH));
+			if (members.length === 0) return [NOTHING];
+			return distinct(members.flatMap((m) => fromType(m, cols, at)));
+		}
+		return [
+			{
+				slug: propState(type, cols.slug, at),
+				id: propState(type, cols.id, at),
+			},
+		];
+	}
+
 	function keyName(name: ts.PropertyName): string | null {
 		if (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) return name.text;
 		if (ts.isComputedPropertyName(name)) {
@@ -133,43 +180,59 @@ function makeResolver(checker: ts.TypeChecker) {
 		return name.getText();
 	}
 
-	function docState(
+	// `shape` with one column set, when `col` is one of the two.
+	const assign = (cols: Columns, col: string, state: State): Shape => ({
+		slug: col === cols.slug ? state : "absent",
+		id: col === cols.id ? state : "absent",
+	});
+
+	function docShapes(
 		expr: ts.Expression,
-		col: string,
+		cols: Columns,
 		use: ts.Node,
 		seen: Set<ts.Symbol> = new Set(),
-	): State {
+	): Shape[] {
 		const e = unwrap(expr);
+		if (ts.isAwaitExpression(e)) {
+			return fromType(checker.getTypeAtLocation(e), cols, e);
+		}
 		if (ts.isObjectLiteralExpression(e)) {
-			let state: State = "absent";
+			let shapes: Shape[] = [NOTHING];
 			for (const p of e.properties) {
 				if (ts.isSpreadAssignment(p)) {
-					state = over(state, docState(p.expression, col, use, seen));
+					shapes = spread(shapes, docShapes(p.expression, cols, use, seen));
 					continue;
 				}
 				const key = p.name ? keyName(p.name) : null;
 				if (key === null) {
-					if (state !== "sure") state = "unknown";
-				} else if (key === col) {
+					shapes = distinct(
+						shapes.map((x) => ({
+							slug: x.slug === "sure" ? x.slug : "unknown",
+							id: x.id === "sure" ? x.id : "unknown",
+						})),
+					);
+				} else if (key === cols.slug || key === cols.id) {
+					let state: State = "unknown";
 					if (ts.isPropertyAssignment(p)) state = valueState(p.initializer);
 					else if (ts.isShorthandPropertyAssignment(p)) {
 						state = typeState(checker.getTypeAtLocation(p.name));
-					} else state = "unknown";
+					}
+					shapes = spread(shapes, [assign(cols, key, state)]);
 				}
 			}
-			return state;
+			return shapes;
 		}
 		if (ts.isConditionalExpression(e)) {
-			return either(
-				docState(e.whenTrue, col, use, seen),
-				docState(e.whenFalse, col, use, seen),
-			);
+			return distinct([
+				...docShapes(e.whenTrue, cols, use, seen),
+				...docShapes(e.whenFalse, cols, use, seen),
+			]);
 		}
 		if (
 			ts.isBinaryExpression(e) &&
 			e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
 		) {
-			return either("absent", docState(e.right, col, use, seen));
+			return distinct([NOTHING, ...docShapes(e.right, cols, use, seen)]);
 		}
 		if (ts.isIdentifier(e)) {
 			const symbol = checker.getSymbolAtLocation(e);
@@ -179,44 +242,48 @@ function makeResolver(checker: ts.TypeChecker) {
 				!seen.has(symbol) &&
 				decl &&
 				ts.isVariableDeclaration(decl) &&
-				decl.initializer
+				decl.initializer &&
+				// An awaited helper is read from its declared type, at the use.
+				!ts.isAwaitExpression(unwrap(decl.initializer))
 			) {
 				const next = new Set(seen).add(symbol);
 				return afterWrites(
-					docState(decl.initializer, col, use, next),
+					docShapes(decl.initializer, cols, use, next),
 					symbol,
 					decl,
-					col,
+					cols,
 					use,
 					next,
 				);
 			}
 		}
-		return fromType(checker.getTypeAtLocation(e), col, e);
+		return fromType(checker.getTypeAtLocation(e), cols, e);
 	}
 
 	// `doc.col = v`, `doc[k] = v`, `doc = x` and `Object.assign(doc, x)` between the
 	// declaration and the write. A write in a nested block may or may not happen.
 	function afterWrites(
-		initial: State,
+		initial: Shape[],
 		symbol: ts.Symbol,
 		decl: ts.VariableDeclaration,
-		col: string,
+		cols: Columns,
 		use: ts.Node,
 		seen: Set<ts.Symbol>,
-	): State {
-		let state = initial;
+	): Shape[] {
+		let shapes = initial;
 		const home = decl.parent.parent.parent; // list -> statement -> block
 		const isDoc = (x: ts.Expression) => {
 			const u = unwrap(x);
 			return ts.isIdentifier(u) && checker.getSymbolAtLocation(u) === symbol;
 		};
-		const apply = (node: ts.Node, next: State) => {
+		const apply = (node: ts.Node, next: Shape[]) => {
 			let n: ts.Node = node;
 			while (n.parent && !ts.isExpressionStatement(n)) n = n.parent;
-			const certain = n.parent === home;
-			state = certain ? over(state, next) : either(state, over(state, next));
+			const written = spread(shapes, next);
+			shapes =
+				n.parent === home ? written : distinct([...shapes, ...written]);
 		};
+		const one = (col: string, state: State) => [assign(cols, col, state)];
 		const visit = (node: ts.Node) => {
 			if (node.pos >= use.pos) return;
 			if (
@@ -226,16 +293,17 @@ function makeResolver(checker: ts.TypeChecker) {
 			) {
 				const left = node.left;
 				if (ts.isPropertyAccessExpression(left) && isDoc(left.expression)) {
-					if (left.name.text === col) apply(node, valueState(node.right));
+					apply(node, one(left.name.text, valueState(node.right)));
 				} else if (
 					ts.isElementAccessExpression(left) &&
 					isDoc(left.expression)
 				) {
 					const k = unwrap(left.argumentExpression);
-					if (!ts.isStringLiteralLike(k)) apply(node, "unknown");
-					else if (k.text === col) apply(node, valueState(node.right));
+					if (ts.isStringLiteralLike(k)) {
+						apply(node, one(k.text, valueState(node.right)));
+					} else apply(node, [{ slug: "unknown", id: "unknown" }]);
 				} else if (isDoc(left)) {
-					apply(node, docState(node.right, col, node, seen));
+					apply(node, docShapes(node.right, cols, node, seen));
 				}
 			} else if (
 				ts.isCallExpression(node) &&
@@ -244,13 +312,13 @@ function makeResolver(checker: ts.TypeChecker) {
 				isDoc(node.arguments[0])
 			) {
 				for (const source of node.arguments.slice(1)) {
-					apply(node, docState(source, col, node, seen));
+					apply(node, docShapes(source, cols, node, seen));
 				}
 			}
 			ts.forEachChild(node, visit);
 		};
 		visit(home);
-		return state;
+		return shapes;
 	}
 
 	// The table names an `Id<...>` expression can belong to, or null.
@@ -287,7 +355,7 @@ function makeResolver(checker: ts.TypeChecker) {
 			: null;
 	}
 
-	return { docState, tablesOfId, tablesOfName };
+	return { docShapes, tablesOfId, tablesOfName };
 }
 
 // The name of the top-level declaration holding the node (the Convex export name).
@@ -301,20 +369,43 @@ function enclosingName(node: ts.Node): string {
 	return "<module>";
 }
 
+// The class of one write from the shapes its document can take.
+function classify(
+	shapes: Shape[],
+	table: TenantTable,
+	op: Site["op"],
+): SiteClass | null {
+	const sets = (x: State) => x === "sure" || x === "maybe";
+	if (
+		op === "patch" &&
+		shapes.every((x) => x.slug === "absent" && x.id === "absent")
+	) {
+		return null;
+	}
+	if (table.idField === null) return "NO_COLUMN";
+	const split = shapes.some(
+		(x) =>
+			(sets(x.slug) && x.id !== "sure" && x.id !== "unknown") ||
+			(op === "patch" &&
+				table.slugField !== null &&
+				x.slug === "absent" &&
+				x.id === "undef"),
+	);
+	if (split) return "SPLIT";
+	if (shapes.every((x) => x.id === "sure")) return "STAMPED";
+	if (shapes.some((x) => x.id !== "sure" && [x.slug, x.id].includes("unknown"))) {
+		return "UNRESOLVED";
+	}
+	return shapes.some((x) => sets(x.slug)) ? "PAIRED" : "NO_SLUG";
+}
+
 function sweep(
 	checker: ts.TypeChecker,
 	files: { source: ts.SourceFile; name: string }[],
 	tables: TenantTable[],
 ): Site[] {
-	const { docState, tablesOfId, tablesOfName } = makeResolver(checker);
+	const { docShapes, tablesOfId, tablesOfName } = makeResolver(checker);
 	const byName = new Map(tables.map((t) => [t.table, t]));
-	const anyColumns = [
-		...new Set(
-			tables.flatMap((t) =>
-				[t.idField, t.slugField].filter((c): c is string => c !== null),
-			),
-		),
-	];
 	const sites: Site[] = [];
 
 	for (const { source, name } of files) {
@@ -356,28 +447,35 @@ function sweep(
 					cls,
 				});
 
+			const shapesFor = (t: TenantTable) =>
+				docShapes(doc, { slug: t.slugField, id: t.idField }, node);
 			if (named === null) {
 				const touches =
 					op !== "patch" ||
-					anyColumns.some((c) => docState(doc, c, node) !== "absent");
-				if (touches) push("?", "UNRESOLVED");
+					tables.some((t) =>
+						shapesFor(t).some((x) => x.slug !== "absent" || x.id !== "absent"),
+					);
+				// The table is unknown, but a shape that names a slug without its ID
+				// for any tenant table is still a failure.
+				const splits = tables.some(
+					(t) =>
+						t.slugField !== null &&
+						t.idField !== null &&
+						shapesFor(t).some(
+							(x) =>
+								(x.slug === "sure" || x.slug === "maybe") &&
+								x.id !== "sure" &&
+								x.id !== "unknown",
+						),
+				);
+				if (touches) push("?", splits ? "SPLIT" : "UNRESOLVED");
 				return;
 			}
 			for (const table of named) {
 				const t = byName.get(table);
 				if (!t) continue;
-				const id: State | null =
-					t.idField === null ? null : docState(doc, t.idField, node);
-				const slug: State =
-					t.slugField === null ? "absent" : docState(doc, t.slugField, node);
-				if (op === "patch" && slug === "absent") {
-					if (id === null || id === "absent") continue;
-				}
-				if (id === null) push(table, "NO_COLUMN");
-				else if (id === "sure") push(table, "STAMPED");
-				else if (id === "maybe") push(table, "MAYBE");
-				else if (id === "unknown") push(table, "UNRESOLVED");
-				else push(table, "UNSTAMPED");
+				const cls = classify(shapesFor(t), t, op);
+				if (cls !== null) push(table, cls);
 			}
 		};
 		visit(source);
@@ -391,9 +489,9 @@ function sweep(
 }
 
 // ---------------------------------------------------------------------------------
-// The declared exceptions. Only what the two earlier regex sweeps already declared
-// (tenantOrgIdInsertSweep, clerkOrgIdInsertSweep), with their reasons. `sites` is the
-// number of non-STAMPED writes the entry covers: one more in the same function fails.
+// The declared exceptions. `sites` is the number of writes the entry covers: one more
+// in the same function fails. A SPLIT site is never covered, except the one deferred
+// below.
 
 type Declared = {
 	file: string;
@@ -403,60 +501,124 @@ type Declared = {
 	reason: string;
 };
 
-const WAITER_REASON =
-	"unblockWaitersOn: a system message and its receipt to a waiting task's assignee. A waiter of a CLIENT org stamps both with the waiter's org (`...clientStamp`, pinned by blockerNoticeTenantStamp.test.ts); a FLEET waiter (unstamped or operator-stamped) leaves them unstamped by the fleet decision (Pi receipt k9768tz43k6dvy6bgvgz9p4x2x8hcw85).";
-const DEPLOY_REASON =
-	"createDeployTaskWithDedup and createOrUpdateReviewTask: webhook automation over this repo's own pull requests; `orgId: undefined` on purpose.";
-const CATALOG_REASON =
-	"seedDefaultProfiles and seedTestTenantTrio: hard-coded catalog profiles that carry no clerkOrgSlug (master, client-generic, public-readonly, test trio).";
+const SEPARATE =
+	"separate delivery, task k1768vhaqbsf7kvtb4z8xhx6818hg19t";
+
+// The one write this delivery leaves able to split: its org columns drive token
+// revocation, so changing them is a change of rights.
+const DEFERRED_SPLIT = "oauth.ts::mintAccessToken::oauth_access_tokens";
+
+const ID_ONLY =
+	"Migration that writes only the permanent ID column, never a slug; the column name is computed, so the sweep cannot read it.";
+const ACTOR =
+	"Migration that writes only actor or agent ID columns, no org column; the patch is built with computed keys.";
+const UPDATE =
+	"Update whose arguments name no org column; the patch is built from the arguments, so the sweep cannot read it.";
+const GENERIC =
+	"backfill_org_stamp commit: both columns of the table together (orgId+clerkOrgId or tenantId+tenantOrgId), a row whose org has no ID is skipped and counted; the table is generic.";
+const MEMORY =
+	"Memory rows have no slug column: the ID is optional on a fleet row. A team namespace naming an org with no ID is refused on import and ingest, and a member with no ID cannot write.";
+const ROUTE =
+	"githubRepoMapping: a fleet row carries the operator's ID, when there is one, and no slug.";
+const ROLLBACK =
+	"Rollback: clears the columns a migration added; it writes no slug.";
+const AUTOMATION =
+	"Fleet row written with neither column: automation over this repo's own pull requests.";
+const EXTERNAL =
+	"issues:createExternal writes no org column: a fleet row.";
+const CATALOG =
+	"Hard-coded catalog profiles with no clerkOrgSlug (master, client-generic, public-readonly, test trio).";
+const LINK =
+	"agentLinks: the organisations of a link are fromOrgId and toOrgId, their permanent IDs; orgSlug is the target's label.";
+const ELSEWHERE =
+	"oauth_person_codes and the durable OKF export tables keep the permanent ID in another column than the one the schema derivation reads.";
 
 const DECLARED: Declared[] = [
-	{
-		file: "tasks.ts",
-		fn: "unblockWaitersOn",
-		table: "messages",
-		sites: 1,
-		reason: WAITER_REASON,
-	},
-	{
-		file: "tasks.ts",
-		fn: "unblockWaitersOn",
-		table: "messageReceipts",
-		sites: 1,
-		reason: WAITER_REASON,
-	},
-	{
-		file: "tasks.ts",
-		fn: "createDeployTaskWithDedup",
-		table: "tasks",
-		sites: 2,
-		reason: DEPLOY_REASON,
-	},
-	{
-		file: "tasks.ts",
-		fn: "createOrUpdateReviewTask",
-		table: "tasks",
-		sites: 1,
-		reason: DEPLOY_REASON,
-	},
-	{
-		file: "oauth.ts",
-		fn: "seedDefaultProfiles",
-		table: "oauth_scope_profiles",
-		sites: 1,
-		reason: CATALOG_REASON,
-	},
-	{
-		file: "oauth.ts",
-		fn: "seedTestTenantTrio",
-		table: "oauth_scope_profiles",
-		sites: 1,
-		reason: CATALOG_REASON,
-	},
+	{ file: "migrations/backfill_seat_memory_org_stamp.ts", fn: "revert", table: "memories", sites: 1, reason: ROLLBACK },
+	{ file: "migrations/authorBackfill.ts", fn: "stamp", table: "?", sites: 1, reason: ACTOR },
+	{ file: "migrations/backfill_org_stamp.ts", fn: "walk", table: "?", sites: 1, reason: GENERIC },
+	{ file: "migrations/fleetWriteStamp.ts", fn: "run", table: "?", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/fleetWriteStamp.ts", fn: "revert", table: "?", sites: 1, reason: ROLLBACK },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "agent_credentials", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "agent_credentials", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "agent_relations", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "agent_relations", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "agents", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "agents", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "briefingNotes", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "briefingNotes", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "bulk_complete_runs", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "bulk_complete_runs", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "businessUnits", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "businessUnits", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "diary", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "diary", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "githubRepoMapping", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "githubRepoMapping", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "iframeEmbedSessions", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "iframeEmbedSessions", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "issues", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "issues", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "memberWriterRoles", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "memberWriterRoles", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "messageReceipts", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "messageReceipts", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "messages", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "messages", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "missions", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "missions", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "oauth_access_tokens", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "oauth_access_tokens", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "oauth_scope_profiles", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "oauth_scope_profiles", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "orgMembership", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "orgMembership", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "recurringTasks", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "recurringTasks", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "tasks", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "tasks", sites: 1, reason: ID_ONLY },
+	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "client_org_mapping", sites: 1, reason: ID_ONLY },
+	{ file: "agentLinks.ts", fn: "grant", table: "agentLinks", sites: 2, reason: LINK },
+	{ file: "briefingNotes.ts", fn: "update", table: "briefingNotes", sites: 1, reason: UPDATE },
+	{ file: "businessUnits.ts", fn: "update", table: "businessUnits", sites: 1, reason: UPDATE },
+	{ file: "missions.ts", fn: "update", table: "missions", sites: 1, reason: UPDATE },
+	{ file: "tasks.ts", fn: "update", table: "tasks", sites: 1, reason: UPDATE },
+	{ file: "githubRepoMapping.ts", fn: "add", table: "githubRepoMapping", sites: 2, reason: ROUTE },
+	{ file: "githubRepoMapping.ts", fn: "seed", table: "githubRepoMapping", sites: 1, reason: ROUTE },
+	{ file: "migrations/stampFleetRepoMappings.ts", fn: "revert", table: "githubRepoMapping", sites: 1, reason: ROLLBACK },
+	{ file: "migrations/stampRepoMappingAgentIds.ts", fn: "run", table: "githubRepoMapping", sites: 1, reason: ACTOR },
+	{ file: "migrations/stampRepoMappingAgentIds.ts", fn: "revert", table: "githubRepoMapping", sites: 1, reason: ACTOR },
+	{ file: "issues.ts", fn: "createExternal", table: "issues", sites: 1, reason: EXTERNAL },
+	{ file: "episodes.ts", fn: "storeEpisode", table: "memories", sites: 1, reason: MEMORY },
+	{ file: "kbMutations.ts", fn: "insertChunk", table: "memories", sites: 1, reason: MEMORY },
+	{ file: "memories.ts", fn: "storeMemory", table: "memories", sites: 1, reason: MEMORY },
+	{ file: "memoriesScoped.ts", fn: "storeMemoryScoped", table: "memories", sites: 1, reason: MEMORY },
+	{ file: "okfBundle.ts", fn: "_insertImportedMemory", table: "memories", sites: 1, reason: MEMORY },
+	{ file: "migrations/backfill_actor_ids.ts", fn: "run", table: "messageReceipts", sites: 1, reason: ACTOR },
+	{ file: "migrations/backfill_actor_ids.ts", fn: "run", table: "messages", sites: 1, reason: ACTOR },
+	{ file: "migrations/backfill_actor_ids.ts", fn: "run", table: "tasks", sites: 1, reason: ACTOR },
+	{ file: "migrations/backfill_mission_actor_ids.ts", fn: "run", table: "missions", sites: 1, reason: ACTOR },
+	{ file: "migrations/backfill_task_actor_ids.ts", fn: "run", table: "tasks", sites: 1, reason: ACTOR },
+	{ file: "migrations/backfill_recurring_task_actor_ids.ts", fn: "run", table: "recurringTasks", sites: 1, reason: ACTOR },
+	{ file: "tasks.ts", fn: "createDeployTaskWithDedup", table: "tasks", sites: 2, reason: AUTOMATION },
+	{ file: "tasks.ts", fn: "createOrUpdateReviewTask", table: "tasks", sites: 1, reason: AUTOMATION },
+	{ file: "oauth.ts", fn: "seedDefaultProfiles", table: "oauth_scope_profiles", sites: 1, reason: CATALOG },
+	{ file: "oauth.ts", fn: "seedTestTenantTrio", table: "oauth_scope_profiles", sites: 1, reason: CATALOG },
+	{ file: "oauth.ts", fn: "putPersonCode", table: "oauth_person_codes", sites: 1, reason: ELSEWHERE },
+	{ file: "okfBundleDurable.ts", fn: "_exportOkfBundleStepInternal", table: "okfDurableExportEntries", sites: 3, reason: ELSEWHERE },
+	{ file: "okfBundleDurable.ts", fn: "startOkfBundleExportDurable", table: "okfDurableExportProgress", sites: 1, reason: ELSEWHERE },
+	{ file: "oauth.ts", fn: "provisionOrganization", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
+	{ file: "oauth.ts", fn: "retrofitSeatRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
+	{ file: "oauth.ts", fn: "createRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
+	{ file: "oauth.ts", fn: "rotateRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
+	{ file: "kbMutations.ts", fn: "bindOrAssertStorageOwnership", table: "kbUploads", sites: 1, reason: SEPARATE },
+	{ file: "kbMutations.ts", fn: "claimUpload", table: "kbUploads", sites: 1, reason: SEPARATE },
+	{ file: "kbMutations.ts", fn: "generateUploadUrlWithTicket", table: "uploadTickets", sites: 1, reason: SEPARATE },
 ];
 
 const keyOf = (s: { file: string; fn: string; table: string }) =>
 	`${s.file}::${s.fn}::${s.table}`;
+const passes = (s: Site) => s.cls === "STAMPED" || s.cls === "PAIRED";
 const show = (s: Site) =>
 	`${s.cls.padEnd(10)} ${s.table} ${s.op} convex/${s.file}:${s.line} ${s.fn}`;
 
@@ -508,12 +670,14 @@ declare const loose: any;
 declare const cond: boolean;
 declare const rowId: Id<"rows">;
 declare const otherId: Id<"other">;
+declare const noSlugId: Id<"ids">;
 export {};
 `;
 
 const FIXTURE_TABLES: TenantTable[] = [
 	{ table: "rows", slugField: "orgId", idField: "clerkOrgId" },
 	{ table: "slugs", slugField: "orgId", idField: null },
+	{ table: "ids", slugField: null, idField: "clerkOrgId" },
 ];
 
 // name -> [body, expected "table:CLASS" list]
@@ -524,7 +688,7 @@ const FIXTURES: Record<string, [string, string[]]> = {
 	],
 	insertOptional: [
 		`ctx.db.insert("rows", { clerkOrgId: opt });`,
-		["rows:MAYBE"],
+		["rows:NO_SLUG"],
 	],
 	insertAfterRefusal: [
 		`if (opt === undefined) throw new Error("x");
@@ -540,15 +704,15 @@ const FIXTURES: Record<string, [string, string[]]> = {
 	shorthandOptional: [
 		`const clerkOrgId = opt;
 		ctx.db.insert("rows", { clerkOrgId });`,
-		["rows:MAYBE"],
+		["rows:NO_SLUG"],
 	],
 	nonNullAssertionIsNotARefusal: [
 		`ctx.db.insert("rows", { clerkOrgId: opt! });`,
-		["rows:MAYBE"],
+		["rows:NO_SLUG"],
 	],
 	coalesceUndefined: [
 		`ctx.db.insert("rows", { clerkOrgId: opt ?? undefined });`,
-		["rows:MAYBE"],
+		["rows:NO_SLUG"],
 	],
 	coalesceSure: [
 		`ctx.db.insert("rows", { clerkOrgId: opt ?? sure });`,
@@ -556,11 +720,11 @@ const FIXTURES: Record<string, [string, string[]]> = {
 	],
 	conditionalSpread: [
 		`ctx.db.insert("rows", { ...(opt !== undefined ? { clerkOrgId: opt } : {}) });`,
-		["rows:MAYBE"],
+		["rows:NO_SLUG"],
 	],
 	andSpread: [
 		`ctx.db.insert("rows", { ...(cond && { clerkOrgId: sure }) });`,
-		["rows:MAYBE"],
+		["rows:NO_SLUG"],
 	],
 	sureSpread: [
 		`const stamp = { clerkOrgId: sure };
@@ -569,11 +733,11 @@ const FIXTURES: Record<string, [string, string[]]> = {
 	],
 	noColumnInDoc: [
 		`ctx.db.insert("rows", { orgId: sure });`,
-		["rows:UNSTAMPED"],
+		["rows:SPLIT"],
 	],
 	explicitUndefined: [
 		`ctx.db.insert("rows", { clerkOrgId: undefined });`,
-		["rows:UNSTAMPED"],
+		["rows:NO_SLUG"],
 	],
 	tableWithoutIdColumn: [
 		`ctx.db.insert("slugs", { orgId: sure });`,
@@ -611,29 +775,29 @@ const FIXTURES: Record<string, [string, string[]]> = {
 	helperCallOptional: [
 		`const make = (): { clerkOrgId?: string } => ({});
 		ctx.db.insert("rows", make());`,
-		["rows:MAYBE"],
+		["rows:NO_SLUG"],
 	],
 	replaceSure: [
 		`ctx.db.replace(rowId, { clerkOrgId: sure });`,
 		["rows:STAMPED"],
 	],
-	replaceBare: [`ctx.db.replace(rowId, { orgId: sure });`, ["rows:UNSTAMPED"]],
+	replaceBare: [`ctx.db.replace(rowId, { orgId: sure });`, ["rows:SPLIT"]],
 	patchUnrelated: [`ctx.db.patch(rowId, { status: "x" });`, []],
-	patchSlugOnly: [`ctx.db.patch(rowId, { orgId: sure });`, ["rows:UNSTAMPED"]],
+	patchSlugOnly: [`ctx.db.patch(rowId, { orgId: sure });`, ["rows:SPLIT"]],
 	patchSlugAndId: [
 		`ctx.db.patch(rowId, { orgId: sure, clerkOrgId: sure });`,
 		["rows:STAMPED"],
 	],
 	patchClearsId: [
 		`ctx.db.patch(rowId, { clerkOrgId: undefined });`,
-		["rows:UNSTAMPED"],
+		["rows:SPLIT"],
 	],
 	patchOtherTable: [`ctx.db.patch(otherId, { orgId: sure });`, []],
 	patchBuiltLater: [
 		`const patch: { orgId?: string; clerkOrgId?: string } = {};
 		if (cond) patch.orgId = sure;
 		ctx.db.patch(rowId, patch);`,
-		["rows:UNSTAMPED"],
+		["rows:SPLIT"],
 	],
 	patchBuiltUnrelated: [
 		`const patch: { orgId?: string; status?: string } = {};
@@ -646,8 +810,50 @@ const FIXTURES: Record<string, [string, string[]]> = {
 		ctx.db.patch(rowId, patch);`,
 		["rows:UNRESOLVED"],
 	],
-	patchUnknownId: [`ctx.db.patch(loose, { orgId: sure });`, ["?:UNRESOLVED"]],
+	patchUnknownId: [`ctx.db.patch(loose, { orgId: sure });`, ["?:SPLIT"]],
 };
+
+// The rule itself: the slug and the ID judged together, shape by shape.
+Object.assign(FIXTURES, {
+	slugWithOptionalId: [
+		`ctx.db.insert("rows", { orgId: sure, clerkOrgId: opt });`,
+		["rows:SPLIT"],
+	],
+	slugAndIdSpreadSeparately: [
+		`ctx.db.insert("rows", { ...(opt !== undefined ? { orgId: opt } : {}), ...(cond ? { clerkOrgId: sure } : {}) });`,
+		["rows:SPLIT"],
+	],
+	bothOrNeither: [
+		`ctx.db.insert("rows", { ...(cond ? { orgId: sure, clerkOrgId: sure } : {}) });`,
+		["rows:PAIRED"],
+	],
+	bothOrNeitherByType: [
+		`const stamp = (): { orgId: string; clerkOrgId: string } | { orgId?: undefined; clerkOrgId?: string } => ({});
+		ctx.db.insert("rows", { ...stamp() });`,
+		["rows:PAIRED"],
+	],
+	awaitedStamp: [
+		`const load = async (): Promise<{ orgId: string; clerkOrgId: string } | { orgId?: undefined; clerkOrgId?: undefined }> => ({});
+		void (async () => {
+			const stamp = await load();
+			ctx.db.patch(rowId, { ...stamp });
+		});`,
+		["rows:PAIRED"],
+	],
+	unknownTableSlugAlone: [
+		`ctx.db.patch(loose, { orgId: opt });`,
+		["?:SPLIT"],
+	],
+	patchClearsIdOfTableWithNoSlug: [
+		`ctx.db.patch(noSlugId, { clerkOrgId: undefined });`,
+		["ids:NO_SLUG"],
+	],
+	labelThatNamesNoOrg: [
+		`const label = sure as string & { readonly __notAnOrg: true };
+		ctx.db.insert("rows", { orgId: label });`,
+		["rows:NO_SLUG"],
+	],
+} satisfies Record<string, [string, string[]]>);
 
 function sweepFixtures(): Map<string, string[]> {
 	const sources = new Map(
@@ -707,7 +913,7 @@ describe("every write to a tenant table stamps the permanent org ID", () => {
 		console.log(
 			[
 				`tenant tables: ${tables.length}; sites: ${sites.length}`,
-				`STAMPED ${count("STAMPED")} MAYBE ${count("MAYBE")} UNSTAMPED ${count("UNSTAMPED")} NO_COLUMN ${count("NO_COLUMN")} UNRESOLVED ${count("UNRESOLVED")}`,
+				`SPLIT ${count("SPLIT")} STAMPED ${count("STAMPED")} PAIRED ${count("PAIRED")} NO_SLUG ${count("NO_SLUG")} NO_COLUMN ${count("NO_COLUMN")} UNRESOLVED ${count("UNRESOLVED")}`,
 				...sites.map(show),
 			].join("\n"),
 		);
@@ -715,22 +921,30 @@ describe("every write to a tenant table stamps the permanent org ID", () => {
 
 	test("the sweep sees writes, and some are stamped", () => {
 		expect(sites.some((s) => s.cls === "STAMPED")).toBe(true);
+		expect(sites.some((s) => s.cls === "PAIRED")).toBe(true);
 	});
 
 	test("every declaration still matches the sites it names", () => {
 		for (const d of DECLARED) {
 			const found = sites.filter(
-				(s) => keyOf(s) === keyOf(d) && s.cls !== "STAMPED",
+				(s) => keyOf(s) === keyOf(d) && !passes(s),
 			);
 			expect(found.length, keyOf(d)).toBe(d.sites);
 			expect(d.reason.length).toBeGreaterThan(20);
 		}
 	});
 
-	test("nothing is outside STAMPED except the declared sites", () => {
+	test("no write can set a slug without its permanent ID", () => {
+		const split = sites.filter(
+			(s) => s.cls === "SPLIT" && keyOf(s) !== DEFERRED_SPLIT,
+		);
+		expect(split.length, `\n${split.map(show).join("\n")}\n`).toBe(0);
+	});
+
+	test("nothing else is outside STAMPED or PAIRED except the declared sites", () => {
 		const left = new Map(DECLARED.map((d) => [keyOf(d), d.sites]));
 		const outside = sites.filter((s) => {
-			if (s.cls === "STAMPED") return false;
+			if (passes(s) || s.cls === "SPLIT") return false;
 			const n = left.get(keyOf(s)) ?? 0;
 			if (n === 0) return true;
 			left.set(keyOf(s), n - 1);

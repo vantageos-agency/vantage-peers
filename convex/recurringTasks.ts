@@ -34,7 +34,12 @@ import {
 } from "./lib/verifiedOrg";
 import type { VerifiedOrg } from "./lib/verifiedOrg";
 import { assigneeIdForRead, requireAssigneeId } from "./lib/taskActors";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import {
+	clerkOrgIdForSlug,
+	ORG_ID_COLUMNS,
+	type OrgStamp,
+	requireOrgStamp,
+} from "./lib/orgClerkId";
 import {
 	requireProject,
 	taskProjectRefusal,
@@ -340,6 +345,14 @@ export const create = mutation({
 		// this project, so a schedule without one could only ever spawn refusals.
 		const project = requireProject(args.project, "recurringTasks:create");
 
+		const rowStamp = await requireOrgStamp(
+			ctx,
+			ORG_ID_COLUMNS,
+			rowOrgId,
+			"recurringTasks:create",
+			rowClerkOrgId,
+		);
+
 		const now = Date.now();
 		const nextRunAt = getNextRunTime(args.cronExpression, now);
 
@@ -359,8 +372,7 @@ export const create = mutation({
 			...(createdById !== undefined ? { createdById } : {}),
 			// TENANT of the schedule, from the scope resolved above — never an
 			// argument. Every task this schedule later generates inherits it.
-			orgId: rowOrgId,
-			clerkOrgId: rowClerkOrgId,
+			...rowStamp,
 			createdAt: now,
 			updatedAt: now,
 		});
@@ -1083,6 +1095,34 @@ export const processDueTasks = internalMutation({
 					continue;
 				}
 
+				// The generated task carries the schedule's org columns. A schedule
+				// naming an org with no permanent ID is skipped and says why.
+				let runStamp: OrgStamp<"orgId", "clerkOrgId">;
+				try {
+					runStamp = await requireOrgStamp(
+						ctx,
+						ORG_ID_COLUMNS,
+						recurring.orgId,
+						"recurringTasks:processDueTasks",
+						recurring.clerkOrgId,
+					);
+				} catch (error) {
+					if (!(error instanceof ConvexError)) throw error;
+					const reason = String(error.data);
+					console.error(
+						`Recurring tasks: skipped schedule ${recurring._id} — ${reason}`,
+					);
+					await ctx.db.patch(recurring._id, {
+						nextRunAt,
+						updatedAt: now,
+						lastSkippedAt: now,
+						skippedRuns: (recurring.skippedRuns ?? 0) + 1,
+						lastSkipReason: reason,
+					});
+					failed++;
+					continue;
+				}
+
 				const insertedId = await ctx.db.insert("tasks", {
 					title: recurring.title,
 					description: recurring.description,
@@ -1099,11 +1139,8 @@ export const processDueTasks = internalMutation({
 					// by a verified caller. Inheriting is derivation, not
 					// inference: the generated task belongs to whoever owns the
 					// schedule, by definition.
-					orgId: recurring.orgId,
+					...runStamp,
 					...actorIds,
-					clerkOrgId:
-						recurring.clerkOrgId ??
-						(await clerkOrgIdForSlug(ctx, recurring.orgId)),
 					createdAt: now,
 					updatedAt: now,
 				});

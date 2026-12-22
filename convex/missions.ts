@@ -1,3 +1,4 @@
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
 import { isServiceAccountScope, sameOrg } from "@vantageos/cloud-identity";
@@ -416,10 +417,15 @@ export const create = mutation({
 			...(actor !== undefined ? { lastActedBy: actor } : {}),
 			createdAt: now,
 			updatedAt: now,
-			orgId: scope.isMaster ? undefined : (scope.orgSlug as string),
-			clerkOrgId: scope.isMaster
-				? await fleetWriteClerkOrgId(ctx.db, scope.isMaster)
-				: scope.orgClerkId,
+			...(await requireOrgStamp(
+				ctx,
+				ORG_ID_COLUMNS,
+				scope.isMaster ? undefined : (scope.orgSlug as string),
+				"missions:create",
+				scope.isMaster
+					? await fleetWriteClerkOrgId(ctx.db, scope.isMaster)
+					: scope.orgClerkId,
+			)),
 		});
 	},
 });

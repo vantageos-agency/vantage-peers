@@ -200,22 +200,35 @@ export const run = internalMutation({
 
 export const revert = internalMutation({
 	args: { moved: v.array(movedValidator) },
-	returns: v.object({ reverted: v.number() }),
+	returns: v.object({
+		reverted: v.number(),
+		// Rows left as moved: their prior state names a slug with no permanent ID.
+		skippedNoOrgId: v.number(),
+	}),
 	handler: async (ctx, args) => {
 		let reverted = 0;
+		let skippedNoOrgId = 0;
 		// Newest first: each prior is the state BEFORE its move, so a reverse walk lands on the oldest.
 		for (const { id, prior } of [...args.moved].reverse()) {
 			const row = await ctx.db.get(id);
 			if (row === null) continue;
+			const { orgId, clerkOrgId } = prior;
+			if (orgId !== undefined && clerkOrgId === undefined) {
+				skippedNoOrgId += 1;
+				continue;
+			}
+			const org =
+				orgId === undefined || clerkOrgId === undefined
+					? { orgId: undefined, clerkOrgId }
+					: { orgId, clerkOrgId };
 			await ctx.db.patch(id, {
-				orgId: prior.orgId,
-				clerkOrgId: prior.clerkOrgId,
+				...org,
 				orchestratorAgentId: prior.orchestratorAgentId,
 				reviewerAgentId: prior.reviewerAgentId,
 				fallbackReviewerAgentId: prior.fallbackReviewerAgentId,
 			});
 			reverted += 1;
 		}
-		return { reverted };
+		return { reverted, skippedNoOrgId };
 	},
 });
