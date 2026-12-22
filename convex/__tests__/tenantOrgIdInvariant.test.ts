@@ -217,6 +217,8 @@ const OP = { slug: "fleet-op", id: "org_OP1" };
 type World = {
 	fleetAgent: string;
 	seatAgent: string;
+	/** an agent row with no permanent org id */
+	noOrgAgent: string;
 };
 
 async function seedWorld(t: T): Promise<World> {
@@ -249,7 +251,7 @@ async function seedWorld(t: T): Promise<World> {
 			}),
 		);
 		// an agent with no permanent org id names no org by ID
-		await db.insert("agents", {
+		const noOrgAgent = await db.insert("agents", {
 			orgSlug: OP.slug,
 			name: "legacy",
 			isActive: true,
@@ -270,7 +272,11 @@ async function seedWorld(t: T): Promise<World> {
 		const seatAgent = await agent("nadia", ACME);
 		await agent("twin", OP);
 		await agent("twin", ACME);
-		return { fleetAgent: String(fleetAgent), seatAgent: String(seatAgent) };
+		return {
+			fleetAgent: String(fleetAgent),
+			seatAgent: String(seatAgent),
+			noOrgAgent: String(noOrgAgent),
+		};
 	});
 }
 
@@ -537,7 +543,7 @@ describe("tenantOrgIdInvariant:count", () => {
 		const w = await seedWorld(t);
 		await insertInto(t, "tasks", [
 			{ createdById: w.seatAgent, createdBy: "pi" }, // id says client, label says fleet
-			{ createdById: "not-an-agent", createdBy: "pi" }, // id resolves nothing: label decides
+			{ createdById: "not-an-agent", createdBy: "pi" }, // id resolves nothing: the label is not read
 			{ createdBy: "twin" }, // carried by both orgs
 			{ createdBy: "*" }, // the wildcard names nobody
 			{ createdBy: "seat-x" }, // on a client roster, but no agent row: rosters are not read
@@ -545,8 +551,171 @@ describe("tenantOrgIdInvariant:count", () => {
 			{ createdBy: "user:abc" }, // a stable person principal in a label slot: not an agent
 		]);
 		const { sum } = await walk(t, "tasks");
-		// rows: client, fleet, then five unknown
-		expect(sum.unstamped).toEqual({ fleet: 1, client: 1, unknown: 5 });
+		// rows: client, then six unknown
+		expect(sum.unstamped).toEqual({ fleet: 0, client: 1, unknown: 6 });
+	});
+
+	// ── unknown stays unknown: a present ID decides alone ──────────────────────
+
+	const UNKNOWN_ONE = { fleet: 0, client: 0, unknown: 1 };
+
+	/** An agent ID that names no agent any more. */
+	async function deletedAgentId(t: T): Promise<string> {
+		const [gone] = await insertInto(t, "agents", [
+			{ orgSlug: ACME.slug, clerkOrgId: ACME.id, name: "gone", isActive: true },
+		]);
+		await t.run(async (ctx) => {
+			await (
+				ctx.db as unknown as { delete: (id: string) => Promise<void> }
+			).delete(gone);
+		});
+		return gone;
+	}
+
+	const UNRESOLVED: [string, (t: T, w: World) => Promise<string>][] = [
+		["an agent with no permanent org id", async (_t, w) => w.noOrgAgent],
+		["no existing agent", deletedAgentId],
+	];
+
+	for (const [what, unresolved] of UNRESOLVED) {
+		test(`an agent ID naming ${what} is unknown, whatever the operator label says`, async () => {
+			const t = createT();
+			const w = await seedWorld(t);
+			await insertInto(t, "tasks", [
+				{ createdById: await unresolved(t, w), createdBy: "pi" },
+			]);
+			expect((await walk(t, "tasks")).sum.unstamped).toEqual(UNKNOWN_ONE);
+		});
+
+		test(`messageReceipts: a parent whose sender ID names ${what} is unknown`, async () => {
+			const t = createT();
+			const w = await seedWorld(t);
+			const [parent] = await insertInto(t, "messages", [
+				{ fromId: await unresolved(t, w), from: "pi" },
+			]);
+			await insertInto(t, "messageReceipts", [
+				{ messageId: parent, recipient: "nadia" },
+			]);
+			expect((await walk(t, "messageReceipts")).sum.unstamped).toEqual(
+				UNKNOWN_ONE,
+			);
+		});
+
+		for (const table of ["oauth_access_tokens", "oauth_refresh_tokens"]) {
+			test(`${table}: an agent ID naming ${what} is unknown, never the profile or the subject`, async () => {
+				const t = createT();
+				const w = await seedWorld(t);
+				const agentId = await unresolved(t, w);
+				await insertInto(t, "oauth_scope_profiles", [
+					{ profileId: "pf-fleet", agentId: w.fleetAgent },
+					{ profileId: "pf-stamp", clerkOrgId: OP.id },
+				]);
+				await insertInto(t, table, [
+					{ agentId, scopeProfile: "pf-fleet" },
+					{ agentId, scopeProfile: "pf-stamp" },
+					{ agentId, userId: "user_q" },
+					{ agentId, userId: w.fleetAgent },
+					{ agentId, principal: "person" },
+				]);
+				expect((await walk(t, table)).sum.unstamped).toEqual({
+					fleet: 0,
+					client: 0,
+					unknown: 5,
+				});
+			});
+
+			test(`${table}: a profile whose agent ID names ${what} is unknown, with or without an org stamp`, async () => {
+				const t = createT();
+				const w = await seedWorld(t);
+				const agentId = await unresolved(t, w);
+				await insertInto(t, "oauth_scope_profiles", [
+					{ profileId: "pf-op", agentId, clerkOrgId: OP.id },
+					{ profileId: "pf-acme", agentId, clerkOrgId: ACME.id },
+					{ profileId: "pf-bare", agentId },
+				]);
+				await insertInto(t, table, [
+					{ scopeProfile: "pf-op", userId: "user_q" },
+					{ scopeProfile: "pf-acme" },
+					{ scopeProfile: "pf-bare", userId: "user_q" },
+					{ scopeProfile: "pf-bare", userId: w.fleetAgent },
+				]);
+				expect((await walk(t, table)).sum.unstamped).toEqual({
+					fleet: 0,
+					client: 0,
+					unknown: 4,
+				});
+			});
+		}
+	}
+
+	for (const table of ["oauth_access_tokens", "oauth_refresh_tokens"]) {
+		test(`${table}: a profile ID that names no profile, or two, is unknown, never the subject`, async () => {
+			const t = createT();
+			const w = await seedWorld(t);
+			await insertInto(t, "oauth_scope_profiles", [
+				{ profileId: "pf-two", agentId: w.fleetAgent },
+				{ profileId: "pf-two", agentId: w.seatAgent },
+			]);
+			await insertInto(t, table, [
+				{ scopeProfile: "pf-two", userId: "user_q" },
+				{ scopeProfile: "pf-two", userId: w.fleetAgent },
+				{ scopeProfile: "no-such-profile", userId: "user_q" },
+				{ scopeProfile: "no-such-profile", userId: w.fleetAgent },
+			]);
+			expect((await walk(t, table)).sum.unstamped).toEqual({
+				fleet: 0,
+				client: 0,
+				unknown: 4,
+			});
+		});
+	}
+
+	test("a label also carried by an agent with no permanent org id is unknown", async () => {
+		const t = createT();
+		await seedWorld(t);
+		const noOrg = { orgSlug: ACME.slug, isActive: true, createdAt: 1 };
+		await insertInto(t, "agents", [
+			{ ...noOrg, name: " PI " }, // also the operator's "Pi"
+			{ ...noOrg, name: "nadia", clerkOrgId: "" }, // also the client's "nadia"
+		]);
+		await insertInto(t, "tasks", [{ createdBy: "pi" }, { createdBy: "nadia" }]);
+		expect((await walk(t, "tasks")).sum.unstamped).toEqual({
+			fleet: 0,
+			client: 0,
+			unknown: 2,
+		});
+	});
+
+	test("CONTROLS: no ID resolves by label; a resolvable ID beats the label; an empty ID is absent", async () => {
+		const t = createT();
+		const w = await seedWorld(t);
+		await insertInto(t, "tasks", [
+			{ createdBy: "pi" }, // fleet, no ID
+			{ createdBy: "nadia" }, // client, no ID
+			{ createdById: w.fleetAgent, createdBy: "nadia" }, // fleet, the ID wins
+			{ createdById: "", createdBy: "pi" }, // fleet, "" is no ID
+		]);
+		expect((await walk(t, "tasks")).sum.unstamped).toEqual({
+			fleet: 3,
+			client: 1,
+			unknown: 0,
+		});
+		await insertInto(t, "oauth_scope_profiles", [
+			{ profileId: "pf-fleet", agentId: w.fleetAgent, clerkOrgId: ACME.id },
+			{ profileId: "pf-empty", agentId: "", clerkOrgId: OP.id },
+			{ profileId: "pf-none" },
+		]);
+		await insertInto(t, "oauth_access_tokens", [
+			{ scopeProfile: "pf-fleet" }, // fleet, the profile's agent beats its stamp
+			{ agentId: "", scopeProfile: "pf-empty" }, // fleet, by the stamp
+			{ scopeProfile: "pf-none", userId: "user_q" }, // client: the profile carries no ID
+			{ scopeProfile: "", userId: "user_q" }, // client
+		]);
+		expect((await walk(t, "oauth_access_tokens")).sum.unstamped).toEqual({
+			fleet: 2,
+			client: 2,
+			unknown: 0,
+		});
 	});
 
 	test("messageReceipts: the author is the PARENT message's sender", async () => {
