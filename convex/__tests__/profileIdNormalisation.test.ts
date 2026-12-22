@@ -286,6 +286,19 @@ describe("a lookup typed in mixed case keeps finding its row", () => {
 		});
 	}
 
+	for (const state of STATES) {
+		test(`listProfiles returns the row once, ${state}`, async () => {
+			const t = createT();
+			const ids = await seedWorld(t);
+			await reach(t, state);
+			const listed = await asMaster(t).query(api.profiles.listProfiles, {
+				orchestratorId: "Nadia",
+			});
+			if (!Array.isArray(listed)) throw new Error("the master was refused");
+			expect(listed.map((p) => p._id)).toEqual([ids.nadia]);
+		});
+	}
+
 	test("after the marker, any casing finds the row and the receipt carries the stored id", async () => {
 		const t = createT();
 		const ids = await seedWorld(t);
