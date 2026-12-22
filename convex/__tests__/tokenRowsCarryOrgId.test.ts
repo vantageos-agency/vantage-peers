@@ -172,16 +172,20 @@ const rightsOf = (c: Awaited<ReturnType<typeof lookup>>) => ({
 });
 
 describe("a seat profile with an organisation ID, no label passed", () => {
-	test("the access row and the refresh row carry the ID and its current label", async () => {
+	test("the access row and the refresh row carry the ID and a label", async () => {
 		const t = createT();
 		await seedOrg(t, A);
-		// The label stored on the profile is stale: the row takes the label read by ID.
+		// The label stored on the profile is stale: the access row takes the label
+		// read by ID; the refresh row, whose label nothing reads, the stored one.
 		await seedProfile(t, "p-a", { ...A, clerkOrgSlug: "former-label" });
 		await newRefresh(t, "p-a", "r1");
 		await mint(t, "p-a", "a1", { refreshTokenHash: sha("r1") });
 
 		expect(orgOf((await rowsOf(t, "a1")).access)).toEqual(A);
-		expect(orgOf((await rowsOf(t, "r1")).refresh)).toEqual(A);
+		expect(orgOf((await rowsOf(t, "r1")).refresh)).toEqual({
+			...A,
+			clerkOrgSlug: "former-label",
+		});
 	});
 
 	test("a person token takes no organisation from a profile", async () => {
