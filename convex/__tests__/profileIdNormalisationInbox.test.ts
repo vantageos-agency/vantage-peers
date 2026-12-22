@@ -319,27 +319,19 @@ describe("nobody gains mail that is not theirs", () => {
 
 	test("a person's subject is never folded: it is case-sensitive", async () => {
 		const t = createT();
-		await seedOrg(t, "acme", ["nadia"]);
-		const receiptId = await seedReceipt(t, "private", "user:user_abc", {
-			tenantId: "acme",
-		});
+		// Unstamped, so the fleet reader is inside the receipt's tenant and only the
+		// name comparison stands between the caller and the mail.
+		const receiptId = await seedReceipt(t, "private", "user:user_abc");
 		for (const recipient of ["USER:user_abc", "user:user_ABC", " user:user_abc"]) {
-			const rows = await asMaster(t).query(api.messages.checkNewMessages, {
+			expect(await bothDoors(t, { recipient }), recipient).toEqual([]);
+			await expect(
+				asMaster(t).mutation(api.messages.markAsRead, {
+					receiptIds: [receiptId],
+					callerOrchestrator: recipient,
+				}),
 				recipient,
-				tenantId: "acme",
-			}).catch(() => []);
-			expect(rows, recipient).toEqual([]);
+			).rejects.toThrow(/RBAC_DENIED/);
 		}
-		const asName = await asMember(t, "acme")
-			.query(api.messages.checkNewMessages, { recipient: "USER:user_abc" })
-			.catch(() => []);
-		expect(asName).toEqual([]);
-		await expect(
-			asMember(t, "acme").mutation(api.messages.markAsRead, {
-				receiptIds: [receiptId],
-				callerOrchestrator: "USER:user_abc",
-			}),
-		).rejects.toThrow(/RBAC_DENIED/);
 	});
 });
 
