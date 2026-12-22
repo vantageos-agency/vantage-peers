@@ -573,12 +573,12 @@ describe("what a member can newly read equals the per-organisation count", () =>
 		const t = createT();
 		await seedVisible(t, table, await seedOrgs(t));
 		const all = (await snapshot(t, table)).map((r) => r._id as string);
-		const before = {
+		const before: Record<string, number> = {
 			[A]: await READS[table](t, A, all),
 			[B]: await READS[table](t, B, all),
 		};
 		const r = await t.mutation(door.run, { table, dryRun: false });
-		const counted = Object.fromEntries(
+		const counted: Record<string, number> = Object.fromEntries(
 			r.perOrg.map((o) => [o.orgSlug, o.rows]),
 		);
 		expect(counted).toEqual({ [A]: 2, [B]: 1 });
