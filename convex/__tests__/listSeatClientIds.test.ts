@@ -74,7 +74,7 @@ async function provisionSeat(
 	clerkOrgSlug: string,
 	name: string,
 ): Promise<string> {
-	const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+	const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 		clerkOrgSlug,
 		clerkOrgId: testClerkOrgId(clerkOrgSlug),
 		displayName: clerkOrgSlug,

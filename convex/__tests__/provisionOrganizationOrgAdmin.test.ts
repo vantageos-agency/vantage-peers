@@ -206,7 +206,7 @@ describe("D2 provisionOrganization — org-admin authority, scoped to own org", 
 		process.env.BEARER_SECRET_MASTER = "test-master-secret-d2";
 		try {
 			const t = createT();
-			const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-master-path",
 				clerkOrgId: testClerkOrgId("org-master-path"),
 				displayName: "Master Path Org",

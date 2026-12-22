@@ -112,7 +112,7 @@ describe("orgMembership — provisioning writes an idempotent audit row", () => 
 		process.env.BEARER_SECRET_MASTER = "test-master-secret-membership";
 		try {
 			const t = createT();
-			await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-membership-master",
 				clerkOrgId: testClerkOrgId("org-membership-master"),
 				displayName: "Master Path Org",

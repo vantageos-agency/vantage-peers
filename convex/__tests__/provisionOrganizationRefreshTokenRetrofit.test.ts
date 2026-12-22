@@ -62,7 +62,7 @@ async function provisionThenStripRefreshToken(
 	clerkOrgSlug: string,
 	name: string,
 ): Promise<{ clientId: string }> {
-	const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+	const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 		clerkOrgSlug,
 		clerkOrgId: testClerkOrgId(clerkOrgSlug),
 		displayName: clerkOrgSlug,
@@ -125,7 +125,7 @@ describe("oauth:retrofitSeatRefreshToken", () => {
 	test("a client that already holds a live refresh token is REFUSED, not double-minted", async () => {
 		const t = createTestConvex();
 		// Fresh provision already mints a live refresh token — do NOT strip it.
-		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "retrofit-org-beta",
 			clerkOrgId: testClerkOrgId("retrofit-org-beta"),
 			displayName: "retrofit-org-beta",

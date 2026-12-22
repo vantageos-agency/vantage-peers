@@ -458,7 +458,7 @@ describe("provisionOrganization: seat rows are keyed by the ID from their first 
 		const t = createT();
 		const slug = "fresh-org";
 		const id = testClerkOrgId(slug);
-		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: slug,
 			clerkOrgId: id,
 			displayName: slug,

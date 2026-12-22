@@ -66,7 +66,7 @@ describe("provisionOrganization — canonical seat names", () => {
 	test("POLE DENY: 'SIGMA' is refused (non-canonical) even with no collision present", async () => {
 		const t = createT();
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-sigma-upper",
 				clerkOrgId: testClerkOrgId("org-sigma-upper"),
 				displayName: "Org sigma upper",
@@ -91,7 +91,7 @@ describe("provisionOrganization — canonical seat names", () => {
 		});
 
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-sigma-mixed",
 				clerkOrgId: testClerkOrgId("org-sigma-mixed"),
 				displayName: "Org sigma mixed",
@@ -118,7 +118,7 @@ describe("provisionOrganization — canonical seat names", () => {
 		});
 
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-new-sigma",
 				clerkOrgId: testClerkOrgId("org-new-sigma"),
 				displayName: "Org new sigma",
@@ -143,7 +143,7 @@ describe("provisionOrganization — canonical seat names", () => {
 		});
 
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-new-sigma-profile",
 				clerkOrgId: testClerkOrgId("org-new-sigma-profile"),
 				displayName: "Org new sigma profile",
@@ -154,7 +154,7 @@ describe("provisionOrganization — canonical seat names", () => {
 
 	test("POLE DENY: cross-org 'ALPHA' is refused right after canonical 'alpha' is provisioned", async () => {
 		const t = createT();
-		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "org-alpha-lower",
 			clerkOrgId: testClerkOrgId("org-alpha-lower"),
 			displayName: "Org alpha lower",
@@ -167,7 +167,7 @@ describe("provisionOrganization — canonical seat names", () => {
 		// were it canonical, "alpha" is already taken. The refusal fires on
 		// the canonical-form check first; either way, org X never gets in.
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-alpha-upper",
 				clerkOrgId: testClerkOrgId("org-alpha-upper"),
 				displayName: "Org alpha upper",
@@ -183,7 +183,7 @@ describe("provisionOrganization — canonical seat names", () => {
 		expect(nfc.normalize("NFC")).not.toBe(nfd);
 		expect(nfc.normalize("NFC")).toBe(nfd.normalize("NFC"));
 
-		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "org-zoe-nfc",
 			clerkOrgId: testClerkOrgId("org-zoe-nfc"),
 			displayName: "Org zoe nfc",
@@ -196,7 +196,7 @@ describe("provisionOrganization — canonical seat names", () => {
 		// the two forms are treated as the SAME identity rather than two
 		// distinct, independently-provisionable seats.
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-zoe-nfd",
 				clerkOrgId: testClerkOrgId("org-zoe-nfd"),
 				displayName: "Org zoe nfd",
@@ -207,7 +207,7 @@ describe("provisionOrganization — canonical seat names", () => {
 
 	test("POLE ALLOW: the canonical name is still accepted (no false refusal)", async () => {
 		const t = createT();
-		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "org-canonical-allow",
 			clerkOrgId: testClerkOrgId("org-canonical-allow"),
 			displayName: "Org canonical allow",
@@ -229,7 +229,7 @@ describe("provisionOrganization — canonical seat names", () => {
 		// identity), and the canonical-form gate is strictly stronger.
 		const t = createT();
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-dup-case",
 				clerkOrgId: testClerkOrgId("org-dup-case"),
 				displayName: "Org dup case",

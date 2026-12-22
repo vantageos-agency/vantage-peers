@@ -57,7 +57,7 @@ describe("oauth:provisionOrganization — seat refresh token", () => {
 	test("fresh provision mints a refresh token per seat, 30-day life, linked to the access token row", async () => {
 		const t = createTestConvex();
 		const before = Date.now();
-		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "renew-org-alpha",
 			clerkOrgId: testClerkOrgId("renew-org-alpha"),
 			displayName: "Renew org alpha",
@@ -112,13 +112,13 @@ describe("oauth:provisionOrganization — seat refresh token", () => {
 
 	test("replay does not mint a second refresh token for the same seat", async () => {
 		const t = createTestConvex();
-		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "renew-org-beta",
 			clerkOrgId: testClerkOrgId("renew-org-beta"),
 			displayName: "Renew org beta",
 			orchestrators: [{ name: "orch-renew-b" }],
 		});
-		const replay = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const replay = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "renew-org-beta",
 			clerkOrgId: testClerkOrgId("renew-org-beta"),
 			displayName: "Renew org beta",

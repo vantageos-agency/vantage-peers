@@ -184,7 +184,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 		});
 
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-vs-unmapped-fleet",
 				clerkOrgId: testClerkOrgId("org-vs-unmapped-fleet"),
 				displayName: "Org vs unmapped fleet",
@@ -195,7 +195,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 
 	test("POLE ALLOW: a fresh name with no memory, mapping, or profile is accepted", async () => {
 		const t = createT();
-		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const result = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "org-fresh-memory-check",
 			clerkOrgId: testClerkOrgId("org-fresh-memory-check"),
 			displayName: "Org fresh memory check",
@@ -210,7 +210,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 		// self-collide against anything the memory check would see, since
 		// the check only runs on the brand-new-org path, never on replay).
 		const t = createT();
-		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const first = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "org-replay-memory-check",
 			clerkOrgId: testClerkOrgId("org-replay-memory-check"),
 			displayName: "Org replay memory check",
@@ -218,7 +218,7 @@ describe("findSeatNameCollision — fleet names covered via existing memories", 
 		});
 		expect(first.replay).toBe(false);
 
-		const second = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+		const second = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 			clerkOrgSlug: "org-replay-memory-check",
 			clerkOrgId: testClerkOrgId("org-replay-memory-check"),
 			displayName: "Org replay memory check",
