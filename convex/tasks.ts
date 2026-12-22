@@ -142,7 +142,7 @@ import {
 	callerActorOf,
 	requireAssigneeId,
 } from "./lib/taskActors";
-import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
+import { clerkOrgIdForSlug, ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
 import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
@@ -860,13 +860,7 @@ async function insertTask(
 	// value.
 	// The org columns together: a slug is written with its permanent ID or the
 	// create is refused; a fleet row carries the operator's ID alone, when known.
-	const orgStamp = await requireOrgStamp(
-		ctx,
-		ORG_ID_COLUMNS,
-		orgId,
-		"tasks:create",
-		orgId === undefined ? fleetClerkOrgId : undefined,
-	);
+	const orgStamp = requireOrgStamp(ORG_ID_COLUMNS, orgId, (await clerkOrgIdForSlug(ctx, orgId)) ?? fleetClerkOrgId, "tasks:create");
 	const now = Date.now();
 	if (args.deliverable !== undefined) {
 		const problem = deliverableProblem(args.deliverable);
@@ -6586,13 +6580,7 @@ export const bulkComplete = mutation({
 
 		// The run row's org columns, judged before anything is closed: the verified
 		// org the transport carried, else the caller's own; neither for a fleet run.
-		const runStamp = await requireOrgStamp(
-			ctx,
-			ORG_ID_COLUMNS,
-			verifiedOrgSlug ?? callerScope.orgSlug ?? undefined,
-			"tasks:bulkComplete",
-			verifiedOrgMapping?.clerkOrgId,
-		);
+		const runStamp = requireOrgStamp(ORG_ID_COLUMNS, verifiedOrgSlug ?? callerScope.orgSlug ?? undefined, verifiedOrgMapping?.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, verifiedOrgSlug ?? callerScope.orgSlug ?? undefined)), "tasks:bulkComplete");
 
 		// Day 130 closure gate — bulkComplete is the SECOND closure path
 		// (tasks.complete is the first); see closeBulkCompleteBatch.

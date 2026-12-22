@@ -345,13 +345,7 @@ export const create = mutation({
 		// this project, so a schedule without one could only ever spawn refusals.
 		const project = requireProject(args.project, "recurringTasks:create");
 
-		const rowStamp = await requireOrgStamp(
-			ctx,
-			ORG_ID_COLUMNS,
-			rowOrgId,
-			"recurringTasks:create",
-			rowClerkOrgId,
-		);
+		const rowStamp = requireOrgStamp(ORG_ID_COLUMNS, rowOrgId, rowClerkOrgId, "recurringTasks:create");
 
 		const now = Date.now();
 		const nextRunAt = getNextRunTime(args.cronExpression, now);
@@ -1099,13 +1093,7 @@ export const processDueTasks = internalMutation({
 				// naming an org with no permanent ID is skipped and says why.
 				let runStamp: OrgStamp<"orgId", "clerkOrgId">;
 				try {
-					runStamp = await requireOrgStamp(
-						ctx,
-						ORG_ID_COLUMNS,
-						recurring.orgId,
-						"recurringTasks:processDueTasks",
-						recurring.clerkOrgId,
-					);
+					runStamp = requireOrgStamp(ORG_ID_COLUMNS, recurring.orgId, recurring.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, recurring.orgId)), "recurringTasks:processDueTasks");
 				} catch (error) {
 					if (!(error instanceof ConvexError)) throw error;
 					const reason = String(error.data);

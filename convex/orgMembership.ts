@@ -19,7 +19,7 @@ import {
 	withOrgScope,
 } from "./lib/auth";
 import { orgRefOfScope } from "./lib/authOrgMapping";
-import { CLERK_SLUG_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
+import { clerkOrgIdForSlug, CLERK_SLUG_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { RETIREMENT } from "./lib/retired";
 import { orgHasPendingInvites, scheduleInviteBind } from "./lib/personalAgentInvite";
 
@@ -107,13 +107,7 @@ export async function upsertAdminMembership(
 	}
 
 	await ctx.db.insert("orgMembership", {
-		...(await requireOrgStamp(
-			ctx,
-			CLERK_SLUG_COLUMNS,
-			clerkOrgSlug,
-			"orgMembership:upsertAdminMembership",
-			knownClerkOrgId,
-		)),
+		...(requireOrgStamp(CLERK_SLUG_COLUMNS, clerkOrgSlug, knownClerkOrgId ?? (await clerkOrgIdForSlug(ctx, clerkOrgSlug)), "orgMembership:upsertAdminMembership")),
 		clerkUserId,
 		role: "admin",
 		createdAt: now,

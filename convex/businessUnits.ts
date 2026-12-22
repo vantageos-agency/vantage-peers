@@ -258,13 +258,7 @@ export const create = mutation({
 			updatedAt: now,
 			// R-52 tenant stamp, derived from the verified scope and never from an
 			// argument. A fleet write is fleet-owned (unstamped), as `tasks` does.
-			...(await requireOrgStamp(
-				ctx,
-				ORG_ID_COLUMNS,
-				fleet ? undefined : scope.orgSlug,
-				door,
-				fleet || scope.orgSlug === null ? fleetClerkOrgId : scope.orgClerkId,
-			)),
+			...(requireOrgStamp(ORG_ID_COLUMNS, fleet ? undefined : scope.orgSlug, fleet || scope.orgSlug === null ? fleetClerkOrgId : scope.orgClerkId, door)),
 		});
 	},
 });

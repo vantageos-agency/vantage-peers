@@ -56,9 +56,12 @@ import {
 import type { BundleEntry } from "./okfValidator";
 import { creatorValidator, memoryTypeValidator } from "./schema";
 import { taskActorIdFields } from "./lib/actorIds";
+import { lookupOrgMapping } from "./lib/authOrgMapping";
 import {
-	refuseUnstampableTeamLabel,
-	requireNamespaceOrgStamp,
+	clerkOrgIdForSlug,
+	namespaceOrgStamp,
+	ORG_ID_COLUMNS,
+	requireOrgStamp,
 } from "./lib/orgClerkId";
 import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
 import { sha256Hex } from "./briefingNoteBodies";
@@ -701,12 +704,21 @@ export const _insertImportedMemory = internalMutation({
 		if (existing !== null) return existing._id;
 		// M10a: a team row carries its org's permanent ID, or no client org could
 		// ever read it back (convex/lib/memoryTenant.ts).
-		await refuseUnstampableTeamLabel(
-			ctx,
-			teamLabelOfNamespace(args.namespace),
-			"okfBundle:_insertImportedMemory",
-		);
 		const clerkOrgId = await stampOfNamespace(ctx, args.namespace);
+		// A `team/<x>` row of a known organisation with no ID could not be read back.
+		const label = teamLabelOfNamespace(args.namespace);
+		if (
+			clerkOrgId === undefined &&
+			label !== null &&
+			(await lookupOrgMapping(ctx, label))
+		) {
+			requireOrgStamp(
+				ORG_ID_COLUMNS,
+				label,
+				undefined,
+				"okfBundle:_insertImportedMemory",
+			);
+		}
 		return await ctx.db.insert("memories", {
 			namespace: args.namespace,
 			type: args.type,
@@ -760,9 +772,21 @@ export const _insertImportedBriefing = internalMutation({
 				.first();
 			if (existing !== null) return existing._id;
 		}
-		const orgStamp = await requireNamespaceOrgStamp(
-			ctx,
+		// The segment is an organisation's ID, its slug, or names none.
+		const byId =
+			orgId === undefined
+				? undefined
+				: await lookupOrgMapping(ctx, { clerkOrgId: orgId });
+		const segmentId =
+			byId?.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, orgId));
+		const unknown = orgId !== undefined && segmentId === undefined;
+		const orgStamp = namespaceOrgStamp(
 			orgId,
+			{
+				id: segmentId,
+				known: unknown && Boolean(await lookupOrgMapping(ctx, orgId)),
+				selfHost: unknown && (await findOperatorOrg(ctx.db)).kind === "none",
+			},
 			"okfBundle:_insertImportedBriefing",
 		);
 		return await ctx.db.insert("briefingNotes", {
@@ -829,9 +853,21 @@ export const _insertImportedTask = internalMutation({
 		// door that cannot name the project refuses, with the same code every task
 		// door uses.
 		const project = requireProject(args.project, "okfBundle:_insertImportedTask");
-		const orgStamp = await requireNamespaceOrgStamp(
-			ctx,
+		// The segment is an organisation's ID, its slug, or names none.
+		const byId =
+			orgId === undefined
+				? undefined
+				: await lookupOrgMapping(ctx, { clerkOrgId: orgId });
+		const segmentId =
+			byId?.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, orgId));
+		const unknown = orgId !== undefined && segmentId === undefined;
+		const orgStamp = namespaceOrgStamp(
 			orgId,
+			{
+				id: segmentId,
+				known: unknown && Boolean(await lookupOrgMapping(ctx, orgId)),
+				selfHost: unknown && (await findOperatorOrg(ctx.db)).kind === "none",
+			},
 			"okfBundle:_insertImportedTask",
 		);
 		return await ctx.db.insert("tasks", {

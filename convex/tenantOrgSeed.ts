@@ -1,11 +1,7 @@
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { lookupOrgMapping } from "./lib/authOrgMapping";
-import {
-	CLERK_ORG_ID_PATTERN,
-	CLERK_SLUG_COLUMNS,
-	requireOrgStamp,
-} from "./lib/orgClerkId";
+import { clerkOrgIdForSlug, CLERK_ORG_ID_PATTERN, CLERK_SLUG_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { resolveProvisioningMapping } from "./lib/provisioningMapping";
 import { requireAgentsOfOrg } from "./lib/rosterIds";
 
@@ -149,12 +145,7 @@ export const bindScopeProfileToOrg = internalMutation({
 		}
 
 		await ctx.db.patch(profile._id, {
-			...(await requireOrgStamp(
-				ctx,
-				CLERK_SLUG_COLUMNS,
-				args.clerkOrgSlug,
-				"tenantOrgSeed:bindScopeProfileToOrg",
-			)),
+			...(requireOrgStamp(CLERK_SLUG_COLUMNS, args.clerkOrgSlug, await clerkOrgIdForSlug(ctx, args.clerkOrgSlug), "tenantOrgSeed:bindScopeProfileToOrg")),
 			updatedAt: Date.now(),
 		});
 		return profile._id;
@@ -294,12 +285,7 @@ export const moveScopeProfileToOrg = internalMutation({
 		for (const tok of liveRefresh) await ctx.db.patch(tok._id, { revokedAt: now });
 
 		await ctx.db.patch(profile._id, {
-			...(await requireOrgStamp(
-				ctx,
-				CLERK_SLUG_COLUMNS,
-				args.targetClerkOrgSlug,
-				"tenantOrgSeed:moveScopeProfileToOrg",
-			)),
+			...(requireOrgStamp(CLERK_SLUG_COLUMNS, args.targetClerkOrgSlug, await clerkOrgIdForSlug(ctx, args.targetClerkOrgSlug), "tenantOrgSeed:moveScopeProfileToOrg")),
 			agentId: undefined,
 			updatedAt: now,
 		});

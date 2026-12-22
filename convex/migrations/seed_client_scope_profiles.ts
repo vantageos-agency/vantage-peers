@@ -27,7 +27,7 @@
 
 import { ConvexError, v } from "convex/values";
 import { internalMutation } from "../_generated/server";
-import { CLERK_SLUG_COLUMNS, orgStampOrNull } from "../lib/orgClerkId";
+import { clerkOrgIdForSlug, CLERK_SLUG_COLUMNS, orgStampOrNull } from "../lib/orgClerkId";
 
 const GENERIC_CATALOG_IDS: ReadonlySet<string> = new Set([
 	"master",
@@ -143,10 +143,10 @@ export const seedClientScopeProfiles = internalMutation({
 				.unique();
 
 			if (!existing) {
-				const orgStamp = await orgStampOrNull(
-					ctx,
+				const orgStamp = orgStampOrNull(
 					CLERK_SLUG_COLUMNS,
 					p.clerkOrgSlug,
+					await clerkOrgIdForSlug(ctx, p.clerkOrgSlug),
 				);
 				if (orgStamp === null) {
 					report.push({
