@@ -219,7 +219,8 @@ async function seedMemories(t: T, a: Agents): Promise<Seeded> {
 		danglingAgent: { createdBy: "alice", createdById: "not-an-agent-id" },
 	};
 	const ids: Record<string, string> = {};
-	for (const [label, row] of Object.entries(rows)) ids[label] = await memory(t, row);
+	for (const [label, row] of Object.entries(rows))
+		ids[label] = await memory(t, row);
 	return {
 		ids,
 		stamped: {
@@ -258,7 +259,8 @@ async function seedMessages(t: T, a: Agents): Promise<Seeded> {
 		nameOnly: { from: "camille" },
 	};
 	const ids: Record<string, string> = {};
-	for (const [label, row] of Object.entries(rows)) ids[label] = await message(t, row);
+	for (const [label, row] of Object.entries(rows))
+		ids[label] = await message(t, row);
 	return {
 		ids,
 		stamped: { fromAlice: A, fromBob: B },
@@ -324,7 +326,8 @@ async function seedReceipts(t: T, a: Agents): Promise<Seeded> {
 		parentGone: { messageId: gone },
 	};
 	const ids: Record<string, string> = {};
-	for (const [label, row] of Object.entries(rows)) ids[label] = await receipt(t, row);
+	for (const [label, row] of Object.entries(rows))
+		ids[label] = await receipt(t, row);
 	return {
 		ids,
 		stamped: {
@@ -350,7 +353,12 @@ async function seedDiary(t: T, a: Agents): Promise<Seeded> {
 		byAlice: { createdById: a.alice },
 		byBob: { createdById: a.bob, orchestrator: "bob" },
 		hasName: { createdById: a.alice, orgId: B },
-		taken: { createdById: a.alice, date: "2026-12-02", orgId: A, clerkOrgId: A_ID },
+		taken: {
+			createdById: a.alice,
+			date: "2026-12-02",
+			orgId: A,
+			clerkOrgId: A_ID,
+		},
 		clashesStored: { createdById: a.alice, date: "2026-12-02" },
 		clashesPage: { createdById: a.alice },
 		fleet: { createdById: a.sigma, orchestrator: "sigma" },
@@ -362,7 +370,8 @@ async function seedDiary(t: T, a: Agents): Promise<Seeded> {
 		},
 	};
 	const ids: Record<string, string> = {};
-	for (const [label, row] of Object.entries(rows)) ids[label] = await diary(t, row);
+	for (const [label, row] of Object.entries(rows))
+		ids[label] = await diary(t, row);
 	return {
 		ids,
 		stamped: { byAlice: A, byBob: B },
@@ -416,10 +425,10 @@ describe.each(TABLES)("%s", (table) => {
 		expect(r.written).toBe(0);
 		const expectedIds = Object.keys(seeded.stamped).map((l) => seeded.ids[l]);
 		expect([...r.ids].sort()).toEqual(expectedIds.sort());
-		const perOrg = Object.values(seeded.stamped).reduce<Record<string, number>>(
-			(acc, slug) => ({ ...acc, [slug]: (acc[slug] ?? 0) + 1 }),
-			{},
-		);
+		const perOrg: Record<string, number> = {};
+		for (const slug of Object.values(seeded.stamped)) {
+			perOrg[slug] = (perOrg[slug] ?? 0) + 1;
+		}
 		expect(
 			Object.fromEntries(r.perOrg.map((o) => [o.orgSlug, o.rows])),
 		).toEqual(perOrg);
@@ -494,9 +503,9 @@ describe.each(TABLES)("%s", (table) => {
 			dryRun: false,
 		});
 		expect(r).toMatchObject({ reverted: 0, changedSince: 1, missing: 1 });
-		expect((await snapshot(t, table)).find((x) => x._id === changed)).toMatchObject(
-			{ [column]: OP_ID },
-		);
+		expect(
+			(await snapshot(t, table)).find((x) => x._id === changed),
+		).toMatchObject({ [column]: OP_ID });
 	});
 });
 
@@ -569,7 +578,9 @@ describe("what a member can newly read equals the per-organisation count", () =>
 			[B]: await READS[table](t, B, all),
 		};
 		const r = await t.mutation(door.run, { table, dryRun: false });
-		const counted = Object.fromEntries(r.perOrg.map((o) => [o.orgSlug, o.rows]));
+		const counted = Object.fromEntries(
+			r.perOrg.map((o) => [o.orgSlug, o.rows]),
+		);
 		expect(counted).toEqual({ [A]: 2, [B]: 1 });
 		for (const slug of [A, B]) {
 			expect((await READS[table](t, slug, all)) - before[slug], slug).toBe(
@@ -580,17 +591,17 @@ describe("what a member can newly read equals the per-organisation count", () =>
 });
 
 describe("refusals", () => {
-	test.each(["run", "revert"] as const)(
-		"%s refuses without exactly one operator organisation",
-		async (fn) => {
-			const t = createT();
-			await expect(
-				fn === "run"
-					? t.mutation(door.run, { table: "memories" })
-					: t.mutation(door.revert, { table: "memories", ids: [] }),
-			).rejects.toThrow(/operator/);
-		},
-	);
+	test.each([
+		"run",
+		"revert",
+	] as const)("%s refuses without exactly one operator organisation", async (fn) => {
+		const t = createT();
+		await expect(
+			fn === "run"
+				? t.mutation(door.run, { table: "memories" })
+				: t.mutation(door.revert, { table: "memories", ids: [] }),
+		).rejects.toThrow(/operator/);
+	});
 
 	test("revert is bounded", async () => {
 		const t = createT();
@@ -611,8 +622,15 @@ describe("refusals", () => {
 		let stamp = 0;
 		let calls = 0;
 		do {
-			const r: { examined: number; buckets: { stamp: number }; nextCursor: string | null } =
-				await t.mutation(door.run, { table: "memories", pageSize: 3, cursor });
+			const r: {
+				examined: number;
+				buckets: { stamp: number };
+				nextCursor: string | null;
+			} = await t.mutation(door.run, {
+				table: "memories",
+				pageSize: 3,
+				cursor,
+			});
 			expect(r.examined).toBeLessThanOrEqual(3);
 			examined += r.examined;
 			stamp += r.buckets.stamp;

@@ -21,7 +21,8 @@
 // The set is refused (ConvexError) when it is EMPTY: an instrument that finds no tenant
 // table has failed, and an empty answer must not read as "all clean".
 // Columns that name an org but follow neither convention (`agentOrgId`, `fromOrgId`,
-// `toOrgId`, `orgRole`) are not read: they are not the row's own tenant stamp.
+// `orgRole`) are not read: they are not the row's own tenant stamp. The one exception is
+// declared in `ID_COLUMN_OF_TABLE`.
 //
 // COUNTS PER TABLE. Rows examined; `stamped` (idField present, the same test
 // backfill_org_clerk_id:run calls alreadyFilled); `slugOnly` (slug present, no id: the
@@ -141,6 +142,13 @@ export const SLUG_COLUMN_CANDIDATES = [
 	"tenantId",
 ] as const;
 
+/**
+ * A table whose ID column has its own name. agentLinks: `toOrgId` (required) is the
+ * permanent ID of the organisation its `orgSlug` names (see the schema), so its rows are
+ * not name-only. Declared per table: elsewhere `toOrgId` is not the row's stamp.
+ */
+const ID_COLUMN_OF_TABLE: Record<string, string> = { agentLinks: "toOrgId" };
+
 export type TenantTable = {
 	table: string;
 	slugField: string | null;
@@ -170,7 +178,11 @@ export function deriveTenantTables(
 		const fields =
 			def.validator.kind === "object" ? def.validator.fields : null;
 		if (!fields) continue;
-		const idField = firstStringColumn(fields, ID_COLUMN_CANDIDATES);
+		const own = ID_COLUMN_OF_TABLE[table];
+		const idField = firstStringColumn(
+			fields,
+			own === undefined ? ID_COLUMN_CANDIDATES : [own],
+		);
 		const slugField = firstStringColumn(fields, SLUG_COLUMN_CANDIDATES);
 		if (idField !== null || slugField !== null) {
 			out.push({ table, slugField, idField });
@@ -269,7 +281,7 @@ const MAPPING_ROWS_CAP = 1000;
 type Row = Record<string, unknown>;
 
 /** Clerk subjects: `user_...` as Clerk issues them, `user:<sub>` as the stable principal. */
-const isPersonSubject = (s: string): boolean =>
+export const isPersonSubject = (s: string): boolean =>
 	s.startsWith("user:") || s.startsWith("user_");
 
 type Classifier = {
