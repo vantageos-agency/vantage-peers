@@ -806,7 +806,8 @@ function requiredSlug(clerkOrgSlug: string): string {
 // already has, and `door` names that door in the refusals raised here.
 async function writeOrganization(
 	ctx: MutationCtx,
-	args: ObjectType<typeof provisionOrganizationFields>,
+	args: Omit<ObjectType<typeof provisionOrganizationFields>, "clerkOrgId">,
+	clerkOrgId: string | undefined,
 	slug: string,
 	authority: ProvisionAuthority,
 	door: string,
@@ -824,7 +825,6 @@ async function writeOrganization(
 	// its first row. Refused (and nothing written) without it, or with a value
 	// that is not shaped like one. Reached only after authorization, so an
 	// unauthorized caller learns nothing about this requirement.
-	const clerkOrgId = args.clerkOrgId;
 	const refuseOrgId = (code: string, reason: string, detail: string): never => {
 		throw new ConvexError(
 			`${code}: ${detail} -- ${JSON.stringify({ door, reason, clerkOrgSlug: slug })}`,
@@ -1161,6 +1161,7 @@ export const provisionOrganizationAsService = mutation({
 		return await writeOrganization(
 			ctx,
 			args,
+			args.clerkOrgId,
 			slug,
 			{ kind: "fleet-master" },
 			door,
@@ -1188,6 +1189,7 @@ export const provisionOrganization = mutation({
 			return await writeOrganization(
 				ctx,
 				args,
+				args.clerkOrgId,
 				slug,
 				{ kind: "fleet-master" },
 				door,
@@ -1211,7 +1213,14 @@ export const provisionOrganization = mutation({
 				subject: (await ctx.auth.getUserIdentity())?.subject ?? null,
 			};
 		}
-		return await writeOrganization(ctx, args, slug, authority, door);
+		return await writeOrganization(
+			ctx,
+			args,
+			args.clerkOrgId,
+			slug,
+			authority,
+			door,
+		);
 	},
 });
 
