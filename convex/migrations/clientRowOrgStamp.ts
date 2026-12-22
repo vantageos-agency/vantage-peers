@@ -13,18 +13,19 @@
 //   stamp              one active client organisation is proven;
 //   fleet              the ID names the operator organisation: never stamped here;
 //   conflict           two IDs name different organisations (for a receipt, also a
-//                      recipient agent of a third organisation, or a message whose name
-//                      disagrees with its author's organisation);
+//                      recipient agent of a third organisation);
+//   parentNameOnly     a receipt whose message has a name and no ID: left as it is, a
+//                      name is never read as evidence, for or against;
 //   orgInactive        no active mapping carries the named ID;
-//   personOneOrg / personSeveralOrgs / personNoOrg
-//                      only a person is named. A present membership does not prove where
-//                      an old row was written, so these are counted and never written;
+//   personOnly         only a person is named. A membership does not prove where an old
+//                      row was written, so these are counted and never written;
 //   noEvidence         no ID names an organisation (a name, nothing, a dangling ID);
 //   diaryClash         the organisation already has an entry for that orchestrator and
 //                      day; a second one would shadow it on `diary:get` / `diary:write`.
 // COLUMNS WRITTEN (the ones the readers compare): memories `clerkOrgId`; messages and
 // messageReceipts `tenantOrgId` + `tenantId`; diary `clerkOrgId` + `orgId`. The name is
-// read from the ID through the mapping.
+// read from the ID through the mapping, whose rows are read once per call; two active
+// mappings carrying one ID refuse the run.
 //
 // EFFECT ON READERS. A stamped row leaves the fleet's unstamped range and enters its
 // organisation's.
@@ -43,9 +44,10 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, MutationCtx } from "../_generated/server";
 import { internalMutation } from "../_generated/server";
-import { lookupOrgMapping } from "../lib/authOrgMapping";
+import { ownDiaryRow } from "../diary";
 import { requireOperatorOrgId } from "../lib/operatorOrg";
 import { CLERK_ORG_ID_PATTERN } from "../lib/orgClerkId";
+import { loadMappingRows } from "./backfill_org_clerk_id";
 import { pageSizeOf } from "./fleetWriteStamp";
 import { isPersonSubject } from "./tenantOrgIdInvariant";
 
@@ -58,16 +60,14 @@ const tableValidator = v.union(
 type Table = "memories" | "messages" | "messageReceipts" | "diary";
 
 const MAX_REVERT_IDS = 200;
-const MEMBERSHIP_READ_CAP = 20;
 
 type Skip =
 	| "hasOrg"
 	| "fleet"
 	| "conflict"
+	| "parentNameOnly"
 	| "orgInactive"
-	| "personOneOrg"
-	| "personSeveralOrgs"
-	| "personNoOrg"
+	| "personOnly"
 	| "noEvidence"
 	| "diaryClash";
 
@@ -80,9 +80,8 @@ const bucketsValidator = v.object({
 	fleet: v.number(),
 	conflict: v.number(),
 	orgInactive: v.number(),
-	personOneOrg: v.number(),
-	personSeveralOrgs: v.number(),
-	personNoOrg: v.number(),
+	parentNameOnly: v.number(),
+	personOnly: v.number(),
 	noEvidence: v.number(),
 	diaryClash: v.number(),
 });
@@ -114,23 +113,46 @@ function orgColumnsOf(
 	}
 }
 
-/** The IDs a row carries: the organisations they name, and the persons. */
-type Evidence = { orgs: Set<string>; persons: Set<string> };
-const noIds = (): Evidence => ({ orgs: new Set(), persons: new Set() });
+/** The IDs a row carries: the organisations they name, and whether one is a person. */
+type Evidence = { orgs: Set<string>; person: boolean };
+const noIds = (): Evidence => ({ orgs: new Set(), person: false });
 
 type Reader = {
 	db: DatabaseReader;
 	operatorOrgId: string;
 	agentOrgs: Map<string, string | undefined>;
-	mappings: Map<string, Stamp | null>;
+	/** permanent org ID -> the current name and state of its mapping */
+	mappings: Map<string, { slug: string; isActive: boolean }>;
 };
+
+async function mappingsById(
+	db: DatabaseReader,
+	door: string,
+): Promise<Reader["mappings"]> {
+	const byId: Reader["mappings"] = new Map();
+	for (const row of await loadMappingRows(db)) {
+		if (row.clerkOrgId === undefined) continue;
+		const known = byId.get(row.clerkOrgId);
+		if (known?.isActive && row.isActive) {
+			throw new ConvexError(
+				`DUPLICATE_ACTIVE_ORG_ID: ${door}: two active mappings carry the organisation ID ${row.clerkOrgId}. Refusing the run.`,
+			);
+		}
+		if (known?.isActive) continue;
+		byId.set(row.clerkOrgId, {
+			slug: row.clerkOrgSlug,
+			isActive: row.isActive,
+		});
+	}
+	return byId;
+}
 
 async function readerOf(db: DatabaseReader, door: string): Promise<Reader> {
 	return {
 		db,
 		operatorOrgId: await requireOperatorOrgId(db, door),
 		agentOrgs: new Map(),
-		mappings: new Map(),
+		mappings: await mappingsById(db, door),
 	};
 }
 
@@ -150,9 +172,7 @@ async function orgOfAgent(
 
 /** A label field is read only when it IS an ID (a person subject), never as a name. */
 function addPerson(e: Evidence, value: string | undefined): void {
-	if (value !== undefined && isPersonSubject(value)) {
-		e.persons.add(value.replace(/^user:/, ""));
-	}
+	if (value !== undefined && isPersonSubject(value)) e.person = true;
 }
 
 /** An ID field: a person subject, or an agents row ID. */
@@ -179,56 +199,23 @@ async function addNamespace(
 	}
 	if (root === "team" || root === "project") {
 		// An org ID by its shape, or because a mapping holds it; a slug is a name.
-		if (
-			CLERK_ORG_ID_PATTERN.test(segment) ||
-			(await lookupOrgMapping(r, { clerkOrgId: segment })) !== null
-		) {
+		if (CLERK_ORG_ID_PATTERN.test(segment) || r.mappings.has(segment)) {
 			e.orgs.add(segment);
 		}
 	}
-}
-
-async function activeStampOf(r: Reader, orgId: string): Promise<Stamp | null> {
-	let known = r.mappings.get(orgId);
-	if (known === undefined) {
-		const row = await lookupOrgMapping(r, { clerkOrgId: orgId });
-		known = row?.isActive ? { orgId, orgSlug: row.clerkOrgSlug } : null;
-		r.mappings.set(orgId, known);
-	}
-	return known;
-}
-
-async function personVerdict(
-	r: Reader,
-	persons: Set<string>,
-): Promise<Verdict> {
-	const orgs = new Set<string>();
-	for (const clerkUserId of persons) {
-		const rows = await r.db
-			.query("orgMembership")
-			.withIndex("by_user", (q) => q.eq("clerkUserId", clerkUserId))
-			.take(MEMBERSHIP_READ_CAP);
-		for (const m of rows) {
-			if (m.deletedAt === undefined && m.clerkOrgId !== undefined) {
-				orgs.add(m.clerkOrgId);
-			}
-		}
-	}
-	if (orgs.size === 0) return { kind: "personNoOrg" };
-	return { kind: orgs.size === 1 ? "personOneOrg" : "personSeveralOrgs" };
 }
 
 async function decide(r: Reader, e: Evidence): Promise<Verdict> {
 	if (e.orgs.size > 1) return { kind: "conflict" };
 	const [orgId] = e.orgs;
 	if (orgId === undefined) {
-		return e.persons.size > 0
-			? await personVerdict(r, e.persons)
-			: { kind: "noEvidence" };
+		return { kind: e.person ? "personOnly" : "noEvidence" };
 	}
 	if (sameOrg({ id: orgId }, { id: r.operatorOrgId })) return { kind: "fleet" };
-	const stamp = await activeStampOf(r, orgId);
-	return stamp === null ? { kind: "orgInactive" } : { kind: "stamp", ...stamp };
+	const mapping = r.mappings.get(orgId);
+	return mapping?.isActive
+		? { kind: "stamp", orgId, orgSlug: mapping.slug }
+		: { kind: "orgInactive" };
 }
 
 async function messageEvidence(
@@ -247,21 +234,15 @@ async function receiptVerdict(
 ): Promise<Verdict> {
 	const message = await r.db.get(receipt.messageId);
 	if (message === null) return { kind: "noEvidence" };
+	const { id, name } = orgColumnsOf("messages", message);
+	if (id === undefined && name !== undefined) return { kind: "parentNameOnly" };
 	const verdict = await decide(
 		r,
-		message.tenantOrgId !== undefined
-			? { orgs: new Set([message.tenantOrgId]), persons: new Set() }
+		id !== undefined
+			? { orgs: new Set([id]), person: false }
 			: await messageEvidence(r, message),
 	);
 	if (verdict.kind !== "stamp") return verdict;
-	// A message that only names an organisation must name the proven one.
-	if (
-		message.tenantOrgId === undefined &&
-		message.tenantId !== undefined &&
-		message.tenantId !== verdict.orgSlug
-	) {
-		return { kind: "conflict" };
-	}
 	const recipientOrg = await orgOfAgent(r, receipt.recipientId);
 	if (
 		recipientOrg !== undefined &&
@@ -298,22 +279,17 @@ async function proofOf(r: Reader, table: Table, row: Row): Promise<Verdict> {
 	}
 }
 
-/** Does the organisation already hold another entry for this orchestrator and day? */
+/**
+ * Does the organisation already hold an entry for this orchestrator and day, as
+ * `diary:write` would find it? `row` is unstamped, so it is never that entry.
+ */
 async function diaryTaken(
-	db: DatabaseReader,
+	ctx: MutationCtx,
 	row: Doc<"diary">,
-	orgId: string,
+	{ orgId, orgSlug }: Stamp,
 ): Promise<boolean> {
-	const rows = await db
-		.query("diary")
-		.withIndex("by_org_orchestrator_date_clerk_id", (q) =>
-			q
-				.eq("clerkOrgId", orgId)
-				.eq("orchestrator", row.orchestrator)
-				.eq("date", row.date),
-		)
-		.take(2);
-	return rows.some((other) => other._id !== row._id);
+	const member = { isMaster: false, orgSlug, orgClerkId: orgId };
+	return (await ownDiaryRow(ctx, member, row.orchestrator, row.date)) !== null;
 }
 
 async function writeStamp(
@@ -415,9 +391,8 @@ export const run = internalMutation({
 			fleet: 0,
 			conflict: 0,
 			orgInactive: 0,
-			personOneOrg: 0,
-			personSeveralOrgs: 0,
-			personNoOrg: 0,
+			parentNameOnly: 0,
+			personOnly: 0,
 			noEvidence: 0,
 			diaryClash: 0,
 		};
@@ -435,7 +410,7 @@ export const run = internalMutation({
 			if (verdict.kind === "stamp" && args.table === "diary") {
 				const d = row as Doc<"diary">;
 				const slot = JSON.stringify([verdict.orgId, d.orchestrator, d.date]);
-				if (taken.has(slot) || (await diaryTaken(ctx.db, d, verdict.orgId))) {
+				if (taken.has(slot) || (await diaryTaken(ctx, d, verdict))) {
 					verdict = { kind: "diaryClash" };
 				} else {
 					taken.add(slot);

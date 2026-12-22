@@ -39,9 +39,8 @@ const NO_BUCKET = {
 	fleet: 0,
 	conflict: 0,
 	orgInactive: 0,
-	personOneOrg: 0,
-	personSeveralOrgs: 0,
-	personNoOrg: 0,
+	parentNameOnly: 0,
+	personOnly: 0,
 	noEvidence: 0,
 	diaryClash: 0,
 };
@@ -88,24 +87,6 @@ async function seedOrgs(t: T) {
 				...(slug === OP ? { orgKind: "operator" as const } : {}),
 			});
 		}
-		const member = (
-			clerkUserId: string,
-			org: string,
-			extra: { deletedAt?: number } = {},
-		) =>
-			ctx.db.insert("orgMembership", {
-				clerkOrgSlug: org,
-				clerkOrgId: testClerkOrgId(org),
-				clerkUserId,
-				role: "member",
-				createdAt: 1,
-				updatedAt: 1,
-				...extra,
-			});
-		await member("user_one", A);
-		await member("user_two", A);
-		await member("user_two", B);
-		await member("user_gone", A, { deletedAt: 2 });
 		return ids;
 	});
 }
@@ -211,7 +192,7 @@ async function seedMemories(t: T, a: Agents): Promise<Seeded> {
 		unmappedOrgId: { createdBy: "x", namespace: `team/${UNKNOWN_ORG_ID}` },
 		personOne: { createdBy: "user:user_one" },
 		personTwo: { createdBy: "x", createdById: "user_two" },
-		personGone: { createdBy: "user:user_gone" },
+		personThird: { createdBy: "user:user_gone" },
 		nameOnly: { createdBy: "camille" },
 		nameNamespaces: { createdBy: "alice", namespace: `team/${A}` },
 		projectName: { createdBy: "alice", namespace: `project/${A}` },
@@ -237,9 +218,7 @@ async function seedMemories(t: T, a: Agents): Promise<Seeded> {
 			fleet: 2,
 			conflict: 2,
 			orgInactive: 2,
-			personOneOrg: 1,
-			personSeveralOrgs: 1,
-			personNoOrg: 1,
+			personOnly: 3,
 			noEvidence: 5,
 		},
 	};
@@ -270,9 +249,7 @@ async function seedMessages(t: T, a: Agents): Promise<Seeded> {
 			hasOrg: 2,
 			fleet: 1,
 			orgInactive: 1,
-			personOneOrg: 1,
-			personSeveralOrgs: 1,
-			personNoOrg: 1,
+			personOnly: 3,
 			noEvidence: 1,
 		},
 	};
@@ -334,16 +311,16 @@ async function seedReceipts(t: T, a: Agents): Promise<Seeded> {
 			parentStamped: A,
 			parentProven: A,
 			toOperatorAgent: A,
-			parentNameAgrees: A,
 		},
 		buckets: {
 			...NO_BUCKET,
-			stamp: 4,
+			stamp: 3,
 			hasOrg: 2,
 			fleet: 1,
-			conflict: 2,
-			personOneOrg: 1,
-			noEvidence: 3,
+			conflict: 1,
+			parentNameOnly: 3,
+			personOnly: 1,
+			noEvidence: 2,
 		},
 	};
 }
@@ -381,7 +358,7 @@ async function seedDiary(t: T, a: Agents): Promise<Seeded> {
 			hasOrg: 2,
 			fleet: 1,
 			orgInactive: 1,
-			personOneOrg: 1,
+			personOnly: 1,
 			noEvidence: 1,
 			diaryClash: 2,
 		},
@@ -590,6 +567,64 @@ describe("what a member can newly read equals the per-organisation count", () =>
 	});
 });
 
+describe("organisation mappings are read once, by permanent ID", () => {
+	const mapping = (t: T, slug: string, orgId: string, isActive: boolean) =>
+		t.run((ctx) =>
+			ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: slug,
+				clerkOrgId: orgId,
+				allowedOrchestrators: [],
+				scopes: [],
+				displayName: slug,
+				isActive,
+				createdAt: 1,
+			}),
+		);
+
+	test.each([
+		"run",
+		"revert",
+	] as const)("%s refuses two active mappings carrying one ID", async (fn) => {
+		const t = createT();
+		await seedOrgs(t);
+		await mapping(t, "crs-twin", A_ID, true);
+		await expect(
+			fn === "run"
+				? t.mutation(door.run, { table: "memories" })
+				: t.mutation(door.revert, { table: "memories", ids: [] }),
+		).rejects.toThrow(/DUPLICATE_ACTIVE_ORG_ID/);
+	});
+
+	test("an inactive mapping beside the active one does not hide or rename it", async () => {
+		const t = createT();
+		const a = await seedOrgs(t);
+		await mapping(t, "crs-former", A_ID, false);
+		await memory(t, { createdBy: "x", createdById: a.alice });
+		const r = await t.mutation(door.run, { table: "memories" });
+		expect(r.perOrg).toEqual([{ orgId: A_ID, orgSlug: A, rows: 1 }]);
+	});
+
+	test("a mapping table over the read bound refuses the run", async () => {
+		const t = createT();
+		await seedOrgs(t);
+		await t.run(async (ctx) => {
+			for (let i = 0; i < 1000; i++) {
+				await ctx.db.insert("client_org_mapping", {
+					clerkOrgSlug: `crs-filler-${i}`,
+					allowedOrchestrators: [],
+					scopes: [],
+					displayName: "f",
+					isActive: false,
+					createdAt: 1,
+				});
+			}
+		});
+		await expect(t.mutation(door.run, { table: "memories" })).rejects.toThrow(
+			/truncated read/,
+		);
+	});
+});
+
 describe("refusals", () => {
 	test.each([
 		"run",
@@ -600,7 +635,7 @@ describe("refusals", () => {
 			fn === "run"
 				? t.mutation(door.run, { table: "memories" })
 				: t.mutation(door.revert, { table: "memories", ids: [] }),
-		).rejects.toThrow(/operator/);
+		).rejects.toThrow(/OPERATOR_ORG_NOT_ONE/);
 	});
 
 	test("revert is bounded", async () => {

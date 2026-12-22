@@ -115,7 +115,13 @@ type Tenant = {
 	owns: (row: Doc<"diary">) => boolean;
 };
 
-async function callerTenant(ctx: QueryCtx, scope: OrgScope): Promise<Tenant> {
+/** What a tenant selection reads of a scope. */
+type TenantScope = Pick<OrgScope, "isMaster" | "orgSlug" | "orgClerkId">;
+
+async function callerTenant(
+	ctx: QueryCtx,
+	scope: TenantScope,
+): Promise<Tenant> {
 	const operator = await fleetOperatorRef(ctx.db);
 	const fleet: Tenant = {
 		keys:
@@ -135,9 +141,9 @@ async function callerTenant(ctx: QueryCtx, scope: OrgScope): Promise<Tenant> {
 // `.first()`, never `.unique()`: a row landing between deploy and backfill must
 // not make the selection throw. Deterministic: the first tenant key, in
 // callerTenant order, that has a row the package says the caller owns.
-async function ownDiaryRow(
+export async function ownDiaryRow(
 	ctx: QueryCtx,
-	scope: OrgScope,
+	scope: TenantScope,
 	orchestrator: string,
 	date: string,
 ): Promise<Doc<"diary"> | null> {
