@@ -325,17 +325,21 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 
 	test("oauth:provisionOrganization — the same caller passing a callerToken is refused by the service-account gate, naming the door", async () => {
 		const t = createT();
-		const r = await refusalOf(
-			t.mutation(api.oauth.provisionOrganization, {
+		const err = await t
+			.mutation(api.oauth.provisionOrganization, {
 				// Its presence gates the call as the service account; its value is never read.
 				callerToken: "wrong",
 				clerkOrgSlug: "y",
 				clerkOrgId: testClerkOrgId("y"),
 				displayName: "y",
 				orchestrators: [{ name: "a" }],
-			}),
-		);
-		const said = JSON.stringify(r.payload);
+			})
+			.then(
+				() => null,
+				(e: unknown) => e,
+			);
+		expect(err).toBeInstanceOf(ConvexError);
+		const said = String((err as ConvexError<string>).data);
 		expect(said).toContain("RBAC_DENIED");
 		expect(said).toContain("oauth:provisionOrganization");
 	});
