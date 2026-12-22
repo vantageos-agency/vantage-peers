@@ -341,7 +341,11 @@ function declaredBySourceText(): (TenantTable & { indirect: boolean })[] {
 	return tables.map((t) => ({
 		table: t.table,
 		slugField: pick(t.fields, SLUG_COLUMN_CANDIDATES),
-		idField: pick(t.fields, ID_COLUMN_CANDIDATES),
+		// The one table whose ID column has its own name (agentLinks.toOrgId).
+		idField:
+			t.table === "agentLinks"
+				? "toOrgId"
+				: pick(t.fields, ID_COLUMN_CANDIDATES),
 		indirect: t.indirect,
 	}));
 }
@@ -403,6 +407,24 @@ describe("tenantOrgIdInvariant:count", () => {
 		expect(beyond).toEqual(
 			expect.arrayContaining(["githubOwnerBindings", "memories"]),
 		);
+	});
+
+	test("agentLinks holds its organisation's permanent ID in toOrgId: its rows are stamped, not name-only", async () => {
+		expect(DERIVED.find((d) => d.table === "agentLinks")).toEqual({
+			table: "agentLinks",
+			slugField: "orgSlug",
+			idField: "toOrgId",
+		});
+		const t = createT();
+		await seedMappings(t);
+		await t.run(async (ctx) => {
+			const db = ctx.db as unknown as Db;
+			for (let i = 0; i < 2; i++) {
+				await db.insert("agentLinks", { orgSlug: ACME.slug, toOrgId: ACME.id });
+			}
+		});
+		const { sum } = await walk(t, "agentLinks");
+		expect(sum).toMatchObject({ examined: 2, stamped: 2, slugOnly: 0 });
 	});
 
 	test("an EMPTY derived set refuses (no tenant table, no table with an object validator)", () => {
