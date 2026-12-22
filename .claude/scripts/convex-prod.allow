@@ -50,3 +50,7 @@ run errorMonitor:listDeployments
 data monitoredDeployments
 data errorLogs
 data githubRepoMapping
+run migrations/profileIdNormalisation:inventory
+run migrations/profileIdNormalisation:backfill
+run migrations/profileIdNormalisation:markComplete
+run migrations/profileIdNormalisation:revert
