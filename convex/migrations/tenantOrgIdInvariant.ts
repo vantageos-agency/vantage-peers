@@ -84,7 +84,8 @@
 //   webhook; fixedBy/verifiedBy are later actors), githubRepoMapping (`orchestrator` is the
 //   repo's routing target, not the writer), tool_usage, kbUploads, uploadTickets,
 //   memberWriterRoles, client_org_mapping, orgMembership, okfDurableExportProgress,
-//   okfDurableExportEntries, agents, agent_relations.
+//   okfDurableExportEntries, agents, agent_relations, queue_coordinators (`agentId` is the
+//   agent designated, not the writer; written by clientOrgMapping:setQueueCoordinators).
 //
 // REFUSAL REASONS. For each slug-only row the guarded resolver refuses, `refusals` counts the
 // reason `resolveSlugForRow` returns (the same function; nothing is re-derived):
@@ -166,7 +167,7 @@ export function deriveTenantTables(
 	}
 	if (out.length === 0) {
 		throw new ConvexError(
-			"tenantOrgIdInvariant: the schema yields no tenant-scoped table; refusing to report an empty set as a clean one.",
+			"NO_TENANT_TABLE: tenantOrgIdInvariant: the schema yields no tenant-scoped table; refusing to report an empty set as a clean one.",
 		);
 	}
 	return out;
@@ -225,6 +226,7 @@ export const AUTHOR_FIELDS: Record<string, AuthorSpec> = {
 	okfDurableExportEntries: { fields: [] },
 	agents: { fields: [] },
 	agent_relations: { fields: [] },
+	queue_coordinators: { fields: [] },
 };
 
 /** The author field names read for a table, as the output reports them. */
@@ -295,19 +297,19 @@ async function buildClassifier(
 	);
 	if (op.kind !== "one") {
 		throw new ConvexError(
-			`tenantOrgIdInvariant: cannot split unstamped rows by author: the operator org is "${op.kind}", not exactly one active mapping; refusing to guess fleet vs client.`,
+			`OPERATOR_ORG_NOT_ONE: tenantOrgIdInvariant: cannot split unstamped rows by author: the operator org is "${op.kind}", not exactly one active mapping; refusing to guess fleet vs client.`,
 		);
 	}
 	const operatorId = op.org.id;
 	if (operatorId === undefined || operatorId === "") {
 		throw new ConvexError(
-			"tenantOrgIdInvariant: cannot split unstamped rows by author: the operator org has no permanent id; refusing to compare by slug.",
+			"OPERATOR_ORG_NO_ID: tenantOrgIdInvariant: cannot split unstamped rows by author: the operator org has no permanent id; refusing to compare by slug.",
 		);
 	}
 	const agents = await db.query("agents").take(AGENT_READ_CAP + 1);
 	if (agents.length > AGENT_READ_CAP) {
 		throw new ConvexError(
-			`tenantOrgIdInvariant: agents holds more than ${AGENT_READ_CAP} rows; refusing to decide from a truncated read.`,
+			`SCAN_CAP_EXCEEDED: tenantOrgIdInvariant: agents holds more than ${AGENT_READ_CAP} rows; refusing to decide from a truncated read.`,
 		);
 	}
 	const agentIsOperator = new Map<string, boolean>();
@@ -327,7 +329,7 @@ async function buildClassifier(
 		.take(PROFILE_READ_CAP + 1);
 	if (profileRows.length > PROFILE_READ_CAP) {
 		throw new ConvexError(
-			`tenantOrgIdInvariant: oauth_scope_profiles holds more than ${PROFILE_READ_CAP} rows; refusing to decide from a truncated read.`,
+			`SCAN_CAP_EXCEEDED: tenantOrgIdInvariant: oauth_scope_profiles holds more than ${PROFILE_READ_CAP} rows; refusing to decide from a truncated read.`,
 		);
 	}
 	const profiles = new Map<string, Row | null>();
@@ -502,7 +504,7 @@ export const count = internalQuery({
 		const derived = deriveTenantTables(SCHEMA_TABLES);
 		if (args.table === undefined) {
 			throw new ConvexError(
-				`tenantOrgIdInvariant:count: \`table\` is required: Convex allows one paginate per query, so one call reads one page of ONE table (${derived.length} derived; list them with tenantOrgIdInvariant:tables).`,
+				`BAD_ARGS: tenantOrgIdInvariant:count: \`table\` is required: Convex allows one paginate per query, so one call reads one page of ONE table (${derived.length} derived; list them with tenantOrgIdInvariant:tables).`,
 			);
 		}
 		if (
@@ -512,13 +514,13 @@ export const count = internalQuery({
 				args.limit > MAX_PAGE_SIZE)
 		) {
 			throw new ConvexError(
-				`tenantOrgIdInvariant:count: limit = ${args.limit} is out of expected range 1-${MAX_PAGE_SIZE}.`,
+				`BAD_ARGS: tenantOrgIdInvariant:count: limit = ${args.limit} is out of expected range 1-${MAX_PAGE_SIZE}.`,
 			);
 		}
 		const target = derived.find((d) => d.table === args.table);
 		if (target === undefined) {
 			throw new ConvexError(
-				`tenantOrgIdInvariant:count: table = ${args.table} is not a tenant-scoped table of the schema (${derived.length} derived; list them with tenantOrgIdInvariant:tables).`,
+				`BAD_ARGS: tenantOrgIdInvariant:count: table = ${args.table} is not a tenant-scoped table of the schema (${derived.length} derived; list them with tenantOrgIdInvariant:tables).`,
 			);
 		}
 		const { table, slugField, idField } = target;
