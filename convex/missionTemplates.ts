@@ -598,7 +598,8 @@ export const instantiateTemplateIntoMission = mutation({
 		// proved to be in it); the fleet's is the target mission's.
 		const taskOrgId = fleet ? mission.orgId : (scope.orgSlug ?? undefined);
 		// Inherited org columns: a slug only with its permanent ID, else refused.
-		const taskStamp = requireOrgStamp(ORG_ID_COLUMNS, taskOrgId, mission.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, mission.orgId)), door);
+		const taskClerkOrgId =
+			mission.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, mission.orgId));
 		// Who created the tasks: the named acting identity, else the fleet's own
 		// word for a fleet call, else the verified member (never the fleet word).
 		const createdBy =
@@ -658,8 +659,17 @@ export const instantiateTemplateIntoMission = mutation({
 				// split them if a master caller instantiated into a client's
 				// mission (the children would become fleet rows inside a client
 				// mission, invisible to the client that owns the parent).
-				orgId: taskOrgId,
-				...taskStamp,
+				...(taskOrgId === undefined
+					? { clerkOrgId: taskClerkOrgId }
+					: {
+							orgId: taskOrgId,
+							clerkOrgId: requireOrgStamp(
+								ORG_ID_COLUMNS,
+								taskOrgId,
+								taskClerkOrgId,
+								door,
+							).clerkOrgId,
+						}),
 				...(await taskActorIdFields(ctx, mission.orgId, {
 					createdBy,
 					assignedTo: step.assignedTo ?? mission.pilot,
