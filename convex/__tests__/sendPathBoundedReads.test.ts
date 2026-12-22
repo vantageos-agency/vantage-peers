@@ -269,15 +269,29 @@ describe("send path: no undeclared whole-table read in convex/messages.ts", () =
 		expect(core.map((r) => r.table).sort()).toEqual(["client_org_mapping", "profiles"]);
 	});
 
-	test("requireSeatSenderNotForeign keeps exactly its two declared whole-table reads", () => {
+	test("requireSeatSenderNotForeign reads no whole `profiles` table: one declared client_org_mapping read", () => {
 		const seat = reads.filter((r) => r.fn === "requireSeatSenderNotForeign");
-		expect(seat.map((r) => r.table).sort()).toEqual(["client_org_mapping", "profiles"]);
+		expect(seat.map((r) => r.table)).toEqual(["client_org_mapping"]);
+	});
+
+	test("the only other whole-table `profiles` read is the pre-backfill fallback, reached only while the marker is absent", () => {
+		const fallback = reads.filter((r) => r.fn === "readEveryProfileUntilBackfilled");
+		expect(fallback.map((r) => r.table)).toEqual(["profiles"]);
+		const src = fs.readFileSync(file, "utf8");
+		// declaration + exactly one call, in the arm the marker check does not take
+		expect(src.match(/readEveryProfileUntilBackfilled\(/g)).toHaveLength(2);
+		expect(src).toMatch(
+			/if \(await profileIdBackfillComplete\(ctx\.db\)\) \{[^]*?\} else \{\s*const profiles = await readEveryProfileUntilBackfilled\(ctx\);/,
+		);
 	});
 
 	test("no other function of the file reads profiles or client_org_mapping unindexed", () => {
-		const other = reads.filter(
-			(r) => r.fn !== "sendMessageCore" && r.fn !== "requireSeatSenderNotForeign",
-		);
+		const declared = [
+			"sendMessageCore",
+			"requireSeatSenderNotForeign",
+			"readEveryProfileUntilBackfilled",
+		];
+		const other = reads.filter((r) => !declared.includes(r.fn));
 		expect(other).toEqual([]);
 	});
 });
