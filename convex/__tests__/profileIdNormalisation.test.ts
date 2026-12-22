@@ -465,3 +465,62 @@ describe("migrations/profileIdNormalisation", () => {
 		expect(writers).toEqual(["migrations/profileIdNormalisation.ts"]);
 	});
 });
+
+describe("lines a mutation survived", () => {
+	const broadcast = async (t: T, from: string) => {
+		await asMaster(t).mutation(api.messages.sendMessage, {
+			from,
+			channel: "broadcast",
+			content: "x",
+		});
+		return (
+			await t.run((ctx) => ctx.db.query("messageReceipts").collect())
+		).map((r) => r.recipient);
+	};
+
+	test("the broadcast sender is excluded whatever its casing", async () => {
+		const t = createT();
+		await seedProfile(t, "nadia");
+		await seedProfile(t, "eta");
+		expect(await broadcast(t, "Nadia")).toEqual(["eta"]);
+	});
+
+	test("upsertProfile stores an existing row's new instanceId normalised", async () => {
+		const t = createT();
+		const id = await seedProfile(t, "kira");
+		await asMaster(t).mutation(api.profiles.upsertProfile, {
+			orchestratorId: "kira",
+			instanceId: " Kira-VPS ",
+		});
+		const row = await t.run((ctx) => ctx.db.get("profiles", id));
+		expect(row?.instanceId).toBe("kira-vps");
+	});
+
+	test("a second backfill keeps the first recorded original, which revert restores", async () => {
+		const t = createT();
+		const id = await seedProfile(t, "Nadia", "Nadia-VPS");
+		await runBackfill(t);
+		await t.run((ctx) =>
+			ctx.db.patch("profiles", id, {
+				orchestratorId: "NADIA",
+				instanceId: "NADIA-VPS",
+			}),
+		);
+		await runBackfill(t);
+		await t.mutation(MIGRATION().revert, {});
+		const row = await t.run((ctx) => ctx.db.get("profiles", id));
+		expect(row).toMatchObject({
+			orchestratorId: "Nadia",
+			instanceId: "Nadia-VPS",
+		});
+	});
+
+	test("after the marker a padded prefix is refused as the name it pads", async () => {
+		const t = createT();
+		await seedWorld(t);
+		await reach(t, "marked");
+		await expect(sendAsSeat(t, "uranie -x")).rejects.toThrow(
+			/seat-sender-foreign-identity/,
+		);
+	});
+});
