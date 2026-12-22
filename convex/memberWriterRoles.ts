@@ -4,7 +4,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { query } from "./lib/functions";
 import { type OrgScope, requireResolvedCaller, withOrgScope } from "./lib/auth";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { ORG_SLUG_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import {
 	resolveVerifiedPerson,
 	verifiedPersonValidator,
@@ -134,12 +134,12 @@ export const setMemberWriterRoles = internalMutation({
 			await ctx.db.patch(existing._id, { roles, updatedAt: Date.now() });
 		} else {
 			await ctx.db.insert("memberWriterRoles", {
-				...(args.orgSlug !== undefined
-					? {
-							orgSlug: args.orgSlug,
-							clerkOrgId: await clerkOrgIdForSlug(ctx, args.orgSlug),
-						}
-					: {}),
+				...(await requireOrgStamp(
+					ctx,
+					ORG_SLUG_COLUMNS,
+					args.orgSlug,
+					"memberWriterRoles:setMemberWriterRoles",
+				)),
 				roles,
 				updatedAt: Date.now(),
 			});

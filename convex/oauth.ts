@@ -68,7 +68,12 @@ import { agentChoicesFor, applyAgentChoice } from "./lib/personalAgentChoice";
 import { requireId } from "./lib/ids";
 import { DEFAULT_MEMBER_SCOPES } from "./lib/memberScopes";
 import { upsertAdminMembership } from "./orgMembership";
-import { CLERK_ORG_ID_PATTERN, clerkOrgIdForSlug } from "./lib/orgClerkId";
+import {
+	CLERK_ORG_ID_PATTERN,
+	CLERK_SLUG_COLUMNS,
+	orgStampOrNull,
+	requireOrgStamp,
+} from "./lib/orgClerkId";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared auth helper — service-account identity gate for the OAuth admin and
@@ -367,6 +372,17 @@ export const upsertScopeProfile = internalMutation({
 	returns: v.union(v.literal("inserted"), v.literal("updated")),
 	handler: async (ctx, args) => {
 		const { profile } = args;
+		// A profile naming an organisation is written with its permanent ID or
+		// not at all. The id is derived here, never accepted from the caller
+		// (scopeProfileShape has no id field). A profile naming none yields no
+		// org key, so a patch leaves both stored columns as they are.
+		const { clerkOrgSlug, ...profileFields } = profile;
+		const orgStamp = await requireOrgStamp(
+			ctx,
+			CLERK_SLUG_COLUMNS,
+			clerkOrgSlug,
+			"oauth:upsertScopeProfile",
+		);
 		const now = Date.now();
 		const actorTokenHash = await sha256Hex("internal:oauth:upsertScopeProfile");
 
@@ -390,10 +406,8 @@ export const upsertScopeProfile = internalMutation({
 
 		if (!existing) {
 			await ctx.db.insert("oauth_scope_profiles", {
-				...profile,
-				// The slug arrives in the spread; the id is derived from it here, never
-				// accepted from the caller (scopeProfileShape has no id field).
-				clerkOrgId: await clerkOrgIdForSlug(ctx, profile.clerkOrgSlug),
+				...profileFields,
+				...orgStamp,
 				createdAt: now,
 				updatedAt: now,
 			});
@@ -421,12 +435,8 @@ export const upsertScopeProfile = internalMutation({
 		};
 
 		await ctx.db.patch(existing._id, {
-			...profile,
-			// The id follows the slug it is patched with. A profile that carries no
-			// slug leaves both columns as they are (patching undefined would unset).
-			...(profile.clerkOrgSlug !== undefined
-				? { clerkOrgId: await clerkOrgIdForSlug(ctx, profile.clerkOrgSlug) }
-				: {}),
+			...profileFields,
+			...orgStamp,
 			updatedAt: now,
 		});
 
@@ -953,7 +963,12 @@ async function writeOrganization(
 		// filled by the fleet-master door `clientOrgMapping:setClerkOrgId`
 		// (runbook-org-clerk-id-expand), not by an org admin's replay.
 		if (provisioningAdminSubject) {
-			await upsertAdminMembership(ctx, slug, provisioningAdminSubject);
+			await upsertAdminMembership(
+				ctx,
+				slug,
+				provisioningAdminSubject,
+				clerkOrgId,
+			);
 		}
 		return {
 			clerkOrgSlug: slug,
@@ -1139,7 +1154,12 @@ async function writeOrganization(
 	});
 
 	if (provisioningAdminSubject) {
-		await upsertAdminMembership(ctx, slug, provisioningAdminSubject);
+		await upsertAdminMembership(
+			ctx,
+			slug,
+			provisioningAdminSubject,
+			clerkOrgId,
+		);
 	}
 
 	return {
@@ -1718,30 +1738,38 @@ async function walkClientTokensPage(
 	let refreshSeen = 0;
 	let refreshTouched = 0;
 
+	// The org columns of the target profile. Null: it names an organisation with
+	// no permanent ID, so its tokens are left as they are and counted.
+	const walkStamp =
+		walk.op === "retarget_scope" && walk.profile !== null
+			? await orgStampOrNull(ctx, CLERK_SLUG_COLUMNS, walk.profile.clerkOrgSlug)
+			: {};
+	let unstampable = 0;
+
 	if (!state.accessDone) {
 		const page = await ctx.db
 			.query("oauth_access_tokens")
 			.withIndex("by_clientId", (q) => q.eq("clientId", walk.clientId))
 			.paginate({ numItems: CLIENT_TOKEN_BATCH, cursor: state.accessCursor });
-		// The id of the profile's org, resolved once per page from the same mapping
-		// join; it travels with the slug it is written beside.
-		const walkClerkOrgId =
-			walk.op === "retarget_scope" && walk.profile !== null
-				? await clerkOrgIdForSlug(ctx, walk.profile.clerkOrgSlug)
-				: undefined;
 		for (const t of page.page) {
 			accessSeen++;
 			if (walk.op === "retarget_scope") {
 				if (walk.profile === null) continue;
 				if (t.revokedAt !== undefined) continue;
 				if (t.expiresAt < walk.now) continue;
+				if (walkStamp === null) {
+					unstampable++;
+					continue;
+				}
 				await ctx.db.patch(t._id, {
 					scopeProfile: walk.profile.profileId,
 					fromAllowList: walk.profile.fromAllowList,
 					namespaceReadPrefixes: walk.profile.namespaceReadPrefixes,
 					namespaceWritePrefixes: walk.profile.namespaceWritePrefixes,
-					clerkOrgSlug: walk.profile.clerkOrgSlug,
-					clerkOrgId: walkClerkOrgId,
+					// Both org columns follow the profile; a catalog profile clears both.
+					clerkOrgSlug: undefined,
+					clerkOrgId: undefined,
+					...walkStamp,
 				});
 				accessTouched++;
 			} else if (t.revokedAt === undefined) {
@@ -1788,6 +1816,10 @@ async function walkClientTokensPage(
 				if (walk.profile === null) continue;
 				if (r.revokedAt !== undefined) continue;
 				if (r.expiresAt < walk.now) continue;
+				if (walkStamp === null) {
+					unstampable++;
+					continue;
+				}
 				await ctx.db.patch(r._id, { scopeProfile: walk.profile.profileId });
 				refreshTouched++;
 			} else if (r.revokedAt === undefined) {
@@ -1797,6 +1829,12 @@ async function walkClientTokensPage(
 		}
 		next.refreshDone = page.isDone;
 		next.refreshCursor = page.continueCursor;
+	}
+
+	if (unstampable > 0) {
+		console.error(
+			`[walkClientTokensPage] client ${walk.clientId}: ${unstampable} token(s) not retargeted — the profile names an organisation with no permanent ID`,
+		);
 	}
 
 	return { state: next, accessSeen, accessTouched, refreshSeen, refreshTouched };
@@ -2196,6 +2234,14 @@ export const patchClientScopeAndRefreshTokens = mutation({
 		if (!newProfile) {
 			throw new Error(`scope_profile not found: ${args.newScopeProfile}`);
 		}
+
+		// Refused before any write: a retarget never writes a slug without its ID.
+		await requireOrgStamp(
+			ctx,
+			CLERK_SLUG_COLUMNS,
+			newProfile.clerkOrgSlug,
+			"oauth:patchClientScope",
+		);
 
 		const previousScopeProfile = client.scopeProfile;
 		const now = Date.now();

@@ -20,7 +20,11 @@ import { normalizeOrchestratorId } from "./_helpers/normalizeOrchestratorId";
 import { assertAgentNameFree, resolveSessionCaller } from "./lib/agentIdentity";
 import { orgByIdPrincipalLookups } from "./lib/orgIdLookups";
 import { requireAgentsOfOrg } from "./lib/rosterIds";
-import { CLERK_ORG_ID_PATTERN, clerkOrgIdForSlug } from "./lib/orgClerkId";
+import {
+	CLERK_ORG_ID_PATTERN,
+	ORG_SLUG_COLUMNS,
+	requireOrgStamp,
+} from "./lib/orgClerkId";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // getByClerkSlug — the HTTP-layer accessor onto client_org_mapping.
@@ -508,7 +512,15 @@ export const seedSeatAgents = internalMutation({
 				`ORG_MAPPING_NOT_FOUND: no client_org_mapping row "${args.mappingId}"`,
 			);
 		}
-		const clerkOrgId = await clerkOrgIdForSlug(ctx, mapping.clerkOrgSlug);
+		// The seats carry the organisation's slug, so they need its permanent ID.
+		const seatStamp = await requireOrgStamp(
+			ctx,
+			ORG_SLUG_COLUMNS,
+			mapping.clerkOrgSlug,
+			"clientOrgMapping:seedSeatAgents",
+			mapping.clerkOrgId,
+		);
+		const clerkOrgId = seatStamp.clerkOrgId;
 		const ids: Id<"agents">[] = [];
 		for (const name of args.names) {
 			// The org's own conflict check (the one agents:registerAgent runs): a
@@ -516,8 +528,7 @@ export const seedSeatAgents = internalMutation({
 			// by ID. Nothing is selected or reused.
 			await assertAgentNameFree(ctx, { id: clerkOrgId, label: mapping.clerkOrgSlug }, name);
 			const id = await ctx.db.insert("agents", {
-				orgSlug: mapping.clerkOrgSlug,
-				...(clerkOrgId !== undefined ? { clerkOrgId } : {}),
+				...seatStamp,
 				name,
 				normalizedName: normalizeOrchestratorId(name),
 				isActive: true,

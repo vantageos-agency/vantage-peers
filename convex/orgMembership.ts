@@ -19,7 +19,7 @@ import {
 	withOrgScope,
 } from "./lib/auth";
 import { orgRefOfScope } from "./lib/authOrgMapping";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { CLERK_SLUG_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { RETIREMENT } from "./lib/retired";
 import { orgHasPendingInvites, scheduleInviteBind } from "./lib/personalAgentInvite";
 
@@ -81,6 +81,8 @@ export async function upsertAdminMembership(
 	ctx: MutationCtx,
 	clerkOrgSlug: string,
 	clerkUserId: string,
+	// The org's permanent ID when the caller already validated it.
+	knownClerkOrgId?: string,
 ): Promise<void> {
 	const now = Date.now();
 	// retirement-read: write path (upsert addresses the row by key, tombstone included, to revive it)
@@ -105,8 +107,13 @@ export async function upsertAdminMembership(
 	}
 
 	await ctx.db.insert("orgMembership", {
-		clerkOrgSlug,
-		clerkOrgId: await clerkOrgIdForSlug(ctx, clerkOrgSlug),
+		...(await requireOrgStamp(
+			ctx,
+			CLERK_SLUG_COLUMNS,
+			clerkOrgSlug,
+			"orgMembership:upsertAdminMembership",
+			knownClerkOrgId,
+		)),
 		clerkUserId,
 		role: "admin",
 		createdAt: now,
@@ -297,6 +304,7 @@ async function writeMembershipUpsert(
 		await ctx.db.patch(existing._id, {
 			role: args.role,
 			clerkOrgSlug: args.clerkOrgSlug,
+			clerkOrgId: args.clerkOrgId,
 			deletedAt: undefined,
 			lastEventAt: opts.eventAt,
 			updatedAt: now,

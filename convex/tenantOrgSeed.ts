@@ -1,6 +1,11 @@
 import { ConvexError, v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { lookupOrgMapping } from "./lib/authOrgMapping";
+import {
+	CLERK_ORG_ID_PATTERN,
+	CLERK_SLUG_COLUMNS,
+	requireOrgStamp,
+} from "./lib/orgClerkId";
 import { resolveProvisioningMapping } from "./lib/provisioningMapping";
 import { requireAgentsOfOrg } from "./lib/rosterIds";
 
@@ -38,6 +43,8 @@ export const seedClientOrgMapping = internalMutation({
 		// The explicit fleet flag that replaces a "*" entry in the name roster.
 		fleetWide: v.optional(v.boolean()),
 		scopes: v.array(v.string()),
+		// The org's permanent Clerk ID, required to create the row.
+		clerkOrgId: v.optional(v.string()),
 	},
 	returns: v.id("client_org_mapping"),
 	handler: async (ctx, args) => {
@@ -50,12 +57,25 @@ export const seedClientOrgMapping = internalMutation({
 			return existing.row._id;
 		}
 
+		const { clerkOrgId } = args;
+		if (clerkOrgId === undefined || !CLERK_ORG_ID_PATTERN.test(clerkOrgId)) {
+			throw new ConvexError(
+				`CLERK_ORG_ID_INVALID: a new organisation mapping needs its permanent Clerk org ID (org_...) — ${JSON.stringify({ clerkOrgSlug: args.clerkOrgSlug, door: "tenantOrgSeed:seedClientOrgMapping" })}`,
+			);
+		}
+		if ((await lookupOrgMapping(ctx, { clerkOrgId })) != null) {
+			throw new ConvexError(
+				`CLERK_ORG_ID_TAKEN: ${clerkOrgId} already belongs to another client_org_mapping row; two organisations cannot share an id.`,
+			);
+		}
+
 		const allowedAgentIds =
 			args.allowedAgentIds === undefined
 				? undefined
 				: await requireAgentsOfOrg(ctx, args.clerkOrgSlug, args.allowedAgentIds);
 		return await ctx.db.insert("client_org_mapping", {
 			clerkOrgSlug: args.clerkOrgSlug,
+			clerkOrgId,
 			displayName: args.displayName,
 			allowedOrchestrators: args.allowedOrchestrators,
 			...(allowedAgentIds !== undefined ? { allowedAgentIds } : {}),
@@ -129,8 +149,12 @@ export const bindScopeProfileToOrg = internalMutation({
 		}
 
 		await ctx.db.patch(profile._id, {
-			clerkOrgSlug: args.clerkOrgSlug,
-			clerkOrgId: await clerkOrgIdForSlug(ctx, args.clerkOrgSlug),
+			...(await requireOrgStamp(
+				ctx,
+				CLERK_SLUG_COLUMNS,
+				args.clerkOrgSlug,
+				"tenantOrgSeed:bindScopeProfileToOrg",
+			)),
 			updatedAt: Date.now(),
 		});
 		return profile._id;
@@ -270,8 +294,12 @@ export const moveScopeProfileToOrg = internalMutation({
 		for (const tok of liveRefresh) await ctx.db.patch(tok._id, { revokedAt: now });
 
 		await ctx.db.patch(profile._id, {
-			clerkOrgSlug: args.targetClerkOrgSlug,
-			clerkOrgId: await clerkOrgIdForSlug(ctx, args.targetClerkOrgSlug),
+			...(await requireOrgStamp(
+				ctx,
+				CLERK_SLUG_COLUMNS,
+				args.targetClerkOrgSlug,
+				"tenantOrgSeed:moveScopeProfileToOrg",
+			)),
 			agentId: undefined,
 			updatedAt: now,
 		});

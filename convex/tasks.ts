@@ -142,7 +142,7 @@ import {
 	callerActorOf,
 	requireAssigneeId,
 } from "./lib/taskActors";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
 import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
@@ -858,6 +858,15 @@ async function insertTask(
 	// was scoped back out. The billing-bypass vulnerability itself is
 	// fully closed by the `origin`-based gate, independent of this
 	// value.
+	// The org columns together: a slug is written with its permanent ID or the
+	// create is refused; a fleet row carries the operator's ID alone, when known.
+	const orgStamp = await requireOrgStamp(
+		ctx,
+		ORG_ID_COLUMNS,
+		orgId,
+		"tasks:create",
+		orgId === undefined ? fleetClerkOrgId : undefined,
+	);
 	const now = Date.now();
 	if (args.deliverable !== undefined) {
 		const problem = deliverableProblem(args.deliverable);
@@ -870,10 +879,7 @@ async function insertTask(
 	// dependsOn names tasks of the NEW row's own tenant, or none: judged on the
 	// stamp the row is about to carry, before anything is written.
 	if (args.dependsOn !== undefined && args.dependsOn.length > 0) {
-		const owner: OrgRef = {
-			id: (await clerkOrgIdForSlug(ctx, orgId)) ?? fleetClerkOrgId,
-			label: orgId,
-		};
+		const owner: OrgRef = { id: orgStamp.clerkOrgId, label: orgId };
 		const operatorRef = await fleetOperatorRef(ctx.db);
 		for (const depId of new Set(args.dependsOn)) {
 			await requireDependencyInTenant(
@@ -895,7 +901,7 @@ async function insertTask(
 		// Stamp the TENANT once at create, from the caller's verified scope.
 		// `isRowVisibleToScope` leg 3 reads this and nothing else; a row that
 		// reaches the database unstamped is readable by no org caller at all.
-		orgId,
+		// (`orgStamp` below: both columns or neither slug.)
 		// R-53: the actors BY ID, resolved within the row's own org (the operator
 		// org for a fleet row) from the already-verified createdBy / assignedTo.
 		...(actorIds !== undefined
@@ -909,8 +915,7 @@ async function insertTask(
 					createdBy: args.createdBy,
 					assignedTo: args.assignedTo,
 				})),
-		// Permanent Clerk org id of the same tenant (Pi ruling (d)).
-		clerkOrgId: (await clerkOrgIdForSlug(ctx, orgId)) ?? fleetClerkOrgId,
+		...orgStamp,
 		...(origin !== undefined ? { origin } : {}),
 		createdAt: now,
 		updatedAt: now,
@@ -6579,6 +6584,16 @@ export const bulkComplete = mutation({
 			"bulk-cleanup: cron-spam day {{day}} runId={{bulkRunId}} executedAt={{executedAt}}";
 		const note = renderTemplate(template, { day, bulkRunId, executedAt });
 
+		// The run row's org columns, judged before anything is closed: the verified
+		// org the transport carried, else the caller's own; neither for a fleet run.
+		const runStamp = await requireOrgStamp(
+			ctx,
+			ORG_ID_COLUMNS,
+			verifiedOrgSlug ?? callerScope.orgSlug ?? undefined,
+			"tasks:bulkComplete",
+			verifiedOrgMapping?.clerkOrgId,
+		);
+
 		// Day 130 closure gate — bulkComplete is the SECOND closure path
 		// (tasks.complete is the first); see closeBulkCompleteBatch.
 		await closeBulkCompleteBatch(ctx, cappedResults, note, now);
@@ -6591,15 +6606,11 @@ export const bulkComplete = mutation({
 		// from the request) because a scheduled function has no auth context.
 		// The run's status row — what a client polls (tasks:getBulkCompleteRun)
 		// with the bulkRunId this call returns. Written on the live path only.
-		const runOrgSlug = verifiedOrgSlug ?? callerScope.orgSlug ?? undefined;
-		const runClerkOrgId =
-			verifiedOrgMapping?.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, runOrgSlug));
 		await ctx.db.insert("bulk_complete_runs", {
 			bulkRunId,
 			// The run's org: the verified one the transport carried, else the
 			// caller's own scope; absent only for a fleet-master run.
-			...(runOrgSlug !== undefined ? { orgId: runOrgSlug } : {}),
-			...(runClerkOrgId !== undefined ? { clerkOrgId: runClerkOrgId } : {}),
+			...runStamp,
 			createdBy: actingName ?? "",
 			status: exceeded ? "running" : "complete",
 			closed: count,

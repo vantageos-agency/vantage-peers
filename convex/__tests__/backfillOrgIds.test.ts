@@ -21,6 +21,7 @@
 // complete must refuse and say so; it must never degrade into a plausible
 // number. The refusal poles pin that.
 
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { internal } from "../_generated/api";
@@ -81,7 +82,24 @@ const EXPECTED = {
 	unstampedMission: 5,
 };
 
+async function seedMappings(t: T) {
+	await t.run(async (ctx) => {
+		for (const slug of ["org-a", "org-b"]) {
+			await ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: slug,
+				clerkOrgId: testClerkOrgId(slug),
+				displayName: slug,
+				allowedOrchestrators: [],
+				scopes: [],
+				isActive: true,
+				createdAt: 1,
+			});
+		}
+	});
+}
+
 async function seedCorpus(t: T) {
+	await seedMappings(t);
 	return await t.run(async (ctx) => {
 		const mission = (orgId: string | undefined, i: number) =>
 			ctx.db.insert("missions", {
@@ -492,6 +510,7 @@ describe("a pass that cannot complete REFUSES instead of returning a number", ()
 	// A single note larger than the whole read budget. The paginated read must
 	// hand it over (it is the only row on its page), and the meter must refuse.
 	async function seedOversizedNote(t: T) {
+		await seedMappings(t);
 		return await t.run(async (ctx) => {
 			const mission = await ctx.db.insert("missions", {
 				name: "m",

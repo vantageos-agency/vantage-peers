@@ -12,8 +12,8 @@
 // `orgKind: "operator"` mapping — the lookup `clientOrgMapping:
 // addOperatorRosterMember` uses), never typed. Zero or several operator orgs
 // refuse with OPERATOR_ORG_NOT_FOUND and nothing is written. `clerkOrgId` is
-// stamped beside `orgId` when the operator mapping holds one; without it the row
-// gets the slug only (backfill_org_clerk_id lists and fills it later).
+// stamped beside `orgId`; when the operator mapping holds none, no row is
+// written and each is counted in `skippedNoOrgId`.
 //
 // SHAPE. DRY RUN BY DEFAULT: nothing is written unless `apply: true`. It reads
 // only UNSTAMPED rows (`by_org` equality on `undefined`), so a stamped row is
@@ -45,6 +45,8 @@ export const run = internalMutation({
 		operatorClerkOrgId: v.union(v.string(), v.null()),
 		// Unstamped rows read by THIS call (at most BATCH).
 		unstamped: v.number(),
+		// Rows an apply leaves as they are: the operator mapping has no permanent ID.
+		skippedNoOrgId: v.number(),
 		more: v.boolean(),
 		sample: v.array(v.string()),
 		stampedIds: v.array(v.id("githubRepoMapping")),
@@ -63,14 +65,10 @@ export const run = internalMutation({
 			.take(BATCH + 1);
 		const batch = rows.slice(0, BATCH);
 		const stampedIds = [];
-		if (apply) {
+		const { clerkOrgId } = operator;
+		if (apply && clerkOrgId !== undefined) {
 			for (const row of batch) {
-				await ctx.db.patch(row._id, {
-					orgId: operator.slug,
-					...(operator.clerkOrgId !== undefined
-						? { clerkOrgId: operator.clerkOrgId }
-						: {}),
-				});
+				await ctx.db.patch(row._id, { orgId: operator.slug, clerkOrgId });
 				stampedIds.push(row._id);
 			}
 		}
@@ -79,6 +77,7 @@ export const run = internalMutation({
 			operatorOrgId: operator.slug,
 			operatorClerkOrgId: operator.clerkOrgId ?? null,
 			unstamped: batch.length,
+			skippedNoOrgId: clerkOrgId === undefined ? batch.length : 0,
 			more: rows.length > BATCH,
 			sample: batch.slice(0, SAMPLE).map((r) => r.repo),
 			stampedIds,

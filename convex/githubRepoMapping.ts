@@ -1,3 +1,4 @@
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
@@ -668,9 +669,14 @@ export const add = mutation({
 				outOfScope,
 				project: args.project,
 				active: args.active ?? true,
-				...(tenant !== undefined ? { orgId: tenant } : {}),
-				...(tenant !== undefined && scope.orgClerkId !== undefined
-					? { clerkOrgId: scope.orgClerkId }
+				...(tenant !== undefined
+					? await requireOrgStamp(
+							ctx,
+							ORG_ID_COLUMNS,
+							tenant,
+							"githubRepoMapping:add",
+							scope.orgClerkId,
+						)
 					: fleetStamp),
 			});
 		}
@@ -710,9 +716,14 @@ export const add = mutation({
 			...(args.fallbackReviewer !== undefined && args.fallbackReviewerAgentId !== undefined
 				? { fallbackReviewerAgentId: args.fallbackReviewerAgentId }
 				: {}),
-			...(tenant !== undefined ? { orgId: tenant } : {}),
-			...(tenant !== undefined && scope.orgClerkId !== undefined
-				? { clerkOrgId: scope.orgClerkId }
+			...(tenant !== undefined
+				? await requireOrgStamp(
+						ctx,
+						ORG_ID_COLUMNS,
+						tenant,
+						"githubRepoMapping:add",
+						scope.orgClerkId,
+					)
 				: fleetStamp),
 			...(args.reviewer !== undefined ? { reviewer: args.reviewer } : {}),
 			...(args.fallbackReviewer !== undefined

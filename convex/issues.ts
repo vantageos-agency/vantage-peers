@@ -1,3 +1,4 @@
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 // convex-strict-mode-doc-type-import-needed-when-refactoring-list-query-from-early-return-to-accumulator-post-filter
@@ -146,8 +147,15 @@ export const upsertFromGitHub = internalMutation({
 		const project: string = mapping?.project ?? args.repo;
 		// TENANT: the issue belongs to whoever owns the repo's mapping row —
 		// copied from the server's own row, never from the webhook payload.
-		const orgId: string | undefined = mapping?.orgId;
-		const clerkOrgId: string | undefined = mapping?.clerkOrgId;
+		// A mapping naming an org by slug needs its permanent ID: without one the
+		// event is refused (the webhook answers 500 and nothing is written).
+		const mappedStamp = await requireOrgStamp(
+			ctx,
+			ORG_ID_COLUMNS,
+			mapping?.orgId,
+			"issues:upsertFromGitHub",
+			mapping?.clerkOrgId,
+		);
 
 		// Derive priority from labels
 		const priority = derivePriority(args.labels);
@@ -170,8 +178,11 @@ export const upsertFromGitHub = internalMutation({
 				priority,
 				assignedOrchestrator,
 				project,
-				orgId,
-				clerkOrgId,
+				// An event never clears a stamp: a mapping naming no org leaves the
+				// row's own columns, and an ID alone never lands beside another slug.
+				...(existing.orgId !== undefined && mapping?.orgId === undefined
+					? {}
+					: mappedStamp),
 				githubUpdatedAt: args.githubUpdatedAt,
 			});
 			return existing._id;
@@ -188,8 +199,7 @@ export const upsertFromGitHub = internalMutation({
 			priority,
 			assignedOrchestrator,
 			project,
-			...(orgId !== undefined ? { orgId } : {}),
-			...(clerkOrgId !== undefined ? { clerkOrgId } : {}),
+			...mappedStamp,
 			githubCreatedAt: args.githubCreatedAt,
 			githubUpdatedAt: args.githubUpdatedAt,
 		});

@@ -14,6 +14,7 @@
 //
 // Orchestrator: Sigma — VantagePeers | 2026-10-25
 
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { convexTest } from "convex-test";
 import { beforeEach, describe, expect, test } from "vitest";
 import { internal } from "../_generated/api";
@@ -45,6 +46,26 @@ async function seedSchedule(
 	} = {},
 ): Promise<Id<"recurringTasks">> {
 	const past = Date.now() - 60_000;
+	// The schedule's org has a mapping with a permanent ID, as a served org does.
+	const { orgId } = opts;
+	if (orgId !== undefined) {
+		await t.run(async (ctx) => {
+			const found = await ctx.db
+				.query("client_org_mapping")
+				.withIndex("by_clerk_slug", (q) => q.eq("clerkOrgSlug", orgId))
+				.first();
+			if (found !== null) return;
+			await ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: orgId,
+				clerkOrgId: testClerkOrgId(orgId),
+				displayName: orgId,
+				allowedOrchestrators: [],
+				scopes: [],
+				isActive: true,
+				createdAt: 1,
+			});
+		});
+	}
 	return await t.run(async (ctx) =>
 		ctx.db.insert("recurringTasks", {
 			project: "p",

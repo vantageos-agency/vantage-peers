@@ -68,7 +68,6 @@ import {
 } from "../lib/migrationRun";
 import { findOperatorOrg } from "../lib/operatorOrg";
 import { clerkOrgIdForSlug } from "../lib/orgClerkId";
-import { ORG_COLUMNS } from "./backfill_org_clerk_id";
 
 export const TABLE_ORDER = [
 	"missions",
@@ -268,6 +267,8 @@ const resultValidator = v.object({
 	// limit (estimate, see DOC_SAFETY_MARGIN_BYTES). Left unstamped, never trimmed.
 	oversize: v.number(),
 	oversizeIds: v.array(v.string()),
+	// Rows left unstamped because the decided org's mapping has no permanent ID.
+	skippedNoOrgId: v.number(),
 	stamped: v.number(),
 	isDone: v.boolean(),
 	nextCursor: v.union(v.string(), v.null()),
@@ -281,6 +282,7 @@ type Tally = {
 	toStampOrg: number;
 	toStampFleet: number;
 	stamped: number;
+	skippedNoOrgId: number;
 	undecidableByReason: Record<Reason, number>;
 	undecidableIds: string[];
 	oversizeIds: string[];
@@ -344,19 +346,23 @@ async function walk(
 		field: "orgId" | "tenantId",
 		stamp: string | null,
 	): Promise<void> => {
-		if (stamp === null || dryRun) return;
-		// The id column sits next to the slug column (ORG_COLUMNS); it is written
-		// with the slug when the stamped org's mapping carries one.
+		if (stamp === null) return;
+		// A slug is written only with its permanent ID; a row whose org has none
+		// is skipped and counted.
 		if (!clerkIdBySlug.has(stamp)) {
 			clerkIdBySlug.set(stamp, await clerkOrgIdForSlug(ctx, stamp));
 		}
 		const clerkOrgId = clerkIdBySlug.get(stamp);
-		await ctx.db.patch(t, id, {
-			[field]: stamp,
-			...(clerkOrgId === undefined
-				? {}
-				: { [ORG_COLUMNS[t].idField]: clerkOrgId }),
-		} as never);
+		if (clerkOrgId === undefined) {
+			tally.skippedNoOrgId++;
+			return;
+		}
+		if (dryRun) return;
+		const columns =
+			field === "orgId"
+				? { orgId: stamp, clerkOrgId }
+				: { tenantId: stamp, tenantOrgId: clerkOrgId };
+		await ctx.db.patch(t, id, columns as never);
 		tally.stamped++;
 	};
 
@@ -535,6 +541,7 @@ export const run = internalMutation({
 			toStampOrg: 0,
 			toStampFleet: 0,
 			stamped: 0,
+			skippedNoOrgId: 0,
 			undecidableByReason: {
 				unknownAgent: 0,
 				ambiguousAgent: 0,
@@ -567,6 +574,7 @@ export const run = internalMutation({
 			undecidableIds: tally.undecidableIds,
 			oversize: tally.oversizeIds.length,
 			oversizeIds: tally.oversizeIds,
+			skippedNoOrgId: tally.skippedNoOrgId,
 			stamped: tally.stamped,
 			isDone,
 			nextCursor: isDone ? null : nextCursor,
@@ -582,7 +590,7 @@ export const run = internalMutation({
 				written: result.stamped,
 				alreadyDone: result.alreadyStamped,
 				undecidable: result.undecidable,
-				skipped: result.oversize,
+				skipped: result.oversize + result.skippedNoOrgId,
 			},
 			{ isDone: result.isDone, nextCursor: result.nextCursor },
 		);
@@ -609,6 +617,7 @@ const EMPTY_RESULT: PageResult = {
 	undecidableIds: [],
 	oversize: 0,
 	oversizeIds: [],
+	skippedNoOrgId: 0,
 	stamped: 0,
 	isDone: false,
 	nextCursor: null,
@@ -691,6 +700,8 @@ const stampOneResultValidator = v.object({
 		v.literal("fleet"),
 		v.literal("undecidable"),
 		v.literal("alreadyStamped"),
+		// The org was decided but its mapping has no permanent ID: nothing written.
+		v.literal("skippedNoOrgId"),
 	),
 	// The slug written (or that a real run would write); null when nothing is written.
 	stampedTo: v.union(v.string(), v.null()),
@@ -750,14 +761,18 @@ export const stampOne = internalMutation({
 				approxBytes,
 			};
 		}
+		const clerkOrgId = await clerkOrgIdForSlug(ctx, stamp);
+		if (clerkOrgId === undefined) {
+			return {
+				id,
+				decided: "skippedNoOrgId" as const,
+				stampedTo: null,
+				dryRun,
+				approxBytes,
+			};
+		}
 		if (!dryRun) {
-			const clerkOrgId = await clerkOrgIdForSlug(ctx, stamp);
-			await ctx.db.patch("briefingNotes", id, {
-				orgId: stamp,
-				...(clerkOrgId === undefined
-					? {}
-					: { [ORG_COLUMNS.briefingNotes.idField]: clerkOrgId }),
-			} as never);
+			await ctx.db.patch("briefingNotes", id, { orgId: stamp, clerkOrgId });
 		}
 		return {
 			id,

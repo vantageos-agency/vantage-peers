@@ -344,6 +344,8 @@ describe("scope profiles, mappings, seats and memberships", () => {
 			t.mutation(internal.tenantOrgSeed.moveScopeProfileToOrg, {
 				profileId: "p1",
 				targetClerkOrgSlug: NOID,
+				confirmProfileId: "p1",
+				reason: "moving the seat for a test",
 			}),
 		).rejects.toThrow(NOT_FOUND_ID);
 		expect((await rowsOf(t, "oauth_scope_profiles"))[0]).toMatchObject({

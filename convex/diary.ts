@@ -1,3 +1,4 @@
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import {
 	isFleetStamp,
 	type OrgRef,
@@ -338,14 +339,15 @@ export const write = mutation({
 			createdAt: now,
 			// R-52 tenant stamp, derived from the verified scope. A master write is
 			// fleet-owned: it carries the operator organisation's permanent ID.
-			...(tenantScope.isMaster || tenantScope.orgSlug === null
-				? fleetClerkOrgId === undefined
-					? {}
-					: { clerkOrgId: fleetClerkOrgId }
-				: {
-						orgId: tenantScope.orgSlug,
-						clerkOrgId: tenantScope.orgClerkId,
-					}),
+			...(await requireOrgStamp(
+				ctx,
+				ORG_ID_COLUMNS,
+				tenantScope.isMaster ? undefined : tenantScope.orgSlug,
+				"diary:write",
+				tenantScope.isMaster || tenantScope.orgSlug === null
+					? fleetClerkOrgId
+					: tenantScope.orgClerkId,
+			)),
 		});
 	},
 });

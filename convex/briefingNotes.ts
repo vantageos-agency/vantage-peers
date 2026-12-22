@@ -1,3 +1,4 @@
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { fleetWriteClerkOrgId } from "./lib/operatorOrg";
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
@@ -444,10 +445,15 @@ export const create = mutation({
 			createdBy,
 			...(createdById !== undefined ? { createdById } : {}),
 			createdAt: Date.now(),
-			orgId: stampScope.isMaster ? undefined : (stampScope.orgSlug as string),
-			clerkOrgId: stampScope.isMaster
-				? await fleetWriteClerkOrgId(ctx.db, stampScope.isMaster)
-				: stampScope.orgClerkId,
+			...(await requireOrgStamp(
+				ctx,
+				ORG_ID_COLUMNS,
+				stampScope.isMaster ? undefined : (stampScope.orgSlug as string),
+				"briefingNotes:create",
+				stampScope.isMaster
+					? await fleetWriteClerkOrgId(ctx.db, stampScope.isMaster)
+					: stampScope.orgClerkId,
+			)),
 		});
 		await syncParticipantIndex(ctx, noteId, args.participants);
 		return noteId;

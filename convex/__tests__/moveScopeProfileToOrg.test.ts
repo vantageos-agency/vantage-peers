@@ -8,6 +8,7 @@
  * refusal code, each asserting that nothing was written. Fixture orgs are
  * fictitious.
  */
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { internal } from "../_generated/api";
@@ -41,7 +42,7 @@ async function seedOrg(
 			isActive: opts.isActive ?? true,
 			createdAt: Date.now(),
 			...(opts.orgKind ? { orgKind: opts.orgKind } : {}),
-			...(opts.clerkOrgId ? { clerkOrgId: opts.clerkOrgId } : {}),
+			clerkOrgId: opts.clerkOrgId ?? testClerkOrgId(slug),
 		});
 	});
 }

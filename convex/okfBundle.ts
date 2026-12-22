@@ -56,8 +56,11 @@ import {
 import type { BundleEntry } from "./okfValidator";
 import { creatorValidator, memoryTypeValidator } from "./schema";
 import { taskActorIdFields } from "./lib/actorIds";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
-import { stampOfNamespace } from "./lib/memoryTenant";
+import {
+	refuseUnstampableTeamLabel,
+	requireNamespaceOrgStamp,
+} from "./lib/orgClerkId";
+import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
 import { sha256Hex } from "./briefingNoteBodies";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -698,6 +701,11 @@ export const _insertImportedMemory = internalMutation({
 		if (existing !== null) return existing._id;
 		// M10a: a team row carries its org's permanent ID, or no client org could
 		// ever read it back (convex/lib/memoryTenant.ts).
+		await refuseUnstampableTeamLabel(
+			ctx,
+			teamLabelOfNamespace(args.namespace),
+			"okfBundle:_insertImportedMemory",
+		);
 		const clerkOrgId = await stampOfNamespace(ctx, args.namespace);
 		return await ctx.db.insert("memories", {
 			namespace: args.namespace,
@@ -752,6 +760,12 @@ export const _insertImportedBriefing = internalMutation({
 				.first();
 			if (existing !== null) return existing._id;
 		}
+		const orgStamp = await requireNamespaceOrgStamp(
+			ctx,
+			args.namespace,
+			orgId,
+			"okfBundle:_insertImportedBriefing",
+		);
 		return await ctx.db.insert("briefingNotes", {
 			title: args.title,
 			topic: args.topic,
@@ -761,8 +775,7 @@ export const _insertImportedBriefing = internalMutation({
 			...(await taskActorIdFields(ctx, orgId, { createdBy: args.createdBy })),
 			contentHash: args.contentHash,
 			createdAt: args.now,
-			orgId,
-			clerkOrgId: await clerkOrgIdForSlug(ctx, orgId),
+			...orgStamp,
 		});
 	},
 });
@@ -817,6 +830,12 @@ export const _insertImportedTask = internalMutation({
 		// door that cannot name the project refuses, with the same code every task
 		// door uses.
 		const project = requireProject(args.project, "okfBundle:_insertImportedTask");
+		const orgStamp = await requireNamespaceOrgStamp(
+			ctx,
+			args.namespace,
+			orgId,
+			"okfBundle:_insertImportedTask",
+		);
 		return await ctx.db.insert("tasks", {
 			title: args.title,
 			description: args.description,
@@ -828,12 +847,11 @@ export const _insertImportedTask = internalMutation({
 			contentHash: args.contentHash,
 			createdAt: args.now,
 			updatedAt: args.now,
-			orgId,
+			...orgStamp,
 			...(await taskActorIdFields(ctx, orgId, {
 				createdBy: args.createdBy,
 				assignedTo: args.assignedTo,
 			})),
-			clerkOrgId: await clerkOrgIdForSlug(ctx, orgId),
 		});
 	},
 });

@@ -450,13 +450,16 @@ export const backfillReceiptTenants = internalMutation({
 					const current = await ctx.db.get(receipt._id);
 					if (current !== null && current.tenantId === undefined) {
 						const tenantClerkOrgId = await clerkOrgIdForSlug(ctx, tenantSlug);
-						await ctx.db.patch(receipt._id, {
-							tenantId: tenantSlug,
-							...(tenantClerkOrgId === undefined
-								? {}
-								: { tenantOrgId: tenantClerkOrgId }),
-						});
-						patched++;
+						if (tenantClerkOrgId === undefined) {
+							// A slug is written only with its permanent ID.
+							notTouched++;
+						} else {
+							await ctx.db.patch(receipt._id, {
+								tenantId: tenantSlug,
+								tenantOrgId: tenantClerkOrgId,
+							});
+							patched++;
+						}
 					}
 				}
 			} else {

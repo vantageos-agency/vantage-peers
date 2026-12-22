@@ -24,7 +24,7 @@ import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { taskActorIdFields } from "./lib/actorIds";
 import { hasFleetStanding, requireFleetDoor } from "./lib/fleetStanding";
 import { memberActorOf } from "./lib/humanActor";
-import { clerkOrgIdForSlug } from "./lib/orgClerkId";
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { requireLabelOnScopeRoster } from "./lib/rosterLabels";
 import { requireMemberWriterRole } from "./memberWriterRoles";
 import { RETIREMENT, liveOrNull } from "./lib/retired";
@@ -597,6 +597,14 @@ export const instantiateTemplateIntoMission = mutation({
 		// The tasks' tenant: a member's is its own verified org (the mission was just
 		// proved to be in it); the fleet's is the target mission's.
 		const taskOrgId = fleet ? mission.orgId : (scope.orgSlug ?? undefined);
+		// Inherited org columns: a slug only with its permanent ID, else refused.
+		const taskStamp = await requireOrgStamp(
+			ctx,
+			ORG_ID_COLUMNS,
+			taskOrgId,
+			door,
+			mission.clerkOrgId,
+		);
 		// Who created the tasks: the named acting identity, else the fleet's own
 		// word for a fleet call, else the verified member (never the fleet word).
 		const createdBy =
@@ -656,13 +664,11 @@ export const instantiateTemplateIntoMission = mutation({
 				// split them if a master caller instantiated into a client's
 				// mission (the children would become fleet rows inside a client
 				// mission, invisible to the client that owns the parent).
-				orgId: taskOrgId,
+				...taskStamp,
 				...(await taskActorIdFields(ctx, mission.orgId, {
 					createdBy,
 					assignedTo: step.assignedTo ?? mission.pilot,
 				})),
-				clerkOrgId:
-					mission.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, mission.orgId)),
 				createdAt: now,
 				updatedAt: now,
 			});

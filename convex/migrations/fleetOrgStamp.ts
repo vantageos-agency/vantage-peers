@@ -128,6 +128,8 @@ export const run = internalMutation({
 		examined: v.number(),
 		stampable: v.number(),
 		stamped: v.number(),
+		// Stampable rows left as they are: the operator mapping has no permanent ID.
+		skippedNoOrgId: v.number(),
 		ambiguous: v.number(),
 		unknown: v.number(),
 		otherOrg: v.number(),
@@ -155,12 +157,10 @@ export const run = internalMutation({
 			);
 		}
 		const resolver = await loadResolver(ctx.db, args.orgSlug);
-		// The id of the org being stamped, written beside its slug. Absent when the
-		// mapping has no id yet: then the row gets the slug only and
-		// backfill_org_clerk_id lists and fills it.
+		// The id of the org being stamped, written beside its slug. Without one no
+		// row is stamped: each is counted in skippedNoOrgId.
 		const orgClerkId = await clerkOrgIdForSlug(ctx, resolver.orgSlug);
-		const idPatch =
-			orgClerkId === undefined ? {} : { clerkOrgId: orgClerkId };
+		let skippedNoOrgId = 0;
 
 		let examined = 0;
 		let stampable = 0;
@@ -214,10 +214,14 @@ export const run = internalMutation({
 					}
 				}
 				stampable++;
+				if (orgClerkId === undefined) {
+					skippedNoOrgId++;
+					continue;
+				}
 				if (apply) {
 					await ctx.db.patch(row._id, {
 						orgId: resolver.orgSlug,
-						...idPatch,
+						clerkOrgId: orgClerkId,
 					});
 					stamped++;
 				}
@@ -237,10 +241,14 @@ export const run = internalMutation({
 					continue;
 				}
 				stampable++;
+				if (orgClerkId === undefined) {
+					skippedNoOrgId++;
+					continue;
+				}
 				if (apply) {
 					await ctx.db.patch(row._id, {
 						orgId: resolver.orgSlug,
-						...idPatch,
+						clerkOrgId: orgClerkId,
 					});
 					stamped++;
 				}
@@ -260,10 +268,14 @@ export const run = internalMutation({
 					continue;
 				}
 				stampable++;
+				if (orgClerkId === undefined) {
+					skippedNoOrgId++;
+					continue;
+				}
 				if (apply) {
 					await ctx.db.patch(row._id, {
 						tenantId: resolver.orgSlug,
-						...(orgClerkId === undefined ? {} : { tenantOrgId: orgClerkId }),
+						tenantOrgId: orgClerkId,
 					});
 					stamped++;
 				}
@@ -279,6 +291,7 @@ export const run = internalMutation({
 			examined,
 			stampable,
 			stamped,
+			skippedNoOrgId,
 			ambiguous: unstampedIds.ambiguous.length,
 			unknown: unstampedIds.unknown.length,
 			otherOrg: unstampedIds.otherOrg.length,
