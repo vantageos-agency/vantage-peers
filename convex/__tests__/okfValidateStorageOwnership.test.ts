@@ -82,6 +82,7 @@ async function bindOnStore(t: T, storageId: Id<"_storage">, orgId: string) {
 	await t.mutation(internal.kbMutations.bindOrAssertStorageOwnership, {
 		storageId,
 		orgId,
+		clerkOrgId: testClerkOrgId(orgId),
 	});
 }
 

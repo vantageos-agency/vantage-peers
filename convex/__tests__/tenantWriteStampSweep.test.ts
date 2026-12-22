@@ -504,9 +504,6 @@ type Declared = {
 	reason: string;
 };
 
-const SEPARATE =
-	"separate delivery, task k1768vhaqbsf7kvtb4z8xhx6818hg19t";
-
 // The writes that can set a slug without its ID, one site each. Any other fails.
 const SELF_HOST_NAME_ONLY =
 	"Name-only write, possible on self-host alone (no operator organisation): `namespaceOrgStamp` refuses it everywhere else. Pinned by okfImportNameOnly.test.ts.";
@@ -615,9 +612,6 @@ const DECLARED: Declared[] = [
 	{ file: "oauth.ts", fn: "putPersonCode", table: "oauth_person_codes", sites: 1, reason: ELSEWHERE },
 	{ file: "okfBundleDurable.ts", fn: "_exportOkfBundleStepInternal", table: "okfDurableExportEntries", sites: 3, reason: ELSEWHERE },
 	{ file: "okfBundleDurable.ts", fn: "startOkfBundleExportDurable", table: "okfDurableExportProgress", sites: 1, reason: ELSEWHERE },
-	{ file: "kbMutations.ts", fn: "bindOrAssertStorageOwnership", table: "kbUploads", sites: 1, reason: SEPARATE },
-	{ file: "kbMutations.ts", fn: "claimUpload", table: "kbUploads", sites: 1, reason: SEPARATE },
-	{ file: "kbMutations.ts", fn: "generateUploadUrlWithTicket", table: "uploadTickets", sites: 1, reason: SEPARATE },
 ];
 
 const keyOf = (s: { file: string; fn: string; table: string }) =>
