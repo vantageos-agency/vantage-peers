@@ -264,13 +264,13 @@ export const create = mutation({
 					: { clerkOrgId: fleetClerkOrgId }
 				: {
 						orgId: scope.orgSlug,
-						// The stamp adds the slug's permanent ID, or refuses.
-						...requireOrgStamp(
+						// The slug's permanent ID, or a refusal.
+						clerkOrgId: requireOrgStamp(
 							ORG_ID_COLUMNS,
 							scope.orgSlug,
 							scope.orgClerkId,
 							door,
-						),
+						).clerkOrgId,
 					}),
 		});
 	},
