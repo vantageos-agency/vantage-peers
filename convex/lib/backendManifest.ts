@@ -171,6 +171,7 @@ export const BACKEND_FUNCTIONS: readonly string[] = [
 	"oauth:patchClientScopeAndRefreshTokens",
 	"oauth:patchScopeProfileEmergency",
 	"oauth:provisionOrganization",
+	"oauth:provisionOrganizationAsService",
 	"oauth:putPersonCode",
 	"oauth:registerPublicClient",
 	"oauth:revokeAccessTokensForCode",
