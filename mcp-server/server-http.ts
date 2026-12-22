@@ -409,7 +409,7 @@ app.get(`/.well-known/oauth-protected-resource${MCP_RESOURCE_PATH}`, (c) =>
 // (`/mcp`). Unset, empty or whitespace-only is a plain 404 whose body is the
 // framework's own, so it does not reveal that the variable exists.
 app.get("/.well-known/openai-apps-challenge", (c) => {
-	const token = (process.env.OPENAI_APPS_CHALLENGE ?? "").trim();
+	const token = (setting("OPENAI_APPS_CHALLENGE") ?? "").trim();
 	if (token === "") return c.notFound();
 	return new Response(token, {
 		status: 200,
