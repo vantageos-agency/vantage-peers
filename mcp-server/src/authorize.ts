@@ -36,6 +36,10 @@ import {
 	type ResolveOptions,
 	resolveClientMetadata,
 } from "./clientMetadataDocument.js";
+import {
+	documentRedirectUriMatches,
+	type RedirectExpander,
+} from "./redirectUri.js";
 import { setting } from "./settings.js";
 import {
 	declaredClerkOrigins,
@@ -315,14 +319,6 @@ export function convexCodeStore(
 	};
 }
 
-/**
- * Maps the registered redirect URIs to the list the package compares by exact
- * equality. A registered URI with a `*` segment (ChatGPT's connector callback)
- * is not an exact value, so when the PRESENTED uri matches it, that literal is
- * added to the list; the package then still demands exact equality with it.
- */
-export type RedirectExpander = (registered: string[]) => readonly string[];
-
 type RegisteredClientRow = {
 	clientId: string;
 	name?: string;
@@ -359,14 +355,15 @@ async function lookupClient(
 	if (row) {
 		return {
 			clientId: row.clientId,
-			redirectUris: expand(row.redirectUris ?? []),
+			redirectUris: expand(row.redirectUris ?? [], "registered"),
 			...(row.name !== undefined ? { clientName: row.name } : {}),
 			revoked: row.revokedAt !== undefined,
 		};
 	}
 	// Only an UNREGISTERED, URL-shaped client_id is a Client ID Metadata
-	// Document. The document supplies a display name and EXACT redirect URIs
-	// (no wildcard expansion) and nothing else: no scope profile, no allow
+	// Document. The document supplies a display name and redirect URIs (exact,
+	// or loopback with any port; no wildcard expansion) and nothing else: no
+	// scope profile, no allow
 	// list, no namespace prefix. Rights come from the signed-in person.
 	if (!isClientMetadataUrl(clientId)) return null;
 	let client: ClientMetadata;
@@ -391,7 +388,7 @@ async function lookupClient(
 	document.record?.(clientId);
 	return {
 		clientId: client.clientId,
-		redirectUris: client.redirectUris,
+		redirectUris: expand(client.redirectUris, "document"),
 		clientName: client.clientName,
 		revoked: false,
 	};
@@ -452,7 +449,10 @@ export async function checkClientMetadataDocument(
 	const resolved = await resolveClientMetadata(clientId, options);
 	if (!resolved.ok) return resolved;
 	const client: ClientMetadata = resolved.client;
-	if (redirectUri !== undefined && !client.redirectUris.includes(redirectUri))
+	if (
+		redirectUri !== undefined &&
+		!client.redirectUris.some((u) => documentRedirectUriMatches(u, redirectUri))
+	)
 		return {
 			ok: false,
 			reason: "redirect-uri-not-registered",
