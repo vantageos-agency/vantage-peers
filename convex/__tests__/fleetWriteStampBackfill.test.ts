@@ -219,4 +219,29 @@ describe("reverse path", () => {
 		expect(await stampOf(t, s.ids.byLabel)).toBeUndefined();
 		expect(await stampOf(t, s.ids.byId)).toBe(CLIENT_ID);
 	});
+
+	test("revert never leaves a slug without its ID: a row that gained a slug is skipped and counted", async () => {
+		const t = createT();
+		const s = await seed(t);
+		const applied = await t.mutation(internal.migrations.fleetWriteStamp.run, {
+			table: "diary",
+			dryRun: false,
+		});
+		await t.run((ctx) => ctx.db.patch(s.diaryFleet, { orgId: OP }));
+		for (const dryRun of [true, false]) {
+			const result = await t.mutation(
+				internal.migrations.fleetWriteStamp.revert,
+				{ table: "diary", ids: applied.stampedIds, dryRun },
+			);
+			expect(result).toMatchObject({
+				revertible: 0,
+				reverted: 0,
+				slugSince: 1,
+			});
+		}
+		expect(await t.run((ctx) => ctx.db.get(s.diaryFleet))).toMatchObject({
+			orgId: OP,
+			clerkOrgId: OP_ID,
+		});
+	});
 });
