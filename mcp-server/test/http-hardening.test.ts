@@ -144,6 +144,21 @@ describe("S-22 Origin gate on /mcp", () => {
 		);
 	});
 
+	it.each([
+		["mixed case", "HTTPS://Claude.AI", "https://claude.ai"],
+		["control, plain form", "https://claude.ai", "https://claude.ai"],
+	])("pass: an allowed origin is echoed in its canonical form (%s: %s)", async (_label, origin, echoed) => {
+		const res = await mcp({ Origin: origin });
+		expect(res.status).toBe(401); // reaches bearer auth; no bearer sent
+		expect(res.headers.get("access-control-allow-origin")).toBe(echoed);
+	});
+
+	it("block: control, a mixed-case origin that is not allowed is refused and nothing is echoed", async () => {
+		const res = await mcp({ Origin: "HTTPS://Claude.AI.evil.io" });
+		expect(res.status).toBe(403);
+		expect(res.headers.get("access-control-allow-origin")).toBeNull();
+	});
+
 	it("pass: an absent Origin (native client) is admitted to bearer auth", async () => {
 		const res = await mcp();
 		expect(res.status).toBe(401);
@@ -628,6 +643,7 @@ describe("S-37 declared settings", () => {
 			"VP_TOOL_EXPOSURE_PATH",
 			"MCP_ALLOWED_ORIGINS",
 			"MCP_TOOL_RATE_LIMIT_PER_MIN",
+			"OPENAI_APPS_CHALLENGE",
 		]) {
 			expect(declared.has(name), name).toBe(true);
 		}
@@ -654,6 +670,21 @@ describe("S-37 declared settings", () => {
 		expect(res.message).toContain("MCP_ALLOWED_ORIGINS");
 		expect(res.message).not.toContain("VALUE-CANARY-abc");
 		expect(res.message).not.toContain("path-CANARY");
+	});
+
+	it("block: the start-up refusal is the same whether OPENAI_APPS_CHALLENGE is set, blank or unset", async () => {
+		const mod = await load("src/settings.ts");
+		expect(mod.declaredSetting("OPENAI_APPS_CHALLENGE")).toMatchObject({
+			required: false,
+			secret: false,
+		});
+		const unset = mod.validateSettings({}).message;
+		expect(unset).not.toContain("OPENAI_APPS_CHALLENGE");
+		for (const value of ["CHALLENGE-CANARY", "", "  "]) {
+			expect(
+				mod.validateSettings({ OPENAI_APPS_CHALLENGE: value }).message,
+			).toBe(unset);
+		}
 	});
 
 	it("pass: a complete environment and a bare required one both validate", async () => {
