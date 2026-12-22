@@ -2,8 +2,8 @@
 // allow-missing-refs: new file
 //
 // Uploaded files belong to an organisation by its permanent ID, never by its
-// name. A row written before the ID column is served only while its name
-// resolves to the caller's own ID through a mapping not newer than the row.
+// name. A row written before the ID column keeps the comparison it always had,
+// its stored name against the caller's own, until it is stamped.
 
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -97,7 +97,7 @@ async function renameAThenBTakesItsName(t: T) {
 	});
 }
 
-const upload = (t: T, bytes: BlobPart = BODY) =>
+const upload = (t: T, bytes: string | Uint8Array<ArrayBuffer> = BODY) =>
 	t.run(async (ctx) => ctx.storage.store(new Blob([bytes])));
 
 const issue = (t: T, clerkOrgId: string, orgId: string, sha256 = SHA) =>
@@ -313,6 +313,27 @@ describe("after a rename, the file follows the organisation, not the name", () =
 		);
 	});
 
+	test("the fleet master, naming the organisation, ingests its claimed file", async () => {
+		const t = await world();
+		const doc = await claimedBy(t, ID_A, A);
+		const r = await asMaster(t).action(STORE, {
+			storageId: doc,
+			mimeType: "text/markdown",
+			filename: "a.md",
+			orgId: A,
+			namespace: `team/${A}`,
+		});
+		expect(r.chunkCount).toBeGreaterThan(0);
+	});
+
+	test("A's ingest goes by its verified ID when a second mapping has its name", async () => {
+		const t = await world();
+		const doc = await claimedBy(t, ID_A, A);
+		await addMapping(t, A, testClerkOrgId("org-dup"));
+		const r = await store(t, ID_A, A, doc);
+		expect(r.chunkCount).toBeGreaterThan(0);
+	});
+
 	test("A's pending ticket: refused to B, honoured for A", async () => {
 		const t = await world();
 		const { ticket } = await issue(t, ID_A, A);
@@ -362,74 +383,103 @@ async function oldTicket(
 	return ticket;
 }
 
-const assertClaimed = (t: T, storageId: Id<"_storage">, clerkOrgId: string) =>
+const assertClaimed = (
+	t: T,
+	storageId: Id<"_storage">,
+	clerkOrgId: string,
+	orgId = A,
+) =>
 	t.mutation(internal.kbMutations.assertStorageClaimedBy, {
 		storageId,
-		orgId: A,
+		orgId,
 		clerkOrgId,
 	});
+
+const bind = (t: T, storageId: Id<"_storage">, clerkOrgId: string, orgId = A) =>
+	t.mutation(internal.kbMutations.bindOrAssertStorageOwnership, {
+		storageId,
+		orgId,
+		clerkOrgId,
+	});
+
+/** A bundle bound by a row written before the ID column. */
+async function oldBundle(t: T, orgId: string, clerkOrgId?: string) {
+	const storageId = await upload(t, await bundle());
+	await t.run(async (ctx) =>
+		ctx.db.insert("kbUploads", {
+			storageId,
+			orgId,
+			...(clerkOrgId === undefined ? {} : { clerkOrgId }),
+			createdAt: Date.now(),
+		}),
+	);
+	return storageId;
+}
 
 describe.each([
 	["no stored ID", undefined],
 	["an empty stored ID", ""],
-])("an old row with %s", (_label, stored) => {
-	test("served to the name's organisation while the mapping is older than the row", async () => {
+])("an old row with %s is compared by its stored name", (_label, stored) => {
+	test("served to the organisation whose name is stored", async () => {
 		const t = await world();
-		vi.advanceTimersByTime(60_000);
-		const storageId = await oldRow(t, A, stored);
-		await expect(assertClaimed(t, storageId, ID_A)).resolves.toBeNull();
-		await expect(assertClaimed(t, storageId, ID_B)).rejects.toThrow(
-			/AUTH_STORAGE_NOT_OWNED/,
-		);
+		const doc = await oldRow(t, A, stored);
+		await expect(assertClaimed(t, doc, ID_A)).resolves.toBeNull();
+		await expect(bind(t, doc, ID_A)).resolves.toBeNull();
+		const okf = await oldBundle(t, A, stored);
+		await expect(validate(t, ID_A, okf)).resolves.toBeDefined();
+		await expect(importBundle(t, ID_A, A, okf)).resolves.toBeDefined();
 		const ticket = await oldTicket(t, A, BODY, stored);
 		const fresh = await upload(t);
-		await expect(claim(t, ID_B, fresh, ticket)).rejects.toThrow(
-			/AUTH_UPLOAD_TICKET_NOT_YOURS/,
-		);
 		await expect(claim(t, ID_A, fresh, ticket)).resolves.toMatchObject({
 			orgId: A,
 		});
 	});
 
-	test("refused to everyone once the name's mapping is newer than the row", async () => {
-		const t = createT();
-		const storageId = await oldRow(t, A, stored);
-		const ticket = await oldTicket(t, A, BODY, stored);
-		vi.advanceTimersByTime(60_000);
-		await addMapping(t, A, ID_B);
-		await expect(assertClaimed(t, storageId, ID_B)).rejects.toThrow(
+	test("refused to any other name", async () => {
+		const t = await world();
+		const doc = await oldRow(t, A, stored);
+		await expect(assertClaimed(t, doc, ID_B, B)).rejects.toThrow(
 			/AUTH_STORAGE_NOT_OWNED/,
 		);
+		await expect(bind(t, doc, ID_B, B)).rejects.toThrow(
+			/AUTH_STORAGE_NOT_OWNED/,
+		);
+		const okf = await oldBundle(t, A, stored);
+		await expect(validate(t, ID_B, okf)).rejects.toThrow(
+			/AUTH_STORAGE_NOT_OWNED/,
+		);
+		await expect(importBundle(t, ID_B, B, okf)).rejects.toThrow(
+			/AUTH_STORAGE_NOT_OWNED/,
+		);
+		const ticket = await oldTicket(t, A, BODY, stored);
 		const fresh = await upload(t);
 		await expect(claim(t, ID_B, fresh, ticket)).rejects.toThrow(
 			/AUTH_UPLOAD_TICKET_NOT_YOURS/,
 		);
+		// B's own ticket, issued before the blob, on A's already bound file.
+		const own = await issue(t, ID_B, B);
+		const bound = await oldRow(t, A, stored);
+		await expect(claim(t, ID_B, bound, own.ticket)).rejects.toThrow(
+			/AUTH_STORAGE_NOT_OWNED/,
+		);
 	});
 
-	test.each([
-		["is inactive", ID_A, false],
-		["has no ID", undefined, true],
-	])("refused when the name's mapping %s", async (_l, id, isActive) => {
+	test("no date rule: served by name though that name's mapping is newer", async () => {
 		const t = createT();
-		await addMapping(t, A, id, isActive);
+		const doc = await oldRow(t, A, stored);
 		vi.advanceTimersByTime(60_000);
-		const storageId = await oldRow(t, A, stored);
-		await expect(assertClaimed(t, storageId, ID_A)).rejects.toThrow(
-			/AUTH_STORAGE_NOT_OWNED/,
-		);
+		await addMapping(t, A, ID_A);
+		await expect(assertClaimed(t, doc, ID_A)).resolves.toBeNull();
 	});
 
-	test("refused after the name moved to another organisation", async () => {
+	test("KNOWN LIMIT until stamped: whoever takes the old name is served", async () => {
 		const t = await world();
-		vi.advanceTimersByTime(60_000);
-		const storageId = await oldRow(t, A, stored);
+		const doc = await oldRow(t, A, stored);
 		await renameAThenBTakesItsName(t);
-		await expect(assertClaimed(t, storageId, ID_A)).rejects.toThrow(
+		await expect(assertClaimed(t, doc, ID_B)).resolves.toBeNull();
+		await expect(assertClaimed(t, doc, ID_A, "org-a-renamed")).rejects.toThrow(
 			/AUTH_STORAGE_NOT_OWNED/,
 		);
-		// KNOWN LIMIT of the age rule: B's mapping predates the row and a rename
-		// leaves no date, so an old row cannot tell that B took the name later.
-		await expect(assertClaimed(t, storageId, ID_B)).resolves.toBeNull();
 	});
 });
 
