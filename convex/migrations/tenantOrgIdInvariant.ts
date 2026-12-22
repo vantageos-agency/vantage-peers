@@ -41,16 +41,27 @@
 //            exactly one active operator mapping);
 //   client   the author is an agent of any other org, or a person (`user:<sub>` /
 //            `user_<sub>`, a Clerk subject);
-//   unknown  no author field, an empty one, one that names no agent, an agent row with no
-//            permanent org id, or a label that agents of both sides carry (ambiguous).
+//   unknown  no author on the row (no author field, or all empty); an ID that does not
+//            resolve (an agent ID naming no agent or an agent with no permanent org id, a
+//            profile id naming no profile or several, a message id naming no message); or,
+//            on a row carrying no ID, a label that names no agent, is carried by agents of
+//            both sides, or is carried by any agent with no permanent org id.
 //            Unknown is never rounded to fleet or to client.
-// How an author value is read: an ID (an `agents._id` string) is looked up in `agents` and
-// its permanent org id compared to the operator's (`sameOrg`: by ID only, a slug never
-// matches); a LABEL is normalised (`normalizeOrchestratorId`) and looked up among the names of
-// the agents that carry an org id. No name list is written here and no roster is read: the
-// operator and the agents come from the tables. ID fields are tried before label fields, and
-// an ID that resolves wins over a label that disagrees. The lookups are lazy: a row with no
-// author column reads no agent. An operator org that is not exactly one active mapping with
+// How an author value is read: an ID is a Clerk subject (a person, so `client`) or an
+// `agents._id` string, looked up in `agents` and its permanent org id compared to the
+// operator's (`sameOrg`: by ID only, a slug never matches). A LABEL is normalised
+// (`normalizeOrchestratorId`) and looked up among the names of ALL agents, those with no
+// permanent org id included: one of them carrying the label makes it unknown. A present
+// (non-empty) ID decides alone: if it does not resolve the row is `unknown`, and no label,
+// other ID or stamp is tried. A label is read only when the row carries no ID. An empty
+// string is no value. No name list is written here and no roster is read: the operator and
+// the agents come from the tables. The lookups are lazy: a row with no author column reads
+// no agent.
+// Token rows read, in this order, the first that is present: `agentId`; principal
+// "person"; the profile `scopeProfile` names; `userId`. A profile is read by its
+// `agentId`, else by its `clerkOrgId` stamp; an unresolved profile `agentId` is `unknown`
+// even beside a stamp (the two permanent IDs cannot be checked against each other). Only a
+// profile carrying neither leaves the answer to `userId`. An operator org that is not exactly one active mapping with
 // a permanent id REFUSES (ConvexError) rather than guessing "fleet".
 //
 // AUTHOR FIELD PER TABLE (also returned as `authorFields`, so the reader sees what was read;
@@ -76,10 +87,10 @@
 //   debateSettings        updatedBy (label)
 //   debateRooms           createdById (id), createdBy (label)
 //   oauth_access_tokens   agentId (id); principal "person"; then the scope profile named by
-//                         scopeProfile (its agentId, then its clerkOrgId stamp); then userId
-//                         when it is a Clerk subject
+//                         scopeProfile (its agentId, else its clerkOrgId stamp); then userId
+//                         (a Clerk subject or an agent id)
 //   oauth_refresh_tokens  the same chain
-//   oauth_scope_profiles  agentId (id), then the clerkOrgId stamp
+//   oauth_scope_profiles  agentId (id), else the clerkOrgId stamp
 //   NO AUTHOR FIELD (every unstamped row is `unknown`): issues (written by the GitHub
 //   webhook; fixedBy/verifiedBy are later actors), githubRepoMapping (`orchestrator` is the
 //   repo's routing target, not the writer), tool_usage, kbUploads, uploadTickets,
@@ -266,8 +277,8 @@ type Classifier = {
 	operatorId: string;
 	/** agents._id -> true when the agent belongs to the operator org. */
 	agentIsOperator: Map<string, boolean>;
-	/** Normalised agent names -> the kinds of the agents (with an org id) that carry them. */
-	labelKinds: Map<string, Set<"fleet" | "client">>;
+	/** Normalised agent names -> the kinds of ALL the agents that carry them. */
+	labelKinds: Map<string, Set<AuthorKind>>;
 	/** profileId -> its row; null when two rows carry the id (undecidable). */
 	profiles: Map<string, Row | null>;
 };
@@ -313,15 +324,19 @@ async function buildClassifier(
 		);
 	}
 	const agentIsOperator = new Map<string, boolean>();
-	const labelKinds = new Map<string, Set<"fleet" | "client">>();
+	const labelKinds = new Map<string, Set<AuthorKind>>();
 	for (const a of agents) {
-		// An agent row with no permanent org id names no org by ID: it resolves nobody.
-		if (a.clerkOrgId === undefined || a.clerkOrgId === "") continue;
-		const isOp = sameOrg({ id: a.clerkOrgId }, { id: operatorId });
-		agentIsOperator.set(a._id, isOp);
+		// An agent row with no permanent org id names no org by ID: its ID resolves nobody,
+		// and its name makes that label undecidable.
+		let kind: AuthorKind = "unknown";
+		if (a.clerkOrgId !== undefined && a.clerkOrgId !== "") {
+			const isOp = sameOrg({ id: a.clerkOrgId }, { id: operatorId });
+			agentIsOperator.set(a._id, isOp);
+			kind = isOp ? "fleet" : "client";
+		}
 		const n = normalizeOrchestratorId(a.name);
-		const kinds = labelKinds.get(n) ?? new Set<"fleet" | "client">();
-		kinds.add(isOp ? "fleet" : "client");
+		const kinds = labelKinds.get(n) ?? new Set<AuthorKind>();
+		kinds.add(kind);
 		labelKinds.set(n, kinds);
 	}
 	const profileRows = await db
@@ -348,11 +363,15 @@ function kindOfId(c: Classifier, value: string): AuthorKind | null {
 
 function kindOfLabel(c: Classifier, value: string): AuthorKind | null {
 	const kinds = c.labelKinds.get(normalizeOrchestratorId(value));
-	if (kinds === undefined || kinds.size !== 1) return null; // unknown, or carried by both
-	return kinds.has("fleet") ? "fleet" : "client";
+	if (kinds === undefined || kinds.size !== 1) return null; // no agent, or disagreeing ones
+	const [only] = kinds;
+	return only;
 }
 
-/** First field that resolves decides; ID fields come first in every spec. */
+/**
+ * The first PRESENT field decides, resolved or not; ID fields come first in every spec, so
+ * a label is read only when the row carries no ID. Null: nothing present, or unresolved.
+ */
 function kindOfFields(
 	c: Classifier,
 	row: Row,
@@ -361,25 +380,23 @@ function kindOfFields(
 	for (const f of fields) {
 		const value = row[f.name];
 		if (typeof value !== "string" || value === "") continue;
-		const k = f.as === "id" ? kindOfId(c, value) : kindOfLabel(c, value);
-		if (k !== null) return k;
+		return f.as === "id" ? kindOfId(c, value) : kindOfLabel(c, value);
 	}
 	return null;
 }
 
-/** A scope profile row: its agent, then its own permanent org stamp. */
+/**
+ * A scope profile row: its agent ID alone when present, else its own permanent org stamp.
+ * Null only when it carries neither.
+ */
 function kindOfProfile(c: Classifier, p: Row): AuthorKind | null {
-	const byAgent = kindOfFields(c, p, [id("agentId")]);
-	if (byAgent !== null) return byAgent;
+	if (typeof p.agentId === "string" && p.agentId !== "") {
+		return kindOfId(c, p.agentId) ?? "unknown";
+	}
 	if (typeof p.clerkOrgId !== "string" || p.clerkOrgId === "") return null;
 	return sameOrg({ id: p.clerkOrgId }, { id: c.operatorId })
 		? "fleet"
 		: "client";
-}
-
-function profileOf(c: Classifier, profileId: unknown): Row | null {
-	if (typeof profileId !== "string" || profileId === "") return null;
-	return c.profiles.get(profileId) ?? null;
 }
 
 // The columns whose presence makes an author lookup worth its reads. A row with none of
@@ -423,12 +440,17 @@ export async function authorKindOf(
 				: (kindOfFields(c, parent, spec.fields) ?? "unknown");
 		}
 		case "token": {
-			const direct = kindOfFields(c, row, [spec.fields[0]]);
-			if (direct !== null) return direct;
+			if (typeof row.agentId === "string" && row.agentId !== "") {
+				return kindOfId(c, row.agentId) ?? "unknown";
+			}
 			if (row.principal === "person") return "client";
-			const profile = profileOf(c, row.scopeProfile);
-			const byProfile = profile === null ? null : kindOfProfile(c, profile);
-			if (byProfile !== null) return byProfile;
+			if (typeof row.scopeProfile === "string" && row.scopeProfile !== "") {
+				// No such profile, or two carrying the id: the ID present does not resolve.
+				const profile = c.profiles.get(row.scopeProfile);
+				if (!profile) return "unknown";
+				const byProfile = kindOfProfile(c, profile);
+				if (byProfile !== null) return byProfile;
+			}
 			return kindOfFields(c, row, [spec.fields[1]]) ?? "unknown";
 		}
 		case "profile":
