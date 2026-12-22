@@ -54,11 +54,11 @@
 			"modules": {}
 		},
 		"R-53": {
-			"count": 310,
-			"measured_tree_sha": "331814f5c4be81ad67c411356c1b8f004fa3f42d",
+			"count": 309,
+			"measured_tree_sha": "3304d41116733e33bfc1855599bd63696ef2d5a5",
 			"cli_commit": "0239e4aecec1e0be253a80549ccbb04d295e8b64",
-			"command": "npx -y @vantageos/backend-doctor@0.14.0 <vantage-peers clean full checkout @6d9588a8 (tree 331814f5, on 961ea7a1) on Boat (task k170j2ywx4pc9deyqrk8k6ak8x8m0wvw), deps installed> --json-evidence <dir>/",
-			"output_line": "R-53: 310 site(s) VIOLATE (the principal is the package resolver's output, every write admits by comparing stored IDs with the resolved IDs, the unresolved branch refuses, and no local function decides identity). [conform=18 non-conforming=310 could-not-judge=0] Violations: convex/diary.ts:83 (orchestratorListed: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(agent.name) === claimed`, line 92)); convex/lib/agentIdentity.ts:319 (resolveAgentRef: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(byNormalized.name) === normalized`, line 405); selects a row by name (`withIndex(\"by_org_normalized_name_clerk_id\")` on `normalizedName`, line 400); selects a row by name (`withIndex(\"by_org_name_clerk_id\")` on `name`, line 410); decides identity through name resolver `clerkOrgIdForSlug` (line 338)); convex/lib/auth.ts:1094 (requireVerifiedActorMatch: (d) local identity layer — compares names to admit (`row.orgSlug !== actor.orgSlug`, line 1125); compares names to admit (`callOrg !== actor.orgSlug`, line 1149); compares names to admit (`normalizeOrchestratorId(assertedName) !== normalizeOrchestratorId(row.name)`, line 1158)); +307 more, every one under NAMED SITES. Conform site(s): convex/agentCredentials.ts:90 (mintAgentCredential: principal from @vantageos/cloud-identity, target admitted by stored-ID comparison, unresolved refused); convex/agentLinks.ts:79 (grant: principal from @vantageos/cloud-identity, target admitted by stored-ID comparison, unresolved refused); convex/agentLinks.ts:154 (revoke: principal from @vantageos/cloud-identity, target admitted by stored-ID comparison, unresolved refused); +15 more, every one under NAMED SITES.",
+			"command": "npx -y @vantageos/backend-doctor@0.14.0 ./convex <vantage-peers clean full checkout @acf6d156 (tree 3304d411, on 25fd72bd) on Boat (task k1768vhaqbsf7kvtb4z8xhx6818hg19t), deps installed; text report, no --json-evidence>",
+			"output_line": "R-53: 309 site(s) VIOLATE (the principal is the package resolver's output, every write admits by comparing stored IDs with the resolved IDs, the unresolved branch refuses, and no local function decides identity). [conform=18 non-conforming=309 could-not-judge=0] Violations: convex/diary.ts:83 (orchestratorListed: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(agent.name) === claimed`, line 92)); convex/lib/agentIdentity.ts:319 (resolveAgentRef: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(byNormalized.name) === normalized`, line 405); selects a row by name (`withIndex(\"by_org_normalized_name_clerk_id\")` on `normalizedName`, line 400); selects a row by name (`withIndex(\"by_org_name_clerk_id\")` on `name`, line 410); decides identity through name resolver `clerkOrgIdForSlug` (line 338)); convex/lib/auth.ts:1094 (requireVerifiedActorMatch: (d) local identity layer — compares names to admit (`row.orgSlug !== actor.orgSlug`, line 1125); compares names to admit (`callOrg !== actor.orgSlug`, line 1149); compares names to admit (`normalizeOrchestratorId(assertedName) !== normalizeOrchestratorId(row.name)`, line 1158)); +306 more, every one under NAMED SITES. Conform site(s): convex/agentCredentials.ts:90 (mintAgentCredential: principal from @vantageos/cloud-identity, target admitted by stored-ID comparison, unresolved refused); convex/agentLinks.ts:79 (grant: principal from @vantageos/cloud-identity, target admitted by stored-ID comparison, unresolved refused); convex/agentLinks.ts:154 (revoke: principal from @vantageos/cloud-identity, target admitted by stored-ID comparison, unresolved refused); +15 more, every one under NAMED SITES.",
 			"modules": {}
 		},
 		"R-5": {
@@ -70,11 +70,11 @@
 			"modules": {}
 		},
 		"CR-2": {
-			"count": 229,
-			"measured_tree_sha": "dc607b43467b0fe4df22e6602224e6412b66f19b",
+			"count": 227,
+			"measured_tree_sha": "3304d41116733e33bfc1855599bd63696ef2d5a5",
 			"cli_commit": "0239e4aecec1e0be253a80549ccbb04d295e8b64",
-			"command": "npx -y @vantageos/backend-doctor@0.14.0 <vantage-peers clean full checkout @2e60a00d (tree dc607b43, on 43413759) on Boat (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy), deps installed> --json-evidence <dir>/",
-			"output_line": "CR-2 VERDICT: 229 violation(s) — MECHANICAL, the gate refuses; 7 exempt; 4 could-not-judge.; MECHANICAL RULE COUNTS: CR-2 229, CR-3 11, CR-4 0, R-4 31, R-5 61, R-53 310, R-54 105, R-55 20, R-60 11, R-61 4",
+			"command": "npx -y @vantageos/backend-doctor@0.14.0 ./convex <vantage-peers clean full checkout @acf6d156 (tree 3304d411, on 25fd72bd) on Boat (task k1768vhaqbsf7kvtb4z8xhx6818hg19t), deps installed; text report, no --json-evidence>",
+			"output_line": "CR-2 VERDICT: 227 violation(s) — MECHANICAL, the gate refuses; 7 exempt; 4 could-not-judge.; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 31, R-5 61, R-53 309, R-54 105, R-55 20, R-60 11, R-61 4",
 			"modules": {}
 		},
 		"R-54": {
