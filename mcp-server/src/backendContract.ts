@@ -148,7 +148,7 @@ export const MCP_CALLED_FUNCTIONS: readonly string[] = [
 	"oauth:listPersonalAgentChoices",
 	"oauth:patchClientScopeAndRefreshTokens",
 	"oauth:patchScopeProfileEmergency",
-	"oauth:provisionOrganization",
+	"oauth:provisionOrganizationAsService",
 	"oauth:putPersonCode",
 	"oauth:registerPublicClient",
 	"oauth:revokeAccessTokensForCode",

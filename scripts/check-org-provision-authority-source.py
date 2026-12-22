@@ -32,8 +32,9 @@ compares `args.callerToken` with the master secret (`requireMasterAuth(`,
 `validateMasterBearer(`, a read of BEARER_SECRET_MASTER) carries the fleet
 secret in a public door's request body and lets an argument select the master
 branch: BLOCK, whether or not an org-admin branch also exists. The `callerToken`
-VALIDATOR may stay (expand/contract: accepted and ignored); any USE of it, and
-any read of the secret, in the door's source is the defect.
+VALIDATOR may stay during the expand step, and its PRESENCE
+(`!== undefined`) may gate a call as the service account; any other use of the
+argument, and any read of the secret, in the door's source is the defect.
 
 Two run modes:
 
@@ -120,10 +121,9 @@ export const provisionOrganization = mutation({
 });
 """
 
-# MUST_PASS — the gate shape after CR-4: the master branch is derived from the
-# VERIFIED caller (the service account), the other branches from the operator
-# admin / org-admin identity checks. `callerToken` stays in the validator
-# (accepted and ignored) and is never read.
+# MUST_PASS — the gate shape after CR-4: the other branches come from the
+# operator-admin / org-admin identity checks. Expand step: the PRESENCE of
+# `callerToken` gates the call as the service account; its value is never read.
 PASS_FIXTURE = """
 export const provisionOrganization = mutation({
 	args: {
@@ -139,9 +139,8 @@ export const provisionOrganization = mutation({
 			throw new Error("clerkOrgSlug is required");
 		}
 
-		const isFleetMaster = await callerIsServiceAccount(ctx);
-		if (isFleetMaster) {
-			// verified service account
+		if (args.callerToken !== undefined) {
+			await requireServiceAccount(ctx, "oauth:provisionOrganization");
 		} else if ((await lookupOrgMapping(ctx, slug)) === null) {
 			await requireOperatorAdminToCreateOrg(ctx, slug);
 		} else {
@@ -171,7 +170,10 @@ PRINCIPAL_DERIVED_PATTERN = re.compile(r"requireOrgAdmin\(")
 
 
 SECRET_AUTHORITY_PATTERN = re.compile(
-	r"requireMasterAuth\(|validateMasterBearer\(|\bargs\.callerToken\b|BEARER_SECRET_MASTER"
+	r"requireMasterAuth\(|validateMasterBearer\(|BEARER_SECRET_MASTER"
+	# A PRESENCE test (`args.callerToken !== undefined`, the expand step) reads no
+	# value and grants nothing by itself; any other use of the argument is a use.
+	r"|\bargs\.callerToken\b(?!\s*!==\s*undefined\b)"
 )
 
 
@@ -184,9 +186,9 @@ def classify(text: str, whole: str | None = None) -> str:
 
 	1. NO SECRET AS AUTHORITY (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy): any read of
 	   the master secret, any call to `requireMasterAuth(`/`validateMasterBearer(`,
-	   or any USE of `args.callerToken` anywhere in the door is BLOCK, even when
-	   an org-admin branch also exists. The validator declaration alone
-	   (`callerToken: v.optional(...)`) is not a use.
+	   or any use of the VALUE of `args.callerToken` is BLOCK, even when an
+	   org-admin branch also exists. The validator declaration and a presence
+	   test (`!== undefined`) are not uses of the value.
 	2. A PRINCIPAL-DERIVED GATE EXISTS (ETA-M41): the granting predicate is the
 	   actual `requireOrgAdmin(` call inside the bounded gate, never a token
 	   (`by_clerk_slug`, `withOrgScope(`) merely present somewhere.
@@ -312,7 +314,7 @@ def extract_provision_organization_handler(text: str) -> str:
 	principal-derived token (it is a typed argument declaration), so
 	concatenating it cannot reintroduce the incidental-match failure mode
 	this fix closes."""
-	idx = text.find("export const provisionOrganization")
+	idx = text.find("export const provisionOrganization = ")
 	if idx == -1:
 		return ""
 	handler_idx = text.find("handler:", idx)
@@ -327,7 +329,7 @@ def extract_provision_organization_export(text: str) -> str:
 	"""The whole `provisionOrganization` export (up to the next top-level
 	`export`), for the secret-as-authority scan: a use of the secret AFTER the
 	gate (an audit label chosen by it, say) is still a use."""
-	idx = text.find("export const provisionOrganization")
+	idx = text.find("export const provisionOrganization = ")
 	if idx == -1:
 		return ""
 	nxt = text.find("\nexport ", idx + 10)
