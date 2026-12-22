@@ -23,6 +23,7 @@ import {
 	TEST_WEBHOOK_SECRET,
 	signGithubBody,
 } from "../../tests/lib/githubWebhookSignature";
+import { expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -412,6 +413,7 @@ describe("site 7: webhook routing refusals", () => {
 		const t = await makeWebhookT();
 		const res = await post(t, { action: "opened" });
 		expect(res.status).toBe(200);
+		await expectWebhookShortCircuit(res, "no repo");
 		expect(await res.text()).toBe("OK - no repo");
 		expect(await countOf(t, "_webhook", "webhook-no-repo")).toBe(1);
 		expect(await counts(t)).toEqual({ tasks: 0, missions: 0 });
@@ -423,6 +425,7 @@ describe("site 7: webhook routing refusals", () => {
 			action: "opened",
 			repository: { full_name: "acme/unknown" },
 		});
+		await expectWebhookShortCircuit(res, "unmapped repo");
 		expect(await res.text()).toBe("OK - unmapped repo");
 		expect(await countOf(t, "_webhook", "webhook-unmapped-repo")).toBe(1);
 		expect(await counts(t)).toEqual({ tasks: 0, missions: 0 });
@@ -434,6 +437,7 @@ describe("site 7: webhook routing refusals", () => {
 			action: "opened",
 			repository: { full_name: "acme/out-of-scope-repo" },
 		});
+		await expectWebhookShortCircuit(res, "repo out of scope");
 		expect(await res.text()).toBe("OK - repo out of scope");
 		expect(await countOf(t, "_webhook", "webhook-repo-out-of-scope")).toBe(1);
 		expect(await counts(t)).toEqual({ tasks: 0, missions: 0 });
@@ -476,6 +480,7 @@ describe("site 7: webhook routing refusals", () => {
 				user: { login: "someone" },
 			},
 		});
+		await expectWebhookShortCircuit(res, "mission exists");
 		expect(await res.text()).toBe("OK - mission exists");
 		expect(await countOf(t, "_webhook", "webhook-mission-exists")).toBe(1);
 		expect(await counts(t)).toEqual({ tasks: 0, missions: 1 });
