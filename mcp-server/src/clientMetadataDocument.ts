@@ -55,18 +55,19 @@ import { getDomain } from "tldts";
 import {
 	ipv6Groups,
 	isBlockedAddress,
+	PinnedRefusal,
 	type PinnedRequest,
 	type PinnedResponse,
-	PinnedRefusal,
 	pinnedExchange,
 	pinnedHttpsRequest,
 	pinnedResolveHost,
 } from "./pinnedRequest.js";
+import { LOOPBACK_HOSTS } from "./redirectUri.js";
 
+export type { PinnedRequest, PinnedResponse };
 // The address policy and the transport moved to ./pinnedRequest.ts, shared with
 // the MCP Events webhook sender. Re-exported so this module's surface is unchanged.
 export { isBlockedAddress };
-export type { PinnedRequest, PinnedResponse };
 
 /** This resolver's name for a refusal; the core's class, kept under its old name. */
 const Refused = PinnedRefusal;
@@ -260,7 +261,6 @@ const FORBIDDEN_REDIRECT_SCHEMES = new Set([
 	"blob:",
 	"about:",
 ]);
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 function validRedirectUri(uri: unknown): uri is string {
 	if (typeof uri !== "string" || uri.length === 0 || uri.length > 2048)

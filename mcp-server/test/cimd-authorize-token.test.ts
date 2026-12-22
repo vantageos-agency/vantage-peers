@@ -1272,6 +1272,15 @@ describe("a document client on a loopback address, with a run-time port", () => 
 		}
 	});
 
+	it("the list handed to the identity package is expanded by the client's kind", async () => {
+		const { redirectExpanderFor } = await import("../src/redirectUri.js");
+		const listed = "https://app.example.com/cb/*";
+		const presented = "https://app.example.com/cb/abc";
+		const expand = redirectExpanderFor(presented);
+		expect(expand([listed], "document")).toEqual([listed]);
+		expect(expand([listed], "registered")).toEqual([listed, presented]);
+	});
+
 	it("the loopback rule never applies to a plain-http host that is not loopback", () => {
 		expect(
 			redirectUriMatches(
