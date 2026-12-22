@@ -309,6 +309,7 @@ describe("okfBundleNode:importOkfBundle — master namespace", () => {
 		await t.mutation(internal.kbMutations.bindOrAssertStorageOwnership, {
 			storageId: storageId as Id<"_storage">,
 			orgId: "team-zen",
+			clerkOrgId: testClerkOrgId("team-zen"),
 		});
 		const result = await asOrg(t, "team-zen").action(IMPORT_REF, {
 			storageId,

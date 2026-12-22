@@ -153,6 +153,7 @@ async function world() {
 	await t.mutation(internal.kbMutations.bindOrAssertStorageOwnership, {
 		storageId,
 		orgId: A,
+		clerkOrgId: testClerkOrgId(A),
 	});
 	return { t, storageId };
 }

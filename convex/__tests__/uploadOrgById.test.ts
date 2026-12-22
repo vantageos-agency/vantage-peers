@@ -300,7 +300,14 @@ describe("after a rename, the file follows the organisation, not the name", () =
 				clerkOrgId: ID_B,
 			}),
 		).rejects.toThrow(/AUTH_STORAGE_NOT_OWNED/);
+	});
+
+	test("B cannot claim A's already bound file with a ticket of its own", async () => {
+		const t = await world();
+		await renameAThenBTakesItsName(t);
+		// The ticket first: a blob older than its ticket is refused before owner.
 		const { ticket } = await issue(t, ID_B, A);
+		const doc = await claimedBy(t, ID_A, "org-a-renamed");
 		await expect(claim(t, ID_B, doc, ticket)).rejects.toThrow(
 			/AUTH_STORAGE_NOT_OWNED/,
 		);
