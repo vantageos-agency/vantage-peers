@@ -686,6 +686,78 @@ describe("tenantOrgIdInvariant:count", () => {
 		});
 	});
 
+	test("fleet agent Pi beside a client agent pi with no org id: all four ways of naming it are unknown", async () => {
+		const t = createT();
+		await seedWorld(t); // the operator's "Pi"
+		const [clientPi] = await insertInto(t, "agents", [
+			{ orgSlug: ACME.slug, name: "pi", isActive: true, createdAt: 1 },
+		]);
+		const gone = await deletedAgentId(t);
+		await insertInto(t, "tasks", [
+			{ createdById: clientPi, createdBy: "pi" },
+			{ createdById: gone, createdBy: "pi" },
+		]);
+		await insertInto(t, "messages", [{ fromId: clientPi, from: "pi" }]);
+		await insertInto(t, "diary", [{ createdBy: "pi" }]);
+		const none = { fleet: 0, client: 0 };
+		expect((await walk(t, "tasks")).sum.unstamped).toEqual({
+			...none,
+			unknown: 2,
+		});
+		expect((await walk(t, "messages")).sum.unstamped).toEqual(UNKNOWN_ONE);
+		expect((await walk(t, "diary")).sum.unstamped).toEqual(UNKNOWN_ONE);
+	});
+
+	test("an INACTIVE operator mapping is not the operator", async () => {
+		const operator = (k: string, isActive: boolean) => ({
+			clerkOrgSlug: `op-${k}`,
+			clerkOrgId: `org_${k.toUpperCase()}`,
+			orgKind: "operator",
+			allowedOrchestrators: [],
+			scopes: ["view-own-tasks"],
+			displayName: `op-${k}`,
+			isActive,
+			createdAt: 1,
+		});
+		// alone: there is no operator, so the split refuses
+		const t = createT();
+		await insertInto(t, "client_org_mapping", [operator("old", false)]);
+		await insertInto(t, "tasks", [{ createdBy: "pi" }]);
+		await expect(t.query(count, { table: "tasks" })).rejects.toThrow(
+			/OPERATOR_ORG_NOT_ONE: .*operator org is "none"/,
+		);
+		// beside the active one: it does not make the operator ambiguous
+		const t2 = createT();
+		await seedWorld(t2);
+		await insertInto(t2, "client_org_mapping", [operator("old", false)]);
+		await insertInto(t2, "tasks", [{ createdBy: "pi" }]);
+		expect((await walk(t2, "tasks")).sum.unstamped).toEqual({
+			fleet: 1,
+			client: 0,
+			unknown: 0,
+		});
+	});
+
+	test("more agents than the read cap REFUSES: no split from a truncated read", async () => {
+		const t = createT();
+		await seedWorld(t);
+		await insertInto(
+			t,
+			"agents",
+			Array.from({ length: 2001 }, (_, i) => ({
+				orgSlug: ACME.slug,
+				clerkOrgId: ACME.id,
+				name: `filler-${i}`,
+				isActive: true,
+				createdAt: 1,
+			})),
+		);
+		await insertInto(t, "tasks", [{ createdBy: "pi" }]);
+		await expect(t.query(count, { table: "tasks" })).rejects.toThrow(
+			/SCAN_CAP_EXCEEDED: .*agents holds more than 2000/,
+		);
+	});
+
 	test("CONTROLS: no ID resolves by label; a resolvable ID beats the label; an empty ID is absent", async () => {
 		const t = createT();
 		const w = await seedWorld(t);
