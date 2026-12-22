@@ -8,6 +8,7 @@
  * Code reads a setting through {@link setting}, never through `process.env`
  * directly. The read is live (per call), because tests and `/health` rely on
  * the environment as it is now, not as it was at import.
+ * One exception: `src/auth.ts` reads CLERK_JWT_AUDIENCE directly (reason there).
  *
  * Start-up ({@link validateSettings}) refuses, with ONE message naming every
  * problem and never a value, when a REQUIRED setting is missing or a set

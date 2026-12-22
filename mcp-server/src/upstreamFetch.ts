@@ -68,11 +68,11 @@ export async function upstreamFetch(
 	upstream: string,
 	url: string,
 	init: RequestInit | undefined,
-	allowedOrigins: readonly string[],
+	declaredOrigins: readonly string[],
 	opts: { timeoutMs?: number; fetchImpl?: typeof fetch } = {},
 ): Promise<Response> {
 	const origin = canonicalOrigin(url);
-	if (origin === null || !allowedOrigins.includes(origin)) {
+	if (origin === null || !declaredOrigins.includes(origin)) {
 		throw new UpstreamError(upstream, "UPSTREAM_ORIGIN_NOT_ALLOWED");
 	}
 	const doFetch = opts.fetchImpl ?? globalThis.fetch;

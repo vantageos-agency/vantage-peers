@@ -59,14 +59,14 @@ export function allowedOrigins(
  */
 function admittedOrigin(
 	origin: string,
-	allowed: ReadonlySet<string>,
+	origins: ReadonlySet<string>,
 ): string | null {
 	const lowered = origin.trim().toLowerCase();
 	if (lowered === "" || lowered === "null") return null;
 	const canonical = canonicalOrigin(lowered);
 	// The raw value must BE an origin: a path, query or userinfo is not one.
 	if (canonical === null || canonical !== lowered) return null;
-	return allowed.has(canonical) ? canonical : null;
+	return origins.has(canonical) ? canonical : null;
 }
 
 /** Whether a PRESENT Origin value is admitted (see {@link admittedOrigin}). */
