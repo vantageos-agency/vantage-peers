@@ -82,10 +82,9 @@ import {
 } from "./lib/rosterIds";
 import {
 	fetchUnreadReceipts,
-	onePerInbox,
+	inboxKey,
 	ownsReceipt,
 	ownsSentMessage,
-	sameInbox,
 	rbacDenied,
 	resolveInboxReader,
 	taskVisibleTo,
@@ -1090,7 +1089,14 @@ async function sendMessageCore(
 			}
 		}
 
-		for (const recipient of onePerInbox(recipients)) {
+		// One receipt per inbox: the normalised spelling wins where both are named.
+		const byInbox = new Map<string, string>();
+		for (const recipient of recipients) {
+			const key = inboxKey(recipient);
+			if (!byInbox.has(key) || recipient === key) byInbox.set(key, recipient);
+		}
+
+		for (const recipient of byInbox.values()) {
 			// Determine if this is an instance target or role target
 			// A person is one inbox, never an instance: its subject is not split.
 			const isInstance = !isHumanActorName(recipient) && recipient.includes("-");
@@ -2236,7 +2242,7 @@ export const markAsRead = mutation({
 			}
 			if (
 				args.callerOrchestrator !== undefined &&
-				!sameInbox(receipt.recipient, args.callerOrchestrator)
+				inboxKey(receipt.recipient) !== inboxKey(args.callerOrchestrator)
 			) {
 				throw new ConvexError(
 					`RBAC_DENIED: ${args.callerOrchestrator} is not the recipient of receipt ${receiptId} — mark_as_read denied`,
