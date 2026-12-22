@@ -146,10 +146,6 @@
 			"disposition": "CONSERVER",
 			"reason": "CONSERVER migration marker read by lib/profileIds (index lookup vs whole-table fallback); written only by migrations/profileIdNormalisation:markComplete"
 		},
-		"profile_id_normalisation_originals": {
-			"disposition": "CONSERVER",
-			"reason": "CONSERVER original profile id values recorded by migrations/profileIdNormalisation:backfill and read only by its revert"
-		},
 		"recurringTasks": {
 			"disposition": "CONSERVER",
 			"reason": "live: served by MCP-public tool(s) create_recurring_task, list_recurring_tasks"
