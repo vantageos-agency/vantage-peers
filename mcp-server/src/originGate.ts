@@ -52,20 +52,29 @@ export function allowedOrigins(
 }
 
 /**
- * Whether a PRESENT Origin value is admitted. Exact match on the canonical
- * form: `https://claude.ai.evil.io`, `https://evil.io/claude.ai`,
- * `https://claude.ai/x`, `null` and the empty string are all refused.
+ * The canonical form of a PRESENT Origin value when it is admitted, or null.
+ * Exact match on that form: `https://claude.ai.evil.io`,
+ * `https://evil.io/claude.ai`, `https://claude.ai/x`, `null` and the empty
+ * string are all refused.
  */
+function admittedOrigin(
+	origin: string,
+	allowed: ReadonlySet<string>,
+): string | null {
+	const lowered = origin.trim().toLowerCase();
+	if (lowered === "" || lowered === "null") return null;
+	const canonical = canonicalOrigin(lowered);
+	// The raw value must BE an origin: a path, query or userinfo is not one.
+	if (canonical === null || canonical !== lowered) return null;
+	return allowed.has(canonical) ? canonical : null;
+}
+
+/** Whether a PRESENT Origin value is admitted (see {@link admittedOrigin}). */
 export function isOriginAllowed(
 	origin: string,
 	allowed: ReadonlySet<string> = allowedOrigins(),
 ): boolean {
-	const lowered = origin.trim().toLowerCase();
-	if (lowered === "" || lowered === "null") return false;
-	const canonical = canonicalOrigin(lowered);
-	// The raw value must BE an origin: a path, query or userinfo is not one.
-	if (canonical === null || canonical !== lowered) return false;
-	return allowed.has(canonical);
+	return admittedOrigin(origin, allowed) !== null;
 }
 
 /** Hono middleware: 403 on a present, unlisted Origin. Absent Origin passes. */
@@ -87,11 +96,12 @@ export function originGate(): MiddlewareHandler {
 }
 
 /**
- * The CORS `Access-Control-Allow-Origin` answer. The MCP route echoes an
- * allowed origin and answers nothing else; every other route keeps `*`
+ * The CORS `Access-Control-Allow-Origin` answer. The MCP route echoes the
+ * canonical form of an allowed origin (the form the gate compared, the one a
+ * browser accepts) and answers nothing else; every other route keeps `*`
  * (OAuth endpoints and discovery are called cross-origin by design).
  */
 export function corsOriginFor(origin: string, path: string): string {
 	if (!isMcpTransportPath(path)) return "*";
-	return origin !== "" && isOriginAllowed(origin) ? origin.trim() : "";
+	return admittedOrigin(origin, allowedOrigins()) ?? "";
 }

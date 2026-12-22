@@ -153,6 +153,14 @@ export const SETTINGS = [
 			"Ceiling of MCP requests per verified caller per 60 seconds (S-24).",
 	},
 	{
+		name: "OPENAI_APPS_CHALLENGE",
+		kind: "string",
+		required: false,
+		secret: false,
+		description:
+			"OpenAI apps domain-verification token, served publicly at /.well-known/openai-apps-challenge. Unset or blank: 404.",
+	},
+	{
 		name: "PORT",
 		kind: "int",
 		required: false,
