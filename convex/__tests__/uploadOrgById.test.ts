@@ -26,10 +26,7 @@ const EXPORT = "okfBundleNode:exportOkfBundle" as any;
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
-		([path]) =>
-			!path.includes("ragSync") &&
-			!path.includes("search") &&
-			!path.includes("backfill_"),
+		([path]) => !path.includes("ragSync") && !path.includes("search"),
 	),
 );
 const createT = () => convexTest(schema, modules);
@@ -426,6 +423,48 @@ describe.each([
 		// KNOWN LIMIT of the age rule: B's mapping predates the row and a rename
 		// leaves no date, so an old row cannot tell that B took the name later.
 		await expect(assertClaimed(t, storageId, ID_B)).resolves.toBeNull();
+	});
+});
+
+describe("the ID backfill stamps old kbUploads rows", () => {
+	const run = (t: T, dryRun?: boolean) =>
+		t.mutation(internal.migrations.backfill_org_clerk_id.run, {
+			table: "kbUploads",
+			...(dryRun === undefined ? {} : { dryRun }),
+		});
+
+	test("dry run by default, then the stamp, never past the age check", async () => {
+		const t = await world();
+		vi.advanceTimersByTime(60_000);
+		const resolvable = await oldRow(t, A);
+		const unresolvable = await oldRow(t, "org-late");
+		vi.advanceTimersByTime(60_000);
+		await addMapping(t, "org-late", testClerkOrgId("org-late"));
+
+		expect(await run(t)).toMatchObject({
+			dryRun: true,
+			toFill: 1,
+			filled: 0,
+			undecidableByReason: { mappingNewerThanRow: 1 },
+		});
+		expect((await uploadsOf(t)).map((r) => r.clerkOrgId)).toEqual([
+			undefined,
+			undefined,
+		]);
+
+		expect(await run(t, false)).toMatchObject({ toFill: 1, filled: 1 });
+		const byId = new Map(
+			(await uploadsOf(t)).map((r) => [r.storageId, r.clerkOrgId]),
+		);
+		expect(byId.get(resolvable)).toBe(ID_A);
+		expect(byId.get(unresolvable)).toBeUndefined();
+
+		// Once stamped, the file follows the organisation: the known limit is gone.
+		await renameAThenBTakesItsName(t);
+		await expect(assertClaimed(t, resolvable, ID_A)).resolves.toBeNull();
+		await expect(assertClaimed(t, resolvable, ID_B)).rejects.toThrow(
+			/AUTH_STORAGE_NOT_OWNED/,
+		);
 	});
 });
 
