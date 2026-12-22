@@ -48,7 +48,7 @@ import type { DatabaseReader } from "../_generated/server";
 import { internalMutation, internalQuery } from "../_generated/server";
 import { normalizeOrchestratorId } from "../_helpers/normalizeOrchestratorId";
 import { isHumanActorName } from "../lib/humanActor";
-import { findOperatorOrg } from "../lib/operatorOrg";
+import { requireOperatorOrgId } from "../lib/operatorOrg";
 
 export const FLEET_STAMP_TABLES = [
 	"memories",
@@ -99,12 +99,7 @@ type Resolver = {
 };
 
 async function loadResolver(db: DatabaseReader, door: string): Promise<Resolver> {
-	const operator = await findOperatorOrg(db);
-	if (operator.kind !== "one" || operator.clerkOrgId === undefined) {
-		throw new ConvexError(
-			`${door}: expected exactly one active operator organisation (orgKind "operator") carrying a permanent org ID; found ${operator.kind}${operator.kind === "one" ? " without an ID" : ""}. Refusing the run.`,
-		);
-	}
+	const operatorOrgId = await requireOperatorOrgId(db, door);
 	const agents = await db.query("agents").take(AGENT_READ_CAP + 1);
 	if (agents.length > AGENT_READ_CAP) {
 		throw new ConvexError(
@@ -118,7 +113,7 @@ async function loadResolver(db: DatabaseReader, door: string): Promise<Resolver>
 		const key = normalizeOrchestratorId(a.name);
 		orgIdsByName.set(key, [...(orgIdsByName.get(key) ?? []), a.clerkOrgId]);
 	}
-	return { operatorOrgId: operator.clerkOrgId, orgIdOfAgentId, orgIdsByName };
+	return { operatorOrgId, orgIdOfAgentId, orgIdsByName };
 }
 
 type Verdict = "stamped" | "slugOnly" | "fleet" | "teamNamespace" | "unattributed";
@@ -156,7 +151,7 @@ function classify(
 	return orgIds.length === 1 && inOperatorOrg(r, orgIds[0]) ? "fleet" : "unattributed";
 }
 
-function pageSizeOf(n: number | undefined): number {
+export function pageSizeOf(n: number | undefined): number {
 	if (n === undefined || !Number.isFinite(n)) return DEFAULT_PAGE_SIZE;
 	return Math.min(Math.max(Math.floor(n), 1), MAX_PAGE_SIZE);
 }

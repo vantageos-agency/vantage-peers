@@ -13,6 +13,7 @@ import {
 	type OrgRef,
 	findOperatorOrg as packageFindOperatorOrg,
 } from "@vantageos/cloud-identity";
+import { ConvexError } from "convex/values";
 import type { DatabaseReader } from "../_generated/server";
 import { orgMappingLookups } from "./authOrgMapping";
 
@@ -100,4 +101,21 @@ export async function fleetOperatorRef(
 	const op = await findOperatorOrg(db);
 	if (op.kind !== "one") return undefined;
 	return { id: op.clerkOrgId, label: op.slug };
+}
+
+/**
+ * The operator org's permanent ID, or a refusal naming the door: a migration that
+ * cannot say which org is the fleet's decides nothing.
+ */
+export async function requireOperatorOrgId(
+	db: DatabaseReader,
+	door: string,
+): Promise<string> {
+	const operator = await findOperatorOrg(db);
+	if (operator.kind !== "one" || operator.clerkOrgId === undefined) {
+		throw new ConvexError(
+			`${door}: expected exactly one active operator organisation (orgKind "operator") carrying a permanent org ID; found ${operator.kind}${operator.kind === "one" ? " without an ID" : ""}. Refusing the run.`,
+		);
+	}
+	return operator.clerkOrgId;
 }
