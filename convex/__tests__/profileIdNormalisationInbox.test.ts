@@ -5,7 +5,7 @@
 // typed and the normalised spelling. A station named "Nadia" receives its mail,
 // and nobody receives mail that is not theirs.
 
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
@@ -19,6 +19,18 @@ const modules = Object.fromEntries(
 );
 const createT = () => convexTest(schema, modules);
 type T = ReturnType<typeof createT>;
+
+// The modules this file calls are loaded lazily by convex-test: loaded here, so
+// the first test does not pay for it inside its own time limit.
+beforeAll(async () => {
+	await Promise.all(
+		[
+			"../messages.ts",
+			"../profiles.ts",
+			"../migrations/profileIdNormalisation.ts",
+		].map((file) => modules[file]()),
+	);
+}, 60_000);
 
 const asMaster = (t: T) =>
 	t.withIdentity({ subject: "test-service-account-user-id" });

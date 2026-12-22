@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
@@ -23,6 +23,18 @@ const modules = Object.fromEntries(
 );
 const createT = () => convexTest(schema, modules);
 type T = ReturnType<typeof createT>;
+
+// The modules this file calls are loaded lazily by convex-test: loaded here, so
+// the first test does not pay for it inside its own time limit.
+beforeAll(async () => {
+	await Promise.all(
+		[
+			"../messages.ts",
+			"../profiles.ts",
+			"../migrations/profileIdNormalisation.ts",
+		].map((file) => modules[file]()),
+	);
+}, 60_000);
 
 const SEAT_ORG = "seat-org";
 const asMaster = (t: T) =>
