@@ -16,7 +16,11 @@ import type { OrgScope } from "./auth";
 import { lookupOrgMapping } from "./authOrgMapping";
 import { memberActorOf } from "./humanActor";
 import { operatorClerkOrgId } from "./operatorOrg";
-import { clerkOrgIdForSlug } from "./orgClerkId";
+import {
+	clerkOrgIdForSlug,
+	ORG_ID_COLUMNS,
+	requireOrgStamp,
+} from "./orgClerkId";
 
 /** The org label of a `team/<label>[/...]` namespace, or null for any other namespace. */
 export function teamLabelOfNamespace(namespace: string): string | null {
@@ -66,7 +70,8 @@ export async function stampOfNamespace(
  * The tenant stamp of a row a memory-table door is about to write (memories and
  * episodes are the same table, so the same stamp): a member's row carries its
  * own permanent org ID (a member with none could never read the row back and is
- * refused); the master's row carries the ID of the org its team namespace names.
+ * refused); the master's row carries the ID of the org its team namespace names,
+ * and is refused when that organisation has none.
  *
  * The master/member split is the package's `hasFleetRead`.
  */
@@ -82,10 +87,18 @@ export async function memoryStampForWrite(
 	if (hasFleetRead(scope)) {
 		// A team namespace names its org; any other namespace is the fleet's own, and
 		// a fleet-master row carries the operator organisation's ID (never unstamped).
-		return (
-			(await stampOfNamespace(ctx, namespace)) ??
-			(await operatorClerkOrgId(ctx.db))
-		);
+		const named = (await stampOfNamespace(ctx, namespace)) || undefined;
+		const label = teamLabelOfNamespace(namespace);
+		// A known organisation with no ID: the operator's would file its row as the
+		// fleet's, so nothing is written (as the ingest and import doors do).
+		if (
+			named === undefined &&
+			label !== null &&
+			(await lookupOrgMapping(ctx, label))
+		) {
+			requireOrgStamp(ORG_ID_COLUMNS, label, undefined, door);
+		}
+		return named ?? (await operatorClerkOrgId(ctx.db));
 	}
 	if (scope.orgClerkId === undefined) {
 		throw new ConvexError(

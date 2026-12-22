@@ -1706,6 +1706,7 @@ interface ScopeProfileFields {
 	namespaceReadPrefixes: string[];
 	namespaceWritePrefixes: string[];
 	clerkOrgSlug: string | undefined;
+	clerkOrgId: string | undefined;
 }
 
 /**
@@ -1736,16 +1737,24 @@ async function walkClientTokensPage(
 	let refreshSeen = 0;
 	let refreshTouched = 0;
 
-	// The org columns of the target profile. Null: it names an organisation with
-	// no permanent ID, so its tokens are left as they are and counted.
+	// The org columns of the target profile: the ID it stores, never one found from
+	// its name, which another organisation may hold by now; the label read by that
+	// ID, as the mint does. Null: it names an organisation and stores no ID, so its
+	// tokens are left as they are and counted.
+	const target = walk.op === "retarget_scope" ? walk.profile : null;
+	const targetId = target?.clerkOrgId || undefined;
+	const targetMapping =
+		targetId === undefined
+			? null
+			: await lookupOrgMapping(ctx, { clerkOrgId: targetId });
 	const walkStamp =
-		walk.op === "retarget_scope" && walk.profile !== null
-			? orgStampOrNull(
+		target === null
+			? {}
+			: orgStampOrNull(
 					CLERK_SLUG_COLUMNS,
-					walk.profile.clerkOrgSlug,
-					await clerkOrgIdForSlug(ctx, walk.profile.clerkOrgSlug),
-				)
-			: {};
+					targetMapping?.clerkOrgSlug ?? target.clerkOrgSlug,
+					targetId,
+				);
 	let unstampable = 0;
 
 	if (!state.accessDone) {
@@ -1895,6 +1904,7 @@ export const continueClientTokenWalk = internalMutation({
 				namespaceReadPrefixes: row.namespaceReadPrefixes,
 				namespaceWritePrefixes: row.namespaceWritePrefixes,
 				clerkOrgSlug: row.clerkOrgSlug,
+				clerkOrgId: row.clerkOrgId,
 			};
 		}
 		const r = await walkClientTokensPage(
@@ -2249,7 +2259,7 @@ export const patchClientScopeAndRefreshTokens = mutation({
 		}
 
 		// Refused before any write: a retarget never writes a slug without its ID.
-		requireOrgStamp(CLERK_SLUG_COLUMNS, newProfile.clerkOrgSlug, await clerkOrgIdForSlug(ctx, newProfile.clerkOrgSlug), "oauth:patchClientScope");
+		requireOrgStamp(CLERK_SLUG_COLUMNS, newProfile.clerkOrgSlug, newProfile.clerkOrgId || undefined, "oauth:patchClientScope");
 
 		const previousScopeProfile = client.scopeProfile;
 		const now = Date.now();
@@ -2269,6 +2279,7 @@ export const patchClientScopeAndRefreshTokens = mutation({
 			namespaceReadPrefixes: newProfile.namespaceReadPrefixes,
 			namespaceWritePrefixes: newProfile.namespaceWritePrefixes,
 			clerkOrgSlug: newProfile.clerkOrgSlug,
+			clerkOrgId: newProfile.clerkOrgId,
 		};
 		const first = await walkClientTokensPage(
 			ctx,
