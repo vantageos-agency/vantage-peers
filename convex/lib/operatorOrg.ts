@@ -114,7 +114,7 @@ export async function requireOperatorOrgId(
 	const operator = await findOperatorOrg(db);
 	if (operator.kind !== "one" || operator.clerkOrgId === undefined) {
 		throw new ConvexError(
-			`${door}: expected exactly one active operator organisation (orgKind "operator") carrying a permanent org ID; found ${operator.kind}${operator.kind === "one" ? " without an ID" : ""}. Refusing the run.`,
+			`OPERATOR_ORG_NOT_ONE: ${door}: expected exactly one active operator organisation (orgKind "operator") carrying a permanent org ID; found ${operator.kind}${operator.kind === "one" ? " without an ID" : ""}. Refusing the run.`,
 		);
 	}
 	return operator.clerkOrgId;

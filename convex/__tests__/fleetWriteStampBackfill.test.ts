@@ -190,7 +190,7 @@ describe("backfill", () => {
 		});
 		await expect(
 			t.mutation(internal.migrations.fleetWriteStamp.run, { table: "memories" }),
-		).rejects.toThrow(/operator/);
+		).rejects.toThrow(/OPERATOR_ORG_NOT_ONE/);
 	});
 });
 
