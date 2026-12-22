@@ -219,7 +219,9 @@ async function refusalText(call: Promise<unknown>): Promise<string> {
 }
 
 describe("provisionOrganizationAsService — the fleet service account only", () => {
-	const REFUSED: Array<[string, Record<string, unknown> | null]> = [
+	const REFUSED: Array<
+		[string, ReturnType<typeof adminOf> | { subject: string } | null]
+	> = [
 		["an anonymous caller", null],
 		["an org admin", adminOf("gate-home")],
 		["an operator admin", adminOf("gate-operator")],
