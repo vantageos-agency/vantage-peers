@@ -661,6 +661,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "331814f5c4be81ad67c411356c1b8f004fa3f42d",
             # CR-2 230 -> 229 and CR-4 1 -> 0, provisionOrganizationAsService (PR #1922), measured with 0.14.0 at tree dc607b43 (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy)
             "dc607b43467b0fe4df22e6602224e6412b66f19b",
+            # CR-2 229 -> 227 and R-53 310 -> 309, client_org_mapping read through one adapter function, measured with 0.14.0 at tree 3304d411 (task k1768vhaqbsf7kvtb4z8xhx6818hg19t)
+            "3304d41116733e33bfc1855599bd63696ef2d5a5",
         }
         line = entry["output_line"]
         # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as
