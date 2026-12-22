@@ -1028,15 +1028,16 @@ async function sendMessageCore(
 			if (rawParts.length === 0) {
 				bounce("no-recipient");
 			}
-			// Each part, under the id its profile is stored under.
-			const deliverTo: string[] = [];
+			// Per part: the id its profile is stored under (a person has none). The
+			// receipt carries that id.
+			const storedIds: Array<string | undefined> = [];
 			for (const part of rawParts) {
+				const at = storedIds.push(undefined) - 1;
 				if (part === args.from) continue; // sender excluding itself never needs to resolve
 				if (isHumanActorName(part)) {
 					// A PERSON ("user:<subject>"): addressable by an agent of the
 					// SAME org only, never by role or profile.
 					await requirePersonRecipientInOrg(ctx, reach, part);
-					deliverTo.push(part);
 					continue;
 				}
 				let roleRow: Doc<"profiles"> | null = null;
@@ -1052,7 +1053,7 @@ async function sendMessageCore(
 						.order("desc")
 						.first();
 					if (roleRow !== null || instanceRow !== null) {
-						deliverTo.push(key);
+						storedIds[at] = key;
 						break;
 					}
 				}
@@ -1079,7 +1080,9 @@ async function sendMessageCore(
 				}
 			}
 
-			recipients = deliverTo.filter((s) => s !== args.from);
+			recipients = rawParts
+				.map((s, i) => storedIds[i] ?? s)
+				.filter((s) => s !== args.from);
 			if (recipients.length === 0) {
 				bounce("only-self");
 			}
