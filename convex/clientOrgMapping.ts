@@ -513,13 +513,7 @@ export const seedSeatAgents = internalMutation({
 			);
 		}
 		// The seats carry the organisation's slug, so they need its permanent ID.
-		const seatStamp = await requireOrgStamp(
-			ctx,
-			ORG_SLUG_COLUMNS,
-			mapping.clerkOrgSlug,
-			"clientOrgMapping:seedSeatAgents",
-			mapping.clerkOrgId,
-		);
+		const seatStamp = requireOrgStamp(ORG_SLUG_COLUMNS, mapping.clerkOrgSlug, mapping.clerkOrgId, "clientOrgMapping:seedSeatAgents");
 		const clerkOrgId = seatStamp.clerkOrgId;
 		const ids: Id<"agents">[] = [];
 		for (const name of args.names) {

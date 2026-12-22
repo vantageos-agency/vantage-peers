@@ -68,12 +68,7 @@ import { agentChoicesFor, applyAgentChoice } from "./lib/personalAgentChoice";
 import { requireId } from "./lib/ids";
 import { DEFAULT_MEMBER_SCOPES } from "./lib/memberScopes";
 import { upsertAdminMembership } from "./orgMembership";
-import {
-	CLERK_ORG_ID_PATTERN,
-	CLERK_SLUG_COLUMNS,
-	orgStampOrNull,
-	requireOrgStamp,
-} from "./lib/orgClerkId";
+import { clerkOrgIdForSlug, CLERK_ORG_ID_PATTERN, CLERK_SLUG_COLUMNS, orgStampOrNull, requireOrgStamp } from "./lib/orgClerkId";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared auth helper — service-account identity gate for the OAuth admin and
@@ -377,12 +372,7 @@ export const upsertScopeProfile = internalMutation({
 		// (scopeProfileShape has no id field). A profile naming none yields no
 		// org key, so a patch leaves both stored columns as they are.
 		const { clerkOrgSlug, ...profileFields } = profile;
-		const orgStamp = await requireOrgStamp(
-			ctx,
-			CLERK_SLUG_COLUMNS,
-			clerkOrgSlug,
-			"oauth:upsertScopeProfile",
-		);
+		const orgStamp = requireOrgStamp(CLERK_SLUG_COLUMNS, clerkOrgSlug, await clerkOrgIdForSlug(ctx, clerkOrgSlug), "oauth:upsertScopeProfile");
 		const now = Date.now();
 		const actorTokenHash = await sha256Hex("internal:oauth:upsertScopeProfile");
 
@@ -1742,7 +1732,11 @@ async function walkClientTokensPage(
 	// no permanent ID, so its tokens are left as they are and counted.
 	const walkStamp =
 		walk.op === "retarget_scope" && walk.profile !== null
-			? await orgStampOrNull(ctx, CLERK_SLUG_COLUMNS, walk.profile.clerkOrgSlug)
+			? orgStampOrNull(
+					CLERK_SLUG_COLUMNS,
+					walk.profile.clerkOrgSlug,
+					await clerkOrgIdForSlug(ctx, walk.profile.clerkOrgSlug),
+				)
 			: {};
 	let unstampable = 0;
 
@@ -2236,12 +2230,7 @@ export const patchClientScopeAndRefreshTokens = mutation({
 		}
 
 		// Refused before any write: a retarget never writes a slug without its ID.
-		await requireOrgStamp(
-			ctx,
-			CLERK_SLUG_COLUMNS,
-			newProfile.clerkOrgSlug,
-			"oauth:patchClientScope",
-		);
+		requireOrgStamp(CLERK_SLUG_COLUMNS, newProfile.clerkOrgSlug, await clerkOrgIdForSlug(ctx, newProfile.clerkOrgSlug), "oauth:patchClientScope");
 
 		const previousScopeProfile = client.scopeProfile;
 		const now = Date.now();

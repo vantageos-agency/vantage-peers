@@ -109,6 +109,7 @@ function makeResolver(checker: ts.TypeChecker) {
 	function typeState(type: ts.Type): State {
 		if (type.flags & OPAQUE) return "unknown";
 		const members = type.isUnion() ? type.types : [type];
+		if (members.every((m) => m.flags & NULLISH)) return "undef";
 		return members.some((m) => m.flags & (NULLISH | OPAQUE)) ? "maybe" : "sure";
 	}
 
@@ -498,7 +499,7 @@ const SEPARATE =
 
 // The writes that can set a slug without its ID, one site each. Any other fails.
 const SELF_HOST_NAME_ONLY =
-	"Name-only write, possible on self-host alone (no operator organisation): `requireNamespaceOrgStamp` refuses it everywhere else. Pinned by okfImportNameOnly.test.ts.";
+	"Name-only write, possible on self-host alone (no operator organisation): `namespaceOrgStamp` refuses it everywhere else. Pinned by okfImportNameOnly.test.ts.";
 const NAMED_SPLITS = new Map<string, string>([
 	[
 		"oauth.ts::mintAccessToken::oauth_access_tokens",

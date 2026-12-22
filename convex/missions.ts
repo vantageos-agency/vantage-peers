@@ -417,15 +417,7 @@ export const create = mutation({
 			...(actor !== undefined ? { lastActedBy: actor } : {}),
 			createdAt: now,
 			updatedAt: now,
-			...(await requireOrgStamp(
-				ctx,
-				ORG_ID_COLUMNS,
-				scope.isMaster ? undefined : (scope.orgSlug as string),
-				"missions:create",
-				scope.isMaster
-					? await fleetWriteClerkOrgId(ctx.db, scope.isMaster)
-					: scope.orgClerkId,
-			)),
+			...(requireOrgStamp(ORG_ID_COLUMNS, scope.isMaster ? undefined : (scope.orgSlug as string), scope.isMaster ? await fleetWriteClerkOrgId(ctx.db, scope.isMaster) : scope.orgClerkId, "missions:create")),
 		});
 	},
 });

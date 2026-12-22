@@ -15,18 +15,20 @@
 // follow-up that retires this helper.
 //
 // A row that carries an organisation's slug or label also carries its permanent
-// ID, or the write is refused (task k1768vhaqbsf7kvtb4z8xhx6818hg19t):
-// `requireOrgStamp` answers both columns or throws a typed code, `orgStampOrNull`
-// answers both columns or null (a cron or a migration skips the row). A row with
-// neither is a fleet row and stays allowed. An absent id is never invented.
+// ID, or the write is refused (task k1768vhaqbsf7kvtb4z8xhx6818hg19t). The ID is
+// resolved by the caller (its scope, its parent row, or `clerkOrgIdForSlug`);
+// `requireOrgStamp` and `orgStampOrNull` only pair the two, and read nothing:
+// both columns, neither slug, or a refusal (null for a cron, a walk or a
+// migration, which skip the row). A row with neither is a fleet row and stays
+// allowed. An absent id is never invented.
 //
-// `clerkOrgIdForSlug` is the bare lookup: it answers `undefined` for a mapping
-// with no `clerkOrgId`, so it is never the value written beside a slug.
+// `clerkOrgIdForSlug` is the bare lookup: it answers `undefined` for an
+// organisation with no known permanent ID, so it is never written beside a slug
+// without one of the two helpers.
 
 import { ConvexError } from "convex/values";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { lookupOrgMapping } from "./authOrgMapping";
-import { findOperatorOrg } from "./operatorOrg";
 
 export const CLERK_ORG_ID_PATTERN = /^org_[A-Za-z0-9]+$/;
 
@@ -68,119 +70,68 @@ export type OrgStamp<S extends string, I extends string> =
 	| FullOrgStamp<S, I>
 	| (Partial<Record<S, undefined>> & Partial<Record<I, string>>);
 
-async function readStamp<S extends string, I extends string>(
-	ctx: QueryCtx | MutationCtx,
+/** The stamp, or null when the slug has no known permanent ID. */
+export function orgStampOrNull<S extends string, I extends string>(
 	cols: Columns<S, I>,
 	slug: string | null | undefined,
-	known: string | undefined,
-): Promise<
-	| { stamp: OrgStamp<S, I>; refusal?: undefined }
-	| { stamp?: undefined; refusal: "unmapped" | "no-id" }
-> {
+	id: string | undefined,
+): OrgStamp<S, I> | null {
 	if (slug === null || slug === undefined) {
-		const idOnly = known === undefined ? {} : { [cols.id]: known };
-		return { stamp: idOnly as OrgStamp<S, I> };
+		const idOnly = id === undefined ? {} : { [cols.id]: id };
+		return idOnly as OrgStamp<S, I>;
 	}
-	let id = known;
-	if (id === undefined) {
-		const mapping = await lookupOrgMapping(ctx, slug);
-		if (mapping === null || mapping === undefined) {
-			return { refusal: "unmapped" };
-		}
-		id = mapping.clerkOrgId;
-	}
-	if (id === undefined) return { refusal: "no-id" };
-	return {
-		stamp: { [cols.slug]: slug, [cols.id]: id } as FullOrgStamp<S, I>,
-	};
-}
-
-/** The stamp, or null when the slug cannot be written with its ID. */
-export async function orgStampOrNull<S extends string, I extends string>(
-	ctx: QueryCtx | MutationCtx,
-	cols: Columns<S, I>,
-	slug: string | null | undefined,
-	known?: string,
-): Promise<OrgStamp<S, I> | null> {
-	return (await readStamp(ctx, cols, slug, known)).stamp ?? null;
+	if (id === undefined) return null;
+	return { [cols.slug]: slug, [cols.id]: id } as FullOrgStamp<S, I>;
 }
 
 /**
- * The stamp, or a typed refusal naming the door: `ORG_NOT_FOUND` when no mapping
- * holds the slug, `ORG_MAPPING_NOT_FOUND` when the mapping has no permanent ID.
+ * The stamp, or `ORG_MAPPING_NOT_FOUND` naming the door: no permanent ID is known
+ * for this organisation (no mapping holds the slug, or its mapping has no ID).
  */
 export function requireOrgStamp<S extends string, I extends string>(
-	ctx: QueryCtx | MutationCtx,
 	cols: Columns<S, I>,
 	slug: string,
+	id: string | undefined,
 	door: string,
-	known?: string,
-): Promise<FullOrgStamp<S, I>>;
+): FullOrgStamp<S, I>;
 export function requireOrgStamp<S extends string, I extends string>(
-	ctx: QueryCtx | MutationCtx,
 	cols: Columns<S, I>,
 	slug: string | null | undefined,
+	id: string | undefined,
 	door: string,
-	known?: string,
-): Promise<OrgStamp<S, I>>;
-export async function requireOrgStamp<S extends string, I extends string>(
-	ctx: QueryCtx | MutationCtx,
+): OrgStamp<S, I>;
+export function requireOrgStamp<S extends string, I extends string>(
 	cols: Columns<S, I>,
 	slug: string | null | undefined,
+	id: string | undefined,
 	door: string,
-	known?: string,
-): Promise<OrgStamp<S, I>> {
-	const read = await readStamp(ctx, cols, slug, known);
-	if (read.stamp !== undefined) return read.stamp;
-	const code =
-		read.refusal === "unmapped" ? "ORG_NOT_FOUND" : "ORG_MAPPING_NOT_FOUND";
+): OrgStamp<S, I> {
+	const stamp = orgStampOrNull(cols, slug, id);
+	if (stamp !== null) return stamp;
 	throw new ConvexError(
-		`${code}: a row naming organisation "${slug}" needs its permanent org ID — ${JSON.stringify({ orgSlug: slug, door, reason: read.refusal })}`,
+		`ORG_MAPPING_NOT_FOUND: no permanent ID is known for organisation "${slug}", so no row naming it is written — ${JSON.stringify({ orgSlug: slug, door })}`,
 	);
 }
 
 /**
- * For a row with no slug column (a memory): refuse when the namespace's team
- * label is the slug of an organisation whose mapping has no permanent ID, as
- * that row would belong to it and carry nothing to be read back by.
+ * The stamp of an imported row whose `orgId` is its namespace's segment, decided
+ * from what the import door read. A known organisation gets both columns, or is
+ * refused without an ID. A segment naming none is written as the name alone ONLY
+ * where no operator organisation exists (self-host); otherwise `ORG_NOT_FOUND`.
  */
-export async function refuseUnstampableTeamLabel(
-	ctx: QueryCtx | MutationCtx,
-	label: string | null,
-	door: string,
-): Promise<void> {
-	if (label === null) return;
-	const byId = await lookupOrgMapping(ctx, { clerkOrgId: label });
-	if (byId?.clerkOrgId !== undefined) return;
-	if (!(await lookupOrgMapping(ctx, label))) return;
-	await requireOrgStamp(ctx, ORG_ID_COLUMNS, label, door);
-}
-
-/**
- * The stamp of an imported row whose `orgId` is its namespace's segment, whatever
- * the prefix (`team/<x>`, `project/<x>`). A known organisation is stamped with
- * both columns, or refused without an ID. A segment naming none is written as the
- * name alone ONLY where no operator organisation exists (self-host); with one, or
- * when that cannot be decided, it is refused `ORG_NOT_FOUND`.
- */
-export async function requireNamespaceOrgStamp(
-	ctx: QueryCtx | MutationCtx,
+export function namespaceOrgStamp(
 	segment: string | undefined,
+	read: { id: string | undefined; known: boolean; selfHost: boolean },
 	door: string,
-): Promise<
+):
 	| FullOrgStamp<"orgId", "clerkOrgId">
-	| { orgId?: string; clerkOrgId?: undefined }
-> {
+	| { orgId?: string; clerkOrgId?: undefined } {
 	if (segment === undefined) return {};
-	const byId = await lookupOrgMapping(ctx, { clerkOrgId: segment });
-	if (byId?.clerkOrgId !== undefined) {
-		return { orgId: segment, clerkOrgId: byId.clerkOrgId };
+	if (read.id === undefined && !read.known) {
+		if (read.selfHost) return { orgId: segment };
+		throw new ConvexError(
+			`ORG_NOT_FOUND: namespace segment "${segment}" names no organisation — ${JSON.stringify({ orgSlug: segment, door })}`,
+		);
 	}
-	if (
-		!(await lookupOrgMapping(ctx, segment)) &&
-		(await findOperatorOrg(ctx.db)).kind === "none"
-	) {
-		return { orgId: segment };
-	}
-	return await requireOrgStamp(ctx, ORG_ID_COLUMNS, segment, door);
+	return requireOrgStamp(ORG_ID_COLUMNS, segment, read.id, door);
 }

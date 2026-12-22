@@ -339,15 +339,7 @@ export const write = mutation({
 			createdAt: now,
 			// R-52 tenant stamp, derived from the verified scope. A master write is
 			// fleet-owned: it carries the operator organisation's permanent ID.
-			...(await requireOrgStamp(
-				ctx,
-				ORG_ID_COLUMNS,
-				tenantScope.isMaster ? undefined : tenantScope.orgSlug,
-				"diary:write",
-				tenantScope.isMaster || tenantScope.orgSlug === null
-					? fleetClerkOrgId
-					: tenantScope.orgClerkId,
-			)),
+			...(requireOrgStamp(ORG_ID_COLUMNS, tenantScope.isMaster ? undefined : tenantScope.orgSlug, tenantScope.isMaster || tenantScope.orgSlug === null ? fleetClerkOrgId : tenantScope.orgClerkId, "diary:write")),
 		});
 	},
 });

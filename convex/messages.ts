@@ -73,7 +73,11 @@ import {
 	rowInOrg,
 	rowInTenantOrgs,
 } from "./lib/messageTenant";
-import { requireOrgStamp, TENANT_ID_COLUMNS } from "./lib/orgClerkId";
+import {
+	clerkOrgIdForSlug,
+	requireOrgStamp,
+	TENANT_ID_COLUMNS,
+} from "./lib/orgClerkId";
 import { fleetOperatorSlug } from "./lib/operatorOrg";
 import {
 	agentListedAsCoordinator,
@@ -781,10 +785,10 @@ async function sendMessageCore(
 		// Permanent Clerk org id of the derived tenant (Pi ruling (d)), read from the
 		// tenant's mapping row; the slug above stays the label.
 		// A tenant named by slug is written with its permanent ID or not at all.
-		const tenantStamp = await requireOrgStamp(
-			ctx,
+		const tenantStamp = requireOrgStamp(
 			TENANT_ID_COLUMNS,
 			derivedTenantId,
+			await clerkOrgIdForSlug(ctx, derivedTenantId),
 			SEND_DOOR,
 		);
 		const messageId = await ctx.db.insert("messages", {

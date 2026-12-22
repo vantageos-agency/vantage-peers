@@ -1,4 +1,4 @@
-import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
+import { clerkOrgIdForSlug, ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 // convex-strict-mode-doc-type-import-needed-when-refactoring-list-query-from-early-return-to-accumulator-post-filter
@@ -149,13 +149,7 @@ export const upsertFromGitHub = internalMutation({
 		// copied from the server's own row, never from the webhook payload.
 		// A mapping naming an org by slug needs its permanent ID: without one the
 		// event is refused (the webhook answers 500 and nothing is written).
-		const mappedStamp = await requireOrgStamp(
-			ctx,
-			ORG_ID_COLUMNS,
-			mapping?.orgId,
-			"issues:upsertFromGitHub",
-			mapping?.clerkOrgId,
-		);
+		const mappedStamp = requireOrgStamp(ORG_ID_COLUMNS, mapping?.orgId, mapping?.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, mapping?.orgId)), "issues:upsertFromGitHub");
 
 		// Derive priority from labels
 		const priority = derivePriority(args.labels);

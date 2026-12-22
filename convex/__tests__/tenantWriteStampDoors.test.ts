@@ -421,7 +421,7 @@ describe("scope profiles, mappings, seats and memberships", () => {
 				...(orgSlug === undefined ? {} : { orgSlug }),
 				roles: ["org:admin"],
 			});
-		await expect(set("ghost")).rejects.toThrow(/ORG_NOT_FOUND/);
+		await expect(set("ghost")).rejects.toThrow(NOT_FOUND_ID);
 		await expect(set(NOID)).rejects.toThrow(NOT_FOUND_ID);
 		expect(await rows(t, "memberWriterRoles")).toHaveLength(0);
 		await set();

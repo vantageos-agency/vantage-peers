@@ -41,7 +41,8 @@ import {
 	withOrgScope,
 } from "./lib/auth";
 import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
-import { refuseUnstampableTeamLabel } from "./lib/orgClerkId";
+import { lookupOrgMapping } from "./lib/authOrgMapping";
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
@@ -342,12 +343,21 @@ export const insertChunk = internalMutation({
 	handler: async (ctx, args) => {
 		const now = Date.now();
 		// M10a: a team chunk carries its org's permanent ID (convex/lib/memoryTenant.ts).
-		await refuseUnstampableTeamLabel(
-			ctx,
-			teamLabelOfNamespace(args.namespace),
-			"kbMutations:insertChunk",
-		);
 		const clerkOrgId = await stampOfNamespace(ctx, args.namespace);
+		// A `team/<x>` row of a known organisation with no ID could not be read back.
+		const label = teamLabelOfNamespace(args.namespace);
+		if (
+			clerkOrgId === undefined &&
+			label !== null &&
+			(await lookupOrgMapping(ctx, label))
+		) {
+			requireOrgStamp(
+				ORG_ID_COLUMNS,
+				label,
+				undefined,
+				"kbMutations:insertChunk",
+			);
+		}
 		return await ctx.db.insert("memories", {
 			namespace: args.namespace,
 			type: "reference",

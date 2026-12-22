@@ -445,15 +445,7 @@ export const create = mutation({
 			createdBy,
 			...(createdById !== undefined ? { createdById } : {}),
 			createdAt: Date.now(),
-			...(await requireOrgStamp(
-				ctx,
-				ORG_ID_COLUMNS,
-				stampScope.isMaster ? undefined : (stampScope.orgSlug as string),
-				"briefingNotes:create",
-				stampScope.isMaster
-					? await fleetWriteClerkOrgId(ctx.db, stampScope.isMaster)
-					: stampScope.orgClerkId,
-			)),
+			...(requireOrgStamp(ORG_ID_COLUMNS, stampScope.isMaster ? undefined : (stampScope.orgSlug as string), stampScope.isMaster ? await fleetWriteClerkOrgId(ctx.db, stampScope.isMaster) : stampScope.orgClerkId, "briefingNotes:create")),
 		});
 		await syncParticipantIndex(ctx, noteId, args.participants);
 		return noteId;
