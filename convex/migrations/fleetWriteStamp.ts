@@ -291,6 +291,8 @@ export const revert = internalMutation({
 		revertible: v.number(),
 		reverted: v.number(),
 		changedSince: v.number(),
+		// Rows that gained a slug since the stamp: left stamped, never slug alone.
+		slugSince: v.number(),
 		missing: v.number(),
 	}),
 	handler: async (ctx, args) => {
@@ -304,6 +306,7 @@ export const revert = internalMutation({
 		let revertible = 0;
 		let reverted = 0;
 		let changedSince = 0;
+		let slugSince = 0;
 		let missing = 0;
 		for (const raw of args.ids) {
 			const id = ctx.db.normalizeId(args.table, raw);
@@ -315,6 +318,11 @@ export const revert = internalMutation({
 			// Only a row that still carries exactly the stamp `run` wrote is restored.
 			if (row.clerkOrgId !== resolver.operatorOrgId) {
 				changedSince += 1;
+				continue;
+			}
+			const { slug } = COLUMNS[args.table];
+			if (slug !== null && str(row[slug]) !== undefined) {
+				slugSince += 1;
 				continue;
 			}
 			revertible += 1;
@@ -330,6 +338,7 @@ export const revert = internalMutation({
 			revertible,
 			reverted,
 			changedSince,
+			slugSince,
 			missing,
 		};
 	},

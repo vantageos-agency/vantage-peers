@@ -628,7 +628,7 @@ describe("webhook, cron and imports", () => {
 				clerkOrgId: ACME_ID,
 			});
 		}
-		// A namespace that names no organisation is not refused.
+		// No operator organisation here (self-host): a name that is no organisation is served.
 		await task("project/some-repo", "3");
 		await memory("project/some-repo", "3");
 		await chunk("orchestrator/someone");

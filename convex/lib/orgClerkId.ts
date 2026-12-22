@@ -26,6 +26,7 @@
 import { ConvexError } from "convex/values";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { lookupOrgMapping } from "./authOrgMapping";
+import { findOperatorOrg } from "./operatorOrg";
 
 export const CLERK_ORG_ID_PATTERN = /^org_[A-Za-z0-9]+$/;
 
@@ -155,32 +156,31 @@ export async function refuseUnstampableTeamLabel(
 	await requireOrgStamp(ctx, ORG_ID_COLUMNS, label, door);
 }
 
-/** A namespace segment that names no organisation this deployment knows. */
-export type NamespaceLabel = string & { readonly __notAnOrg: true };
-
 /**
- * The stamp of an imported row whose `orgId` is its namespace's segment. The
- * segment is an organisation's ID, its slug (stamped or refused), or names no
- * organisation at all (`project/<name>`), which is written as it is. A `team/`
- * namespace always names an organisation.
+ * The stamp of an imported row whose `orgId` is its namespace's segment, whatever
+ * the prefix (`team/<x>`, `project/<x>`). A known organisation is stamped with
+ * both columns, or refused without an ID. A segment naming none is written as the
+ * name alone ONLY where no operator organisation exists (self-host); with one, or
+ * when that cannot be decided, it is refused `ORG_NOT_FOUND`.
  */
 export async function requireNamespaceOrgStamp(
 	ctx: QueryCtx | MutationCtx,
-	namespace: string,
 	segment: string | undefined,
 	door: string,
 ): Promise<
 	| FullOrgStamp<"orgId", "clerkOrgId">
-	| { orgId?: NamespaceLabel; clerkOrgId?: undefined }
+	| { orgId?: string; clerkOrgId?: undefined }
 > {
 	if (segment === undefined) return {};
 	const byId = await lookupOrgMapping(ctx, { clerkOrgId: segment });
 	if (byId?.clerkOrgId !== undefined) {
 		return { orgId: segment, clerkOrgId: byId.clerkOrgId };
 	}
-	const bySlug = await lookupOrgMapping(ctx, segment);
-	if (!bySlug && !namespace.startsWith("team/")) {
-		return { orgId: segment as NamespaceLabel };
+	if (
+		!(await lookupOrgMapping(ctx, segment)) &&
+		(await findOperatorOrg(ctx.db)).kind === "none"
+	) {
+		return { orgId: segment };
 	}
 	return await requireOrgStamp(ctx, ORG_ID_COLUMNS, segment, door);
 }

@@ -20,7 +20,7 @@
 //   UNRESOLVED  the table or the document cannot be read statically (`any`, an open
 //               record, a computed key).
 // STAMPED and PAIRED pass. The other three pass only through DECLARED.
-// A slug typed `NamespaceLabel` (convex/lib/orgClerkId.ts) names no organisation.
+// The writes that can still set a slug without its ID are the NAMED_SPLITS below.
 
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -109,14 +109,6 @@ function makeResolver(checker: ts.TypeChecker) {
 	function typeState(type: ts.Type): State {
 		if (type.flags & OPAQUE) return "unknown";
 		const members = type.isUnion() ? type.types : [type];
-		// A `NamespaceLabel` names no organisation, so it is no slug.
-		if (
-			members.every(
-				(m) => m.flags & NULLISH || checker.getPropertyOfType(m, "__notAnOrg"),
-			)
-		) {
-			return "undef";
-		}
 		return members.some((m) => m.flags & (NULLISH | OPAQUE)) ? "maybe" : "sure";
 	}
 
@@ -490,8 +482,8 @@ function sweep(
 
 // ---------------------------------------------------------------------------------
 // The declared exceptions. `sites` is the number of writes the entry covers: one more
-// in the same function fails. A SPLIT site is never covered, except the one deferred
-// below.
+// in the same function fails. A SPLIT site is never covered here: the few that exist
+// are named one by one in NAMED_SPLITS.
 
 type Declared = {
 	file: string;
@@ -504,9 +496,17 @@ type Declared = {
 const SEPARATE =
 	"separate delivery, task k1768vhaqbsf7kvtb4z8xhx6818hg19t";
 
-// The one write this delivery leaves able to split: its org columns drive token
-// revocation, so changing them is a change of rights.
-const DEFERRED_SPLIT = "oauth.ts::mintAccessToken::oauth_access_tokens";
+// The writes that can set a slug without its ID, one site each. Any other fails.
+const SELF_HOST_NAME_ONLY =
+	"Name-only write, possible on self-host alone (no operator organisation): `requireNamespaceOrgStamp` refuses it everywhere else. Pinned by okfImportNameOnly.test.ts.";
+const NAMED_SPLITS = new Map<string, string>([
+	[
+		"oauth.ts::mintAccessToken::oauth_access_tokens",
+		"Deferred to the next delivery: these org columns drive token revocation, so changing them is a change of rights.",
+	],
+	["okfBundle.ts::_insertImportedBriefing::briefingNotes", SELF_HOST_NAME_ONLY],
+	["okfBundle.ts::_insertImportedTask::tasks", SELF_HOST_NAME_ONLY],
+]);
 
 const ID_ONLY =
 	"Migration that writes only the permanent ID column, never a slug; the column name is computed, so the sweep cannot read it.";
@@ -848,11 +848,6 @@ Object.assign(FIXTURES, {
 		`ctx.db.patch(noSlugId, { clerkOrgId: undefined });`,
 		["ids:NO_SLUG"],
 	],
-	labelThatNamesNoOrg: [
-		`const label = sure as string & { readonly __notAnOrg: true };
-		ctx.db.insert("rows", { orgId: label });`,
-		["rows:NO_SLUG"],
-	],
 } satisfies Record<string, [string, string[]]>);
 
 function sweepFixtures(): Map<string, string[]> {
@@ -936,9 +931,14 @@ describe("every write to a tenant table stamps the permanent org ID", () => {
 
 	test("no write can set a slug without its permanent ID", () => {
 		const split = sites.filter(
-			(s) => s.cls === "SPLIT" && keyOf(s) !== DEFERRED_SPLIT,
+			(s) => s.cls === "SPLIT" && !NAMED_SPLITS.has(keyOf(s)),
 		);
 		expect(split.length, `\n${split.map(show).join("\n")}\n`).toBe(0);
+		// Each named exception is still exactly one such site.
+		for (const key of NAMED_SPLITS.keys()) {
+			const named = sites.filter((s) => s.cls === "SPLIT" && keyOf(s) === key);
+			expect(named.length, key).toBe(1);
+		}
 	});
 
 	test("nothing else is outside STAMPED or PAIRED except the declared sites", () => {
