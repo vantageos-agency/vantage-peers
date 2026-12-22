@@ -1517,11 +1517,11 @@ export const retrofitSeatRefreshToken = internalMutation({
 		const refreshToken = randomOpaqueHex(32);
 		const refreshTokenHash = await sha256Hex(refreshToken);
 		const expiresAt = now + 30 * 24 * 3600 * 1000;
-		const orgStamp = await profileOrgStamp(
-			ctx,
-			client.scopeProfile,
-			"oauth:retrofitSeatRefreshToken",
-		);
+		const profile = await ctx.db
+			.query("oauth_scope_profiles")
+			.withIndex("by_profileId", (q) => q.eq("profileId", client.scopeProfile))
+			.unique();
+		const orgStamp = profileOrgStamp(profile, "oauth:retrofitSeatRefreshToken");
 		await ctx.db.insert("oauth_refresh_tokens", {
 			tokenHash: refreshTokenHash,
 			clientId: args.clientId,
@@ -2958,74 +2958,25 @@ type MintAccessTokenArgs = {
 const OFFLINE_ACCESS = "offline_access";
 
 /**
- * The organisation a profile token's row carries, from the profile's own
- * permanent ID and the label read by that ID. No organisation: neither column.
- * A profile that names one by label only is refused: an ID is never derived
- * from a label.
+ * Pairs the organisation columns a profile row stores, for a refresh row, whose
+ * label no reader decides from. No organisation: neither column. A profile that
+ * names one by label only is refused: an ID is never derived from a label.
  */
-async function profileOrgStamp(
-	ctx: MutationCtx,
-	scopeProfile: string,
+function profileOrgStamp(
+	profile: Doc<"oauth_scope_profiles"> | null,
 	door: string,
 ) {
-	const profile = await ctx.db
-		.query("oauth_scope_profiles")
-		.withIndex("by_profileId", (q) => q.eq("profileId", scopeProfile))
-		.unique();
-	const id = profile?.clerkOrgId || undefined;
-	if (id === undefined && profile?.clerkOrgSlug !== undefined) {
-		throw new ConvexError(
-			`MINT_ORG_ID_REQUIRED: a token for organisation "${profile.clerkOrgSlug}" needs a permanent org ID on its scope profile — ${JSON.stringify({ door })}`,
-		);
-	}
-	const mapping =
-		id === undefined ? null : await lookupOrgMapping(ctx, { clerkOrgId: id });
-	return requireOrgStamp(CLERK_SLUG_COLUMNS, mapping?.clerkOrgSlug, id, door);
-}
-
-/**
- * The pair a minted row stores: the ID from the first source that carries one and
- * the organisation's CURRENT label read by that ID. With no label passed, a
- * profile token takes its profile's organisation; a person token takes none.
- * A label with no ID-bearing source is refused (MINT_ORG_ID_REQUIRED): the ID the
- * label's current holder has would put a former holder's token under the new one.
- */
-async function tokenOrgStamp(ctx: MutationCtx, a: MintAccessTokenArgs) {
-	const door = "oauth:mintAccessToken";
-	if (a.clerkOrgSlug === undefined) {
-		return a.principal === undefined
-			? await profileOrgStamp(ctx, a.scopeProfile, door)
-			: requireOrgStamp(CLERK_SLUG_COLUMNS, undefined, undefined, door);
-	}
-	let id: string | undefined =
-		a.clerkOrgId ?? a.personRefresh?.orgMapping?.clerkOrgId;
-	if (id === undefined && a.codeHash !== undefined) {
-		const codeHash = a.codeHash;
-		const code = await ctx.db
-			.query("oauth_person_codes")
-			.withIndex("by_codeHash", (q) => q.eq("codeHash", codeHash))
-			.unique();
-		id = code?.orgId;
-	}
-	if (id === undefined) {
-		const profile = await ctx.db
-			.query("oauth_scope_profiles")
-			.withIndex("by_profileId", (q) => q.eq("profileId", a.scopeProfile))
-			.unique();
-		id = profile?.clerkOrgId;
-	}
-	if (id === undefined || id === "") {
-		throw new ConvexError(
-			`MINT_ORG_ID_REQUIRED: a token for organisation "${a.clerkOrgSlug}" needs a verified permanent org ID (consent code, scope profile or refreshed family); an ID derived from the label is refused`,
-		);
-	}
-	const mapping = await lookupOrgMapping(ctx, { clerkOrgId: id });
-	return requireOrgStamp(
+	const stamp = orgStampOrNull(
 		CLERK_SLUG_COLUMNS,
-		mapping?.clerkOrgSlug ?? a.clerkOrgSlug,
-		id,
-		door,
+		profile?.clerkOrgSlug,
+		profile?.clerkOrgId || undefined,
 	);
+	if (stamp === null) {
+		throw new ConvexError(
+			`MINT_ORG_ID_REQUIRED: a token for organisation "${profile?.clerkOrgSlug}" needs a permanent org ID on its scope profile — ${JSON.stringify({ door })}`,
+		);
+	}
+	return stamp;
 }
 
 /**
@@ -3072,7 +3023,48 @@ async function mintAccessToken(
 	// (a person rotation), the consent code, or the scope profile. It is NEVER
 	// derived from a label: a profile's stored slug may already name another
 	// organisation (task k1783fk8r6p795x9fxrzyt9evd8hcxm7).
-	const orgStamp = await tokenOrgStamp(ctx, a);
+	// The pair stored on the row: the ID from the first source that carries one and
+	// the organisation's CURRENT label read by that ID. With no label passed, a
+	// profile token takes its profile's organisation; a person token takes none.
+	// A label with no ID-bearing source is refused (MINT_ORG_ID_REQUIRED): the ID
+	// the label's current holder has would put a former holder's token under the
+	// new holder.
+	const labelled = a.clerkOrgSlug !== undefined;
+	let orgName = a.clerkOrgSlug;
+	let orgId: string | undefined;
+	if (labelled) {
+		orgId = a.clerkOrgId ?? a.personRefresh?.orgMapping?.clerkOrgId;
+		if (orgId === undefined && a.codeHash !== undefined) {
+			const codeHash = a.codeHash;
+			const code = await ctx.db
+				.query("oauth_person_codes")
+				.withIndex("by_codeHash", (q) => q.eq("codeHash", codeHash))
+				.unique();
+			orgId = code?.orgId;
+		}
+	}
+	if (orgId === undefined && (labelled || a.principal === undefined)) {
+		const profile = await ctx.db
+			.query("oauth_scope_profiles")
+			.withIndex("by_profileId", (q) => q.eq("profileId", a.scopeProfile))
+			.unique();
+		orgId = profile?.clerkOrgId;
+		orgName ??= profile?.clerkOrgSlug;
+	}
+	orgId ||= undefined;
+	if (orgId === undefined && orgName !== undefined) {
+		throw new ConvexError(
+			`MINT_ORG_ID_REQUIRED: a token for organisation "${orgName}" needs a verified permanent org ID (consent code, scope profile or refreshed family); an ID derived from the label is refused`,
+		);
+	}
+	const stampMapping =
+		orgId === undefined ? null : await lookupOrgMapping(ctx, { clerkOrgId: orgId });
+	const orgStamp = requireOrgStamp(
+		CLERK_SLUG_COLUMNS,
+		stampMapping?.clerkOrgSlug ?? a.clerkOrgSlug,
+		orgId,
+		"oauth:mintAccessToken",
+	);
 	const tokenClerkOrgId = orgStamp.clerkOrgId;
 	const seatAgent = await resolveSeatAgent(ctx, {
 		scopeProfile: a.scopeProfile,
@@ -3462,11 +3454,11 @@ export const createRefreshToken = mutation({
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("oauth:createRefreshToken", …) at mcp-server/server-http.ts:1021 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
 		await requireServiceAccount(ctx, "oauth:createRefreshToken");
-		const orgStamp = await profileOrgStamp(
-			ctx,
-			args.scopeProfile,
-			"oauth:createRefreshToken",
-		);
+		const profile = await ctx.db
+			.query("oauth_scope_profiles")
+			.withIndex("by_profileId", (q) => q.eq("profileId", args.scopeProfile))
+			.unique();
+		const orgStamp = profileOrgStamp(profile, "oauth:createRefreshToken");
 		return await ctx.db.insert("oauth_refresh_tokens", {
 			tokenHash: args.tokenHash,
 			clientId: args.clientId,
