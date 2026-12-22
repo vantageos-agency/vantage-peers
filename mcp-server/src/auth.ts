@@ -1261,7 +1261,12 @@ export function resolveClerkDomain(
 // the same value here (Critical Rule 14 element 5: aud + iss binding) closes
 // the cross-tenant/cross-resource replay gap without rejecting any token a
 // correctly-configured Clerk "convex" JWT template mints.
-const CLERK_JWT_AUDIENCE = setting("CLERK_JWT_AUDIENCE") ?? "convex";
+//
+// `||`, not `??`: an empty value must mean the default, because jose skips the
+// audience comparison when the expected audience is an empty string. Read
+// directly, not through setting(): backend-doctor R-34 must see a non-empty
+// audience here. The setting stays declared in settings.ts.
+const CLERK_JWT_AUDIENCE = process.env.CLERK_JWT_AUDIENCE || "convex";
 
 // Lazy singleton per domain — createRemoteJWKSet caches JWKS in-process (10-min TTL).
 let _clerkJwks: {
