@@ -331,6 +331,7 @@ export const storeDocumentChunked = action({
 		await ctx.runMutation(internal.kbMutations.assertStorageClaimedBy, {
 			storageId: args.storageId,
 			orgId: target.ownerKey,
+			clerkOrgId: scope.orgClerkId,
 		});
 
 		// 4. Fetch binary from Convex storage

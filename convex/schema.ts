@@ -1594,7 +1594,9 @@ export default defineSchema({
 	// Index: by_storageId — O(1) ownership lookup before ctx.storage.get().
 	kbUploads: defineTable({
 		storageId: v.id("_storage"),
-		orgId: v.string(),
+		orgId: v.string(), // the organisation's name, display only
+		// Permanent Clerk org ID: the owner. Absent on rows written before it.
+		clerkOrgId: v.optional(v.string()),
 		createdAt: v.number(),
 	}).index("by_storageId", ["storageId"]),
 
@@ -1611,6 +1613,7 @@ export default defineSchema({
 	uploadTickets: defineTable({
 		ticketHash: v.string(),
 		orgId: v.string(),
+		clerkOrgId: v.optional(v.string()), // the owner, as on kbUploads
 		// lowercase hex sha256 the client DECLARED for the file it uploads;
 		// claimUpload refuses a blob whose _storage sha256 differs
 		contentSha256: v.string(),

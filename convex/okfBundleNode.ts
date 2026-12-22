@@ -487,6 +487,7 @@ export const exportOkfBundle = action({
 			await ctx.runMutation(internal.kbMutations.bindOrAssertStorageOwnership, {
 				storageId,
 				orgId: exporterScope.orgSlug,
+				clerkOrgId: exporterScope.orgClerkId,
 			});
 		}
 		const bundleUrl = await ctx.storage.getUrl(storageId);
@@ -793,17 +794,17 @@ export const validateOkfBundle = action({
 				alsoRefusePreOrg: true,
 			});
 			if (!hasFleetRead(scope)) {
-				const owner: string | null = await ctx.runQuery(
+				const owner = await ctx.runQuery(
 					internal.kbMutations.getStorageOwner,
-					{ storageId },
+					{ storageId, clerkOrgId: scope.orgClerkId },
 				);
-				if (owner === null)
+				if (owner === "unbound")
 					refuseStorageOwnership(
 						"okfBundleNode:validateOkfBundle",
 						"storage-unbound",
 						scope.orgSlug,
 					);
-				if (owner !== scope.orgSlug)
+				if (owner === "not-owned")
 					refuseStorageOwnership(
 						"okfBundleNode:validateOkfBundle",
 						"storage-not-owned",
@@ -1076,17 +1077,17 @@ export const importOkfBundle = action({
 				alsoRefusePreOrg: true,
 			});
 			if (!hasFleetRead(scope)) {
-				const owner: string | null = await ctx.runQuery(
+				const owner = await ctx.runQuery(
 					internal.kbMutations.getStorageOwner,
-					{ storageId: args.storageId },
+					{ storageId: args.storageId, clerkOrgId: scope.orgClerkId },
 				);
-				if (owner === null)
+				if (owner === "unbound")
 					refuseStorageOwnership(
 						"okfBundleNode:importOkfBundle",
 						"storage-unbound",
 						scope.orgSlug,
 					);
-				if (owner !== scope.orgSlug)
+				if (owner === "not-owned")
 					refuseStorageOwnership(
 						"okfBundleNode:importOkfBundle",
 						"storage-not-owned",
