@@ -657,6 +657,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "bd9c7af1bf9f1acab9acb43bb5c50bc80eadcba3",
             # R-61 13 -> 4, missions row grant declared (row-grants.json) and missions:update admits creator or pilot by actor ID, re-measured with 0.14.0 at tree d01701d2 (task k17fmc1xx0sm5484cs5m7tgyk18c5sbq)
             "d01701d2c30fc3d5e6ebf23b53d091c2b53647b0",
+            # R-53 311 -> 310, sendMessage reads by index (PR #1940), re-measured with 0.14.0 at tree 331814f5 (task k170j2ywx4pc9deyqrk8k6ak8x8m0wvw)
+            "331814f5c4be81ad67c411356c1b8f004fa3f42d",
         }
         line = entry["output_line"]
         # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as
