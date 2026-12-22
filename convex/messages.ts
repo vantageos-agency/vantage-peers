@@ -1028,14 +1028,15 @@ async function sendMessageCore(
 			if (rawParts.length === 0) {
 				bounce("no-recipient");
 			}
-			// A part found only under its normalised id is delivered under that id.
-			const storedSpelling = new Map<string, string>();
+			// Each part, under the id its profile is stored under.
+			const deliverTo: string[] = [];
 			for (const part of rawParts) {
 				if (part === args.from) continue; // sender excluding itself never needs to resolve
 				if (isHumanActorName(part)) {
 					// A PERSON ("user:<subject>"): addressable by an agent of the
 					// SAME org only, never by role or profile.
 					await requirePersonRecipientInOrg(ctx, reach, part);
+					deliverTo.push(part);
 					continue;
 				}
 				let roleRow: Doc<"profiles"> | null = null;
@@ -1051,7 +1052,7 @@ async function sendMessageCore(
 						.order("desc")
 						.first();
 					if (roleRow !== null || instanceRow !== null) {
-						if (key !== part) storedSpelling.set(part, key);
+						deliverTo.push(key);
 						break;
 					}
 				}
@@ -1078,9 +1079,7 @@ async function sendMessageCore(
 				}
 			}
 
-			recipients = rawParts
-				.map((s) => storedSpelling.get(s) ?? s)
-				.filter((s) => s !== args.from);
+			recipients = deliverTo.filter((s) => s !== args.from);
 			if (recipients.length === 0) {
 				bounce("only-self");
 			}
