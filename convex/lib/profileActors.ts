@@ -18,7 +18,6 @@ import {
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { normalizeOrchestratorId } from "../_helpers/normalizeOrchestratorId";
 import {
 	principalLookups,
 	refuseWith,
@@ -27,6 +26,7 @@ import {
 import { actorIdResolver } from "./actorIds";
 import type { OrgScope, VerifiedActor } from "./auth";
 import { orgRefOfRow, orgRefOfScope } from "./authOrgMapping";
+import { canonicalProfileId, profileIdKeys } from "./profileIds";
 import { agentListedOnRoster, rosterOf } from "./rosterIds";
 
 type Ctx = QueryCtx | MutationCtx;
@@ -143,33 +143,44 @@ export async function findWritableProfile(
 			.withIndex("by_agent", (q) => q.eq("agentId", actor.agent._id))
 			.take(PROFILE_CANDIDATE_CAP);
 		if (instanceId !== undefined) {
-			found = own.find((r) => r.instanceId === instanceId) ?? null;
+			// The exact spelling first, then any row that normalises to it.
+			const wanted = canonicalProfileId(instanceId);
+			found =
+				own.find((r) => r.instanceId === instanceId) ??
+				own.find(
+					(r) =>
+						r.instanceId !== undefined &&
+						canonicalProfileId(r.instanceId) === wanted,
+				) ??
+				null;
 		}
 		if (found === null) found = own[0] ?? null;
 	} else {
 		if (instanceId !== undefined) {
-			found =
-				(
-					await ctx.db
-						.query("profiles")
-						.withIndex("by_instance", (q) => q.eq("instanceId", instanceId))
-						.take(1)
-				)[0] ?? null;
+			for (const key of await profileIdKeys(ctx.db, instanceId)) {
+				found = await ctx.db
+					.query("profiles")
+					.withIndex("by_instance", (q) => q.eq("instanceId", key))
+					.first();
+				if (found !== null) break;
+			}
 		}
 		if (found === null) {
-			found = await ctx.db
-				.query("profiles")
-				.withIndex("by_orchestrator", (q) =>
-					q.eq("orchestratorId", target.orchestratorId),
-				)
-				.first();
+			for (const key of await profileIdKeys(ctx.db, target.orchestratorId)) {
+				found = await ctx.db
+					.query("profiles")
+					.withIndex("by_orchestrator", (q) => q.eq("orchestratorId", key))
+					.first();
+				if (found !== null) break;
+			}
 		}
 	}
 	if (
 		splitInstances &&
 		found !== null &&
 		found.instanceId !== undefined &&
-		found.instanceId !== instanceId
+		(instanceId === undefined ||
+			canonicalProfileId(found.instanceId) !== canonicalProfileId(instanceId))
 	) {
 		// Only reuse a legacy profile (no instanceId) if we're adding instanceId to it
 		return null; // Different instance — create new
@@ -191,14 +202,14 @@ export async function newProfileOwner(
 ): Promise<{ orchestratorId: string; agentId?: Id<"agents"> }> {
 	if (actor !== undefined) {
 		return {
-			orchestratorId: normalizeOrchestratorId(actor.agent.name),
+			orchestratorId: canonicalProfileId(actor.agent.name),
 			agentId: actor.agent._id,
 		};
 	}
 	const id = await actorIdResolver(ctx, null)(label);
 	const agentId = id === undefined ? null : ctx.db.normalizeId("agents", id);
 	return {
-		orchestratorId: label,
+		orchestratorId: canonicalProfileId(label),
 		...(agentId !== null ? { agentId } : {}),
 	};
 }

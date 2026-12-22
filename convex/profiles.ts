@@ -21,6 +21,7 @@ import {
   resolveVerifiedProfileAgent,
   visibleProfiles,
 } from "./lib/profileActors";
+import { canonicalProfileId, profileIdKeys } from "./lib/profileIds";
 import { isNamespaceAllowedForScope } from "./memories";
 import { holdsFleetReader, requireActorFromMcpMaster } from "./lib/fleetVisibility";
 import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
@@ -146,21 +147,27 @@ async function findProfileForCaller(
     return null;
   };
   if (args.instanceId !== undefined) {
-    return await firstServed(
-      ctx.db
-        .query("profiles")
-        .withIndex("by_instance", (q) => q.eq("instanceId", args.instanceId!)),
-    );
+    for (const key of await profileIdKeys(ctx.db, args.instanceId)) {
+      const served = await firstServed(
+        ctx.db
+          .query("profiles")
+          .withIndex("by_instance", (q) => q.eq("instanceId", key)),
+      );
+      if (served !== null) return served;
+    }
+    return null;
   }
   if (args.orchestratorId === undefined) return null;
   if (fleetRead) {
     // Returns first match — for role-level lookup when only one instance exists
-    return await ctx.db
-      .query("profiles")
-      .withIndex("by_orchestrator", (q) =>
-        q.eq("orchestratorId", args.orchestratorId!),
-      )
-      .first();
+    for (const key of await profileIdKeys(ctx.db, args.orchestratorId)) {
+      const row = await ctx.db
+        .query("profiles")
+        .withIndex("by_orchestrator", (q) => q.eq("orchestratorId", key))
+        .first();
+      if (row !== null) return row;
+    }
+    return null;
   }
   const orgSlug = actor !== undefined ? actor.agent.orgSlug : scope.orgSlug;
   const agentId =
@@ -307,7 +314,9 @@ export const upsertProfile = mutation({
 
     if (existing !== null) {
       const patch: Record<string, unknown> = {};
-      if (args.instanceId !== undefined) patch.instanceId = args.instanceId;
+      if (args.instanceId !== undefined) {
+        patch.instanceId = canonicalProfileId(args.instanceId);
+      }
       if (args.name !== undefined) patch.name = args.name;
       if (args.static !== undefined) patch.static = args.static;
       if (args.dynamic !== undefined) patch.dynamic = args.dynamic;
@@ -318,7 +327,10 @@ export const upsertProfile = mutation({
     const owner = await newProfileOwner(ctx, actor, args.orchestratorId);
     return await ctx.db.insert("profiles", {
       ...owner,
-      instanceId: args.instanceId,
+      instanceId:
+        args.instanceId === undefined
+          ? undefined
+          : canonicalProfileId(args.instanceId),
       name: args.name ?? "Unknown",
       static: args.static ?? { role: "", workspace: "", capabilities: [] },
       dynamic: args.dynamic ?? { lastSeen: Date.now(), sessionCount: 0 },
@@ -369,7 +381,10 @@ export const updateDynamic = mutation({
       const owner = await newProfileOwner(ctx, actor, args.orchestratorId);
       await ctx.db.insert("profiles", {
         ...owner,
-        instanceId: args.instanceId,
+        instanceId:
+          args.instanceId === undefined
+            ? undefined
+            : canonicalProfileId(args.instanceId),
         name: args.instanceId ?? args.orchestratorId,
         static: {
           role: args.orchestratorId,
@@ -602,13 +617,17 @@ export const listProfiles = query({
     const fetchCap = needsWideScan ? PROFILES_LIST_SCAN_CAP + 1 : take;
     let rows: Doc<"profiles">[];
     if (args.orchestratorId !== undefined) {
-      rows = await ctx.db
-        .query("profiles")
-        .withIndex("by_orchestrator", (q) =>
-          q.eq("orchestratorId", args.orchestratorId!),
-        )
-        .order("desc")
-        .take(fetchCap);
+      rows = [];
+      for (const key of await profileIdKeys(ctx.db, args.orchestratorId)) {
+        rows.push(
+          ...(await ctx.db
+            .query("profiles")
+            .withIndex("by_orchestrator", (q) => q.eq("orchestratorId", key))
+            .order("desc")
+            .take(fetchCap)),
+        );
+      }
+      rows.sort((a, b) => b._creationTime - a._creationTime);
     } else {
       rows = await ctx.db.query("profiles").order("desc").take(fetchCap);
     }

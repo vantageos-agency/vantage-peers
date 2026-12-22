@@ -110,6 +110,7 @@ import type * as lib_personalAgent from "../lib/personalAgent.js";
 import type * as lib_personalAgentChoice from "../lib/personalAgentChoice.js";
 import type * as lib_personalAgentInvite from "../lib/personalAgentInvite.js";
 import type * as lib_profileActors from "../lib/profileActors.js";
+import type * as lib_profileIds from "../lib/profileIds.js";
 import type * as lib_provisioningMapping from "../lib/provisioningMapping.js";
 import type * as lib_publicBuilders from "../lib/publicBuilders.js";
 import type * as lib_ragEntryReplacement from "../lib/ragEntryReplacement.js";
@@ -181,6 +182,7 @@ import type * as migrations_moveRepoMappingToOrg from "../migrations/moveRepoMap
 import type * as migrations_oauthOrphanTokens from "../migrations/oauthOrphanTokens.js";
 import type * as migrations_offloadNoteBody from "../migrations/offloadNoteBody.js";
 import type * as migrations_parkBacklogTodos from "../migrations/parkBacklogTodos.js";
+import type * as migrations_profileIdNormalisation from "../migrations/profileIdNormalisation.js";
 import type * as migrations_reindexMemoriesByPeriod from "../migrations/reindexMemoriesByPeriod.js";
 import type * as migrations_repoMappingOrgStamp from "../migrations/repoMappingOrgStamp.js";
 import type * as migrations_restamp_clerk_ids from "../migrations/restamp_clerk_ids.js";
@@ -336,6 +338,7 @@ declare const fullApi: ApiFromModules<{
   "lib/personalAgentChoice": typeof lib_personalAgentChoice;
   "lib/personalAgentInvite": typeof lib_personalAgentInvite;
   "lib/profileActors": typeof lib_profileActors;
+  "lib/profileIds": typeof lib_profileIds;
   "lib/provisioningMapping": typeof lib_provisioningMapping;
   "lib/publicBuilders": typeof lib_publicBuilders;
   "lib/ragEntryReplacement": typeof lib_ragEntryReplacement;
@@ -407,6 +410,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/oauthOrphanTokens": typeof migrations_oauthOrphanTokens;
   "migrations/offloadNoteBody": typeof migrations_offloadNoteBody;
   "migrations/parkBacklogTodos": typeof migrations_parkBacklogTodos;
+  "migrations/profileIdNormalisation": typeof migrations_profileIdNormalisation;
   "migrations/reindexMemoriesByPeriod": typeof migrations_reindexMemoriesByPeriod;
   "migrations/repoMappingOrgStamp": typeof migrations_repoMappingOrgStamp;
   "migrations/restamp_clerk_ids": typeof migrations_restamp_clerk_ids;

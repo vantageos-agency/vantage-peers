@@ -48,6 +48,11 @@ import {
 import { agentLinkAdmits } from "./lib/agentLinks";
 import { requireId } from "./lib/ids";
 import { normalizeOrchestratorId } from "./_helpers/normalizeOrchestratorId";
+import {
+	canonicalProfileId,
+	profileIdBackfillComplete,
+	profileIdKeys,
+} from "./lib/profileIds";
 import { creatorValidator } from "./schema";
 import {
 	afterDeliveryWork,
@@ -864,21 +869,31 @@ async function sendMessageCore(
 				// orchestratorId, not the org's ability to log in.
 				// Fleet-wide by definition: the internal master's recipient set IS every
 				// profile that is not client-bound, so this read has no tenant bound.
+				// JUSTIFIED: reached by the internal master only; no index can express
+				// "every profile not bound to a client".
 				const profiles = await ctx.db.query("profiles").collect();
 				const orchestratorIds = [
 					...new Set(profiles.map((p) => p.orchestratorId)),
 				];
+				// JUSTIFIED: master only; every mapping is needed, inactive ones included,
+				// and `allowedOrchestrators` is an array no index can key. One row per
+				// organisation.
 				const mappings = await ctx.db.query("client_org_mapping").collect();
 				const clientBound = new Set<string>();
 				for (const mapping of mappings) {
 					// A fleet-wide row names the fleet, not a client tenant.
 					if (mapping.fleetWide === true) continue;
 					for (const orchestratorId of mapping.allowedOrchestrators) {
-						clientBound.add(orchestratorId);
+						clientBound.add(normalizeOrchestratorId(orchestratorId));
 					}
 				}
+				// Compared normalised on both sides: profile ids are stored normalised,
+				// roster names are not all so.
+				const sender = normalizeOrchestratorId(args.from);
 				recipients = orchestratorIds.filter(
-					(o) => o !== args.from && !clientBound.has(o),
+					(o) =>
+						normalizeOrchestratorId(o) !== sender &&
+						!clientBound.has(normalizeOrchestratorId(o)),
 				);
 			} else {
 				// Client-scoped emitter: the fan-out is the emitter's own ID roster
@@ -1013,6 +1028,8 @@ async function sendMessageCore(
 			if (rawParts.length === 0) {
 				bounce("no-recipient");
 			}
+			// A part found only under its normalised id is delivered under that id.
+			const storedSpelling = new Map<string, string>();
 			for (const part of rawParts) {
 				if (part === args.from) continue; // sender excluding itself never needs to resolve
 				if (isHumanActorName(part)) {
@@ -1021,15 +1038,23 @@ async function sendMessageCore(
 					await requirePersonRecipientInOrg(ctx, reach, part);
 					continue;
 				}
-				const roleRow = await ctx.db
-					.query("profiles")
-					.withIndex("by_orchestrator", (q) => q.eq("orchestratorId", part))
-					.first();
-				const instanceRow = await ctx.db
-					.query("profiles")
-					.withIndex("by_instance", (q) => q.eq("instanceId", part))
-					.order("desc")
-					.first();
+				let roleRow: Doc<"profiles"> | null = null;
+				let instanceRow: Doc<"profiles"> | null = null;
+				for (const key of await profileIdKeys(ctx.db, part)) {
+					roleRow = await ctx.db
+						.query("profiles")
+						.withIndex("by_orchestrator", (q) => q.eq("orchestratorId", key))
+						.first();
+					instanceRow = await ctx.db
+						.query("profiles")
+						.withIndex("by_instance", (q) => q.eq("instanceId", key))
+						.order("desc")
+						.first();
+					if (roleRow !== null || instanceRow !== null) {
+						if (key !== part) storedSpelling.set(part, key);
+						break;
+					}
+				}
 				const facts = {
 					isRole: roleRow !== null,
 					isInstance: instanceRow !== null,
@@ -1053,7 +1078,9 @@ async function sendMessageCore(
 				}
 			}
 
-			recipients = rawParts.filter((s) => s !== args.from);
+			recipients = rawParts
+				.map((s) => storedSpelling.get(s) ?? s)
+				.filter((s) => s !== args.from);
 			if (recipients.length === 0) {
 				bounce("only-self");
 			}
@@ -1220,10 +1247,35 @@ async function requireSeatSenderNotForeign(
 		id !== undefined &&
 		(normalizeOrchestratorId(id) === claimed ||
 			claimed.startsWith(`${normalizeOrchestratorId(id)}-`));
-	const profiles = await ctx.db.query("profiles").collect();
-	if (profiles.some((p) => owns(p.orchestratorId) || owns(p.instanceId))) {
-		return refuse("seat-sender-foreign-identity");
+	if (await profileIdBackfillComplete(ctx.db)) {
+		// Every stored profile id is normalised, so `owns` holds exactly for the
+		// rows stored under the name or one of its hyphen prefixes.
+		const keys = new Set(
+			candidates.flatMap((c) => [c, canonicalProfileId(c)]),
+		);
+		for (const key of keys) {
+			const byRole = await ctx.db
+				.query("profiles")
+				.withIndex("by_orchestrator", (q) => q.eq("orchestratorId", key))
+				.first();
+			const byInstance = await ctx.db
+				.query("profiles")
+				.withIndex("by_instance", (q) => q.eq("instanceId", key))
+				.first();
+			if (byRole !== null || byInstance !== null) {
+				return refuse("seat-sender-foreign-identity");
+			}
+		}
+	} else {
+		const profiles = await readEveryProfileUntilBackfilled(ctx);
+		if (profiles.some((p) => owns(p.orchestratorId) || owns(p.instanceId))) {
+			return refuse("seat-sender-foreign-identity");
+		}
 	}
+	// JUSTIFIED: the loop below visits every other organisation anyway
+	// (`resolveAgentRef` per org), `allowedOrchestrators` is an array no Convex
+	// index can key, and the table holds one row per organisation (22 in prod,
+	// measured 2026-12-22). Roster names are not all normalised, so `owns` is.
 	const mappings = await ctx.db.query("client_org_mapping").collect();
 	if (mappings.some((m) => m.allowedOrchestrators.some(owns))) {
 		return refuse("seat-sender-foreign-identity");
@@ -1259,6 +1311,15 @@ async function requireSeatSenderNotForeign(
 			}
 		}
 	}
+}
+
+// JUSTIFIED: until migrations/profileIdNormalisation:markComplete has run, a
+// profile may be stored un-normalised and no index finds it; reading less would
+// admit a sender refused today. Removed in a later contract step.
+async function readEveryProfileUntilBackfilled(
+	ctx: MutationCtx,
+): Promise<Doc<"profiles">[]> {
+	return await ctx.db.query("profiles").collect();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

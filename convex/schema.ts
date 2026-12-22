@@ -415,6 +415,25 @@ export default defineSchema({
 		completedAt: v.number(),
 	}),
 
+	// ── profile_id_normalisation_marker ────────────────────────────────────────
+	// The marker that migrations/profileIdNormalisation:markComplete writes once no
+	// profile holds an un-normalised orchestratorId / instanceId. While it is absent
+	// the seat-sender check reads every profile and lookups also try the typed value.
+	profile_id_normalisation_marker: defineTable({
+		completedAt: v.number(),
+	}),
+
+	// ── profile_id_normalisation_originals ─────────────────────────────────────
+	// One row per profile the backfill rewrote: the stored values before and after,
+	// which migrations/profileIdNormalisation:revert restores from.
+	profile_id_normalisation_originals: defineTable({
+		profileId: v.id("profiles"),
+		orchestratorIdBefore: v.optional(v.string()),
+		orchestratorIdAfter: v.optional(v.string()),
+		instanceIdBefore: v.optional(v.string()),
+		instanceIdAfter: v.optional(v.string()),
+	}).index("by_profile", ["profileId"]),
+
 	// ── bulk_complete_runs ─────────────────────────────────────────────────────
 	// One row per LIVE tasks:bulkComplete run, keyed by the bulkRunId the first
 	// call returns. bulkComplete closes its first batch in the call and drains
