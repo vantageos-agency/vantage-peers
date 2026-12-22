@@ -50,7 +50,7 @@ const asMemberOf = (t: T, org: string) =>
 
 async function provision(t: T, slug: string, seat: string) {
 	// NO `scopes` argument: the default is the subject under test.
-	await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+	await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 		clerkOrgSlug: slug,
 		clerkOrgId: testClerkOrgId(slug),
 		displayName: slug,

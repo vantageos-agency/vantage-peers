@@ -306,12 +306,10 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 		expect((await t.run((ctx) => ctx.db.get(mandateId)))?.status).toBe("requested");
 	});
 
-	test("oauth:provisionOrganization — a caller with no identity is a coded refusal, whatever it passes as callerToken", async () => {
+	test("oauth:provisionOrganization — a caller with no identity is a coded refusal", async () => {
 		const t = createT();
 		const r = await refusalOf(
 			t.mutation(api.oauth.provisionOrganization, {
-				// Accepted and ignored: the secret grants nothing (task k1757xw9j6cc3bkgdmnhy8gh5h8k4pgy).
-				callerToken: "wrong",
 				clerkOrgSlug: "y",
 				clerkOrgId: testClerkOrgId("y"),
 				displayName: "y",
@@ -323,5 +321,22 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 			reason: "anonymous",
 			targetOrgSlug: "y",
 		});
+	});
+
+	test("oauth:provisionOrganization — the same caller passing a callerToken is refused by the service-account gate, naming the door", async () => {
+		const t = createT();
+		const r = await refusalOf(
+			t.mutation(api.oauth.provisionOrganization, {
+				// Its presence gates the call as the service account; its value is never read.
+				callerToken: "wrong",
+				clerkOrgSlug: "y",
+				clerkOrgId: testClerkOrgId("y"),
+				displayName: "y",
+				orchestrators: [{ name: "a" }],
+			}),
+		);
+		const said = JSON.stringify(r.payload);
+		expect(said).toContain("RBAC_DENIED");
+		expect(said).toContain("oauth:provisionOrganization");
 	});
 });

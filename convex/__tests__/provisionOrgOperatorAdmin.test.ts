@@ -277,7 +277,7 @@ describe("pre-existing paths unchanged", () => {
 		process.env.BEARER_SECRET_MASTER = "operator-create-master";
 		try {
 			const t = createT();
-			const r = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganization, {
+			const r = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
 				...args("client-master"),
 			});
 			expect(r.replay).toBe(false);
