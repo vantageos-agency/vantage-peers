@@ -532,6 +532,31 @@ describe("webhook, cron and imports", () => {
 		expect(await rows(u, "issues")).toHaveLength(0);
 	});
 
+	test("issues:upsertFromGitHub: an event carrying an ID alone never changes a stored organisation", async () => {
+		const t = await seed();
+		await mapRepo(t, ACME);
+		await t.mutation(internal.issues.upsertFromGitHub, event);
+		// A fleet mapping stamped with another organisation's ID and no slug.
+		await mapRepo(t, undefined);
+		await t.run(async (ctx) => {
+			await ctx.db.insert("githubRepoMapping", {
+				repo: event.repo,
+				orchestrator: "a",
+				project: "p",
+				active: true,
+				clerkOrgId: testClerkOrgId("other") as string,
+			});
+		});
+		await t.mutation(internal.issues.upsertFromGitHub, {
+			...event,
+			title: "t3",
+		});
+		expect((await rowsOf(t, "issues"))[0]).toMatchObject({
+			...STAMPED,
+			title: "t3",
+		});
+	});
+
 	test("recurringTasks:processDueTasks skips and records a slug it cannot stamp", async () => {
 		const t = await seed();
 		await t.run(async (ctx) => {
