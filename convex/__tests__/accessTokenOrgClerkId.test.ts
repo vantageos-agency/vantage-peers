@@ -57,7 +57,8 @@ async function token(t: T, clerkOrgSlug?: string): Promise<string> {
 		clientId: `c-${n}`,
 		userId: "seat",
 		scopes: ["mcp:full"],
-		scopeProfile: "p",
+		// A token with no organisation is minted from a profile that has none.
+		scopeProfile: clerkOrgSlug === undefined ? "p-fleet" : "p",
 		fromAllowList: ["clio"],
 		namespaceReadPrefixes: [],
 		namespaceWritePrefixes: [],
@@ -88,6 +89,17 @@ describe("getAccessTokenByHash orgClerkId", () => {
 		await seed(t, "noid", { withId: false });
 		expect((await lookup(t, await token(t, "noid")))?.orgClerkId).toBeUndefined();
 		expect((await lookup(t, await token(t, "ghost")))?.orgClerkId).toBeUndefined();
+		await t.run(async (ctx) => {
+			await ctx.db.insert("oauth_scope_profiles", {
+				profileId: "p-fleet",
+				description: "no organisation",
+				fromAllowList: ["clio"],
+				namespaceReadPrefixes: [],
+				namespaceWritePrefixes: [],
+				createdAt: 1,
+				updatedAt: 1,
+			});
+		});
 		const row = await lookup(t, await token(t));
 		expect(row).not.toBeNull();
 		expect(row && "orgClerkId" in row).toBe(false);
