@@ -143,16 +143,10 @@ export async function findWritableProfile(
 			.withIndex("by_agent", (q) => q.eq("agentId", actor.agent._id))
 			.take(PROFILE_CANDIDATE_CAP);
 		if (instanceId !== undefined) {
-			// The exact spelling first, then any row that normalises to it.
-			const wanted = canonicalProfileId(instanceId);
-			found =
-				own.find((r) => r.instanceId === instanceId) ??
-				own.find(
-					(r) =>
-						r.instanceId !== undefined &&
-						canonicalProfileId(r.instanceId) === wanted,
-				) ??
-				null;
+			for (const key of await profileIdKeys(ctx.db, instanceId)) {
+				found = own.find((r) => r.instanceId === key) ?? null;
+				if (found !== null) break;
+			}
 		}
 		if (found === null) found = own[0] ?? null;
 	} else {
