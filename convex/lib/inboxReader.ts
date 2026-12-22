@@ -9,6 +9,8 @@ import {
 import { sameOrg } from "@vantageos/cloud-identity";
 import { resolveAgentRef } from "./agentIdentity";
 import { assigneeIdForRead } from "./taskActors";
+import { isHumanActorName } from "./humanActor";
+import { canonicalProfileId } from "./profileIds";
 import type { OrgScope, VerifiedActor } from "./auth";
 import { fleetTenantOrgIds, rowInTenantOrgs } from "./messageTenant";
 import { fleetOperatorRef, fleetOperatorSlug } from "./operatorOrg";
@@ -110,7 +112,7 @@ export type InboxReader = {
 	tenantOrgs: ReadonlyArray<string | undefined> | "all";
 	// The reader's own label (the agent's name, or the name the caller gave).
 	label: string;
-	// Exact stored spellings to probe the name indexes with.
+	// The name as typed. `inboxSpellings` gives the stored forms to probe.
 	names: readonly string[];
 	// Set for an agent reader: the agents row `_id`.
 	agentId?: string;
@@ -361,6 +363,35 @@ export async function resolveInboxReader(
 	};
 }
 
+// ONE NAME, ONE INBOX. Profile ids are stored normalised and mail is filed under
+// the stored id, while older rows keep the spelling typed then. An orchestrator or
+// instance name is therefore compared normalised (tools-quality-standard §6). A
+// PERSON ("user:<subject>") is never folded, in any casing of the prefix: a
+// subject is case-sensitive.
+export function inboxKey(name: string): string {
+	const canonical = canonicalProfileId(name);
+	return isHumanActorName(canonical) ? name : canonical;
+}
+
+export function sameInbox(a: string, b: string): boolean {
+	return inboxKey(a) === inboxKey(b);
+}
+
+/** The stored forms an index is probed with: as typed, and normalised. */
+function inboxSpellings(name: string): string[] {
+	return [...new Set([name, inboxKey(name)])];
+}
+
+/** One receipt per inbox: the normalised spelling wins where both are named. */
+export function onePerInbox(recipients: readonly string[]): string[] {
+	const byKey = new Map<string, string>();
+	for (const recipient of recipients) {
+		const key = inboxKey(recipient);
+		if (!byKey.has(key) || recipient === key) byKey.set(key, recipient);
+	}
+	return [...byKey.values()];
+}
+
 /** Is this receipt the reader's? The one predicate every inbox door applies. */
 export function ownsReceipt(
 	reader: InboxReader,
@@ -370,7 +401,7 @@ export function ownsReceipt(
 	if (
 		recipientInstanceId !== undefined &&
 		receipt.recipientInstanceId !== undefined &&
-		receipt.recipientInstanceId !== recipientInstanceId
+		!sameInbox(receipt.recipientInstanceId, recipientInstanceId)
 	) {
 		return false;
 	}
@@ -386,7 +417,7 @@ export function ownsReceipt(
 			receipt.recipientId === reader.agentId
 		);
 	}
-	// Readers without an agents row stay inside their own tenants, by exact name.
+	// Readers without an agents row stay inside their own tenants, by name.
 	// By permanent ID. A master reading "all" may narrow by a tenant LABEL it names
 	// itself: a narrowing of what it can already read, never an admission.
 	if (reader.tenantOrgs !== "all") {
@@ -397,7 +428,7 @@ export function ownsReceipt(
 	) {
 		return false;
 	}
-	return reader.names.includes(receipt.recipient);
+	return reader.names.some((name) => sameInbox(name, receipt.recipient));
 }
 
 /** Is this message one the reader SENT? (deleteMessage is sender-keyed.) */
@@ -460,6 +491,7 @@ export async function fetchUnreadReceipts(
 	opts: UnreadReadOptions,
 ): Promise<Doc<"messageReceipts">[]> {
 	const { recipientInstanceId: instance, since, take } = opts;
+	const instances = instance === undefined ? [] : inboxSpellings(instance);
 	const found = new Map<string, Doc<"messageReceipts">>();
 	const keep = (rows: Doc<"messageReceipts">[]) => {
 		for (const row of rows) {
@@ -485,7 +517,9 @@ export async function fetchUnreadReceipts(
 						parts.push(
 							f.or(
 								f.eq(f.field("recipientInstanceId"), undefined),
-								f.eq(f.field("recipientInstanceId"), instance),
+								...instances.map((spelling) =>
+									f.eq(f.field("recipientInstanceId"), spelling),
+								),
 							),
 						);
 					}
@@ -513,7 +547,7 @@ export async function fetchUnreadReceipts(
 				: reader.tenants.map((tenant) => ({ kind: "label" as const, tenant }));
 
 	for (const leg of legs) {
-		for (const name of reader.names) {
+		for (const name of reader.names.flatMap(inboxSpellings)) {
 			const base =
 				leg.kind === "all"
 					? ctx.db
@@ -553,13 +587,13 @@ export async function fetchUnreadReceipts(
 					.take(take),
 			);
 		}
-		if (instance !== undefined) {
+		for (const spelling of instances) {
 			const base =
 				leg.kind === "all"
 					? ctx.db
 							.query("messageReceipts")
 							.withIndex("by_instance_unread", (q) =>
-								q.eq("recipientInstanceId", instance).eq("readAt", undefined),
+								q.eq("recipientInstanceId", spelling).eq("readAt", undefined),
 							)
 					: leg.kind === "label"
 						? ctx.db
@@ -567,7 +601,7 @@ export async function fetchUnreadReceipts(
 								.withIndex("by_tenant_instance_unread", (q) =>
 									q
 										.eq("tenantId", leg.tenant)
-										.eq("recipientInstanceId", instance)
+										.eq("recipientInstanceId", spelling)
 										.eq("readAt", undefined),
 								)
 						: ctx.db
@@ -575,7 +609,7 @@ export async function fetchUnreadReceipts(
 								.withIndex("by_tenant_instance_unread_clerk_id", (q) =>
 									q
 										.eq("tenantOrgId", leg.orgId)
-										.eq("recipientInstanceId", instance)
+										.eq("recipientInstanceId", spelling)
 										.eq("readAt", undefined),
 								);
 			keep(
