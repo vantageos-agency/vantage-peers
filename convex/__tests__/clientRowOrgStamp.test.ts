@@ -567,6 +567,42 @@ describe("what a member can newly read equals the per-organisation count", () =>
 	});
 });
 
+describe("diary clash: one entry per organisation and day, never decided by name", () => {
+	test("another orchestrator's entry that day withholds the row; another day does not", async () => {
+		const t = createT();
+		const a = await seedOrgs(t);
+		await diary(t, {
+			orchestrator: "camille",
+			date: "2026-12-05",
+			orgId: A,
+			clerkOrgId: A_ID,
+		});
+		const sameDay = await diary(t, {
+			date: "2026-12-05",
+			createdById: a.alice,
+		});
+		const otherDay = await diary(t, {
+			date: "2026-12-06",
+			createdById: a.alice,
+		});
+		const r = await t.mutation(door.run, { table: "diary" });
+		expect(r.ids).toEqual([otherDay]);
+		expect(r.ids).not.toContain(sameDay);
+		expect(r.buckets.diaryClash).toBe(1);
+	});
+
+	test("a day over the read bound refuses the run", async () => {
+		const t = createT();
+		const a = await seedOrgs(t);
+		await diary(t, { createdById: a.alice });
+		for (let i = 0; i < 500; i++)
+			await diary(t, { orgId: B, clerkOrgId: B_ID });
+		await expect(
+			t.mutation(door.run, { table: "diary", pageSize: 1 }),
+		).rejects.toThrow(/SCAN_CAP_EXCEEDED/);
+	});
+});
+
 describe("organisation mappings are read once, by permanent ID", () => {
 	const mapping = (t: T, slug: string, orgId: string, isActive: boolean) =>
 		t.run((ctx) =>

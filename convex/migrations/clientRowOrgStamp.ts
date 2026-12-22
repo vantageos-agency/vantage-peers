@@ -20,8 +20,10 @@
 //   personOnly         only a person is named. A membership does not prove where an old
 //                      row was written, so these are counted and never written;
 //   noEvidence         no ID names an organisation (a name, nothing, a dangling ID);
-//   diaryClash         the organisation already has an entry for that orchestrator and
-//                      day; a second one would shadow it on `diary:get` / `diary:write`.
+//   diaryClash         the organisation already has an entry that day. A diary entry has
+//                      no orchestrator ID, so whether it is the same orchestrator's (a
+//                      second one would shadow it on `diary:get` / `diary:write`) is not
+//                      decided by name: the row is left.
 // COLUMNS WRITTEN (the ones the readers compare): memories `clerkOrgId`; messages and
 // messageReceipts `tenantOrgId` + `tenantId`; diary `clerkOrgId` + `orgId`. The name is
 // read from the ID through the mapping, whose rows are read once per call; two active
@@ -44,7 +46,6 @@ import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { DatabaseReader, MutationCtx } from "../_generated/server";
 import { internalMutation } from "../_generated/server";
-import { ownDiaryRow } from "../diary";
 import { requireOperatorOrgId } from "../lib/operatorOrg";
 import { CLERK_ORG_ID_PATTERN } from "../lib/orgClerkId";
 import { loadMappingRows } from "./backfill_org_clerk_id";
@@ -60,6 +61,7 @@ const tableValidator = v.union(
 type Table = "memories" | "messages" | "messageReceipts" | "diary";
 
 const MAX_REVERT_IDS = 200;
+const DIARY_DAY_READ_CAP = 500;
 
 type Skip =
 	| "hasOrg"
@@ -279,17 +281,22 @@ async function proofOf(r: Reader, table: Table, row: Row): Promise<Verdict> {
 	}
 }
 
-/**
- * Does the organisation already hold an entry for this orchestrator and day, as
- * `diary:write` would find it? `row` is unstamped, so it is never that entry.
- */
-async function diaryTaken(
-	ctx: MutationCtx,
-	row: Doc<"diary">,
-	{ orgId, orgSlug }: Stamp,
+/** Does the organisation already hold an entry that day? An unstamped row is in none. */
+async function diaryDayTaken(
+	db: DatabaseReader,
+	date: string,
+	orgId: string,
 ): Promise<boolean> {
-	const member = { isMaster: false, orgSlug, orgClerkId: orgId };
-	return (await ownDiaryRow(ctx, member, row.orchestrator, row.date)) !== null;
+	const rows = await db
+		.query("diary")
+		.withIndex("by_date", (q) => q.eq("date", date))
+		.take(DIARY_DAY_READ_CAP + 1);
+	if (rows.length > DIARY_DAY_READ_CAP) {
+		throw new ConvexError(
+			`SCAN_CAP_EXCEEDED: clientRowOrgStamp: diary holds more than ${DIARY_DAY_READ_CAP} entries on ${date}; refusing to decide from a truncated read.`,
+		);
+	}
+	return rows.some((row) => sameOrg({ id: row.clerkOrgId }, { id: orgId }));
 }
 
 async function writeStamp(
@@ -398,7 +405,7 @@ export const run = internalMutation({
 		};
 		const perOrg = new Map<string, Stamp & { rows: number }>();
 		const ids: string[] = [];
-		// Diary slots this page fills, so a dry run counts what a real run would.
+		// (organisation, day) pairs this page fills, so a dry run counts as a real run.
 		const taken = new Set<string>();
 		let written = 0;
 		for (const row of page.page as Row[]) {
@@ -408,9 +415,12 @@ export const run = internalMutation({
 					? { kind: "hasOrg" }
 					: await proofOf(reader, args.table, row);
 			if (verdict.kind === "stamp" && args.table === "diary") {
-				const d = row as Doc<"diary">;
-				const slot = JSON.stringify([verdict.orgId, d.orchestrator, d.date]);
-				if (taken.has(slot) || (await diaryTaken(ctx, d, verdict))) {
+				const { date } = row as Doc<"diary">;
+				const slot = JSON.stringify([verdict.orgId, date]);
+				if (
+					taken.has(slot) ||
+					(await diaryDayTaken(ctx.db, date, verdict.orgId))
+				) {
 					verdict = { kind: "diaryClash" };
 				} else {
 					taken.add(slot);
