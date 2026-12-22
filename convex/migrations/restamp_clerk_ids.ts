@@ -124,6 +124,7 @@ const tableValidator = v.union(
 	v.literal("iframeEmbedSessions"),
 	v.literal("githubRepoMapping"),
 	v.literal("issues"),
+	v.literal("kbUploads"),
 );
 
 const revokeTableValidator = v.union(
