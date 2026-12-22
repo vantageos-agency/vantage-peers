@@ -373,23 +373,9 @@ export function inboxKey(name: string): string {
 	return isHumanActorName(canonical) ? name : canonical;
 }
 
-export function sameInbox(a: string, b: string): boolean {
-	return inboxKey(a) === inboxKey(b);
-}
-
 /** The stored forms an index is probed with: as typed, and normalised. */
 function inboxSpellings(name: string): string[] {
 	return [...new Set([name, inboxKey(name)])];
-}
-
-/** One receipt per inbox: the normalised spelling wins where both are named. */
-export function onePerInbox(recipients: readonly string[]): string[] {
-	const byKey = new Map<string, string>();
-	for (const recipient of recipients) {
-		const key = inboxKey(recipient);
-		if (!byKey.has(key) || recipient === key) byKey.set(key, recipient);
-	}
-	return [...byKey.values()];
 }
 
 /** Is this receipt the reader's? The one predicate every inbox door applies. */
@@ -401,7 +387,7 @@ export function ownsReceipt(
 	if (
 		recipientInstanceId !== undefined &&
 		receipt.recipientInstanceId !== undefined &&
-		!sameInbox(receipt.recipientInstanceId, recipientInstanceId)
+		inboxKey(receipt.recipientInstanceId) !== inboxKey(recipientInstanceId)
 	) {
 		return false;
 	}
@@ -428,7 +414,9 @@ export function ownsReceipt(
 	) {
 		return false;
 	}
-	return reader.names.some((name) => sameInbox(name, receipt.recipient));
+	return reader.names.some(
+		(name) => inboxKey(name) === inboxKey(receipt.recipient),
+	);
 }
 
 /** Is this message one the reader SENT? (deleteMessage is sender-keyed.) */
