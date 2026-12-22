@@ -56,12 +56,24 @@ async function seed(t: T, withOrgId: boolean): Promise<void> {
 			...(withOrgId ? { clerkOrgId: testClerkOrgId(SLUG) } : {}),
 		});
 	});
-	await asService(t).mutation(api.oauth.createRefreshToken, {
+	const refresh = {
 		tokenHash: sha("r1"),
 		clientId: "probe-client",
 		userId: "probe-a",
 		scopeProfile: PROFILE,
 		expiresAt: Date.now() + 3_600_000,
+	};
+	if (withOrgId) {
+		await asService(t).mutation(api.oauth.createRefreshToken, refresh);
+		return;
+	}
+	// The door refuses a profile naming an organisation with no permanent ID; a
+	// row issued before that rule is what still reaches rotation.
+	await t.run(async (ctx) => {
+		await ctx.db.insert("oauth_refresh_tokens", {
+			...refresh,
+			createdAt: Date.now(),
+		});
 	});
 }
 
