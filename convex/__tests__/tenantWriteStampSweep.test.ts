@@ -535,13 +535,15 @@ const EXTERNAL =
 	"issues:createExternal writes no org column: a fleet row.";
 const CATALOG =
 	"Hard-coded catalog profiles with no clerkOrgSlug (master, client-generic, public-readonly, test trio).";
-const LINK =
-	"agentLinks: the organisations of a link are fromOrgId and toOrgId, their permanent IDs; orgSlug is the target's label.";
 const ELSEWHERE =
 	"oauth_person_codes and the durable OKF export tables keep the permanent ID in another column than the one the schema derivation reads.";
 
 const DECLARED: Declared[] = [
 	{ file: "migrations/backfill_seat_memory_org_stamp.ts", fn: "revert", table: "memories", sites: 1, reason: ROLLBACK },
+	{ file: "migrations/clientRowOrgStamp.ts", fn: "clearStamp", table: "diary", sites: 1, reason: ROLLBACK },
+	{ file: "migrations/clientRowOrgStamp.ts", fn: "clearStamp", table: "memories", sites: 1, reason: ROLLBACK },
+	{ file: "migrations/clientRowOrgStamp.ts", fn: "clearStamp", table: "messageReceipts", sites: 1, reason: ROLLBACK },
+	{ file: "migrations/clientRowOrgStamp.ts", fn: "clearStamp", table: "messages", sites: 1, reason: ROLLBACK },
 	{ file: "migrations/authorBackfill.ts", fn: "stamp", table: "?", sites: 1, reason: ACTOR },
 	{ file: "migrations/backfill_org_stamp.ts", fn: "walk", table: "?", sites: 1, reason: GENERIC },
 	{ file: "migrations/fleetWriteStamp.ts", fn: "run", table: "?", sites: 1, reason: ID_ONLY },
@@ -585,7 +587,6 @@ const DECLARED: Declared[] = [
 	{ file: "migrations/backfill_org_clerk_id.ts", fn: "run", table: "tasks", sites: 1, reason: ID_ONLY },
 	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "tasks", sites: 1, reason: ID_ONLY },
 	{ file: "migrations/restamp_clerk_ids.ts", fn: "run", table: "client_org_mapping", sites: 1, reason: ID_ONLY },
-	{ file: "agentLinks.ts", fn: "grant", table: "agentLinks", sites: 2, reason: LINK },
 	{ file: "briefingNotes.ts", fn: "update", table: "briefingNotes", sites: 1, reason: UPDATE },
 	{ file: "businessUnits.ts", fn: "update", table: "businessUnits", sites: 1, reason: UPDATE },
 	{ file: "missions.ts", fn: "update", table: "missions", sites: 1, reason: UPDATE },
