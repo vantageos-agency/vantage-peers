@@ -288,3 +288,76 @@ describe("provisionOrganization — the session paths are unchanged", () => {
 		expect(replay.orchestrators[0].refreshToken).toBeNull();
 	});
 });
+
+async function sha256Hex(text: string): Promise<string> {
+	const digest = await crypto.subtle.digest(
+		"SHA-256",
+		new TextEncoder().encode(text),
+	);
+	return Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+}
+
+async function provisionActors(t: ReturnType<typeof createT>) {
+	const rows = await t.run(async (ctx) =>
+		ctx.db.query("oauth_audit_log").collect(),
+	);
+	return rows
+		.filter((r) => r.eventType === "organization_provision")
+		.map((r) => ({ org: r.targetProfileId, actor: r.actorTokenHash }));
+}
+
+// The org-admin path has no case here: it only reaches an existing org, and that
+// replay writes no audit row.
+describe("provisionOrganization — the audit row names who acted", () => {
+	test("operator create records the digest of the person's subject", async () => {
+		const t = createT();
+		await seedOrgMapping(t, "gate-operator", ["op-seat"]);
+		await t.run(async (ctx) => {
+			const row = await ctx.db.query("client_org_mapping").first();
+			if (row) await ctx.db.patch(row._id, { orgKind: "operator" });
+		});
+		const operator = adminOf("gate-operator");
+		await t
+			.withIdentity(operator)
+			.mutation(api.oauth.provisionOrganization, newOrg("gate-audited"));
+		expect(await provisionActors(t)).toEqual([
+			{ org: "gate-audited", actor: await sha256Hex(operator.subject) },
+		]);
+	});
+
+	test("the service account is recorded as the digest of the fixed master label", async () => {
+		const t = createT();
+		await t
+			.withIdentity(SERVICE_ACCOUNT)
+			.mutation(
+				api.oauth.provisionOrganizationAsService,
+				newOrg("gate-audited"),
+			);
+		expect(await provisionActors(t)).toEqual([
+			{
+				org: "gate-audited",
+				actor: await sha256Hex("credential:master-bearer"),
+			},
+		]);
+	});
+});
+
+describe("provisionOrganization — callerToken from a signed-in org admin", () => {
+	for (const callerToken of ["", "x"]) {
+		test(`DENY: an admin of their own org passing callerToken ${JSON.stringify(callerToken)} is refused, and nothing is written`, async () => {
+			const t = createT();
+			await seedOrgMapping(t, "gate-x", ["seat-a"]);
+			await expect(
+				t
+					.withIdentity(adminOf("gate-x"))
+					.mutation(
+						api.oauth.provisionOrganization,
+						newOrg("gate-x", { callerToken }),
+					),
+			).rejects.toThrow(/RBAC_DENIED/);
+			expect(await provisionedRows(t)).toEqual(NOTHING);
+		});
+	}
+});
