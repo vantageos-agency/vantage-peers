@@ -72,6 +72,8 @@ export const ORG_COLUMNS = {
 	iframeEmbedSessions: { slugField: "tenantId", idField: "tenantOrgId" },
 	githubRepoMapping: { slugField: "orgId", idField: "clerkOrgId" },
 	issues: { slugField: "orgId", idField: "clerkOrgId" },
+	// uploadTickets is left out: a ticket expires 15 minutes after it is issued.
+	kbUploads: { slugField: "orgId", idField: "clerkOrgId" },
 } as const satisfies Record<string, Column>;
 
 export type OrgIdTable = keyof typeof ORG_COLUMNS;
@@ -97,6 +99,7 @@ const tableValidator = v.union(
 	v.literal("iframeEmbedSessions"),
 	v.literal("githubRepoMapping"),
 	v.literal("issues"),
+	v.literal("kbUploads"),
 );
 
 const DEFAULT_PAGE_SIZE = 100;

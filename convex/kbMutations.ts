@@ -97,6 +97,8 @@ export const resolveKbCallerScope = internalQuery({
 // `callerId`? By the row's permanent ID, never the name beside it. A row with no
 // ID (empty counts as none) is read through its name only by the guarded resolve:
 // an active mapping with an ID, not newer than the row.
+// The name fallback goes away, in a later change, once no row is name-only:
+// migrations/backfill_org_clerk_id:run stamps kbUploads; tickets expire.
 // ─────────────────────────────────────────────────────────────────────────────
 async function uploadRowBelongsTo(
 	ctx: QueryCtx | MutationCtx,

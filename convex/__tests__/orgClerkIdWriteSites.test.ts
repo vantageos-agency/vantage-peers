@@ -21,6 +21,7 @@
 //
 // Hermetic: no deployment is touched. Fictitious identifiers only.
 
+import { createHash } from "node:crypto";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../_generated/api";
@@ -361,6 +362,21 @@ const DRIVERS = {
 			status: "open",
 			githubCreatedAt: NOW,
 			githubUpdatedAt: NOW,
+		});
+	},
+	kbUploads: async (t) => {
+		const sha256 = createHash("sha256").update("file").digest("hex");
+		const member = asOrg(t, ACME.slug);
+		const { ticket } = await member.mutation(
+			api.kbMutations.generateUploadUrlWithTicket,
+			{ orgId: ACME.slug, namespace: `team/${ACME.slug}`, sha256 },
+		);
+		const storageId = await t.run((ctx) =>
+			ctx.storage.store(new Blob(["file"])),
+		);
+		return await member.mutation(api.kbMutations.claimUpload, {
+			storageId,
+			ticket,
 		});
 	},
 } satisfies Record<Exclude<OrgIdTable, "iframeEmbedSessions">, Driver>;
