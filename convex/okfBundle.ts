@@ -762,7 +762,6 @@ export const _insertImportedBriefing = internalMutation({
 		}
 		const orgStamp = await requireNamespaceOrgStamp(
 			ctx,
-			args.namespace,
 			orgId,
 			"okfBundle:_insertImportedBriefing",
 		);
@@ -832,7 +831,6 @@ export const _insertImportedTask = internalMutation({
 		const project = requireProject(args.project, "okfBundle:_insertImportedTask");
 		const orgStamp = await requireNamespaceOrgStamp(
 			ctx,
-			args.namespace,
 			orgId,
 			"okfBundle:_insertImportedTask",
 		);
