@@ -400,7 +400,9 @@ describe("tenantOrgIdInvariant:count", () => {
 	});
 
 	test("an EMPTY derived set refuses (no tenant table, no table with an object validator)", () => {
-		expect(() => deriveTenantTables({})).toThrow(/no tenant-scoped table/);
+		expect(() => deriveTenantTables({})).toThrow(
+			/NO_TENANT_TABLE: .*no tenant-scoped table/,
+		);
 		expect(() =>
 			deriveTenantTables({
 				plain: {
@@ -408,7 +410,7 @@ describe("tenantOrgIdInvariant:count", () => {
 				},
 				union: { validator: { kind: "union" } },
 			}),
-		).toThrow(/no tenant-scoped table/);
+		).toThrow(/NO_TENANT_TABLE: .*no tenant-scoped table/);
 	});
 
 	test("a column named like a slug but not a string is not read as one", () => {
@@ -476,6 +478,7 @@ describe("tenantOrgIdInvariant:count", () => {
 				"okfDurableExportEntries",
 				"agents",
 				"agent_relations",
+				"queue_coordinators",
 			].sort(),
 		);
 	});
@@ -644,7 +647,7 @@ describe("tenantOrgIdInvariant:count", () => {
 		// no operator mapping at all
 		await insertInto(t, "tasks", [{ createdBy: "pi" }]);
 		await expect(t.query(count, { table: "tasks" })).rejects.toThrow(
-			/operator org is "none"/,
+			/OPERATOR_ORG_NOT_ONE: .*operator org is "none"/,
 		);
 		// rows with no author candidate never reach the lookup: no refusal
 		const t2 = createT();
@@ -666,7 +669,7 @@ describe("tenantOrgIdInvariant:count", () => {
 		]);
 		await insertInto(t4, "tasks", [{ createdBy: "pi" }]);
 		await expect(t4.query(count, { table: "tasks" })).rejects.toThrow(
-			/no permanent id/,
+			/OPERATOR_ORG_NO_ID: .*no permanent id/,
 		);
 		// two operator orgs
 		const t3 = createT();
@@ -684,7 +687,7 @@ describe("tenantOrgIdInvariant:count", () => {
 		]);
 		await insertInto(t3, "tasks", [{ createdBy: "pi" }]);
 		await expect(t3.query(count, { table: "tasks" })).rejects.toThrow(
-			/operator org is "many"/,
+			/OPERATOR_ORG_NOT_ONE: .*operator org is "many"/,
 		);
 	});
 
@@ -820,22 +823,22 @@ describe("tenantOrgIdInvariant:count", () => {
 		const t = createT();
 		await seedMappings(t);
 		await expect(t.query(count, {})).rejects.toThrow(
-			/`table` is required.*one paginate per query/,
+			/BAD_ARGS: .*`table` is required.*one paginate per query/,
 		);
 		await expect(t.query(count, { cursor: "abc" })).rejects.toThrow(
-			/`table` is required/,
+			/BAD_ARGS: .*`table` is required/,
 		);
 		await expect(t.query(count, { limit: 10 })).rejects.toThrow(
-			/`table` is required/,
+			/BAD_ARGS: .*`table` is required/,
 		);
 		await expect(t.query(count, { table: "profiles" })).rejects.toThrow(
-			/not a tenant-scoped table/,
+			/BAD_ARGS: .*not a tenant-scoped table/,
 		);
 		await expect(
 			t.query(count, { table: "missions", limit: 0 }),
-		).rejects.toThrow(/out of expected range/);
+		).rejects.toThrow(/BAD_ARGS: .*out of expected range/);
 		await expect(
 			t.query(count, { table: "missions", limit: 501 }),
-		).rejects.toThrow(/out of expected range/);
+		).rejects.toThrow(/BAD_ARGS: .*out of expected range/);
 	});
 });
