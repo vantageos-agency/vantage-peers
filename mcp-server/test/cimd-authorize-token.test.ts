@@ -16,7 +16,7 @@ import { makeFunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import schema from "../../convex/schema";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
-import { app } from "../server-http.js";
+import { app, redirectUriMatches } from "../server-http.js";
 import {
 	_setInternalClientForTest,
 	sha256Base64Url,
@@ -1109,5 +1109,175 @@ describe("F4/F5 — the admin answer says what a listing covers and that tokens 
 			unlisted: true,
 			covers: "registrable domain and all subdomains",
 		});
+	});
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Loopback redirects for document clients (RFC 8252 section 7.3,
+// task k17fwaty1bsdjq28ybfkx0zpdn8mjxba)
+//
+// A command-line client picks its port at run time. A document lists
+// `http://localhost/callback` and `http://127.0.0.1/callback`; the client then
+// presents the same address with a port.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const LOOPBACK_LISTED = [
+	"http://localhost/callback",
+	"http://127.0.0.1/callback",
+];
+
+const listing = (redirectUris: string[]) =>
+	network({
+		respond: () => ({
+			body: bodyOf(
+				JSON.stringify(validDocument({ redirect_uris: redirectUris })),
+			),
+		}),
+	});
+
+async function loopbackCode(redirectUri: string): Promise<string> {
+	const r = await authorizeAsPerson(app, {
+		clientId: DOC_URL,
+		redirectUri,
+		challenge,
+		sessionToken: await harness.session("user_1"),
+		orgId: "org_A",
+		state: "xyz",
+	});
+	expect(r.status).toBe(302);
+	expect(r.location?.startsWith(`${redirectUri}?`)).toBe(true);
+	expect(r.code).toBeTruthy();
+	return r.code as string;
+}
+
+describe("a document client on a loopback address, with a run-time port", () => {
+	const presented = [
+		"http://127.0.0.1:33418/callback",
+		"http://localhost:33418/callback",
+	];
+
+	for (const redirectUri of presented) {
+		it(`GET /authorize shows the picker for ${redirectUri}`, async () => {
+			listing(LOOPBACK_LISTED);
+			const r = await cimdAuthorize({ redirectUri });
+			expect(r.status).toBe(200);
+			expect(r.picker?.consentToken).toBeTruthy();
+		});
+
+		it(`GET /authorize/callback shows the picker after sign-in for ${redirectUri}`, async () => {
+			listing(LOOPBACK_LISTED);
+			const signedOut = await getAuthorize(
+				app,
+				authorizeUrl({ clientId: DOC_URL, redirectUri, challenge }),
+			);
+			expect(signedOut.status).toBe(302);
+			const back = new URL(signedOut.location as string).searchParams.get(
+				"redirect_url",
+			);
+			const r = await getAuthorize(
+				app,
+				back as string,
+				await harness.session("user_1"),
+			);
+			expect(r.status).toBe(200);
+			expect(r.picker?.consentToken).toBeTruthy();
+		});
+
+		it(`completes /authorize, /authorize/org and /token with ${redirectUri}`, async () => {
+			listing(LOOPBACK_LISTED);
+			const r = await exchange(await loopbackCode(redirectUri), {
+				redirect_uri: redirectUri,
+			});
+			expect(r.status).toBe(200);
+			expect(r.body.access_token).toBeTruthy();
+		});
+	}
+
+	it("POST /token refuses a port other than the one the code was issued for", async () => {
+		listing(LOOPBACK_LISTED);
+		const code = await loopbackCode("http://127.0.0.1:33418/callback");
+		const r = await exchange(code, {
+			redirect_uri: "http://127.0.0.1:33419/callback",
+		});
+		expect(r.status).toBe(400);
+		expect(r.body.error).toBe("invalid_grant");
+		expect(r.body.access_token).toBeUndefined();
+	});
+
+	const refused: [string, string[], string][] = [
+		["another path", LOOPBACK_LISTED, "http://127.0.0.1:33418/other"],
+		["another query", LOOPBACK_LISTED, "http://127.0.0.1:33418/callback?x=1"],
+		["another host", LOOPBACK_LISTED, "http://evil.example:33418/callback"],
+		[
+			"127.0.0.1 when only localhost is listed",
+			["http://localhost/callback"],
+			"http://127.0.0.1:33418/callback",
+		],
+		[
+			"localhost when only 127.0.0.1 is listed",
+			["http://127.0.0.1/callback"],
+			"http://localhost:33418/callback",
+		],
+		["https on loopback", LOOPBACK_LISTED, "https://127.0.0.1:33418/callback"],
+		[
+			"http when the listed loopback address is https",
+			["https://localhost/callback"],
+			"http://localhost:33418/callback",
+		],
+		["a user name", LOOPBACK_LISTED, "http://user@127.0.0.1:33418/callback"],
+		["a password", LOOPBACK_LISTED, "http://:pw@127.0.0.1:33418/callback"],
+		["a fragment", LOOPBACK_LISTED, "http://127.0.0.1:33418/callback#f"],
+		[
+			"a port added to a non-loopback https address",
+			["https://app.example.com/callback"],
+			"https://app.example.com:8443/callback",
+		],
+	];
+	for (const [label, listed, redirectUri] of refused) {
+		it(`refuses ${label}, issuing no code`, async () => {
+			listing(listed);
+			const r = await cimdAuthorize({ redirectUri });
+			expect(r.status).toBe(400);
+			expect(r.json).toMatchObject({
+				error: "invalid_client",
+				error_description: "client-metadata: redirect-uri-not-registered",
+			});
+			expect(await codes()).toBe(0);
+		});
+	}
+
+	const starred: [string, string, string][] = [
+		["https", "https://app.example.com/cb/*", "https://app.example.com/cb/abc"],
+		["loopback", "http://127.0.0.1/cb/*", "http://127.0.0.1:33418/cb/abc"],
+	];
+	for (const [label, listed, redirectUri] of starred) {
+		it(`a document listing a * on ${label} is refused whole`, async () => {
+			listing([listed]);
+			const r = await cimdAuthorize({ redirectUri });
+			expect(r.status).toBe(400);
+			expect(r.json).toMatchObject({
+				error_description: "client-metadata: redirect-uri-invalid",
+			});
+			expect(await codes()).toBe(0);
+		});
+	}
+
+	it("the document rule never expands a *: it is a literal character", async () => {
+		const { documentRedirectUriMatches } = await import(
+			"../src/redirectUri.js"
+		);
+		for (const [, listed, redirectUri] of starred) {
+			expect(documentRedirectUriMatches(listed, redirectUri)).toBe(false);
+			expect(documentRedirectUriMatches(listed, listed)).toBe(true);
+		}
+	});
+
+	it("the loopback rule never applies to a plain-http host that is not loopback", () => {
+		expect(
+			redirectUriMatches(
+				"http://internal.example/callback",
+				"http://internal.example:8080/callback",
+			),
+		).toBe(false);
 	});
 });
