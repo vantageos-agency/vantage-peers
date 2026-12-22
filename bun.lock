@@ -11,7 +11,7 @@
         "@modelcontextprotocol/sdk": "^1.32.0",
         "@types/pdf-parse": "^1.1.5",
         "@vantageos/agent-engine": "^0.4.0-alpha.0",
-        "@vantageos/cloud-identity": "^0.39.0",
+        "@vantageos/cloud-identity": "^0.45.0",
         "ai": "^6.0.134",
         "convex": "^1.42.1",
         "convex-helpers": "^0.1.114",
@@ -31,7 +31,7 @@
         "@types/js-yaml": "^4.0.9",
         "@types/node": "^25.5.0",
         "@types/tar-stream": "^3.1.4",
-        "@vantageos/mcp-doctor": "0.32.0",
+        "@vantageos/mcp-doctor": "0.40.0",
         "convex-test": "^0.0.44",
         "typescript": "^5.9.3",
         "vitest": "^4.1.1",
@@ -47,7 +47,7 @@
         "@clerk/backend": "^3.11.4",
         "@mcp-ui/server": "^6.1.0",
         "@modelcontextprotocol/server": "^2.3.0",
-        "@vantageos/cloud-identity": "^0.39.0",
+        "@vantageos/cloud-identity": "^0.45.0",
         "convex": ">=1.0.0",
         "dotenv": "^17.4.2",
         "tldts": "7.4.19",
@@ -324,9 +324,9 @@
 
     "@vantageos/agent-engine": ["@vantageos/agent-engine@0.4.0-alpha.0", "", { "dependencies": { "@convex-dev/agent": "0.6.4", "@convex-dev/aggregate": "^0.2.2", "@convex-dev/crons": "^0.2.2", "@convex-dev/rate-limiter": "^0.3.2", "@convex-dev/sharded-counter": "^0.2.1", "@convex-dev/workflow": "0.4.4", "@convex-dev/workpool": "0.4.7", "@vantageos/cloud-identity": "0.21.3", "@vercel/sandbox": "^2.6.1", "ai": "6.0.35", "convex": "1.42.1", "convex-helpers": "0.1.103" } }, "sha512-yO9B1Pes5L6tA55jp8op+a00c2PoMtZEGAEHiz28B5eL52iYG7Ko5r0htjElU44h5vODICkkD/Rc17XMZvlRiA=="],
 
-    "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.39.0", "", { "dependencies": { "@clerk/backend": "^3.23.2", "zod": "^4.6.7" } }, "sha512-rWTFufdWfQU7UGjg4ESPFdETB/eIxvojNnWHh6njcJCuKqviYn+VTwOB0Cc0ps0XzuH1OLR8UQXNGgilghR/4w=="],
+    "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.45.0", "", { "dependencies": { "@clerk/backend": "^3.23.2", "jose": "^6.3.1", "zod": "^4.6.7" } }, "sha512-ckkPgmGwrZtP+ITbTrBZbEqKhZJx40JqTdQthJ4lqx+nDPaj6TZLU3eW3ervwoVCvPD4UgxaNOU2aBjrEt53/Q=="],
 
-    "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.32.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-wQLWpxEwiC+n8T+RU6NCbuEvgKhiWfPHKuqpJoz3FneRTDT8oScLp88t8r4SB6Ll5wHsZghqHsM12Ioq5+Pk8A=="],
+    "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.40.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-6k2NBXdxeLyOY4Y2TGN/7FREmE6iVaXVDnbabYFMQdjDh1uuZkQtUMo+MZnExOkHspaVot7mAkakZH2lKNrwpw=="],
 
     "@vercel/oidc": ["@vercel/oidc@3.2.0", "", {}, "sha512-UycprH3T6n3jH0k44NHMa7pnFHGu/N05MjojYr+Mc6I7obkoLIJujSWwin1pCvdy/eOxrI/l3uDLQsmcrOb4ug=="],
 
@@ -755,6 +755,8 @@
     "@vantageos/agent-engine/ai": ["ai@6.0.35", "", { "dependencies": { "@ai-sdk/gateway": "3.0.14", "@ai-sdk/provider": "3.0.3", "@ai-sdk/provider-utils": "4.0.6", "@opentelemetry/api": "1.9.0" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-MxgtU6CjnegH1rhRfomM0gptKxP6r+9sxbLvYq36C1l85+o0LacqbXLdNVYzqab+lHN4q7ZP3QS8wZq4YkZahA=="],
 
     "@vantageos/agent-engine/convex-helpers": ["convex-helpers@0.1.103", "", { "peerDependencies": { "@standard-schema/spec": "^1.0.0", "convex": "^1.24.0", "hono": "^4.0.5", "react": "^17.0.2 || ^18.0.0 || ^19.0.0", "typescript": "^5.5", "zod": "^3.22.4 || ^4.0.15" }, "optionalPeers": ["@standard-schema/spec", "hono", "react", "typescript", "zod"], "bin": { "convex-helpers": "bin.cjs" } }, "sha512-czh1NqoNQBfheMhithZ+gR+e3ITqMxUkwTU9BYlMMK6FIjB8EKFL37zoF4TIJn3TUCgwu7xd99tQNoNW6e/Rag=="],
+
+    "@vantageos/cloud-identity/jose": ["jose@6.3.1", "", {}, "sha512-mk93iX+xGxYGLrE4ClUZQ7ejfBIr6BO8ZZJ0/sFHlMAA1lJJRkVTN1eOOf+OWHvX6d0yEAixxyPOE7P6oZhOEg=="],
 
     "@vercel/sandbox/jose": ["jose@6.2.3", "", {}, "sha512-YYVDInQKFJfR/xa3ojUTl8c2KoTwiL1R5Wg9YCydwH0x0B9grbzlg5HC7mMjCtUJjbQ/YnGEZIhI5tCgfTb4Hw=="],
 
