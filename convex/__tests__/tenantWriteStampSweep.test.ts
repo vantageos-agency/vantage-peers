@@ -608,7 +608,7 @@ const DECLARED: Declared[] = [
 	{ file: "oauth.ts", fn: "putPersonCode", table: "oauth_person_codes", sites: 1, reason: ELSEWHERE },
 	{ file: "okfBundleDurable.ts", fn: "_exportOkfBundleStepInternal", table: "okfDurableExportEntries", sites: 3, reason: ELSEWHERE },
 	{ file: "okfBundleDurable.ts", fn: "startOkfBundleExportDurable", table: "okfDurableExportProgress", sites: 1, reason: ELSEWHERE },
-	{ file: "oauth.ts", fn: "provisionOrganization", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
+	{ file: "oauth.ts", fn: "writeOrganization", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
 	{ file: "oauth.ts", fn: "retrofitSeatRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
 	{ file: "oauth.ts", fn: "createRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
 	{ file: "oauth.ts", fn: "rotateRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
