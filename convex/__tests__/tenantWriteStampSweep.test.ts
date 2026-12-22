@@ -21,6 +21,16 @@
 //               record, a computed key).
 // STAMPED and PAIRED pass. The other three pass only through DECLARED.
 // The writes that can still set a slug without its ID are the NAMED_SPLITS below.
+//
+// NOT SEEN: three write forms. None occurs in convex/ today: with
+//   F='--include=*.ts --exclude=*.test.ts --exclude-dir=__tests__ --exclude-dir=_generated convex'
+// each search below, run from the repository root, returns nothing.
+//   - `ctx.db["insert"](...)`:
+//       grep -rnE 'db\[' $F
+//   - a writer held in a variable whose name does not end in `db`:
+//       grep -rnE '(const|let) +[A-Za-z_]+ *= *(ctx\.)?db *[;,)]|[{,] *db *: *[A-Za-z_]+ *[,}] *= *ctx' $F
+//   - an ID removed with `delete` before the write:
+//       grep -rnE 'delete +[^;]*(clerkOrgId|tenantOrgId)' $F
 
 import { readdirSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -501,10 +511,6 @@ const SEPARATE =
 const SELF_HOST_NAME_ONLY =
 	"Name-only write, possible on self-host alone (no operator organisation): `namespaceOrgStamp` refuses it everywhere else. Pinned by okfImportNameOnly.test.ts.";
 const NAMED_SPLITS = new Map<string, string>([
-	[
-		"oauth.ts::mintAccessToken::oauth_access_tokens",
-		"Deferred to the next delivery: these org columns drive token revocation, so changing them is a change of rights.",
-	],
 	["okfBundle.ts::_insertImportedBriefing::briefingNotes", SELF_HOST_NAME_ONLY],
 	["okfBundle.ts::_insertImportedTask::tasks", SELF_HOST_NAME_ONLY],
 ]);
@@ -608,10 +614,6 @@ const DECLARED: Declared[] = [
 	{ file: "oauth.ts", fn: "putPersonCode", table: "oauth_person_codes", sites: 1, reason: ELSEWHERE },
 	{ file: "okfBundleDurable.ts", fn: "_exportOkfBundleStepInternal", table: "okfDurableExportEntries", sites: 3, reason: ELSEWHERE },
 	{ file: "okfBundleDurable.ts", fn: "startOkfBundleExportDurable", table: "okfDurableExportProgress", sites: 1, reason: ELSEWHERE },
-	{ file: "oauth.ts", fn: "writeOrganization", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
-	{ file: "oauth.ts", fn: "retrofitSeatRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
-	{ file: "oauth.ts", fn: "createRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
-	{ file: "oauth.ts", fn: "rotateRefreshToken", table: "oauth_refresh_tokens", sites: 1, reason: SEPARATE },
 	{ file: "kbMutations.ts", fn: "bindOrAssertStorageOwnership", table: "kbUploads", sites: 1, reason: SEPARATE },
 	{ file: "kbMutations.ts", fn: "claimUpload", table: "kbUploads", sites: 1, reason: SEPARATE },
 	{ file: "kbMutations.ts", fn: "generateUploadUrlWithTicket", table: "uploadTickets", sites: 1, reason: SEPARATE },

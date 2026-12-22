@@ -68,7 +68,7 @@ import { agentChoicesFor, applyAgentChoice } from "./lib/personalAgentChoice";
 import { requireId } from "./lib/ids";
 import { DEFAULT_MEMBER_SCOPES } from "./lib/memberScopes";
 import { upsertAdminMembership } from "./orgMembership";
-import { clerkOrgIdForSlug, CLERK_ORG_ID_PATTERN, CLERK_SLUG_COLUMNS, orgStampOrNull, requireOrgStamp } from "./lib/orgClerkId";
+import { clerkOrgIdForSlug, CLERK_ORG_ID_PATTERN, CLERK_SLUG_COLUMNS, type OrgStamp, orgStampOrNull, requireOrgStamp } from "./lib/orgClerkId";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared auth helper — service-account identity gate for the OAuth admin and
@@ -1080,6 +1080,8 @@ async function writeOrganization(
 			scopeProfile: profileId,
 			expiresAt: now + 30 * 24 * 3600 * 1000,
 			createdAt: now,
+			clerkOrgSlug: slug,
+			clerkOrgId: seatClerkOrgId,
 		});
 
 		const accessToken = randomOpaqueHex(32);
@@ -1515,6 +1517,11 @@ export const retrofitSeatRefreshToken = internalMutation({
 		const refreshToken = randomOpaqueHex(32);
 		const refreshTokenHash = await sha256Hex(refreshToken);
 		const expiresAt = now + 30 * 24 * 3600 * 1000;
+		const orgStamp = await profileOrgStamp(
+			ctx,
+			client.scopeProfile,
+			"oauth:retrofitSeatRefreshToken",
+		);
 		await ctx.db.insert("oauth_refresh_tokens", {
 			tokenHash: refreshTokenHash,
 			clientId: args.clientId,
@@ -1522,6 +1529,7 @@ export const retrofitSeatRefreshToken = internalMutation({
 			scopeProfile: client.scopeProfile,
 			expiresAt,
 			createdAt: now,
+			...orgStamp,
 		});
 
 		return {
@@ -1814,7 +1822,18 @@ async function walkClientTokensPage(
 					unstampable++;
 					continue;
 				}
-				await ctx.db.patch(r._id, { scopeProfile: walk.profile.profileId });
+				await ctx.db.patch(r._id, {
+					scopeProfile: walk.profile.profileId,
+					// A seat row's org follows the profile. A person row's org is its
+					// consent record and is not the profile's to change.
+					...(r.principal === "person"
+						? {}
+						: {
+								clerkOrgSlug: undefined,
+								clerkOrgId: undefined,
+								...walkStamp,
+							}),
+				});
 				refreshTouched++;
 			} else if (r.revokedAt === undefined) {
 				await ctx.db.patch(r._id, { revokedAt: walk.now });
@@ -2939,6 +2958,32 @@ type MintAccessTokenArgs = {
 const OFFLINE_ACCESS = "offline_access";
 
 /**
+ * The organisation a profile token's row carries, from the profile's own
+ * permanent ID and the label read by that ID. No organisation: neither column.
+ * A profile that names one by label only is refused: an ID is never derived
+ * from a label.
+ */
+async function profileOrgStamp(
+	ctx: MutationCtx,
+	scopeProfile: string,
+	door: string,
+) {
+	const profile = await ctx.db
+		.query("oauth_scope_profiles")
+		.withIndex("by_profileId", (q) => q.eq("profileId", scopeProfile))
+		.unique();
+	const id = profile?.clerkOrgId || undefined;
+	if (id === undefined && profile?.clerkOrgSlug !== undefined) {
+		throw new ConvexError(
+			`MINT_ORG_ID_REQUIRED: a token for organisation "${profile.clerkOrgSlug}" needs a permanent org ID on its scope profile — ${JSON.stringify({ door })}`,
+		);
+	}
+	const mapping =
+		id === undefined ? null : await lookupOrgMapping(ctx, { clerkOrgId: id });
+	return requireOrgStamp(CLERK_SLUG_COLUMNS, mapping?.clerkOrgSlug, id, door);
+}
+
+/**
  * The one place an access token row is written. createAccessToken (mint) and
  * rotateRefreshToken (refresh) both come through here, so the seat agent is
  * resolved BY ID in the profile's own org on every path.
@@ -2946,7 +2991,12 @@ const OFFLINE_ACCESS = "offline_access";
 async function mintAccessToken(
 	ctx: MutationCtx,
 	input: MintAccessTokenArgs,
-): Promise<{ id: Id<"oauth_access_tokens">; scope: string }> {
+): Promise<{
+	id: Id<"oauth_access_tokens">;
+	scope: string;
+	/** What the row was stamped with, for the refresh row written beside it. */
+	orgStamp: OrgStamp<"clerkOrgSlug", "clerkOrgId">;
+}> {
 	// A person refresh ROTATION is minted from the organisation's CURRENT mapping
 	// row, capped by the scopes consented to; nothing the caller passed (and
 	// nothing on the previous token) is the grant.
@@ -2978,11 +3028,12 @@ async function mintAccessToken(
 	// derived from a label: a profile's stored slug may already name another
 	// organisation (task k1783fk8r6p795x9fxrzyt9evd8hcxm7).
 	// The pair stored on the row: the ID from the first source that carries one and
-	// the organisation's CURRENT label read by that ID. No organisation named -> an
-	// org-less token. A label with no ID-bearing source is refused
+	// the organisation's CURRENT label read by that ID. With no label passed, a
+	// profile token takes its profile's organisation; a person token takes none.
+	// A label with no ID-bearing source is refused
 	// (MINT_ORG_ID_REQUIRED): the ID the label's current holder has would put a
 	// former holder's token under the new holder.
-	let orgStamp: { clerkOrgSlug: string; clerkOrgId: string } | undefined;
+	let orgStamp: OrgStamp<"clerkOrgSlug", "clerkOrgId"> = {};
 	if (a.clerkOrgSlug !== undefined) {
 		let id: string | undefined =
 			a.clerkOrgId ?? a.personRefresh?.orgMapping?.clerkOrgId;
@@ -3011,8 +3062,14 @@ async function mintAccessToken(
 			clerkOrgSlug: stampMapping?.clerkOrgSlug ?? a.clerkOrgSlug,
 			clerkOrgId: id,
 		};
+	} else if (a.principal === undefined) {
+		orgStamp = await profileOrgStamp(
+			ctx,
+			a.scopeProfile,
+			"oauth:mintAccessToken",
+		);
 	}
-	const tokenClerkOrgId = orgStamp?.clerkOrgId;
+	const tokenClerkOrgId = orgStamp.clerkOrgId;
 	const seatAgent = await resolveSeatAgent(ctx, {
 		scopeProfile: a.scopeProfile,
 		...(tokenClerkOrgId !== undefined ? { clerkOrgId: tokenClerkOrgId } : {}),
@@ -3065,11 +3122,8 @@ async function mintAccessToken(
 		expiresAt: a.expiresAt,
 		refreshTokenHash: a.refreshTokenHash,
 		createdAt: Date.now(),
-		...(orgStamp !== undefined
-			? { clerkOrgSlug: orgStamp.clerkOrgSlug }
-			: {}),
-		// Permanent Clerk org id of the same org (Pi ruling (d)), from its verified source.
-		...(tokenClerkOrgId !== undefined ? { clerkOrgId: tokenClerkOrgId } : {}),
+		// Label and permanent ID of one organisation (Pi ruling (d)).
+		...orgStamp,
 		...(a.codeHash !== undefined ? { codeHash: a.codeHash } : {}),
 		...(a.orgRole !== undefined ? { orgRole: a.orgRole } : {}),
 		...(a.principal !== undefined ? { principal: a.principal } : {}),
@@ -3110,8 +3164,7 @@ async function mintAccessToken(
 			createdAt: Date.now(),
 			...(a.familyId !== undefined ? { familyId: a.familyId } : {}),
 			principal: "person",
-			clerkOrgId: tokenClerkOrgId,
-			...(orgStamp !== undefined ? { clerkOrgSlug: orgStamp.clerkOrgSlug } : {}),
+			...orgStamp,
 			orgRole: a.orgRole,
 			...(chosen?.agent ? { agentId: chosen.agent._id } : {}),
 			...(chosen?.connectedAs !== undefined
@@ -3130,7 +3183,7 @@ async function mintAccessToken(
 				a.personRefresh.requestedScopes.filter((s) => s !== OFFLINE_ACCESS),
 		});
 	}
-	return { id, scope: a.scopes.join(" ") };
+	return { id, scope: a.scopes.join(" "), orgStamp };
 }
 
 /** What the person decided on the consent screen, read from the code row the token is minted from. */
@@ -3405,6 +3458,11 @@ export const createRefreshToken = mutation({
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("oauth:createRefreshToken", …) at mcp-server/server-http.ts:1021 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
 		await requireServiceAccount(ctx, "oauth:createRefreshToken");
+		const orgStamp = await profileOrgStamp(
+			ctx,
+			args.scopeProfile,
+			"oauth:createRefreshToken",
+		);
 		return await ctx.db.insert("oauth_refresh_tokens", {
 			tokenHash: args.tokenHash,
 			clientId: args.clientId,
@@ -3412,6 +3470,7 @@ export const createRefreshToken = mutation({
 			scopeProfile: args.scopeProfile,
 			expiresAt: args.expiresAt,
 			createdAt: Date.now(),
+			...orgStamp,
 		});
 	},
 });
@@ -4003,16 +4062,7 @@ export const rotateRefreshToken = mutation({
 		const nextRefreshHash = await sha256Hex(refreshToken);
 		const nextAccessHash = await sha256Hex(accessToken);
 		await ctx.db.patch(row._id, { revokedAt: Date.now() });
-		await ctx.db.insert("oauth_refresh_tokens", {
-			tokenHash: nextRefreshHash,
-			clientId: row.clientId,
-			userId: row.userId,
-			scopeProfile,
-			expiresAt: args.refreshExpiresAt,
-			createdAt: Date.now(),
-			familyId,
-		});
-		await mintAccessToken(ctx, {
+		const minted = await mintAccessToken(ctx, {
 			tokenHash: nextAccessHash,
 			clientId: row.clientId,
 			userId: row.userId,
@@ -4036,6 +4086,16 @@ export const rotateRefreshToken = mutation({
 			...(personLineage !== undefined
 				? { principal: "person" as const, orgRole: personLineage.orgRole }
 				: {}),
+		});
+		await ctx.db.insert("oauth_refresh_tokens", {
+			tokenHash: nextRefreshHash,
+			clientId: row.clientId,
+			userId: row.userId,
+			scopeProfile,
+			expiresAt: args.refreshExpiresAt,
+			createdAt: Date.now(),
+			familyId,
+			...minted.orgStamp,
 		});
 		return {
 			status: "ok" as const,
@@ -4065,8 +4125,8 @@ export const rotateRefreshToken = mutation({
 export const PERSON_REFRESH_REVOKE_BATCH = 100;
 
 /**
- * Revokes the live PERSON refresh tokens naming one agent, or one organisation
- * (by permanent ID), together with their families. Internal only; one door for
+ * Revokes the live refresh tokens naming one agent (person rows), or one
+ * organisation by permanent ID (person and seat rows), with their families. Internal only; one door for
  * both triggers (agent deactivated; organisation deactivated), self-scheduling
  * while a batch was full. The member-removal trigger goes through
  * revokeMemberTokens. Live re-resolution at refresh refuses the same cases even
