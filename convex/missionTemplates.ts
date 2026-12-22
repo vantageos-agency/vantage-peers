@@ -658,6 +658,7 @@ export const instantiateTemplateIntoMission = mutation({
 				// split them if a master caller instantiated into a client's
 				// mission (the children would become fleet rows inside a client
 				// mission, invisible to the client that owns the parent).
+				orgId: taskOrgId,
 				...taskStamp,
 				...(await taskActorIdFields(ctx, mission.orgId, {
 					createdBy,
