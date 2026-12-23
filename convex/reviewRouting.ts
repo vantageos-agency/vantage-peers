@@ -3,7 +3,6 @@ import { internalQuery } from "./_generated/server";
 import {
 	acceptedReviewers,
 	reviewCoordinators,
-	resolveReviewer,
 } from "./lib/reviewRouting";
 
 // Internal doors for convex/http.ts (HMAC / master-bearer authenticated; no Clerk
