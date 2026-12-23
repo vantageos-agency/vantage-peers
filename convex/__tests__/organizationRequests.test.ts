@@ -509,3 +509,42 @@ describe("organizationRequests:decideOrganizationRequest", () => {
 		expect((await rows(t))[0].status).toBe("pending");
 	});
 });
+
+describe("organizationRequests:getProvisioningState", () => {
+	const get = api.organizationRequests.getProvisioningState;
+	const ACME_ID = testClerkOrgId("acme");
+
+	test("operator admin: none, active and inactive, and nothing else about the organisation", async () => {
+		const t = await world();
+		const ask = (clerkOrgId: string) =>
+			operatorAdmin(t).query(get, { clerkOrgId });
+		expect(await ask(ACME_ID)).toEqual({ state: "none" });
+		await seedOrg(t, "acme", "client");
+		expect(await ask(ACME_ID)).toEqual({ state: "active" });
+		await seedOrg(t, "dormant", "client", false);
+		expect(await ask(testClerkOrgId("dormant"))).toEqual({
+			state: "inactive",
+		});
+		// By the permanent ID only: a slug is not a key.
+		expect(await ask("acme")).toEqual({ state: "none" });
+	});
+
+	test.each(
+		NOT_OPERATOR_ADMIN,
+	)("REFUSED %s: typed, never a state", async (_who, as) => {
+		const t = await world();
+		await seedOrg(t, "acme", "client");
+		expect(await as(t).query(get, { clerkOrgId: ACME_ID })).toEqual({
+			refused: true,
+		});
+	});
+
+	test("REFUSED anonymous by raising", async () => {
+		const t = await world();
+		await refusedWith(
+			t.query(get, { clerkOrgId: ACME_ID }),
+			"RBAC_DENIED",
+			"no-credential",
+		);
+	});
+});
