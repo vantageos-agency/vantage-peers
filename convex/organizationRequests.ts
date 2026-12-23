@@ -72,7 +72,10 @@ export const requestOrganization = mutation({
 	handler: async (ctx, args) => {
 		// write-contract: imperative, never a render -- a form submission by a signed-in person with no organisation. Anonymous, the service account and a member of an organisation are refused by raising.
 		const door = "organizationRequests:requestOrganization";
-		const { subject, email } = await requirePersonWithoutOrganisation(ctx, door);
+		const { subject, email } = await requirePersonWithoutOrganisation(
+			ctx,
+			door,
+		);
 		const requestedName = args.name.trim();
 		if (
 			requestedName.length < NAME_MIN ||

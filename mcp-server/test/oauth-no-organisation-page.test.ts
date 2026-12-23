@@ -149,17 +149,18 @@ describe("no organisation: browser navigation", () => {
 });
 
 describe("no organisation: every other caller keeps the JSON", () => {
-	it.each([undefined, "*/*", "application/json"])(
-		"Accept %s: GET /authorize and /authorize/callback",
-		async (accept) => {
-			for (const target of [url(), await signedCallbackUrl()]) {
-				const res = await get(target, accept);
-				expect(res.status).toBe(403);
-				expect(res.headers.get("content-type")).toContain("application/json");
-				expect(await res.text()).toBe(JSON_BODY);
-			}
-		},
-	);
+	it.each([
+		undefined,
+		"*/*",
+		"application/json",
+	])("Accept %s: GET /authorize and /authorize/callback", async (accept) => {
+		for (const target of [url(), await signedCallbackUrl()]) {
+			const res = await get(target, accept);
+			expect(res.status).toBe(403);
+			expect(res.headers.get("content-type")).toContain("application/json");
+			expect(await res.text()).toBe(JSON_BODY);
+		}
+	});
 
 	it("another refusal stays JSON for a browser", async () => {
 		const res = await get(
