@@ -8,10 +8,10 @@
  * admin, admin of a client organisation. A request grants nothing.
  */
 
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -557,5 +557,145 @@ describe("organizationRequests:getProvisioningState", () => {
 			"RBAC_DENIED",
 			"no-verified-subject",
 		);
+	});
+});
+
+// Retention: a decided request is deleted 30 days after the decision, an
+// undecided one 90 days after it was made; both durations are settings.
+describe("organizationRequests retention", () => {
+	const DAY = 86_400_000;
+	const T0 = Date.UTC(2027, 0, 1);
+	const DECIDED = "ORGANISATION_REQUEST_DECIDED_RETENTION_DAYS";
+	const UNDECIDED = "ORGANISATION_REQUEST_UNDECIDED_RETENTION_DAYS";
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.setSystemTime(T0);
+		delete process.env[DECIDED];
+		delete process.env[UNDECIDED];
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+		delete process.env[DECIDED];
+		delete process.env[UNDECIDED];
+	});
+
+	const ask = (t: T, sub = "user_newcomer", name = "Acme") =>
+		person(t, sub).mutation(api.organizationRequests.requestOrganization, {
+			name,
+		});
+	const purge = (t: T) =>
+		t.mutation(
+			internal.organizationRequests.purgeExpiredOrganizationRequests,
+			{},
+		);
+	/** The number of rows left after a purge run at `at`. */
+	const leftAt = async (t: T, at: number) => {
+		vi.setSystemTime(at);
+		await purge(t);
+		return (await rows(t)).length;
+	};
+	const refuse = (t: T, requestId: Awaited<ReturnType<typeof ask>>) =>
+		operatorAdmin(t).mutation(
+			api.organizationRequests.decideOrganizationRequest,
+			{ requestId, decision: { status: "refused" } },
+		);
+
+	test("pending: kept just before 90 days, deleted just after", async () => {
+		const t = await world();
+		await ask(t);
+		expect(await leftAt(t, T0 + 90 * DAY - 1)).toBe(1);
+		expect(await leftAt(t, T0 + 90 * DAY + 1)).toBe(0);
+	});
+
+	test("an edit of a pending request keeps its original date", async () => {
+		const t = await world();
+		await ask(t);
+		vi.setSystemTime(T0 + 80 * DAY);
+		await ask(t, "user_newcomer", "Acme Two");
+		expect((await rows(t))[0].createdAt).toBe(T0);
+		expect(await leftAt(t, T0 + 90 * DAY + 1)).toBe(0);
+	});
+
+	test("decided: 30 days from the decision, not from the request", async () => {
+		const t = await world();
+		const id = await ask(t);
+		vi.setSystemTime(T0 + 80 * DAY);
+		await refuse(t, id);
+		expect(await leftAt(t, T0 + 90 * DAY + 1)).toBe(1);
+		expect(await leftAt(t, T0 + 110 * DAY - 1)).toBe(1);
+		expect(await leftAt(t, T0 + 110 * DAY + 1)).toBe(0);
+	});
+
+	test("approved: the request is deleted, the organisation is untouched", async () => {
+		const t = await world();
+		const id = await ask(t);
+		await seedOrg(t, "acme", "client");
+		await operatorAdmin(t).mutation(
+			api.organizationRequests.decideOrganizationRequest,
+			{
+				requestId: id,
+				decision: {
+					status: "approved",
+					clerkOrgId: testClerkOrgId("acme"),
+				},
+			},
+		);
+		const mappings = () =>
+			t.run(async (ctx) => ctx.db.query("client_org_mapping").collect());
+		const before = await mappings();
+		expect(await leftAt(t, T0 + 30 * DAY - 1)).toBe(1);
+		expect(await leftAt(t, T0 + 30 * DAY + 1)).toBe(0);
+		expect(await mappings()).toEqual(before);
+	});
+
+	test("a full batch re-schedules itself until the backlog is gone", async () => {
+		const t = await world();
+		await t.run(async (ctx) => {
+			for (let n = 0; n < 250; n++)
+				await ctx.db.insert("organization_requests", {
+					requesterSubject: `user_${n}`,
+					requestedName: "Old",
+					status: "pending",
+					createdAt: T0 - 100 * DAY,
+					expiresAt: T0 - 10 * DAY,
+				});
+		});
+		expect(await purge(t)).toEqual({ deleted: 100, rescheduled: true });
+		await t.finishAllScheduledFunctions(vi.runAllTimers);
+		expect(await rows(t)).toHaveLength(0);
+	});
+
+	test("the settings are read", async () => {
+		process.env[UNDECIDED] = "10";
+		process.env[DECIDED] = "2";
+		const t = await world();
+		await ask(t, "user_a");
+		await refuse(t, await ask(t, "user_b"));
+		expect(await leftAt(t, T0 + 2 * DAY + 1)).toBe(1);
+		expect(await leftAt(t, T0 + 10 * DAY - 1)).toBe(1);
+		expect(await leftAt(t, T0 + 10 * DAY + 1)).toBe(0);
+	});
+
+	test.each([
+		"0",
+		"-5",
+		"thirty",
+		"30d",
+		"Infinity",
+	])("a bad setting (%s) is the ruled duration, and is logged", async (raw) => {
+		process.env[UNDECIDED] = raw;
+		process.env[DECIDED] = raw;
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const t = await world();
+		await ask(t, "user_a");
+		await refuse(t, await ask(t, "user_b"));
+		expect(warn.mock.calls.join()).toContain(UNDECIDED);
+		expect(warn.mock.calls.join()).toContain(DECIDED);
+		expect(await leftAt(t, T0 + 30 * DAY - 1)).toBe(2);
+		expect(await leftAt(t, T0 + 30 * DAY + 1)).toBe(1);
+		expect(await leftAt(t, T0 + 90 * DAY - 1)).toBe(1);
+		expect(await leftAt(t, T0 + 90 * DAY + 1)).toBe(0);
 	});
 });
