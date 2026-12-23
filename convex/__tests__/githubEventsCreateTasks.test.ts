@@ -597,7 +597,10 @@ describe("issue opened", () => {
 		await bindRow(t, "vantageos-agency", OP);
 		await post(t, "issues", opened(OWN_REPO));
 		await expectWebhookProcessed(await post(t, "issues", assigned(OWN_REPO)));
-		await expectWebhookProcessed(await post(t, "issues", opened(OWN_REPO)));
+		await expectWebhookShortCircuit(
+			await post(t, "issues", opened(OWN_REPO)),
+			"issue already covered",
+		);
 		expect(await tasks(t)).toHaveLength(1);
 		expect(await messages(t)).toHaveLength(1);
 	});
