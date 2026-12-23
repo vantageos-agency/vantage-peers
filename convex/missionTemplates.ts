@@ -124,8 +124,7 @@ async function lookupTemplateByName(ctx: QueryCtx, name: string) {
 // the only subscribing consumer (vantage-peers-dashboard):
 //   grep -rn "api\.missionTemplates\." --include=*.tsx --include=*.ts app components hooks lib → 0 hits.
 // So `alsoRefusePreOrg` is safe: no mounted render exists for the throw to crash.
-// The webhook in convex/http.ts runs with NO identity and uses
-// a removed internal twin.
+// The webhook in convex/http.ts no longer reads templates.
 export const getByName = query({
 	args: {
 		name: v.string(),
