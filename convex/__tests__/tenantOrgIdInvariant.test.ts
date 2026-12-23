@@ -294,6 +294,7 @@ const PERSON_COLUMNS = new Set([
 	"clerkUserId",
 	"userId",
 	"grantedBy",
+	"requesterSubject",
 ]);
 const PLAIN_AUTHOR_TABLES = Object.entries(AUTHOR_FIELDS).filter(
 	([, spec]) => spec.via === undefined && spec.fields.length > 0,
