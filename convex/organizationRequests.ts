@@ -341,6 +341,47 @@ export const decideOrganizationRequest = mutation({
 	},
 });
 
+// The operator admin erases one request on demand (a person's erasure request).
+// Same admission as the decide door, checked before the row is read, so a
+// caller who is refused learns nothing about whether it exists. The
+// organisation an approved request names is not touched.
+export const deleteOrganizationRequest = mutation({
+	args: { requestId: v.id("organization_requests") },
+	returns: v.null(),
+	handler: async (ctx, args) => {
+		// write-contract: imperative, never a render -- the operator admin's erasure action. Everyone else, a signed-in person with no organisation included, is refused by raising.
+		const door = "organizationRequests:deleteOrganizationRequest";
+		const caller = await resolveCallerFromClaims(
+			await ctx.auth.getUserIdentity(),
+			{
+				orgLookups: orgByIdLookups(ctx),
+				principalLookups: orgByIdPrincipalLookups(ctx),
+			},
+			{ adminRoles: ORG_ADMIN_ROLES, door },
+		);
+		if (!caller.ok) {
+			if (caller.subject === undefined) throw anonymousRefusal(door);
+			throw refusalError(caller.refusal);
+		}
+		requireOperatorAdminStanding(caller, {
+			adminRoles: ORG_ADMIN_ROLES,
+			door,
+			toError: refusalError,
+		});
+		const request = await ctx.db.get(args.requestId);
+		if (request === null) {
+			invalid(
+				"INVALID_TARGET",
+				door,
+				"request-not-found",
+				"no such organisation request",
+			);
+		}
+		await ctx.db.delete(request._id);
+		return null;
+	},
+});
+
 // Cron target: deletes the requests past their retention. Bounded; a full batch
 // re-schedules itself. Only `organization_requests` rows are removed, never the
 // organisation an approved one names.
