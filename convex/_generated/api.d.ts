@@ -104,6 +104,7 @@ import type * as lib_npmExportCheck from "../lib/npmExportCheck.js";
 import type * as lib_operatorOrg from "../lib/operatorOrg.js";
 import type * as lib_orgClerkId from "../lib/orgClerkId.js";
 import type * as lib_orgIdLookups from "../lib/orgIdLookups.js";
+import type * as lib_organizationRequestRetention from "../lib/organizationRequestRetention.js";
 import type * as lib_personPrincipal from "../lib/personPrincipal.js";
 import type * as lib_personRefreshConfig from "../lib/personRefreshConfig.js";
 import type * as lib_personalAgent from "../lib/personalAgent.js";
@@ -334,6 +335,7 @@ declare const fullApi: ApiFromModules<{
   "lib/operatorOrg": typeof lib_operatorOrg;
   "lib/orgClerkId": typeof lib_orgClerkId;
   "lib/orgIdLookups": typeof lib_orgIdLookups;
+  "lib/organizationRequestRetention": typeof lib_organizationRequestRetention;
   "lib/personPrincipal": typeof lib_personPrincipal;
   "lib/personRefreshConfig": typeof lib_personRefreshConfig;
   "lib/personalAgent": typeof lib_personalAgent;
