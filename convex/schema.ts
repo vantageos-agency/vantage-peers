@@ -2157,24 +2157,6 @@ export default defineSchema({
 		.index("by_org", ["orgSlug"])
 		.index("by_org_clerk_id", ["clerkOrgId"]),
 
-	// ── client_org_mapping ───────────────────────────────────────────────────
-	// Dashboard Beta multi-tenant scope registry. One row per Clerk organisation
-	// granted dashboard access. Provisioned manually by Pi / Laurent via Convex
-	// dashboard or npx convex run after merge.
-	//
-	// clerkOrgSlug: the Clerk organisation slug (e.g. "acme-hr", "a-client-org").
-	//   Maps to `identity.organizationId ?? identity.organizationSlug` in Convex
-	//   auth helpers.
-	// allowedOrchestrators: which orchestrator pilots/assignees this org can see.
-	//   ["*"] = master sentinel = all orchestrators (Laurent / internal use).
-	// scopes: permission tokens granted to this org.
-	//   Known values: "view-own-tasks", "view-own-missions",
-	//   "view-orchestrator-summary", "view-stats-aggregated", "cross-tenant-read".
-	// isActive: false = org is disabled (returns Forbidden) without deleting the row.
-	//
-	// Seed rows (post-merge, Sigma runs npx convex run):
-	//   acme-hr   → allowedOrchestrators=["orch-a"], scopes=["view-own-tasks","view-own-missions","view-orchestrator-summary"]
-	//   <redacted-client> → allowedOrchestrators=["phi"],    scopes=["view-own-tasks","view-own-missions"]
 	// A person with no organisation asks for one; the operator organisation's
 	// admin decides (convex/organizationRequests.ts). A row grants nothing.
 	// It belongs to no tenant: `clerkOrgId` and `slug` record, on approval, the
@@ -2198,6 +2180,24 @@ export default defineSchema({
 		.index("by_subject", ["requesterSubject"])
 		.index("by_status", ["status"]),
 
+	// ── client_org_mapping ───────────────────────────────────────────────────
+	// Dashboard Beta multi-tenant scope registry. One row per Clerk organisation
+	// granted dashboard access. Provisioned manually by Pi / Laurent via Convex
+	// dashboard or npx convex run after merge.
+	//
+	// clerkOrgSlug: the Clerk organisation slug (e.g. "acme-hr", "a-client-org").
+	//   Maps to `identity.organizationId ?? identity.organizationSlug` in Convex
+	//   auth helpers.
+	// allowedOrchestrators: which orchestrator pilots/assignees this org can see.
+	//   ["*"] = master sentinel = all orchestrators (Laurent / internal use).
+	// scopes: permission tokens granted to this org.
+	//   Known values: "view-own-tasks", "view-own-missions",
+	//   "view-orchestrator-summary", "view-stats-aggregated", "cross-tenant-read".
+	// isActive: false = org is disabled (returns Forbidden) without deleting the row.
+	//
+	// Seed rows (post-merge, Sigma runs npx convex run):
+	//   acme-hr   → allowedOrchestrators=["orch-a"], scopes=["view-own-tasks","view-own-missions","view-orchestrator-summary"]
+	//   <redacted-client> → allowedOrchestrators=["phi"],    scopes=["view-own-tasks","view-own-missions"]
 	client_org_mapping: defineTable({
 		clerkOrgSlug: v.string(), // "acme-hr"
 		// The permanent Clerk org id (org_...) of this organisation: the SOURCE OF
