@@ -85,8 +85,8 @@ async function seedOrgMapping(
 // exactly the cross-tenant leak SEC-AUDIT Day 156 closes. `tasks.list` (and
 // `missions.list`) now fail-closed on no identity; the one legitimate
 // internal-fleet no-identity caller (convex/http.ts's HMAC-verified GitHub
-// webhook) uses `internal.tasks.listForWebhook` / `internal.missions.listForWebhook`
-// instead, which is structurally unreachable from any client.
+// webhook) uses the internal
+// webhook mutations instead, which are structurally unreachable from any client.
 
 describe("withOrgScope — no identity → fail-closed (RBAC_DENIED)", () => {
 	test("tasks.list REFUSES an anonymous caller with no Clerk identity", async () => {
@@ -110,28 +110,6 @@ describe("withOrgScope — no identity → fail-closed (RBAC_DENIED)", () => {
 
 		// No .withIdentity() call → identity = null → fail-closed, RBAC_DENIED.
 		await expect(t.query(api.tasks.list, {})).rejects.toThrow(/RBAC_DENIED/);
-	});
-
-	test("tasks.listForWebhook (internal) still returns all tasks for the HMAC-verified GitHub webhook path", async () => {
-		const t = createTestConvex();
-		await seedFleetAgents(t, FILE_LABELS);
-		await t.withIdentity({ subject: "test-service-account-user-id" }).mutation(api.tasks.create, { project: "test-project",
-			title: "kappa task",
-			assignedTo: "kappa",
-			status: "todo",
-			priority: "medium",
-			createdBy: "kappa",
-		});
-		await t.withIdentity({ subject: "test-service-account-user-id" }).mutation(api.tasks.create, { project: "test-project",
-			title: "sigma task",
-			assignedTo: "sigma",
-			status: "todo",
-			priority: "medium",
-			createdBy: "sigma",
-		});
-
-		const result = await t.query(internal.tasks.listForWebhook, {});
-		expect(result).toHaveLength(2);
 	});
 });
 

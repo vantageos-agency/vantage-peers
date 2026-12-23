@@ -10,6 +10,7 @@ import { requireFleetDoor } from "./lib/fleetStanding";
 import { orgMappingRows } from "./lib/authOrgMapping";
 import { findOperatorOrg } from "./lib/operatorOrg";
 import {
+	GITHUB_REVIEW_TASKS_KEY,
 	REVIEW_ROUTING_ADOPTED_KEY,
 	adoptionEntryOf,
 	rewriteAdoptionKey,
@@ -730,6 +731,64 @@ export const setReviewRoutingAdopted = internalMutation({
 			previous,
 			current,
 		};
+	},
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// setGithubReviewTasks — does a pull request of this organisation's repositories
+// create a review task and message its reviewer? OFF unless switched on here.
+// Same storage and authority as setReviewRoutingAdopted: a taskClosureConfig list
+// keyed by the org's permanent ID, changed by an internalMutation the operator
+// runs. A mapping with no permanent ID cannot be switched on.
+// ─────────────────────────────────────────────────────────────────────────────
+export const setGithubReviewTasks = internalMutation({
+	args: { clerkOrgSlug: v.string(), enabled: v.boolean() },
+	returns: v.object({
+		clerkOrgSlug: v.string(),
+		clerkOrgId: v.string(),
+		enabled: v.boolean(),
+		changed: v.boolean(),
+	}),
+	handler: async (ctx, args) => {
+		const rows = await orgMappingRows(ctx.db, { slug: args.clerkOrgSlug });
+		if (rows.length > 1) {
+			throw new ConvexError(
+				`ORG_MAPPING_AMBIGUOUS: more than one client_org_mapping row carries the label "${args.clerkOrgSlug}": ${rows.map((r) => r._id).join(", ")}`,
+			);
+		}
+		const clerkOrgId = rows[0]?.clerkOrgId;
+		if (clerkOrgId === undefined) {
+			throw new ConvexError(
+				`ORG_MAPPING_NOT_FOUND: no client_org_mapping row with a permanent org ID for clerkOrgSlug "${args.clerkOrgSlug}"`,
+			);
+		}
+		const config = await ctx.db
+			.query("taskClosureConfig")
+			.withIndex("by_key", (q) => q.eq("key", GITHUB_REVIEW_TASKS_KEY))
+			.unique();
+		const previous = config?.value ?? [];
+		const entry = `id:${clerkOrgId}`;
+		const changed = previous.includes(entry) !== args.enabled;
+		const out = {
+			clerkOrgSlug: args.clerkOrgSlug,
+			clerkOrgId,
+			enabled: args.enabled,
+			changed,
+		};
+		if (!changed) return out;
+		const value = args.enabled
+			? [...previous, entry]
+			: previous.filter((e) => e !== entry);
+		if (config === null) {
+			await ctx.db.insert("taskClosureConfig", {
+				key: GITHUB_REVIEW_TASKS_KEY,
+				value,
+				updatedAt: Date.now(),
+			});
+		} else {
+			await ctx.db.patch(config._id, { value, updatedAt: Date.now() });
+		}
+		return out;
 	},
 });
 

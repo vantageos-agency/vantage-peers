@@ -360,40 +360,6 @@ export const linkIrpMission = internalMutation({
 	},
 });
 
-/**
- * Variant used from http.ts webhook handler: looks up the errorLog by
- * (githubRepo, issueNumber) instead of by ID. Called after the webhook
- * creates an IRP mission for an [Auto]-prefixed issue.
- */
-export const linkIrpMissionByIssueNumber = internalMutation({
-	args: {
-		issueNumber: v.number(),
-		githubRepo: v.string(),
-		missionId: v.id("missions"),
-	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		// Find the errorLog that was linked to this GH issue number + repo.
-		// Multiple rows could theoretically share an issueNumber if two errorLogs
-		// from different deployments happened to produce the same GH issue number —
-		// unlikely but we take the first match that has the correct repo.
-		const candidates = await ctx.db
-			.query("errorLogs")
-			.withIndex("by_issue_number", (q) =>
-				q.eq("issueNumber", args.issueNumber),
-			)
-			.take(10);
-
-		const matching = candidates.find((r) => r.githubRepo === args.githubRepo);
-		if (matching) {
-			await ctx.db.patch(matching._id, {
-				irpMissionId: args.missionId,
-			});
-		}
-		return null;
-	},
-});
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Internal queries (called from actions)
 // ─────────────────────────────────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import {
 } from "@vantageos/cloud-identity";
 import { httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Id } from "./_generated/dataModel";
 import { httpAction } from "./_generated/server";
 import {
 	recordMonitorDrop,
@@ -142,7 +142,10 @@ http.route({
 
 		// An org-owned mapping routes only while its GitHub-owner binding is active
 		// (deleted/suspended installation or deactivated binding = no routing).
-		if (!(await ctx.runQuery(internal.githubOwnerBinding.repoRoutable, { repo: repoFullName }))) {
+		const route = await ctx.runQuery(internal.githubOwnerBinding.webhookRoute, {
+			repo: repoFullName,
+		});
+		if (route === null) {
 			await recordMonitorDrop(ctx, {
 				deployment: WEBHOOK_DROP_DEPLOYMENT,
 				predicate: "webhook-unproven-repo-mapping",
@@ -173,23 +176,49 @@ http.route({
 		const orchestratorAssignee = mappedOrchestrator as AssigneeLiteral;
 		const project = mapping.project;
 
+		// A notice about a client's repository is written in that client's
+		// organisation. A client's agent that holds no inbox there cannot be
+		// named; the task stands, and the failed notice is logged.
+		const noticeTenant = route.noticeTenant;
+		const notify = async (
+			step: string,
+			channel: string,
+			content: string,
+		): Promise<void> => {
+			try {
+				await ctx.runMutation(internal.messages.sendMessageDelivery, {
+					delivery: stepClaim(step),
+					from: "system",
+					channel,
+					content,
+					...(noticeTenant === null ? {} : { tenantId: noticeTenant }),
+				});
+			} catch (error) {
+				if (noticeTenant === null || !String(error).includes("recipient")) {
+					throw error;
+				}
+				console.error(
+					`[githubWebhook] notice "${step}" for ${repoFullName} not delivered: ${String(error)}`,
+				);
+			}
+		};
+
 		// REVIEWER_UNRESOLVED surfacing: system message to each coordinator in
 		// taskClosureConfig "reviewCoordinators"; with none configured, console.error
-		// only (no hardcoded channel).
+		// only (no hardcoded channel). A client's repository is surfaced to its own
+		// owner, never to the fleet's coordinators.
 		const notifyReviewerUnresolved = async (subject: string): Promise<void> => {
 			const text = `REVIEWER_UNRESOLVED: no usable reviewer for ${subject} (none configured, or the reviewer is the repo's own orchestrator). No review task was created. Set githubRepoMapping.reviewer or taskClosureConfig reviewerDefault.`;
-			const coordinators = await ctx.runQuery(internal.reviewRouting.coordinators, {});
-			if (coordinators.length === 0) {
+			const channels =
+				noticeTenant === null
+					? await ctx.runQuery(internal.reviewRouting.coordinators, {})
+					: [mappedOrchestrator];
+			if (channels.length === 0) {
 				console.error(text);
 				return;
 			}
-			for (const channel of coordinators) {
-				await ctx.runMutation(internal.messages.sendMessageDelivery, {
-					delivery: stepClaim(`reviewer-unresolved:${subject}:${channel}`),
-					from: "system",
-					channel,
-					content: text,
-				});
+			for (const channel of channels) {
+				await notify(`reviewer-unresolved:${subject}:${channel}`, channel, text);
 			}
 		};
 
@@ -208,220 +237,63 @@ http.route({
 			githubUpdatedAt: new Date(issue.updated_at as string).getTime(),
 		});
 
+		// One task for the repo's owner, in the mapping's organisation, unless an
+		// open task there already covers the issue.
+		const issueTaskArgs = (issue: Record<string, unknown>) => ({
+			assignedTo: orchestratorAssignee,
+			project,
+			status: "todo" as const,
+			createdBy: "system" as const,
+			mappingRepo: repoFullName,
+			unlessCovers: {
+				number: issue.number as number,
+				url: issue.html_url as string,
+				noticeStep: "issue-notice",
+			},
+		});
+
 		// --- New issue opened ---
 		if (eventType === "issues" && action === "opened") {
 			const issue = payload.issue as Record<string, unknown>;
-
-			// 1. Upsert issue record
 			await ctx.runMutation(internal.issues.upsertFromGitHub, extractIssueFields(issue, "open"));
 
-			// 2. Determine priority from labels
-			const isUrgent = (issue.labels as Array<Record<string, unknown>>)?.some(
-				(l) =>
-					(l.name as string).toLowerCase().includes("urgent") ||
-					(l.name as string).toLowerCase().includes("p0"),
-			);
-			const priority = isUrgent ? ("urgent" as const) : ("high" as const);
-
-			// 3. Load default mission template
-			const template = await ctx.runQuery(internal.missionTemplates.getByNameInternal, {
-				name: "issue-resolution-v3",
-			});
-
-			// 4. Guard: no template or empty steps — notify and exit
-			if (template === null || template.steps.length === 0) {
-				await ctx.runMutation(internal.messages.sendMessageDelivery, {
-					delivery: stepClaim("no-template-notice"),
-					from: "system",
-					channel: orchestrator,
-					content: `[GitHub] New issue #${issue.number as number}: ${issue.title as string} — template issue-resolution-v3 not found, no mission created. ${issue.html_url as string}`,
-				});
-				return new Response("OK - no template", { status: 200 });
-			}
-
-			// D90 hardening — kill-switch guard at the webhook IRP-cascade layer.
-			// Day 91 issue #632 fired despite AUTO_IRP_PAUSED=true because the
-			// webhook handler created the 14-task cascade unconditionally once a
-			// GH issue existed (even from manual `gh issue create` or external).
-			// For [Auto]-prefixed issues (created by the auto-IRP bot itself),
-			// honor the kill-switch and skip mission + cascade creation entirely.
+			// The error monitor's own [Auto] issues create nothing while paused.
 			if (
 				isKillSwitchActive() &&
 				(issue.title as string).startsWith("[Auto]")
 			) {
 				console.log(
-					`[webhook.issues.opened] Skipped IRP cascade for #${issue.number as number} — AUTO_IRP_PAUSED=true and title is [Auto]-prefixed.`,
+					`[webhook.issues.opened] Skipped #${issue.number as number} — AUTO_IRP_PAUSED=true and title is [Auto]-prefixed.`,
 				);
 				return new Response("OK - kill-switch active", { status: 200 });
 			}
 
-			// 5. Idempotency: skip if mission already exists for this issue
-			const existingMissions = await ctx.runQuery(internal.missions.listForWebhook, {
-				project,
-				limit: 200,
-			});
-			const missionName = `Fix #${issue.number as number} — ${issue.title as string}`.slice(0, 100);
-			const issuePattern = new RegExp(`#${issue.number as number}\\b`);
-			const cascadeTitlePrefix = `[#${issue.number as number}]`;
-			const alreadyExists = existingMissions.some((m) =>
-				m.name ? issuePattern.test(m.name) : false
+			const isUrgent = (issue.labels as Array<Record<string, unknown>>)?.some(
+				(l) =>
+					(l.name as string).toLowerCase().includes("urgent") ||
+					(l.name as string).toLowerCase().includes("p0"),
 			);
-			if (alreadyExists) {
+			const author = (issue.user as Record<string, unknown> | undefined)?.login ?? "unknown";
+			const created = await ctx.runMutation(internal.tasks.createForWebhookDelivery, {
+				delivery: stepClaim("issue-task"),
+				...issueTaskArgs(issue),
+				title: `[GitHub #${issue.number as number}] ${issue.title as string}`,
+				description: `New GitHub issue.\n\nIssue: ${issue.html_url as string}\nIssue author: @${author as string}\nRepo: ${repoFullName}`,
+				priority: isUrgent ? ("urgent" as const) : ("high" as const),
+				tags: ["github", "issue"],
+			});
+			if (created === "covered") {
 				await recordMonitorDrop(ctx, {
 					deployment: WEBHOOK_DROP_DEPLOYMENT,
-					predicate: "webhook-mission-exists",
+					predicate: "webhook-issue-covered",
 				});
-				return new Response("OK - mission exists", { status: 200 });
+				return new Response("OK - issue already covered", { status: 200 });
 			}
-
-			// 5b. Day 98 (k173yr5n1) Mechanism (b) — multi-issue collapse.
-			// If any open Sigma-class task already references #N in its
-			// description AND that task is NOT itself a cascade task (title
-			// would start with `[#N]`), the issue is covered by an existing
-			// bundled fix (e.g. Cat A k17e611z4 = "close issues #655, #644,
-			// #643, #642"). Spawn a single [Bridge] task instead of the full
-			// T0..T(N-1) cascade.
-			const openTasksRaw = await ctx.runQuery(internal.tasks.listForWebhook, {
-				status: ["todo", "in_progress", "review", "blocked"],
-				assignedTo: orchestrator,
-				limit: 200,
-				fields: "full",
-			});
-			// fields="full" guarantees Doc<"tasks"> shape at runtime; the return
-			// validator is omitted on api.tasks.list (see comment there) so we
-			// narrow here.
-			const openTasks = openTasksRaw as unknown as Doc<"tasks">[];
-			const coveringTask = openTasks.find((t) => {
-				if (!t.description) return false;
-				if (!issuePattern.test(t.description)) return false;
-				if (t.title.startsWith(cascadeTitlePrefix)) return false;
-				return true;
-			});
-			if (coveringTask) {
-				await ctx.runMutation(internal.tasks.createForWebhookDelivery, {
-					delivery: stepClaim("bridge-covered"),
-					title: `[Bridge #${issue.number as number}] covered by task ${coveringTask._id}`,
-					description: `New GitHub issue #${issue.number as number} "${issue.title as string}" detected by webhook. Existing open task ${coveringTask._id} ("${coveringTask.title}") already references this issue in its scope — no T0..T(N-1) cascade spawned (Day 98 multi-issue collapse).\n\nWhen the covering task closes, manually verify this issue is resolved + close on GitHub. The auto-resolver (Mechanism c) will cascade-close this Bridge once the covering task is done AND the GH issue is closed.\n\nIssue: ${issue.html_url as string}\nIssue author: @${(issue.user as Record<string, unknown>).login as string}\nRepo: ${repoFullName}`,
-					assignedTo: orchestratorAssignee,
-					project,
-					priority,
-					status: "todo",
-					createdBy: "system",
-					tags: ["github", "irp", "bridge", "day-98-collapse"],
-				});
-				console.log(
-					`[webhook.issues.opened] Day 98 multi-issue collapse — Bridge task for #${issue.number as number} covered by ${coveringTask._id}; cascade skipped.`,
-				);
-				return new Response("OK - bridged to existing task", { status: 200 });
-			}
-
-			// 6. Create mission + tasks (must succeed before any notifications)
-			let missionId: Id<"missions">;
-			try {
-				console.log(`Creating mission for issue #${issue.number as number}`);
-				const createdMissionId = await ctx.runMutation(
-					internal.missions.createForWebhookDelivery,
-					{
-						delivery: stepClaim("mission"),
-						name: missionName,
-						project,
-						pilot: orchestrator,
-						priority,
-						createdBy: "system",
-						agents: [mappedOrchestrator],
-						status: "execute",
-					},
-				);
-				if (createdMissionId === null) {
-					// A concurrent or earlier delivery already claimed the mission step.
-					return new Response("OK - duplicate delivery", { status: 200 });
-				}
-				missionId = createdMissionId;
-				console.log("Mission created:", missionId);
-
-				// 7. Create tasks from template steps (T0-based numbering)
-				for (let i = 0; i < template.steps.length; i++) {
-					const step = template.steps[i];
-					const isLastStep = i === template.steps.length - 1;
-					// The last step is the review step: its assignee is the configured
-					// reviewer (liveness-aware), never a constant.
-					let assignee: AssigneeLiteral = orchestratorAssignee;
-					if (isLastStep) {
-						const reviewer = await ctx.runQuery(internal.reviewRouting.resolveForRepo, {
-							repo: repoFullName,
-						});
-						if (reviewer === null) {
-							// REVIEWER_UNRESOLVED: no review step is created on the author.
-							await notifyReviewerUnresolved(
-								`${repoFullName} issue #${issue.number as number} (review step T${i})`,
-							);
-							continue;
-						}
-						assignee = reviewer;
-					}
-
-					await ctx.runMutation(internal.tasks.createForWebhookDelivery, {
-						delivery: stepClaim(`cascade-task-${i}`),
-						title: `[#${issue.number as number}] T${i} — ${step.title}`,
-						description: `${step.description}\n\nIssue: ${issue.html_url as string}\nIssue author: @${(issue.user as Record<string, unknown>).login as string}\nRepo: ${repoFullName}`,
-						assignedTo: assignee,
-						project,
-						priority,
-						status: "todo",
-						createdBy: "system",
-						missionId,
-						tags: [...(step.tags ?? []), "github", "irp"],
-					});
-				}
-
-				// 7b. If this issue was auto-created by the error monitor ([Auto] prefix),
-				//     link the IRP mission back to the errorLog so the auto-resolver can
-				//     cascade-close it when the error goes quiet.
-				if ((issue.title as string).startsWith("[Auto]")) {
-					await ctx.runMutation(
-						internal.errorMonitor.linkIrpMissionByIssueNumber,
-						{
-							issueNumber: issue.number as number,
-							githubRepo: repoFullName,
-							missionId,
-						},
-					);
-				}
-			} catch (error) {
-				console.error("Mission creation failed:", error);
-				return new Response(
-					`Mission creation failed: ${error instanceof Error ? error.message : String(error)}`,
-					{ status: 500 },
-				);
-			}
-
-			// 8. Post GitHub acknowledgment comment (T0) — AFTER mission is confirmed created
-			const githubToken = process.env.GITHUB_TOKEN;
-			if (githubToken) {
-				const [owner, repo] = repoFullName.split("/");
-				await fetch(
-					`https://api.github.com/repos/${owner}/${repo}/issues/${issue.number as number}/comments`,
-					{
-						method: "POST",
-						headers: {
-							Authorization: `Bearer ${githubToken}`,
-							"Content-Type": "application/json",
-							Accept: "application/vnd.github.v3+json",
-						},
-						body: JSON.stringify({
-							body: `Investigating — assigned to \`${orchestrator}\` (AI orchestrator). Mission created with resolution protocol.\n\nOrchestrator: ${orchestrator.charAt(0).toUpperCase() + orchestrator.slice(1)} — VantageOS Team | ${new Date().toISOString().split("T")[0]}`,
-						}),
-					},
-				);
-			}
-
-			// 9. Notify orchestrator after mission is fully built
-			await ctx.runMutation(internal.messages.sendMessageDelivery, {
-				delivery: stepClaim("issue-opened-notice"),
-				from: "system",
-				channel: orchestrator,
-				content: `[GitHub] New issue #${issue.number as number}: ${issue.title as string}. Mission created with ${template.steps.length} IRP tasks (T0-T${template.steps.length - 1}). Last task assigned to Eta for review. ${issue.html_url as string}`,
-			});
+			await notify(
+				"issue-notice",
+				orchestrator,
+				`[GitHub] New issue #${issue.number as number}: ${issue.title as string} — ${issue.html_url as string}`,
+			);
 		}
 
 		// --- Issue edited ---
@@ -443,12 +315,11 @@ http.route({
 				(label?.name as string | undefined)?.toLowerCase().includes("urgent") ||
 				(label?.name as string | undefined)?.toLowerCase().includes("p0")
 			) {
-				await ctx.runMutation(internal.messages.sendMessageDelivery, {
-					delivery: stepClaim("issue-labeled-urgent-notice"),
-					from: "system",
-					channel: orchestrator,
-					content: `[GitHub] Issue #${issue.number as number} labeled ${label?.name as string}: ${issue.title as string} — ${issue.html_url as string}`,
-				});
+				await notify(
+					"issue-labeled-urgent-notice",
+					orchestrator,
+					`[GitHub] Issue #${issue.number as number} labeled ${label?.name as string}: ${issue.title as string} — ${issue.html_url as string}`,
+				);
 			}
 		}
 
@@ -499,53 +370,40 @@ http.route({
 
 			// Notify orchestrator of every external comment
 			const commentBody = (comment.body as string) || "";
-			await ctx.runMutation(internal.messages.sendMessageDelivery, {
-				delivery: stepClaim("comment-notice"),
-				from: "system",
-				channel: orchestrator,
-				content: `[GitHub] New comment on #${issue.number as number} by ${(comment.user as Record<string, unknown>).login as string}: ${commentBody.slice(0, 200)}${commentBody.length > 200 ? "..." : ""} — ${comment.html_url as string}`,
-			});
+			const commenter = (comment.user as Record<string, unknown>).login as string;
+			await notify(
+				"comment-notice",
+				orchestrator,
+				`[GitHub] New comment on #${issue.number as number} by ${commenter}: ${commentBody.slice(0, 200)}${commentBody.length > 200 ? "..." : ""} — ${comment.html_url as string}`,
+			);
 
-			// Create mention task if @elpiarthera mentioned
+			// At most one task per comment: the mention task, else (issue open) the
+			// bridge task.
+			const commentTask = {
+				assignedTo: orchestratorAssignee,
+				project,
+				status: "todo" as const,
+				createdBy: "system" as const,
+				mappingRepo: repoFullName,
+			};
 			if (commentBody.includes("@elpiarthera")) {
 				await ctx.runMutation(internal.tasks.createForWebhookDelivery, {
 					delivery: stepClaim("comment-mention-task"),
+					...commentTask,
 					title: `[GitHub #${issue.number as number}] Mentioned: ${issue.title as string}`,
-					description: `Comment by ${(comment.user as Record<string, unknown>).login as string}: ${commentBody}\n\nURL: ${comment.html_url as string}`,
-					assignedTo: orchestratorAssignee,
-					project,
+					description: `Comment by ${commenter}: ${commentBody}\n\nURL: ${comment.html_url as string}`,
 					priority: "high",
-					status: "todo",
-					createdBy: "system",
 					tags: ["github", "mention"],
 				});
-			}
-
-			// Day 98 F4 (k177yhgmfk1101046wcv04dbfd88c8kz) — Bridge-only for issue comments.
-			// issue_comment.created on a true issue (not PR, not bot, not closed) MUST spawn
-			// ONLY a [Bridge] task — never the full T0–T12 IRP cascade. The issues.opened
-			// webhook is the authoritative cascade trigger; comment events are signals that
-			// the issue needs attention, not independent cascade triggers.
-			//
-			// Rationale: before this fix, comments on existing issues (including Eta APPROVED
-			// comments on associated PRs that leaked through) would spawn full 14-task cascades,
-			// producing ~56 stale tasks across 4 PRs (Day 99 friction harvest).
-			if (issue.state !== "closed") {
-				const commentIssueNumber = issue.number as number;
+			} else if (issue.state !== "closed") {
 				await ctx.runMutation(internal.tasks.createForWebhookDelivery, {
 					delivery: stepClaim("comment-bridge-task"),
-					title: `[Bridge #${commentIssueNumber}] comment on issue "${(issue.title as string).slice(0, 60)}"`,
-					description: `New comment on GitHub issue #${commentIssueNumber} by ${(comment.user as Record<string, unknown>).login as string}.\n\nComment: ${commentBody.slice(0, 500)}${commentBody.length > 500 ? "..." : ""}\n\nIssue: ${issue.html_url as string}\nComment: ${comment.html_url as string}\nRepo: ${repoFullName}\n\n[Day 98 F4] Bridge task only — check if issue #${commentIssueNumber} is already covered by an existing IRP mission. If yes, close this task. If no, escalate to ${orchestrator}.`,
-					assignedTo: orchestratorAssignee,
-					project,
+					...commentTask,
+					title: `[Bridge #${issue.number as number}] comment on issue "${(issue.title as string).slice(0, 60)}"`,
+					description: `New comment on GitHub issue #${issue.number as number} by ${commenter}.\n\nComment: ${commentBody.slice(0, 500)}${commentBody.length > 500 ? "..." : ""}\n\nIssue: ${issue.html_url as string}\nComment: ${comment.html_url as string}\nRepo: ${repoFullName}`,
 					priority: "medium",
-					status: "todo",
-					createdBy: "system",
-					tags: ["github", "irp", "bridge", "day-98-f4-comment-only"],
+					tags: ["github", "bridge", "day-98-f4-comment-only"],
 				});
-				console.log(
-					`[webhook.issue_comment.created] Day 98 F4 Bridge-only — created Bridge task for #${commentIssueNumber} (no cascade).`,
-				);
 			}
 		}
 
@@ -554,23 +412,21 @@ http.route({
 			const issue = payload.issue as Record<string, unknown>;
 			const assignee = payload.assignee as Record<string, unknown> | undefined;
 			if (assignee?.login === "elpiarthera") {
-				await ctx.runMutation(internal.tasks.createForWebhookDelivery, {
+				const created = await ctx.runMutation(internal.tasks.createForWebhookDelivery, {
 					delivery: stepClaim("assigned-task"),
+					...issueTaskArgs(issue),
 					title: `[GitHub #${issue.number as number}] Assigned: ${issue.title as string}`,
 					description: `Assigned to elpiarthera\n\nURL: ${issue.html_url as string}`,
-					assignedTo: orchestratorAssignee,
-					project,
 					priority: "high",
-					status: "todo",
-					createdBy: "system",
 					tags: ["github", "assigned"],
 				});
-				await ctx.runMutation(internal.messages.sendMessageDelivery, {
-					delivery: stepClaim("assigned-notice"),
-					from: "system",
-					channel: orchestrator,
-					content: `[GitHub] Assigned to you: #${issue.number as number} ${issue.title as string} — ${issue.html_url as string}`,
-				});
+				if (created !== "covered") {
+					await notify(
+						"issue-notice",
+						orchestrator,
+						`[GitHub] Assigned to you: #${issue.number as number} ${issue.title as string} — ${issue.html_url as string}`,
+					);
+				}
 			}
 		}
 
@@ -585,14 +441,11 @@ http.route({
 
 			const actionLabel = action === "opened" ? "New PR" : "PR updated";
 
-			// Create-or-update review task for Eta. Day 127 fix: dedup key is
-			// (repoFullName, prNumber) — a repeat `synchronize` on the same PR
-			// UPDATES the existing open review task in place instead of spawning
-			// a duplicate (measured live: PR #1073 had 4 copies from 1 open + 3
-			// pushes before this fix).
-			// Reviewer + liveness are resolved from data inside the mutation
-			// (convex/lib/reviewRouting.ts) — no assignee is passed from here.
-			const reviewTaskId: Id<"tasks"> | null | "duplicate" = await ctx.runMutation(internal.tasks.createOrUpdateReviewTaskDelivery, {
+			// Review tasks are a per-organisation setting, OFF by default
+			// (clientOrgMapping:setGithubReviewTasks), read inside the mutation. One
+			// open review task per (repo, PR) in that organisation; a repeat
+			// `synchronize` updates it. Reviewer and liveness come from data.
+			const reviewTaskId: Id<"tasks"> | null | "duplicate" | "off" = await ctx.runMutation(internal.tasks.createOrUpdateReviewTaskDelivery, {
 				delivery: stepClaim("review-task"),
 				repoFullName,
 				prNumber: pr.number as number,
@@ -608,33 +461,23 @@ http.route({
 				return new Response("OK - duplicate delivery", { status: 200 });
 			}
 
-			// SHADOW review router (task k17b6g1a8fbb221xaa9qrb5zhd8ej8gr): compute and
-			// LOG a route for this PR. Scheduled, never awaited for the response, and it
-			// changes no task: the review task above is created exactly as before.
-			await ctx.scheduler.runAfter(0, internal.reviewRouter.shadowRoute, {
-				repoFullName,
-				prNumber: pr.number as number,
-				title: typeof pr.title === "string" ? pr.title : "",
-				body: typeof pr.body === "string" ? pr.body : "",
-				headSha: String((pr.head as Record<string, unknown> | undefined)?.sha ?? ""),
-			});
-
 			if (reviewTaskId === null) {
 				// REVIEWER_UNRESOLVED: nothing was created; say so, visibly.
 				await notifyReviewerUnresolved(`${repoFullName} PR #${pr.number as number}`);
 				return new Response("OK - reviewer unresolved", { status: 200 });
 			}
 
-			// Notify the reviewer the task actually landed on.
-			const reviewTask = await ctx.runQuery(internal.tasks.getByIdForWebhook, {
-				taskId: reviewTaskId,
-			});
-			await ctx.runMutation(internal.messages.sendMessageDelivery, {
-				delivery: stepClaim("review-notice"),
-				from: "system",
-				channel: reviewTask?.assignedTo ?? orchestrator,
-				content: `[GitHub] ${actionLabel}: ${repoFullName} PR #${pr.number as number} by ${(pr.user as Record<string, unknown>)?.login as string ?? "unknown"}: ${pr.title as string} — ${pr.html_url as string}`,
-			});
+			if (reviewTaskId !== "off") {
+				// Notify the reviewer the task actually landed on.
+				const reviewTask = await ctx.runQuery(internal.tasks.getByIdForWebhook, {
+					taskId: reviewTaskId,
+				});
+				await notify(
+					"review-notice",
+					reviewTask?.assignedTo ?? orchestrator,
+					`[GitHub] ${actionLabel}: ${repoFullName} PR #${pr.number as number} by ${(pr.user as Record<string, unknown>)?.login as string ?? "unknown"}: ${pr.title as string} — ${pr.html_url as string}`,
+				);
+			}
 		}
 
 		// --- Pull request review submitted → notify pilot ---
@@ -652,12 +495,11 @@ http.route({
 			const reviewBody = (review.body as string || "").slice(0, 200);
 			const bodySnippet = reviewBody ? ` — "${reviewBody}${(review.body as string || "").length > 200 ? "..." : ""}"` : "";
 
-			await ctx.runMutation(internal.messages.sendMessageDelivery, {
-				delivery: stepClaim("review-submitted-notice"),
-				from: "system",
-				channel: orchestrator,
-				content: `[GitHub] PR #${pr.number as number} review: ${reviewState} by ${reviewer}${bodySnippet}. ${pr.title as string} — ${pr.html_url as string}`,
-			});
+			await notify(
+				"review-submitted-notice",
+				orchestrator,
+				`[GitHub] PR #${pr.number as number} review: ${reviewState} by ${reviewer}${bodySnippet}. ${pr.title as string} — ${pr.html_url as string}`,
+			);
 		}
 
 		// --- Pull request closed (merged or not) → close the matching [Review] task ---

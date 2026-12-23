@@ -282,7 +282,9 @@ describe("DENIED poles - a same-NAME pilot of another org is nobody here", () =>
 		const t = createT();
 		await seedWorld(t);
 		const own = await createAs(t, ORG_B, { pilot: "eta", createdBy: "eta" });
-		const seen = (await t.query(internal.missions.listForWebhook, {
+		const seen = (await t
+			.withIdentity({ subject: "test-service-account-user-id" })
+			.query(api.missions.list, {
 			pilot: "eta",
 		})) as { _id: string }[];
 		// "eta" names the OPERATOR org's agent for the master read, not org B's.

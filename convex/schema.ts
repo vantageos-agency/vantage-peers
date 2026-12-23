@@ -1298,11 +1298,10 @@ export default defineSchema({
 	// ── githubOwnerBindings ───────────────────────────────────────────────────
 	// PROOF that a GitHub account (the `owner` of "owner/name") belongs to one
 	// client org. A repo is routed to an org only when its owner is bound here.
-	// Rows are written by NO function in this change (the verified writer moves to
-	// the follow-up that restores startBinding); this change only reads and revokes
-	// them. The writer will be reached from a GitHub-verified setup callback,
-	// never from a client argument. `active:false` after the GitHub App
-	// installation is deleted/suspended (HMAC-verified `installation` webhook).
+	// Written only by githubOwnerBinding:bindOperatorOwner (internal, the
+	// OPERATOR's owners, proven with the backend's own GitHub token), never from a
+	// client argument. `active:false` after unbindOperatorOwner, or after a
+	// GitHub App installation is deleted/suspended (`installation` webhook).
 	githubOwnerBindings: defineTable({
 		owner: v.string(), // lowercase GitHub login (user or organisation)
 		orgId: v.string(), // client_org_mapping.clerkOrgSlug (a renamable LABEL)
@@ -1310,10 +1309,13 @@ export default defineSchema({
 		// the unproven-mapping report compare (task k179y0wpsd6fv7055f4p2w6b358hdrxe).
 		// Optional during the expand phase; a binding without it matches no member.
 		clerkOrgId: v.optional(v.string()),
-		installationId: v.number(),
+		// The GitHub App installation that proved it; absent for a token proof.
+		installationId: v.optional(v.number()),
+		// How it was proven when there is no installation.
+		proof: v.optional(v.literal("github-token-admin")),
 		accountType: v.string(), // "User" | "Organization" as reported by GitHub
-		githubUserLogin: v.string(), // the GitHub user who authorised the install
-		boundBy: v.string(), // Clerk subject of the org admin who started the binding
+		githubUserLogin: v.string(), // the GitHub user who authorised the proof
+		boundBy: v.optional(v.string()), // Clerk subject of the binder, when a person
 		boundAt: v.number(),
 		active: v.boolean(),
 		deactivatedAt: v.optional(v.number()),
@@ -2009,7 +2011,7 @@ export default defineSchema({
 		// #1275, of which the row could only ever point at the last).
 		// `issueNumber` remains the current/most-recent pointer — nothing
 		// downstream that reads it (by_issue_number index,
-		// linkIrpMissionByIssueNumber) changes.
+		// linkIrpMission) changes.
 		issueHistory: v.optional(
 			v.array(
 				v.object({

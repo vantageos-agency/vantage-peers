@@ -879,7 +879,7 @@ export const updatePrStatus = internalMutation({
 // so a master-only guard on the PUBLIC query would have silently returned an
 // empty page and killed fleet-wide PR monitoring. Not breaking that caller and
 // not leaving the door open are both required, so the read is SPLIT exactly the
-// way `tasks.listForWebhook` / `tasks.createForWebhook` are split:
+// way `tasks.create` / `tasks.createForWebhook` are split:
 //
 //   * `readExternalOpen` below — the shared body. One implementation, so the two
 //     doors can never drift apart.

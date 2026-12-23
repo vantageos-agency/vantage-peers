@@ -184,27 +184,6 @@ describe("server-side path: internal twins serve with NO identity", () => {
 		).toBeNull();
 	});
 
-	test("missionTemplates:getByNameInternal returns the row, anonymously, and hides soft-deleted", async () => {
-		const t = createT();
-		await seedTemplate(t);
-		const row = await t.query(internal.missionTemplates.getByNameInternal, {
-			name: TEMPLATE,
-		});
-		expect(row?.name).toBe(TEMPLATE);
-		await t.run(async (ctx) => {
-			const doc = await ctx.db
-				.query("missionTemplates")
-				.withIndex("by_name", (q) => q.eq("name", TEMPLATE))
-				.unique();
-			if (doc) await ctx.db.patch(doc._id, { deletedAt: Date.now() });
-		});
-		expect(
-			await t.query(internal.missionTemplates.getByNameInternal, {
-				name: TEMPLATE,
-			}),
-		).toBeNull();
-	});
-
 	test("webhook POST /github/webhook (no identity) still resolves the mapping", async () => {
 		process.env.GITHUB_WEBHOOK_SECRET = TEST_WEBHOOK_SECRET;
 		const t = createT();

@@ -186,21 +186,6 @@ describe("missionTemplates (deletedAt): a soft-deleted template is not served", 
 		});
 	}
 
-	test("fleet read (internal twin): live name found, retired name is null", async () => {
-		const t = createT();
-		await seed(t);
-		expect(
-			(await t.query(internal.missionTemplates.getByNameInternal, {
-				name: "tpl-live",
-			}))?.name,
-		).toBe("tpl-live");
-		expect(
-			await t.query(internal.missionTemplates.getByNameInternal, {
-				name: "tpl-dead",
-			}),
-		).toBeNull();
-	});
-
 	test("org member: the catalog is refused (listNames, getByName); nothing about the retired row is served", async () => {
 		const t = createT();
 		await seedOrg(t);

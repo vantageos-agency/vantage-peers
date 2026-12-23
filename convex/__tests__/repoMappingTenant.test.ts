@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
+import { resolveReviewer } from "../lib/reviewRouting";
 import { actingWith, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
 
 // Scheduled jobs are recorded (read back from _scheduled_functions), never fired.
@@ -467,8 +468,8 @@ describe("SAFE consumers (keyed by the exact, globally unique repo; no caller-ch
 				if (m) await ctx.db.patch(m._id, { reviewer });
 			}
 		});
-		expect(await t.query(internal.reviewRouting.resolveForRepo, { repo: "org-a/repo" })).not.toBe("rev-b");
-		expect(await t.query(internal.reviewRouting.resolveForRepo, { repo: "org-b/repo" })).not.toBe("rev-a");
+		expect((await t.run((ctx) => resolveReviewer(ctx, "org-a/repo"))).assignee).not.toBe("rev-b");
+		expect((await t.run((ctx) => resolveReviewer(ctx, "org-b/repo"))).assignee).not.toBe("rev-a");
 	});
 
 	test("recordDeployment (deploy key) patches only the named repo's row", async () => {

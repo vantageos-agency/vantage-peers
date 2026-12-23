@@ -62,6 +62,13 @@ import { computeBlockedOnMe } from "./lib/blockedOnMe";
 import { rbacDenied, resolveInboxReader } from "./lib/inboxReader";
 import { agentLinkAdmits } from "./lib/agentLinks";
 import { mappingIsProven, ownerOfRepo } from "./githubOwnerBinding";
+import {
+	isTaskOfOrg,
+	type MappingOrg,
+	mappingOrg,
+	mappingRowOfRepo,
+	storedRouteAgentId,
+} from "./lib/webhookOrg";
 import { isCodeWorkTask, isReviewTitleOrTags } from "./lib/codeWorkTask";
 import {
 	prNumberOfReviewTask,
@@ -103,6 +110,7 @@ import {
 	resolveHumanActor,
 } from "./lib/humanActor";
 import {
+	githubReviewTasksOn,
 	isAutomationOrigin,
 	mayCancelAutomationTask,
 	mayReassignReviewTask,
@@ -1241,34 +1249,85 @@ export const create = mutation({
 
 // Internal-only mirror of `create`, used exclusively by convex/http.ts's
 // GitHub webhook handler (HMAC-signature-verified, not Clerk-identity
-// gated — same split as `list`/`listForWebhook` above). `internal.*`
+// gated — same split as `create`/`createForWebhook` above). `internal.*`
 // functions are never exposed to `api.*` clients — no MCP tool, dashboard
 // route, or direct Convex client call can reach this.
 export const createForWebhook = internalMutation({
-	args: createTaskArgsValidator,
+	// `mappingRepo`: the repo whose mapping row names the organisation the task
+	// belongs to. The stamp is derived here from that row, never passed.
+	args: { ...createTaskArgsValidator, mappingRepo: v.optional(v.string()) },
 	returns: v.id("tasks"),
-	handler: async (ctx, args) => {
-		// TENANT: fleet/master (`undefined`), decided explicitly. This path is
-		// the GitHub webhook — it is authenticated by HMAC over the delivery
-		// body, not by a Clerk identity, so there is no org principal to derive
-		// a tenant from and no client org that could own the row. The tasks it
-		// creates are fleet automation records (deploy/review chores against
-		// this repo's own PRs). They are readable by master via
-		// `isRowVisibleToScope` leg 1 — the CALLER's verified master scope —
-		// and by no client org, which is correct: no client owns them.
+	handler: async (ctx, rawArgs) => {
+		const { mappingRepo, ...args } = rawArgs;
+		// TENANT: this path is the HMAC-verified GitHub webhook; there is no Clerk
+		// principal. The organisation is the repo mapping row's (a client's task is
+		// that client's only); with no repo named it is the fleet's (`undefined`).
 		// ORIGIN: "automation-webhook", server-stamped — the unforgeable signal
 		// that lets a configured canceller close the incident-chain tasks no
 		// station may cancel as their creator (taskClosureConfig
 		// "automationTaskCancellers"). Deliberately NOT "automation": that
 		// literal exempts a row from the billing closure gate.
+		const task = {
+			...args,
+			project: requireProject(args.project, "tasks:createForWebhook"),
+		};
+		if (mappingRepo === undefined) {
+			return await insertTask(ctx, task, undefined, "automation-webhook");
+		}
+		const row = await mappingRowOfRepo(ctx, mappingRepo);
+		const org = row === null ? null : await mappingOrg(ctx, row);
+		if (row === null || org === null || !(await mappingIsProven(ctx, row))) {
+			throw new ConvexError(
+				`MAPPING_UNPROVEN: repo "${mappingRepo}" has no routable mapping — ${JSON.stringify({ repo: mappingRepo })}`,
+			);
+		}
+		const assignedToId = await storedRouteAgentId(ctx, row.orchestratorAgentId, org);
 		return await insertTask(
 			ctx,
-			{ ...args, project: requireProject(args.project, "tasks:createForWebhook") },
-			undefined,
+			task,
+			org.orgSlug,
 			"automation-webhook",
+			assignedToId === undefined ? undefined : { assignedToId },
+			org.orgSlug === undefined ? org.clerkOrgId : undefined,
 		);
 	},
 });
+
+/**
+ * Does an open task of the repo's organisation already cover this issue: it names
+ * the issue's URL, or "#N" together with the repo (by project or by name)?
+ */
+async function issueAlreadyCovered(
+	ctx: QueryCtx,
+	repo: string,
+	issue: { number: number; url: string },
+	assignedTo: string,
+	project: string | undefined,
+): Promise<boolean> {
+	const org = await mappingOrg(ctx, await mappingRowOfRepo(ctx, repo));
+	if (org === null) return false;
+	const url = new RegExp(`${issue.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
+	const ref = new RegExp(`#${issue.number}\\b`);
+	for (const status of REVIEW_OPEN_STATUSES) {
+		const open = await ctx.db
+			.query("tasks")
+			.withIndex("by_assignee", (q) =>
+				q.eq("assignedTo", assignedTo).eq("status", status),
+			)
+			.order("desc")
+			.take(200);
+		const covered = open.some((t) => {
+			if (!isTaskOfOrg(t, org)) return false;
+			const text = `${t.title}\n${t.description ?? ""}`;
+			return (
+				url.test(text) ||
+				(ref.test(text) && (t.project === project || text.includes(repo)))
+			);
+		});
+		if (covered) return true;
+	}
+	return false;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // get — fetch a single task by ID
@@ -1555,7 +1614,7 @@ export const getById = query({
 
 // Internal-only mirror of `getById`, used exclusively by convex/http.ts's
 // `/api/eta/verify-publish-token` endpoint — the SAME split as
-// `list`/`listForWebhook` and `create`/`createForWebhook` above, for the same
+// `create`/`createForWebhook` above, for the same
 // reason. That endpoint authenticates with a timing-safe comparison against
 // `BEARER_SECRET_MASTER` and runs as an `httpAction`, so it has NO Clerk
 // identity for `withOrgScope` to resolve: routing it through the public
@@ -1661,13 +1720,7 @@ interface TasksListArgs {
 	sort?: "queue";
 }
 
-// Shared handler body for tasks.list (public, org-scoped) and
-// tasks.listForWebhook (internal, master-scoped — SEC-AUDIT Day 156: the
-// only genuine no-identity caller was convex/http.ts's GitHub webhook
-// handler, itself gated by HMAC signature verification, not by Clerk
-// identity). Splitting the caller lets the public surface go fail-closed
-// (withOrgScope default) without breaking that internal, structurally
-// unreachable-by-clients call site.
+// Handler body of tasks.list.
 async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope) {
 	requireScope(scope, "view-own-tasks");
 
@@ -2339,7 +2392,7 @@ export const list = query({
 		// ── Beta multi-tenant scope gate — fail-closed default (SEC-AUDIT Day
 		// 156): no Clerk identity is no longer master. The only legitimate
 		// no-identity caller (GitHub webhook, HMAC-verified) uses
-		// listForWebhook (internalQuery) below instead.
+		// the webhook uses internal mutations instead.
 		// R-50: reactively-subscribed public query — refuseWithoutThrow
 		// narrows the signed-in-no-org branch to a typed-empty result (the
 		// pre-existing requireScope inside runTasksList would otherwise throw
@@ -2354,35 +2407,6 @@ export const list = query({
 			"tasks:list",
 		);
 		return await runTasksList(ctx, listArgs, scope);
-	},
-});
-
-// Internal-only mirror of `list`, used exclusively by convex/http.ts's
-// GitHub webhook handler (HMAC-signature-verified, not Clerk-identity
-// gated). `internal.*` functions are never exposed to `api.*` clients — no
-// MCP tool, dashboard route, or direct Convex client call can reach this,
-// which is the structural (not disciplinary) guard SEC-AUDIT Day 156
-// requires for a genuine internal-fleet-only surface.
-export const listForWebhook = internalQuery({
-	args: tasksListArgsValidator,
-	handler: async (ctx, args) => {
-		const masterScope: OrgScope = {
-			userId: "internal-webhook",
-			orgSlug: null,
-			allowedOrchestrators: [],
-			allowedAgentIds: [],
-			fleetWide: true,
-			scopes: [
-				"cross-tenant-read",
-				"view-own-tasks",
-				"view-own-missions",
-				"view-stats-aggregated",
-				"view-orchestrator-summary",
-			],
-			isMaster: true,
-			masterSource: "internal",
-		};
-		return await runTasksList(ctx, args, masterScope);
 	},
 });
 
@@ -8152,6 +8176,21 @@ export async function findOpenReviewTasksInOrg(
 	return matches;
 }
 
+/** The mapping row's stored reviewer ID, when the assignee is that reviewer. */
+async function reviewerIdField(
+	ctx: MutationCtx,
+	row: Doc<"githubRepoMapping"> | null,
+	assignedTo: string,
+	org: MappingOrg,
+): Promise<{ assignedToId?: string }> {
+	const id =
+		row?.reviewer !== undefined &&
+		normalizeOrchestratorId(row.reviewer) === normalizeOrchestratorId(assignedTo)
+			? await storedRouteAgentId(ctx, row.reviewerAgentId, org)
+			: undefined;
+	return id === undefined ? {} : { assignedToId: id };
+}
+
 /**
  * createOrUpdateReviewTask — dedup key is (repoFullName, prNumber), NOT
  * prNumber alone (fixes cross-repo collisions on shared PR numbers).
@@ -8183,11 +8222,18 @@ export const createOrUpdateReviewTask = internalMutation({
 		const title = `[Review] ${args.repoFullName} PR #${args.prNumber}: ${args.prTitle}`;
 		const now = Date.now();
 
-		const existing = await findOpenReviewTasks(
-			ctx,
-			args.repoFullName,
-			args.prNumber,
-		);
+		// The organisation is the repo mapping row's (the fleet's when there is no
+		// row), and the duplicate check looks inside it only.
+		const row = await mappingRowOfRepo(ctx, args.repoFullName);
+		const org = await mappingOrg(ctx, row);
+		if (org === null) {
+			throw new ConvexError(
+				`MAPPING_UNPROVEN: repo "${args.repoFullName}" is mapped to an organisation that is not active — ${JSON.stringify({ repo: args.repoFullName })}`,
+			);
+		}
+		const existing = (
+			await findOpenReviewTasks(ctx, args.repoFullName, args.prNumber)
+		).filter((t) => isTaskOfOrg(t, org));
 
 		if (existing.length > 0) {
 			// A task a station wrote (create_task) is the authority for this PR: its
@@ -8245,14 +8291,19 @@ export const createOrUpdateReviewTask = internalMutation({
 			// task in a reviewer's real queue — its "[Review] <repo> PR #<n>: …" title makes
 			// computeIsReviewTask true, so the reviewer-reclaim branch fires for them.
 			isReviewTask: computeIsReviewTask(title, args.tags),
-			// TENANT: fleet/master, decided explicitly. The PR-sync path is
-			// webhook-driven automation over this repo's own pull requests —
-			// no Clerk principal, no client org to own a review chore.
-			orgId: undefined,
-			...(await taskActorIdFields(ctx, undefined, {
+			// TENANT: the mapping row's organisation, both columns (a fleet row
+			// carries the operator's ID alone).
+			...requireOrgStamp(
+				ORG_ID_COLUMNS,
+				org.orgSlug,
+				org.clerkOrgId,
+				"tasks:createOrUpdateReviewTask",
+			),
+			...(await taskActorIdFields(ctx, org.orgSlug, {
 				createdBy: args.createdBy,
 				assignedTo,
 			})),
+			...(await reviewerIdField(ctx, row, assignedTo, org)),
 			createdAt: now,
 			updatedAt: now,
 			// Day 130 follow-up #2 — the inforgeable automation signal. This
@@ -8340,11 +8391,17 @@ export const closeReviewTasksForPr = internalMutation({
 					? [row]
 					: [];
 		} else {
-			matches = await findOpenReviewTasks(
+			// Only the tasks of the organisation the repo's mapping names.
+			const org = await mappingOrg(
 				ctx,
-				args.repoFullName,
-				args.prNumber,
+				await mappingRowOfRepo(ctx, args.repoFullName),
 			);
+			matches =
+				org === null
+					? []
+					: (
+							await findOpenReviewTasks(ctx, args.repoFullName, args.prNumber)
+						).filter((t) => isTaskOfOrg(t, org));
 		}
 
 		const note = args.mergeCommitSha
@@ -8360,11 +8417,12 @@ export const closeReviewTasksForPr = internalMutation({
 			);
 			await ctx.db.patch(t._id, {
 				status: "done" as const,
-				completionOutcome: "succeeded" as const,
+				completionOutcome: t.completionOutcome ?? ("succeeded" as const),
 				completedAt: now,
 				updatedAt: now,
 				queueRank: undefined,
-				completionNote: note,
+				// A verdict a station already wrote is kept; the PR's end is added.
+				completionNote: t.completionNote ? `${t.completionNote}\n${note}` : note,
 				...(closedSegmentsOnClose !== undefined
 					? { workSegments: closedSegmentsOnClose }
 					: {}),
@@ -8455,12 +8513,33 @@ export const listReviewBacklogByLineage = internalQuery({
 export const createForWebhookDelivery = internalMutation({
 	args: {
 		...createTaskArgsValidator,
+		mappingRepo: v.optional(v.string()),
 		delivery: deliveryClaimValidator,
+		// Create nothing when an open task already covers this issue;
+		// `noticeStep` is then claimed too, so a redelivery sends no notice.
+		unlessCovers: v.optional(
+			v.object({ number: v.number(), url: v.string(), noticeStep: v.string() }),
+		),
 	},
-	returns: v.union(v.id("tasks"), v.null()),
-	handler: async (ctx, rawArgs): Promise<Id<"tasks"> | null> => {
-		const { delivery, ...args } = rawArgs;
+	// null = this delivery step was already claimed; "covered" = see above.
+	returns: v.union(v.id("tasks"), v.null(), v.literal("covered")),
+	handler: async (ctx, rawArgs): Promise<Id<"tasks"> | null | "covered"> => {
+		const { delivery, unlessCovers, ...args } = rawArgs;
 		if (!(await claimDeliveryStep(ctx, delivery))) return null;
+		if (
+			unlessCovers !== undefined &&
+			args.mappingRepo !== undefined &&
+			(await issueAlreadyCovered(
+				ctx,
+				args.mappingRepo,
+				unlessCovers,
+				args.assignedTo,
+				args.project,
+			))
+		) {
+			await claimDeliveryStep(ctx, { ...delivery, step: unlessCovers.noticeStep });
+			return "covered" as const;
+		}
 		const id = await ctx.runMutation(internal.tasks.createForWebhook, args);
 		afterDeliveryWork(delivery.deliveryId);
 		return id;
@@ -8481,10 +8560,24 @@ export const createOrUpdateReviewTaskDelivery = internalMutation({
 		tags: v.optional(v.array(v.string())),
 	},
 	// null = REVIEWER_UNRESOLVED (as in createOrUpdateReviewTask);
-	// "duplicate" = this delivery step was already claimed.
-	returns: v.union(v.id("tasks"), v.null(), v.literal("duplicate")),
-	handler: async (ctx, rawArgs): Promise<Id<"tasks"> | null | "duplicate"> => {
+	// "duplicate" = this delivery step was already claimed;
+	// "off" = the repo's organisation has not switched review tasks on.
+	returns: v.union(
+		v.id("tasks"),
+		v.null(),
+		v.literal("duplicate"),
+		v.literal("off"),
+	),
+	handler: async (
+		ctx,
+		rawArgs,
+	): Promise<Id<"tasks"> | null | "duplicate" | "off"> => {
 		const { delivery, ...args } = rawArgs;
+		const row = await mappingRowOfRepo(ctx, args.repoFullName);
+		const org = row === null ? null : await mappingOrg(ctx, row);
+		if (org === null || !(await githubReviewTasksOn(ctx, org.clerkOrgId))) {
+			return "off" as const;
+		}
 		if (!(await claimDeliveryStep(ctx, delivery))) return "duplicate" as const;
 		const id = await ctx.runMutation(
 			internal.tasks.createOrUpdateReviewTask,

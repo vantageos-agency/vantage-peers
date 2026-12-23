@@ -534,39 +534,7 @@ interface MissionsListArgs {
 	createdBefore?: number;
 }
 
-// Internal mirror of `create` for the GitHub webhook's issues.opened cascade.
-// The delivery claim is the FIRST write, and `create` then runs as a nested
-// mutation in the SAME transaction: the claim and the mission commit together
-// or not at all (a throw in `create` rolls the claim back too). null = this
-// delivery step was already claimed (a redelivery or a concurrent duplicate).
-export const createForWebhookDelivery = internalMutation({
-	args: {
-		delivery: deliveryClaimValidator,
-		name: v.string(),
-		project: v.string(),
-		status: missionStatusValidator,
-		priority: priorityValidator,
-		pilot: creatorValidator,
-		agents: v.array(v.string()),
-		createdBy: creatorValidator,
-	},
-	returns: v.union(v.id("missions"), v.null()),
-	handler: async (ctx, args): Promise<Id<"missions"> | null> => {
-		const { delivery, ...mission } = args;
-		if (!(await claimDeliveryStep(ctx, delivery))) return null;
-		const id = await ctx.runMutation(api.missions.create, mission);
-		afterDeliveryWork(delivery.deliveryId);
-		return id;
-	},
-});
-
-// Shared handler body for missions.list (public, org-scoped) and
-// missions.listForWebhook (internal, master-scoped — SEC-AUDIT Day 156: the
-// only genuine no-identity caller was convex/http.ts's GitHub webhook
-// handler, itself gated by HMAC signature verification, not by Clerk
-// identity. Splitting the caller lets the public surface go fail-closed
-// (withOrgScope default) without breaking that internal, structurally
-// unreachable-by-clients call site.
+// Handler body of missions.list.
 async function runMissionsList(
 	ctx: QueryCtx,
 	args: MissionsListArgs,
@@ -839,7 +807,7 @@ export const list = query({
 		// ── Beta multi-tenant scope gate — fail-closed default (SEC-AUDIT Day
 		// 156): no Clerk identity is no longer master. The only legitimate
 		// no-identity caller (GitHub webhook, HMAC-verified) uses
-		// listForWebhook (internalQuery) below instead.
+		// the webhook uses internal mutations instead.
 		// R-50: reactively-subscribed public query — refuseWithoutThrow
 		// narrows the signed-in-no-org branch to a typed-empty result (the
 		// pre-existing requireScope inside runMissionsList would otherwise
@@ -853,35 +821,6 @@ export const list = query({
 		);
 		if (scope.refused) return [];
 		return await runMissionsList(ctx, args, scope);
-	},
-});
-
-// Internal-only mirror of `list`, used exclusively by convex/http.ts's
-// GitHub webhook handler (HMAC-signature-verified, not Clerk-identity
-// gated). `internal.*` functions are never exposed to `api.*` clients — no
-// MCP tool, dashboard route, or direct Convex client call can reach this,
-// which is the structural (not disciplinary) guard SEC-AUDIT Day 156
-// requires for a genuine internal-fleet-only surface.
-export const listForWebhook = internalQuery({
-	args: missionsListArgsValidator,
-	handler: async (ctx, args) => {
-		const masterScope: OrgScope = {
-			userId: "internal-webhook",
-			orgSlug: null,
-			allowedOrchestrators: [],
-			allowedAgentIds: [],
-			fleetWide: true,
-			scopes: [
-				"cross-tenant-read",
-				"view-own-tasks",
-				"view-own-missions",
-				"view-stats-aggregated",
-				"view-orchestrator-summary",
-			],
-			isMaster: true,
-			masterSource: "internal",
-		};
-		return await runMissionsList(ctx, args, masterScope);
 	},
 });
 

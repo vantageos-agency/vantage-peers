@@ -17,6 +17,7 @@ import {
 	deliveryTestSeam,
 } from "../deliveryLedger";
 import schema from "../schema";
+import { enableGithubReviewTasks } from "../../tests/lib/githubReviewTasks";
 import { expectWebhookProcessed } from "../../tests/lib/webhookResponse";
 import {
 	TEST_WEBHOOK_SECRET,
@@ -245,38 +246,9 @@ describe("github webhook delivery idempotency", () => {
 		}
 	};
 
-	test("mission: work throws AFTER the claim in the same mutation -> claim AND mission roll back, redelivery creates exactly one mission", async () => {
-		const t = await makeT();
-		// missions.create needs an identity: the service account, as other tests do.
-		const asMaster = t.withIdentity({ subject: "test-service-account-user-id" });
-		const args = {
-			delivery: claimFor("d-8", "mission"),
-			name: "Fix #8 - redelivery",
-			project: "idem-project",
-			status: "execute" as const,
-			priority: "high" as const,
-			pilot: "sigma" as const,
-			agents: ["sigma"],
-			createdBy: "system" as const,
-		};
-		const missionCount = () =>
-			t.run(async (ctx) => (await ctx.db.query("missions").collect()).length);
-		await injectFailureOnce(() =>
-			asMaster.mutation(internal.missions.createForWebhookDelivery, args),
-		);
-		expect(
-			(await ledger(t)).filter((r) => r.deliveryId === "d-8"),
-		).toHaveLength(0);
-		expect(await missionCount()).toBe(0);
-		const first = await asMaster.mutation(internal.missions.createForWebhookDelivery, args);
-		const third = await asMaster.mutation(internal.missions.createForWebhookDelivery, args);
-		expect(first).not.toBeNull();
-		expect(third).toBeNull();
-		expect(await missionCount()).toBe(1);
-	});
-
 	test("review task: work throws AFTER the claim in the same mutation -> claim AND task roll back, redelivery creates exactly one task", async () => {
 		const t = await makeT();
+		await enableGithubReviewTasks(t);
 		const args = {
 			delivery: claimFor("d-9", "review-task"),
 			repoFullName: REPO,
