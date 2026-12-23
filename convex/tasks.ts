@@ -2402,8 +2402,8 @@ export const list = query({
 	handler: async (ctx, args) => {
 		// ── Beta multi-tenant scope gate — fail-closed default (SEC-AUDIT Day
 		// 156): no Clerk identity is no longer master. The only legitimate
-		// no-identity caller (GitHub webhook, HMAC-verified) uses
-		// the webhook uses internal mutations instead.
+		// no-identity caller (GitHub webhook, HMAC-verified)
+		// uses internal mutations instead.
 		// R-50: reactively-subscribed public query — refuseWithoutThrow
 		// narrows the signed-in-no-org branch to a typed-empty result (the
 		// pre-existing requireScope inside runTasksList would otherwise throw
