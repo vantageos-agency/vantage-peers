@@ -449,7 +449,7 @@ describe("organizationRequests:listOrganizationRequests memberships", () => {
 		await member(t, CLIENT);
 		const row = await listed(t);
 		expect(row.memberOf).toEqual([known(CLIENT)]);
-		expect(row.memberOfTruncated).toBe(false);
+		expect(row.memberOfIncomplete).toBe(false);
 	});
 
 	test("only this person's live memberships of known organisations", async () => {
@@ -469,10 +469,45 @@ describe("organizationRequests:listOrganizationRequests memberships", () => {
 		expect((await listed(t)).memberOf).toEqual([known("dormant", false)]);
 	});
 
-	test("a membership list cut at its bound says so", async () => {
+	test("organisations nobody provisioned do not hide a known one", async () => {
 		const t = await world();
-		for (let n = 0; n < 21; n++) await member(t, `org-${n}`);
-		expect((await listed(t)).memberOfTruncated).toBe(true);
+		for (let n = 0; n < 25; n++) await member(t, `org-${n}`);
+		await member(t, CLIENT);
+		const row = await listed(t);
+		expect(row.memberOf).toEqual([known(CLIENT)]);
+		expect(row.memberOfIncomplete).toBe(false);
+	});
+
+	test("a membership list cut at its read bound says so", async () => {
+		const t = await world();
+		for (let n = 0; n < 30; n++) await member(t, `org-${n}`);
+		expect((await listed(t)).memberOfIncomplete).toBe(true);
+	});
+
+	test("a membership with no organisation ID, or an unreadable mapping, says so and lists the rest", async () => {
+		const t = await world();
+		await member(t, CLIENT);
+		await t.run(async (ctx) => {
+			await ctx.db.insert("orgMembership", {
+				clerkOrgSlug: "label-only",
+				clerkUserId: SUB,
+				role: "member",
+				createdAt: 1,
+				updatedAt: 1,
+			});
+		});
+		const unstamped = await listed(t);
+		expect(unstamped.memberOf).toEqual([known(CLIENT)]);
+		expect(unstamped.memberOfIncomplete).toBe(true);
+
+		const u = await world();
+		await seedOrg(u, "twice", "client");
+		await seedOrg(u, "twice", "client");
+		await member(u, "twice");
+		await member(u, CLIENT);
+		const unreadable = await listed(u);
+		expect(unreadable.memberOf).toEqual([known(CLIENT)]);
+		expect(unreadable.memberOfIncomplete).toBe(true);
 	});
 
 	test("the requester's own view carries no membership list", async () => {
