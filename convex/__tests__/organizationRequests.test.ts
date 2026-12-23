@@ -521,6 +521,75 @@ describe("organizationRequests:decideOrganizationRequest", () => {
 	});
 });
 
+describe("organizationRequests:deleteOrganizationRequest", () => {
+	const erase = api.organizationRequests.deleteOrganizationRequest;
+
+	async function two() {
+		const t = await world();
+		const ask = (sub: string) =>
+			person(t, sub).mutation(api.organizationRequests.requestOrganization, {
+				name: "Acme",
+			});
+		const requestId = await ask("user_a");
+		const other = await ask("user_b");
+		return { t, requestId, other };
+	}
+
+	test("SERVED: the operator admin deletes that one row and nothing else", async () => {
+		const { t, requestId, other } = await two();
+		await seedOrg(t, "acme", "client");
+		await operatorAdmin(t).mutation(
+			api.organizationRequests.decideOrganizationRequest,
+			{
+				requestId,
+				decision: {
+					status: "approved",
+					clerkOrgId: testClerkOrgId("acme"),
+				},
+			},
+		);
+		const mappings = () =>
+			t.run(async (ctx) => ctx.db.query("client_org_mapping").collect());
+		const before = await mappings();
+		await operatorAdmin(t).mutation(erase, { requestId });
+		expect((await rows(t)).map((r) => r._id)).toEqual([other]);
+		expect(await mappings()).toEqual(before);
+	});
+
+	test("an absent row is told apart from a refusal", async () => {
+		const { t, requestId } = await two();
+		await operatorAdmin(t).mutation(erase, { requestId });
+		const again = operatorAdmin(t).mutation(erase, { requestId });
+		await refusedWith(again, "INVALID_TARGET", "request-not-found");
+		await expect(again).rejects.not.toThrow(/RBAC_DENIED/);
+		expect(await rows(t)).toHaveLength(1);
+	});
+
+	test.each(
+		NOT_OPERATOR_ADMIN,
+	)("REFUSED %s: row kept, and an absent row reads the same", async (_who, as) => {
+		const { t, requestId, other } = await two();
+		await expect(as(t).mutation(erase, { requestId })).rejects.toThrow(
+			/RBAC_DENIED/,
+		);
+		expect(await rows(t)).toHaveLength(2);
+		await operatorAdmin(t).mutation(erase, { requestId: other });
+		await expect(as(t).mutation(erase, { requestId: other })).rejects.toThrow(
+			/RBAC_DENIED/,
+		);
+	});
+
+	test("REFUSED anonymous", async () => {
+		const { t, requestId } = await two();
+		await refusedWith(
+			t.mutation(erase, { requestId }),
+			"RBAC_DENIED",
+			"no-verified-subject",
+		);
+		expect(await rows(t)).toHaveLength(2);
+	});
+});
+
 describe("organizationRequests:getProvisioningState", () => {
 	const get = api.organizationRequests.getProvisioningState;
 	const ACME_ID = testClerkOrgId("acme");
