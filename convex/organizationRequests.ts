@@ -1,5 +1,6 @@
 // organizationRequests -- a person who signs in with no organisation names the
-// one they want; the operator organisation's admin approves or refuses
+// one they want (likewise one whose Clerk organisation has no mapping row);
+// the operator organisation's admin approves or refuses
 // (task k17brdmy8j5rf03mjnyr625cxd8mk3qe). A request grants NOTHING: access
 // stays by invitation. Approval is recorded only once an active
 // client_org_mapping row carries the organisation's permanent ID.
@@ -13,7 +14,7 @@ import type { Doc } from "./_generated/dataModel";
 import {
 	lookupOrgMapping,
 	requireOperatorAdmin,
-	requirePersonWithoutOrganisation,
+	requirePersonWithoutMappedOrganisation,
 	requireResolvedCaller,
 	requireSignedInPerson,
 	resolveOperatorAdmin,
@@ -70,9 +71,9 @@ export const requestOrganization = mutation({
 	args: { name: v.string() },
 	returns: v.id("organization_requests"),
 	handler: async (ctx, args) => {
-		// write-contract: imperative, never a render -- a form submission by a signed-in person with no organisation. Anonymous, the service account and a member of an organisation are refused by raising.
+		// write-contract: imperative, never a render -- a form submission by a signed-in person with no mapped organisation (none, or a Clerk organisation with no mapping row). Anonymous, the service account and a member of a mapped organisation, active or not, are refused by raising.
 		const door = "organizationRequests:requestOrganization";
-		const { subject, email } = await requirePersonWithoutOrganisation(
+		const { subject, email } = await requirePersonWithoutMappedOrganisation(
 			ctx,
 			door,
 		);

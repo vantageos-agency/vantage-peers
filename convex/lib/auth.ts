@@ -1047,28 +1047,103 @@ export async function requireSignedInPerson(
 	return { subject: identity.subject };
 }
 
+/** The organisation a verified credential names, read from its claims alone. */
+type ClaimedOrganisation =
+	| { kind: "none" }
+	| { kind: "one"; orgId: string; slug?: string }
+	| { kind: "unreadable" };
+
 /**
- * A signed-in person with NO organisation (`scope.refused`). Refuses, by
- * raising: anonymous, the fleet service account, a member of an organisation,
- * and (in `withOrgScope`) a credential naming an organisation it cannot prove.
- * The email is the verified claim, never an argument.
+ * Every ID claim present must be the same Clerk organisation ID, every slug
+ * claim present the same non-empty string, and a slug never comes without an ID.
+ * Anything else (contradictory or malformed) is `unreadable`.
  */
-export async function requirePersonWithoutOrganisation(
+function claimedOrganisation(
+	claims: Record<string, unknown>,
+): ClaimedOrganisation {
+	const present = (keys: string[]) =>
+		keys
+			.map((key) => claims[key])
+			.filter((value) => value !== undefined && value !== null);
+	const ids = present(["org_id", "orgId", "organizationId"]);
+	const slugs = present(["organizationSlug", "org_slug"]);
+	if (ids.length === 0 && slugs.length === 0) return { kind: "none" };
+	const [orgId] = ids;
+	const [slug] = slugs;
+	if (
+		typeof orgId !== "string" ||
+		!/^org_[A-Za-z0-9]+$/.test(orgId) ||
+		ids.some((other) => other !== orgId)
+	) {
+		return { kind: "unreadable" };
+	}
+	if (slugs.length === 0) return { kind: "one", orgId };
+	if (
+		typeof slug !== "string" ||
+		slug === "" ||
+		slugs.some((other) => other !== slug)
+	) {
+		return { kind: "unreadable" };
+	}
+	return { kind: "one", orgId, slug };
+}
+
+/**
+ * A signed-in person with no MAPPED organisation: none at all, or a Clerk
+ * organisation that no `client_org_mapping` row names, by ID or by slug (one
+ * they created themselves, unusable here). Decided from the verified claims and
+ * the mapping rows only. Refuses, by raising: anonymous, the fleet service
+ * account, a member of a mapped organisation (active, or deactivated on
+ * purpose), rows that make the organisation ambiguous, and contradictory or
+ * malformed claims. The email is the verified claim, never an argument.
+ */
+export async function requirePersonWithoutMappedOrganisation(
 	ctx: MutationCtx,
 	door: string,
 ): Promise<{ subject: string; email?: string }> {
+	const deny = (reason: string, detail: string): never => {
+		throw new ConvexError(
+			`RBAC_DENIED: "${door}" ${detail} -- ${JSON.stringify({ door, reason })}`,
+		);
+	};
+	const identity = await ctx.auth.getUserIdentity();
+	const person = identity
+		? {
+				subject: identity.subject,
+				...(identity.email ? { email: identity.email } : {}),
+			}
+		: null;
+	if (identity && person) {
+		const service = await resolveServiceAccount(ctx, identity.subject, door);
+		if (service.ok || service.claimsServiceAccount) throw notAPerson(door);
+		const claimed = claimedOrganisation(identity);
+		if (claimed.kind === "unreadable") {
+			deny(
+				"organisation-claim-unreadable",
+				"cannot tell which organisation the credential names",
+			);
+		}
+		if (claimed.kind === "one") {
+			// Rows, not lookupOrgMapping: it answers null for two rows claiming one
+			// key, which here would read as "no row".
+			const byId = await orgMappingRows(ctx.db, { clerkOrgId: claimed.orgId });
+			const bySlug =
+				claimed.slug === undefined
+					? []
+					: await orgMappingRows(ctx.db, { slug: claimed.slug });
+			if (byId.length === 0 && bySlug.length === 0) return person;
+		}
+	}
+	// No organisation claimed, or a mapped one: `withOrgScope` judges it.
 	const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
 	requireResolvedCaller(scope, door);
-	if (!scope.refused) {
-		if (scope.masterSource === "service-account" || scope.serviceTransport) {
-			throw notAPerson(door);
-		}
-		throw new ConvexError(
-			`RBAC_DENIED: "${door}" admits a person with no organisation only -- ${JSON.stringify({ door, reason: "already-in-organisation" })}`,
+	if (!scope.refused || !person) {
+		deny(
+			"already-in-organisation",
+			"admits a person with no organisation only",
 		);
 	}
-	const email = (await ctx.auth.getUserIdentity())?.email;
-	return { subject: scope.userId, ...(email ? { email } : {}) };
+	return person as { subject: string; email?: string };
 }
 
 export async function requireOperatorAdminToCreateOrg(
