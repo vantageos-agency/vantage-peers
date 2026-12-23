@@ -14,7 +14,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import schema from "../schema";
-import { expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
+import { expectWebhookProcessed } from "../../tests/lib/webhookResponse";
 import {
 	TEST_WEBHOOK_SECRET,
 	signGithubBody,
