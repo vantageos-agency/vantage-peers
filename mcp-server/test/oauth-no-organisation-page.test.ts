@@ -129,7 +129,9 @@ async function assertPage(
 	expect(csp).toContain("default-src 'none'");
 	expect(csp).toContain("frame-ancestors 'none'");
 	const html = await res.text();
-	expect(html).toContain("no organisation on VantagePeers Cloud");
+	expect(html).toContain("No organisation to connect with");
+	// The page states what was found, never that the person belongs to none.
+	expect(html).not.toMatch(/has no organisation|No organisation yet/);
 	expect(html).toContain("invitation");
 	expect(html).toContain("VantagePeers dashboard");
 	const signIn = new URL(HARNESS_ENV.AUTHORIZE_SIGN_IN_URL).origin;

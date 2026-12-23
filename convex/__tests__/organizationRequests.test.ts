@@ -1,10 +1,10 @@
 /// <reference types="vite/client" />
 /**
- * A person who signs in with no organisation names the one they want; the
- * operator organisation's admin decides (task k17brdmy8j5rf03mjnyr625cxd8mk3qe).
+ * A person whose session has no active organisation names the one they want;
+ * the operator organisation's admin decides (task k17brdmy8j5rf03mjnyr625cxd8mk3qe).
  *
- * Both poles of every refusal: anonymous, fleet service account, member of an
- * organisation, person with none, operator admin, operator member who is not
+ * Both poles of every refusal: anonymous, fleet service account, session with an
+ * active organisation, session with none, operator admin, operator member who is not
  * admin, admin of a client organisation. A request grants nothing.
  */
 
@@ -78,7 +78,7 @@ async function refusedWith(p: Promise<unknown>, code: string, reason: string) {
 /** Callers who are not the operator organisation's admin, with a credential. */
 const NOT_OPERATOR_ADMIN: Array<[string, (t: T) => ReturnType<typeof person>]> =
 	[
-		["person with no organisation", (t) => person(t)],
+		["session with no active organisation", (t) => person(t)],
 		[
 			"operator member who is not admin",
 			(t) => inOrg(t, OPERATOR, "org:member"),
@@ -89,7 +89,7 @@ const NOT_OPERATOR_ADMIN: Array<[string, (t: T) => ReturnType<typeof person>]> =
 	];
 
 describe("organizationRequests:requestOrganization", () => {
-	test("SERVED: a person with no organisation; subject and email from the credential, name trimmed", async () => {
+	test("SERVED: a session with no active organisation; subject and email from the credential, name trimmed", async () => {
 		const t = await world();
 		const id = await person(t).mutation(
 			api.organizationRequests.requestOrganization,
@@ -187,7 +187,7 @@ describe("organizationRequests:requestOrganization", () => {
 		[CLIENT, "org:member"],
 		[CLIENT, "org:admin"],
 		[OPERATOR, "org:admin"],
-	])("REFUSED a caller of %s (%s): already in an organisation", async (org, role) => {
+	])("REFUSED a caller of %s (%s): a session with an active organisation", async (org, role) => {
 		const t = await world();
 		await refusedWith(
 			inOrg(t, org, role).mutation(
@@ -315,7 +315,7 @@ describe("organizationRequests:requestOrganization", () => {
 		expect(await rows(t)).toEqual([]);
 	});
 
-	// `messages:listMessages` raises for a caller with no organisation.
+	// `messages:listMessages` raises for a session with no active organisation.
 	// (Subscribed reads such as `missions:list` answer that caller `[]`.)
 	test("asking, and being pending, gives access to nothing", async () => {
 		const t = await world();
@@ -401,6 +401,89 @@ describe("organizationRequests:listOrganizationRequests", () => {
 	test("REFUSED anonymous by raising", async () => {
 		const t = await world();
 		await refusedWith(t.query(list, {}), "RBAC_DENIED", "no-verified-subject");
+	});
+});
+
+// The door judges the SESSION, not the membership: a member of a known
+// organisation who signs in with none active is admitted, so the operator is
+// told which organisations that person is already a member of.
+describe("organizationRequests:listOrganizationRequests memberships", () => {
+	const SUB = "user_newcomer";
+
+	async function member(
+		t: T,
+		org: string,
+		extra: { sub?: string; deletedAt?: number } = {},
+	) {
+		await t.run(async (ctx) => {
+			await ctx.db.insert("orgMembership", {
+				clerkOrgSlug: org,
+				clerkOrgId: testClerkOrgId(org),
+				clerkUserId: extra.sub ?? SUB,
+				role: "member",
+				createdAt: 1,
+				updatedAt: 1,
+				...(extra.deletedAt ? { deletedAt: extra.deletedAt } : {}),
+			});
+		});
+	}
+	const listed = async (t: T) => {
+		await person(t).mutation(api.organizationRequests.requestOrganization, {
+			name: "Acme",
+		});
+		const result = await operatorAdmin(t).query(
+			api.organizationRequests.listOrganizationRequests,
+			{},
+		);
+		if (!Array.isArray(result)) throw new Error("refused");
+		return result[0];
+	};
+	const known = (org: string, organisationActive = true) => ({
+		clerkOrgId: testClerkOrgId(org),
+		label: org,
+		organisationActive,
+	});
+
+	test("a member of a known organisation with none active may ask, and the operator sees that organisation", async () => {
+		const t = await world();
+		await member(t, CLIENT);
+		const row = await listed(t);
+		expect(row.memberOf).toEqual([known(CLIENT)]);
+		expect(row.memberOfTruncated).toBe(false);
+	});
+
+	test("only this person's live memberships of known organisations", async () => {
+		const t = await world();
+		await seedOrg(t, "left", "client");
+		await seedOrg(t, "theirs", "client");
+		await member(t, "left", { deletedAt: 5 });
+		await member(t, "theirs", { sub: "user_someone_else" });
+		await member(t, "unprovisioned");
+		expect((await listed(t)).memberOf).toEqual([]);
+	});
+
+	test("a deactivated organisation is named and marked", async () => {
+		const t = await world();
+		await seedOrg(t, "dormant", "client", false);
+		await member(t, "dormant");
+		expect((await listed(t)).memberOf).toEqual([known("dormant", false)]);
+	});
+
+	test("a membership list cut at its bound says so", async () => {
+		const t = await world();
+		for (let n = 0; n < 21; n++) await member(t, `org-${n}`);
+		expect((await listed(t)).memberOfTruncated).toBe(true);
+	});
+
+	test("the requester's own view carries no membership list", async () => {
+		const t = await world();
+		await member(t, CLIENT);
+		await listed(t);
+		const own = await person(t).query(
+			api.organizationRequests.getMyOrganizationRequest,
+			{},
+		);
+		expect(own).not.toHaveProperty("memberOf");
 	});
 });
 
