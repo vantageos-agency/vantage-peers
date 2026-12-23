@@ -164,7 +164,7 @@ describe("organizationRequests:requestOrganization", () => {
 				name: "Acme",
 			}),
 			"RBAC_DENIED",
-			"no-credential",
+			"no-verified-subject",
 		);
 		expect(await rows(t)).toEqual([]);
 	});
@@ -178,7 +178,7 @@ describe("organizationRequests:requestOrganization", () => {
 					name: "Acme",
 				}),
 			"RBAC_DENIED",
-			"not-a-person",
+			"principal-not-a-person",
 		);
 		expect(await rows(t)).toEqual([]);
 	});
@@ -195,7 +195,7 @@ describe("organizationRequests:requestOrganization", () => {
 				{ name: "Acme" },
 			),
 			"RBAC_DENIED",
-			"already-in-organisation",
+			"standing-not-allowed",
 		);
 		expect(await rows(t)).toEqual([]);
 	});
@@ -258,10 +258,6 @@ describe("organizationRequests:requestOrganization", () => {
 	const GHOST_ID = testClerkOrgId("ghost-org");
 	test.each([
 		[
-			"an unmapped ID with a mapped organisation's slug",
-			{ org_id: GHOST_ID, organizationSlug: CLIENT },
-		],
-		[
 			"a mapped ID beside an unmapped one",
 			{ org_id: GHOST_ID, organizationId: testClerkOrgId(CLIENT) },
 		],
@@ -269,15 +265,10 @@ describe("organizationRequests:requestOrganization", () => {
 			"two different unmapped IDs",
 			{ org_id: GHOST_ID, orgId: testClerkOrgId("other-ghost") },
 		],
-		[
-			"two different slugs",
-			{ org_id: GHOST_ID, organizationSlug: "a-ghost", org_slug: "b-ghost" },
-		],
 		["a slug with no ID", { organizationSlug: "ghost-org" }],
 		["an ID that is not a Clerk organisation ID", { org_id: "ghost" }],
 		["an empty ID", { org_id: "" }],
 		["a non-string ID", { org_id: 42 }],
-		["an empty slug", { org_id: GHOST_ID, organizationSlug: "" }],
 	])("REFUSED %s", async (_what, claims) => {
 		const t = await world();
 		await expect(
@@ -290,6 +281,26 @@ describe("organizationRequests:requestOrganization", () => {
 		expect(await rows(t)).toEqual([]);
 	});
 
+	// Organisations are compared by permanent ID only: a slug claim decides
+	// nothing beside an ID no mapping row carries.
+	test.each([
+		["a mapped organisation's slug", { organizationSlug: CLIENT }],
+		["two different slugs", { organizationSlug: "a-ghost", org_slug: "b" }],
+		["an empty slug", { organizationSlug: "" }],
+	])("SERVED: an unmapped ID beside %s", async (_what, slugs) => {
+		const t = await world();
+		const id = await t
+			.withIdentity({
+				subject: "user_odd",
+				org_id: GHOST_ID,
+				...slugs,
+			} as unknown as Ident)
+			.mutation(api.organizationRequests.requestOrganization, {
+				name: "Acme",
+			});
+		expect(await rows(t)).toMatchObject([{ _id: id, status: "pending" }]);
+	});
+
 	test("REFUSED fleet service account carrying an unmapped organisation", async () => {
 		const t = await world();
 		await refusedWith(
@@ -299,7 +310,7 @@ describe("organizationRequests:requestOrganization", () => {
 					name: "Acme",
 				}),
 			"RBAC_DENIED",
-			"not-a-person",
+			"principal-not-a-person",
 		);
 		expect(await rows(t)).toEqual([]);
 	});
@@ -343,11 +354,11 @@ describe("organizationRequests:getMyOrganizationRequest", () => {
 	test("REFUSED anonymous and fleet service account, by raising", async () => {
 		const t = await world();
 		const get = api.organizationRequests.getMyOrganizationRequest;
-		await refusedWith(t.query(get, {}), "RBAC_DENIED", "no-credential");
+		await refusedWith(t.query(get, {}), "RBAC_DENIED", "no-verified-subject");
 		await refusedWith(
 			t.withIdentity(SERVICE_ACCOUNT).query(get, {}),
 			"RBAC_DENIED",
-			"not-a-person",
+			"principal-not-a-person",
 		);
 	});
 });
@@ -389,7 +400,7 @@ describe("organizationRequests:listOrganizationRequests", () => {
 
 	test("REFUSED anonymous by raising", async () => {
 		const t = await world();
-		await refusedWith(t.query(list, {}), "RBAC_DENIED", "no-credential");
+		await refusedWith(t.query(list, {}), "RBAC_DENIED", "no-verified-subject");
 	});
 });
 
@@ -504,7 +515,7 @@ describe("organizationRequests:decideOrganizationRequest", () => {
 		await refusedWith(
 			t.mutation(decide, { requestId, decision: { status: "refused" } }),
 			"RBAC_DENIED",
-			"anonymous",
+			"no-verified-subject",
 		);
 		expect((await rows(t))[0].status).toBe("pending");
 	});
@@ -544,7 +555,7 @@ describe("organizationRequests:getProvisioningState", () => {
 		await refusedWith(
 			t.query(get, { clerkOrgId: ACME_ID }),
 			"RBAC_DENIED",
-			"no-credential",
+			"no-verified-subject",
 		);
 	});
 });
