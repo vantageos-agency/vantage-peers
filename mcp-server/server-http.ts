@@ -775,7 +775,7 @@ async function respondToOutcome(
 				`[oauth] ${c.req.path} refused: reason=${outcome.refusal.reason} client_id=${clientIdInState(state) ?? "unknown"}`,
 			);
 			const mapped = oauthErrorFor(outcome.refusal);
-			// A browser navigation by a person with no organisation gets a page
+			// A browser navigation by a person with no organisation to connect with gets a page
 			// saying what to do; every other caller keeps the JSON.
 			if (
 				outcome.refusal.reason === "no-organization" &&
