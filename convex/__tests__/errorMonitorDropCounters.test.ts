@@ -482,7 +482,7 @@ describe("site 7: webhook routing refusals", () => {
 		});
 		await expectWebhookShortCircuit(res, "mission exists");
 		expect(await res.text()).toBe("OK - mission exists");
-		expect(await countOf(t, "_webhook", "webhook-mission-exists")).toBe(1);
+		expect(await countOf(t, "_webhook", "webhook-issue-covered")).toBe(1);
 		expect(await counts(t)).toEqual({ tasks: 0, missions: 1 });
 	});
 });

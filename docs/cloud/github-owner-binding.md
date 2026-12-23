@@ -1,63 +1,109 @@
-# GitHub owner binding (VantagePeers Cloud)
+# GitHub owner binding and webhook events (VantagePeers Cloud)
 
 Scope: VantagePeers Cloud (multi-tenant). Not applicable to Self-host.
 
-A repo is routed to an organisation only on proof from GitHub, never on first
-claim. Without it, org-a could map `org-b/newrepo` and receive org-b's issues.
+A repository is routed to an organisation only on proof from GitHub, never on a
+first claim. Without it, one organisation could map `other-org/newrepo` and
+receive that organisation's issues.
 
-## What a member may do
+## How our owners are bound
 
-`add_repo_mapping` (Convex `githubRepoMapping:add`) from an organisation member
-needs ALL of:
+The deployment admin binds a GitHub owner to the operator organisation. No
+client can call this door. It asks GitHub with the backend's own `GITHUB_TOKEN`
+whether that token administers the owner:
 
-1. the `manage-repo-mappings` scope on the org's `client_org_mapping` row;
-2. the repo's GitHub owner (the part before `/`, compared case-insensitively)
-   bound to the caller's own org in `githubOwnerBindings`;
-3. an orchestrator (and reviewers) from the caller's own roster.
+- for a user account, `GET /user` must return the owner's login;
+- for an organisation, `GET /user/memberships/orgs/<owner>` must answer state
+  `active` and role `admin`.
 
-A mapping whose owner is not bound to the caller's org is refused with
-`RBAC_DENIED` and `reason: "github-owner-not-bound"`. Fleet/master mappings
-(no `orgId`) are not subject to the binding.
+Anything else is refused with `OWNER_BIND_REFUSED` and a reason, and nothing is
+written. The operator organisation is found from `client_org_mapping`; it is
+never an argument. The door is a dry run unless `apply` is true.
 
-## How an owner gets bound
+```
+# 1. dry run (writes nothing); read otherOrgMappings before applying
+npx convex run --prod githubOwnerBinding:bindOperatorOwner '{"owner":"vantageos-agency"}'
+# 2. bind
+npx convex run --prod githubOwnerBinding:bindOperatorOwner '{"owner":"vantageos-agency","apply":true}'
+# 3. read back the binding and how each mapping of that owner routes
+npx convex run --prod githubOwnerBinding:describeOwnerBinding '{"owner":"vantageos-agency"}'
+# 4. unbind (dry run, then apply)
+npx convex run --prod githubOwnerBinding:unbindOperatorOwner '{"owner":"vantageos-agency"}'
+npx convex run --prod githubOwnerBinding:unbindOperatorOwner '{"owner":"vantageos-agency","apply":true}'
+```
 
-Not in this release. The self-serve door (`bind_github_owner`, Convex
-`githubOwnerBinding:startBinding`), the signed install state, the
-`/github/app/setup` callback and the writer of `githubOwnerBindings` moved to a
-follow-up that restores them through a cloud-identity admin primitive. Until it
-ships, no function writes a binding, so a client org cannot add a mapping (the
-owner is never bound to it); fleet/master mappings are unaffected. What this
-release does: it reads bindings (`get_github_owner_bindings`), reports mappings
-without proof, and the HMAC-verified `installation` webhook (`deleted` or
-`suspend`) deactivates the bindings of that installation.
+The same commands take `elpiarthera`. `otherOrgMappings` lists the mapping rows
+of other organisations under that owner. Once the owner is bound, their
+repositories' events reach those organisations.
+
+A binding proven this way has no `installationId`; it carries
+`proof: "github-token-admin"`. Binding a client's own owner (GitHub App) is not
+built.
+
+## Which mappings route
+
+- A fleet row (no organisation) always routes.
+- A row naming an organisation routes when the repository's owner is bound to
+  that same organisation, or to the operator organisation. The second case
+  covers a client repository hosted on our account. Organisations are compared
+  by their permanent ID.
+- The row's organisation must still be active.
+
+Anything else is dropped with `OK - unproven repo mapping`, counted, and listed
+by `get_github_owner_bindings` (operator only) with a reason:
+`owner-not-bound`, `owner-bound-to-another-org` or `mapping-org-not-active`.
+
+## What a client may map
+
+`add_repo_mapping` from an organisation member needs the `manage-repo-mappings`
+scope, the repository's owner bound to the caller's own organisation, and agents
+from its own roster. An owner bound to us does not let a client add a mapping.
+
+## What each event creates
+
+Every task and every notice carries the mapping's organisation, so a client's
+task is visible to that client only.
+
+| Event | Creates |
+|---|---|
+| Issue opened | One task for the repository's owner, and one message to them. No mission, no GitHub comment. Nothing when an open task of that organisation already covers the issue, or for an `[Auto]` issue while `AUTO_IRP_PAUSED` is set. |
+| Issue assigned to `elpiarthera` | One task and one message, unless an open task already covers the issue. |
+| Comment on an issue by someone else | One message. One task: a mention task if it says `@elpiarthera`, else a bridge task while the issue is open. |
+| Pull request opened or pushed to | Nothing, unless the organisation switched review tasks on (below). |
+| Pull request closed or merged | Closes the open review task of that pull request in that organisation. A completion note already on it is kept and the pull request's end is added. |
+| Review submitted, issue labelled urgent | One message. |
+
+A task covers an issue when it is open and names the issue's URL, or `#N`
+together with the repository (by project or by name).
+
+## Review tasks, per organisation
+
+Off by default. The deployment admin switches it for one organisation:
+
+```
+npx convex run --prod clientOrgMapping:setGithubReviewTasks '{"clerkOrgSlug":"<slug>","enabled":true}'
+```
+
+The setting is stored by the organisation's permanent ID and read at each event.
+When it is on, a pull request opened or pushed to creates or updates one review
+task in that organisation, messages the reviewer, and reports
+`REVIEWER_UNRESOLVED` when no reviewer can be named. For a client's repository
+that report goes to the repository's owner in the client's organisation, not to
+our coordinators.
 
 ## Revocation stops routing
 
-An org-owned mapping routes only while its owner binding is ACTIVE. Once the
-binding is inactive (installation deleted or suspended, or deactivated), the
-mapping no longer reaches issues, tasks, GitHub comments or deploy state: the
-task auto-link, the IRP branch, deploy-task resolution, webhook routing
-(`OK - unproven repo mapping`) and issue upsert (`MAPPING_UNPROVEN`) all skip it.
-It stays listed by `listUnprovenMappings`.
+An organisation row routes only while its owner binding is active. An unbound
+owner, or a deleted or suspended installation, stops issues, tasks, comments and
+deploy state from reaching the row. `unsuspend` does not reactivate.
 
-`unsuspend` does NOT reactivate. The event carries only an installation id; the
-account may have been renamed or transferred while suspended, and the proof was
-not re-taken. Re-binding restores routing (the binding door returns in the follow-up).
+## Reading bindings
 
-## Existing mappings without proof
-
-`get_github_owner_bindings` (master) also lists `unprovenMappings`: org-owned
-mapping rows whose owner is not bound, or bound to another org
-(`githubOwnerBinding:listUnprovenMappings`). They are reported, not silently kept.
-
-Both reads are cursor-paginated (`limit` default 100, max 500) and return
-`{ items, nextCursor }`. `get_github_owner_bindings` takes `limit`, `cursor` (bindings)
-and `unprovenCursor` (unproven mappings) and returns `nextCursor` and
-`unprovenNextCursor`: a string means more remain (pass it back as the matching
-cursor), `null` means that list is exhausted. An unproven-mappings page scans
-`limit` mapping rows, so a page may hold fewer items than `limit` (or none) while
-its cursor is still a string.
+`get_github_owner_bindings` returns the bindings of your organisation (the
+operator: all) and, for the operator, the mappings without proof. Both lists are
+cursor-paginated (`limit` default 100, max 500). An MCP server older than this
+change is not served the bindings that have no `installationId`.
 
 ## Related
 
-- [Route your repositories to an owner and a reviewer](./repo-routing.md): declare repositories once their owner is bound, and read or check the routing table.
+- [Route your repositories to an owner and a reviewer](./repo-routing.md)

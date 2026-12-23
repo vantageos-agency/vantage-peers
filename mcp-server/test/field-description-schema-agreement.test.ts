@@ -824,6 +824,7 @@ describe("Manufact fix report: the output schema and the documented result agree
 				"installationId",
 				"orgId",
 				"owner",
+				"proof",
 			].sort(),
 		);
 		expect(item("unprovenMappings")).toEqual(
