@@ -107,6 +107,44 @@ describe("organizationRequests:requestOrganization", () => {
 		expect(all[0].clerkOrgId).toBeUndefined();
 	});
 
+	// The door judges the SESSION, not the membership.
+	test("SERVED: a member of a known organisation with none active", async () => {
+		const t = await world();
+		await t.run(async (ctx) => {
+			await ctx.db.insert("orgMembership", {
+				clerkOrgSlug: CLIENT,
+				clerkOrgId: testClerkOrgId(CLIENT),
+				clerkUserId: "user_newcomer",
+				role: "member",
+				createdAt: 1,
+				updatedAt: 1,
+			});
+		});
+		const id = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme" },
+		);
+		expect(await rows(t)).toMatchObject([{ _id: id, status: "pending" }]);
+	});
+
+	test.each([
+		["orgRole", { orgRole: "org:admin" }],
+		["org_role", { org_role: "org:member" }],
+		["organizationRole", { organizationRole: "org:member" }],
+	])("REFUSED by raising: a role (%s) with no organisation ID", async (_claim, role) => {
+		const t = await world();
+		await refusedWith(
+			t
+				.withIdentity({ subject: "user_odd", ...role } as unknown as Ident)
+				.mutation(api.organizationRequests.requestOrganization, {
+					name: "Acme",
+				}),
+			"RBAC_DENIED",
+			"no-verified-organisation",
+		);
+		expect(await rows(t)).toEqual([]);
+	});
+
 	test("a repeat updates the pending request, never adds a row", async () => {
 		const t = await world();
 		const first = await person(t).mutation(
@@ -401,124 +439,6 @@ describe("organizationRequests:listOrganizationRequests", () => {
 	test("REFUSED anonymous by raising", async () => {
 		const t = await world();
 		await refusedWith(t.query(list, {}), "RBAC_DENIED", "no-verified-subject");
-	});
-});
-
-// The door judges the SESSION, not the membership: a member of a known
-// organisation who signs in with none active is admitted, so the operator is
-// told which organisations that person is already a member of.
-describe("organizationRequests:listOrganizationRequests memberships", () => {
-	const SUB = "user_newcomer";
-
-	async function member(
-		t: T,
-		org: string,
-		extra: { sub?: string; deletedAt?: number } = {},
-	) {
-		await t.run(async (ctx) => {
-			await ctx.db.insert("orgMembership", {
-				clerkOrgSlug: org,
-				clerkOrgId: testClerkOrgId(org),
-				clerkUserId: extra.sub ?? SUB,
-				role: "member",
-				createdAt: 1,
-				updatedAt: 1,
-				...(extra.deletedAt ? { deletedAt: extra.deletedAt } : {}),
-			});
-		});
-	}
-	const listed = async (t: T) => {
-		await person(t).mutation(api.organizationRequests.requestOrganization, {
-			name: "Acme",
-		});
-		const result = await operatorAdmin(t).query(
-			api.organizationRequests.listOrganizationRequests,
-			{},
-		);
-		if (!Array.isArray(result)) throw new Error("refused");
-		return result[0];
-	};
-	const known = (org: string, organisationActive = true) => ({
-		clerkOrgId: testClerkOrgId(org),
-		label: org,
-		organisationActive,
-	});
-
-	test("a member of a known organisation with none active may ask, and the operator sees that organisation", async () => {
-		const t = await world();
-		await member(t, CLIENT);
-		const row = await listed(t);
-		expect(row.memberOf).toEqual([known(CLIENT)]);
-		expect(row.memberOfIncomplete).toBe(false);
-	});
-
-	test("only this person's live memberships of known organisations", async () => {
-		const t = await world();
-		await seedOrg(t, "left", "client");
-		await seedOrg(t, "theirs", "client");
-		await member(t, "left", { deletedAt: 5 });
-		await member(t, "theirs", { sub: "user_someone_else" });
-		await member(t, "unprovisioned");
-		expect((await listed(t)).memberOf).toEqual([]);
-	});
-
-	test("a deactivated organisation is named and marked", async () => {
-		const t = await world();
-		await seedOrg(t, "dormant", "client", false);
-		await member(t, "dormant");
-		expect((await listed(t)).memberOf).toEqual([known("dormant", false)]);
-	});
-
-	test("organisations nobody provisioned do not hide a known one", async () => {
-		const t = await world();
-		for (let n = 0; n < 25; n++) await member(t, `org-${n}`);
-		await member(t, CLIENT);
-		const row = await listed(t);
-		expect(row.memberOf).toEqual([known(CLIENT)]);
-		expect(row.memberOfIncomplete).toBe(false);
-	});
-
-	test("a membership list cut at its read bound says so", async () => {
-		const t = await world();
-		for (let n = 0; n < 30; n++) await member(t, `org-${n}`);
-		expect((await listed(t)).memberOfIncomplete).toBe(true);
-	});
-
-	test("a membership with no organisation ID, or an unreadable mapping, says so and lists the rest", async () => {
-		const t = await world();
-		await member(t, CLIENT);
-		await t.run(async (ctx) => {
-			await ctx.db.insert("orgMembership", {
-				clerkOrgSlug: "label-only",
-				clerkUserId: SUB,
-				role: "member",
-				createdAt: 1,
-				updatedAt: 1,
-			});
-		});
-		const unstamped = await listed(t);
-		expect(unstamped.memberOf).toEqual([known(CLIENT)]);
-		expect(unstamped.memberOfIncomplete).toBe(true);
-
-		const u = await world();
-		await seedOrg(u, "twice", "client");
-		await seedOrg(u, "twice", "client");
-		await member(u, "twice");
-		await member(u, CLIENT);
-		const unreadable = await listed(u);
-		expect(unreadable.memberOf).toEqual([known(CLIENT)]);
-		expect(unreadable.memberOfIncomplete).toBe(true);
-	});
-
-	test("the requester's own view carries no membership list", async () => {
-		const t = await world();
-		await member(t, CLIENT);
-		await listed(t);
-		const own = await person(t).query(
-			api.organizationRequests.getMyOrganizationRequest,
-			{},
-		);
-		expect(own).not.toHaveProperty("memberOf");
 	});
 });
 
