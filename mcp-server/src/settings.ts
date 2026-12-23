@@ -55,6 +55,14 @@ export const SETTINGS = [
 		description: "URL Clerk returns the person to after sign-in (/authorize).",
 	},
 	{
+		name: "AUTHORIZE_DASHBOARD_URL",
+		kind: "url",
+		required: false,
+		secret: false,
+		description:
+			"Dashboard page linked from the /authorize no-organisation page (https, or http on a loopback host). Unset or otherwise: no link.",
+	},
+	{
 		name: "AUTHORIZE_SIGN_IN_URL",
 		kind: "url",
 		required: false,

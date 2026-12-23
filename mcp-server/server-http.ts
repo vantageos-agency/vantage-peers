@@ -777,10 +777,8 @@ async function respondToOutcome(
 			const mapped = oauthErrorFor(outcome.refusal);
 			// A browser navigation by a person with no organisation gets a page
 			// saying what to do; every other caller keeps the JSON.
-			const signInUrl = setting("AUTHORIZE_SIGN_IN_URL");
 			if (
 				outcome.refusal.reason === "no-organization" &&
-				signInUrl &&
 				c.req.header("accept")?.toLowerCase().includes("text/html")
 			) {
 				c.header(
@@ -789,7 +787,7 @@ async function respondToOutcome(
 				);
 				return c.html(
 					renderNoOrganisationPage({
-						signInUrl,
+						dashboardUrl: setting("AUTHORIZE_DASHBOARD_URL"),
 						issuer: resolveIssuer(c.req.raw),
 						clientReturn: clientReturn ?? null,
 					}),
