@@ -605,6 +605,31 @@ describe("issue opened", () => {
 		expect(await messages(t)).toHaveLength(1);
 	});
 
+	test("a fleet task that names no organisation covers an operator repository's issue", async () => {
+		const t = makeT();
+		await seed(t);
+		await mapRepo(t, OWN_REPO, OP);
+		await bindRow(t, "vantageos-agency", OP);
+		await t.run(async (ctx) =>
+			ctx.db.insert("tasks", {
+				title: "fix it",
+				description: `https://github.com/${OWN_REPO}/issues/7`,
+				project: "proj",
+				assignedTo: "eta",
+				status: "in_progress",
+				priority: "high",
+				createdBy: "sigma",
+				createdAt: 1,
+				updatedAt: 1,
+			}),
+		);
+		await expectWebhookShortCircuit(
+			await post(t, "issues", opened(OWN_REPO)),
+			"issue already covered",
+		);
+		expect(await tasks(t)).toHaveLength(1);
+	});
+
 	test("another org's task, or another issue's number, does not cover", async () => {
 		const t = makeT();
 		await seed(t);
