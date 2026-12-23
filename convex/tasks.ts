@@ -1301,7 +1301,6 @@ async function issueAlreadyCovered(
 	ctx: QueryCtx,
 	repo: string,
 	issue: { number: number; url: string },
-	assignedTo: string,
 	project: string | undefined,
 ): Promise<boolean> {
 	const org = await mappingOrg(ctx, await mappingRowOfRepo(ctx, repo));
@@ -1309,13 +1308,26 @@ async function issueAlreadyCovered(
 	const url = new RegExp(`${issue.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
 	const ref = new RegExp(`#${issue.number}\\b`);
 	for (const status of REVIEW_OPEN_STATUSES) {
+		// The organisation's rows by its permanent ID. The operator's own work
+		// also includes the rows that name no organisation.
 		const open = await ctx.db
 			.query("tasks")
-			.withIndex("by_assignee", (q) =>
-				q.eq("assignedTo", assignedTo).eq("status", status),
+			.withIndex("by_orgId_status_clerk_id", (q) =>
+				q.eq("clerkOrgId", org.clerkOrgId).eq("status", status),
 			)
 			.order("desc")
 			.take(200);
+		if (org.isOperator && org.clerkOrgId !== undefined) {
+			open.push(
+				...(await ctx.db
+					.query("tasks")
+					.withIndex("by_orgId_status", (q) =>
+						q.eq("orgId", undefined).eq("status", status),
+					)
+					.order("desc")
+					.take(200)),
+			);
+		}
 		const covered = open.some((t) => {
 			if (!isTaskOfOrg(t, org)) return false;
 			const text = `${t.title}\n${t.description ?? ""}`;
@@ -8176,21 +8188,6 @@ export async function findOpenReviewTasksInOrg(
 	return matches;
 }
 
-/** The mapping row's stored reviewer ID, when the assignee is that reviewer. */
-async function reviewerIdField(
-	ctx: MutationCtx,
-	row: Doc<"githubRepoMapping"> | null,
-	assignedTo: string,
-	org: MappingOrg,
-): Promise<{ assignedToId?: string }> {
-	const id =
-		row?.reviewer !== undefined &&
-		normalizeOrchestratorId(row.reviewer) === normalizeOrchestratorId(assignedTo)
-			? await storedRouteAgentId(ctx, row.reviewerAgentId, org)
-			: undefined;
-	return id === undefined ? {} : { assignedToId: id };
-}
-
 /**
  * createOrUpdateReviewTask — dedup key is (repoFullName, prNumber), NOT
  * prNumber alone (fixes cross-repo collisions on shared PR numbers).
@@ -8303,7 +8300,6 @@ export const createOrUpdateReviewTask = internalMutation({
 				createdBy: args.createdBy,
 				assignedTo,
 			})),
-			...(await reviewerIdField(ctx, row, assignedTo, org)),
 			createdAt: now,
 			updatedAt: now,
 			// Day 130 follow-up #2 — the inforgeable automation signal. This
@@ -8533,7 +8529,6 @@ export const createForWebhookDelivery = internalMutation({
 				ctx,
 				args.mappingRepo,
 				unlessCovers,
-				args.assignedTo,
 				args.project,
 			))
 		) {

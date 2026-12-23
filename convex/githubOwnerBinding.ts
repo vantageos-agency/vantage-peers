@@ -281,6 +281,12 @@ async function githubGet(
 	return body as Record<string, unknown>;
 }
 
+/** GitHub's answer about the backend token's own membership of an organisation. */
+function isActiveAdmin(answer: Record<string, unknown>): boolean {
+	const { state, role } = answer;
+	return state === "active" && role === "admin";
+}
+
 // Bind a GitHub owner to the OPERATOR organisation. Internal: the deployment
 // admin runs it (`convex run githubOwnerBinding:bindOperatorOwner`). Dry run
 // unless `apply: true`. The proof is GitHub's answer to the backend's own token:
@@ -319,7 +325,7 @@ export const bindOperatorOwner = internalAction({
 					"the membership answer does not name this organisation",
 				);
 			}
-			if (membership.state !== "active" || membership.role !== "admin") {
+			if (!isActiveAdmin(membership)) {
 				throw bindRefusal(
 					door,
 					"not-admin",
@@ -501,19 +507,25 @@ export const listBindings = query({
 		if (!hasFleetRead(scope) && orgClerkId === undefined) {
 			return { items: [], nextCursor: null };
 		}
+		// Without `includeTokenProven` the index range starts at the first number:
+		// a row with no installationId sorts before it and is never read.
+		const bindings = () => ctx.db.query("githubOwnerBindings");
+		const withToken = args.includeTokenProven === true;
 		const page = hasFleetRead(scope)
-			? await ctx.db.query("githubOwnerBindings").paginate(opts)
-			: await ctx.db
-					.query("githubOwnerBindings")
-					.withIndex("by_clerk_org_id", (q) => q.eq("clerkOrgId", orgClerkId))
+			? await (withToken
+					? bindings()
+					: bindings().withIndex("by_installation", (q) =>
+							q.gte("installationId", 0),
+						)
+				).paginate(opts)
+			: await bindings()
+					.withIndex("by_clerk_org_id_installation", (q) => {
+						const own = q.eq("clerkOrgId", orgClerkId);
+						return withToken ? own : own.gte("installationId", 0);
+					})
 					.paginate(opts);
 		return {
-			items: page.page
-				.filter(
-					(r) =>
-						args.includeTokenProven === true || r.installationId !== undefined,
-				)
-				.map(toView),
+			items: page.page.map(toView),
 			nextCursor: page.isDone ? null : page.continueCursor,
 		};
 	},
