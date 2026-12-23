@@ -265,6 +265,14 @@ describe("END TWO sweep — no MCP reader of an envelope-capable door may swallo
 			// A person's own unread replies (client portal reply path); no MCP reader
 			// (grep -rn listMyInbox mcp-server/src -> 0), so S1b is unchanged.
 			"messages:listMyInbox",
+			// Read by the dashboard's components/organisation-requests/pending-requests.tsx
+			// (one-shot convex.query) and lib/organisation-requests/server.ts; no MCP
+			// reader (grep -rn getProvisioningState mcp-server/src -> 0), so S1b is unchanged.
+			"organizationRequests:getProvisioningState",
+			// Subscribed by the dashboard's components/organisation-requests/pending-requests.tsx,
+			// also read by lib/organisation-requests/server.ts; no MCP reader
+			// (grep -rn listOrganizationRequests mcp-server/src -> 0), so S1b is unchanged.
+			"organizationRequests:listOrganizationRequests",
 			"profiles:listProfiles",
 		]);
 	});
