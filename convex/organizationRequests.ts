@@ -338,14 +338,9 @@ export const decideOrganizationRequest = mutation({
 			});
 			return null;
 		}
-		// The one row carrying this permanent ID; two rows are undecidable.
-		const mappings = await ctx.db
-			.query("client_org_mapping")
-			.withIndex("by_clerk_org_id", (q) =>
-				q.eq("clerkOrgId", decision.clerkOrgId),
-			)
-			.take(2);
-		const mapping = mappings.length === 1 ? mappings[0] : null;
+		const mapping = await lookupOrgMapping(ctx, {
+			clerkOrgId: decision.clerkOrgId,
+		});
 		if (mapping === null) {
 			invalid(
 				"ORG_MAPPING_NOT_FOUND",
