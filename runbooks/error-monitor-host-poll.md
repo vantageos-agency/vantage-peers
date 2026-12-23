@@ -20,6 +20,23 @@ The error monitor's log fetch and GitHub filing run as a HOST process on the fab
 2. Read the row's `_id` (it is configuration, not a credential) and put it in the service's `--row-id` argument: the host never names a deployment, repo or orchestrator, the backend reads them from the row. Install and enable the timer (commands in the timer file's header). The credentials are injected by `infisical run`: `CONVEX_DEPLOY_KEY_PROD_VP` from `/fab1/root-coding-vantage-memory`, `GITHUB_TOKEN` from `/code-vantageos/home-elpi`.
 3. Remove both from the backend environment only after a clean host poll is read back (`errorMonitor:listMonitorHealth` shows the `monitorPollOk:<deployment>` marker moving).
 
+## Changing the repository name of a row
+
+When a monitored repository moves to another owner or is renamed, the row's `githubRepo` is corrected with `errorMonitor:setDeploymentRepo`, an internal function. It selects the row by its `_id`, changes only `githubRepo` (the active flag, cursor, URL, key variable and orchestrator stay as they are) and returns `{ before, after }`. A production run is made under a coordinator's token, once the function is deployed:
+
+```bash
+CONVEX_DEPLOY_KEY=<prod key> npx convex run errorMonitor:setDeploymentRepo \
+  '{"deploymentId":"<row _id>","expectedRepo":"<owner/name on the row now>","githubRepo":"<new owner/name>"}'
+```
+
+Where `.claude/scripts/convex-prod.sh` exists on the host, `.claude/scripts/convex-prod.sh run errorMonitor:setDeploymentRepo '<json>'` is the guarded way to run it; the function must be on the root-installed allow list first.
+
+Read it back. `errorMonitor:listDeployments` returns only `active: true` rows and only to a verified fleet caller, so it never shows a host-polled row (`active: false`). Read that row with `.claude/scripts/convex-prod.sh data monitoredDeployments`, and check that `githubRepo` is the new name and that `active` is unchanged (`lastCursor` advances only if a host poll ran in between).
+
+Refusals, each writing nothing: `INVALID_REPO` (the new name is not `owner/name`), `DEPLOYMENT_NOT_FOUND` (no row has this ID), `DEPLOYMENT_REPO_MISMATCH` (the row does not hold `expectedRepo`; the message gives the name it holds). An error group already in `errorLogs` keeps the repository name it was stored with until its next issue is linked.
+
+The MCP tools `add_deployment` and `remove_deployment` are closed to clients on purpose (they are not in `mcp-server/tool-exposure.json`): they change which deployments the whole fleet monitors, and `add_deployment` also switches an existing row back on.
+
 ## Output and failure codes
 
 One stdout line of counts: `error-monitor-host-poll ok=1 entries=N candidates=N filed=N commented=N unfiled=N unlinked=N failures=N`. Exit 0 = clean, 1 = a failure. Every stop prints `FAILURE code=<CODE> stage=<stage>` on stderr and, when the backend answers, is recorded through `errorMonitor:recordMonitorFailure` (read with `errorMonitor:listMonitorHealth`).
