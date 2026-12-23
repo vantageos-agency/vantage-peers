@@ -42,12 +42,12 @@ import {
 	decidedRetentionMs,
 	undecidedRetentionMs,
 } from "./lib/organizationRequestRetention";
-import { RETIREMENT } from "./lib/retired";
 import {
 	orgByIdLookups,
 	orgByIdPrincipalLookups,
 	serviceAccountIdentityLookups,
 } from "./lib/orgIdLookups";
+import { RETIREMENT } from "./lib/retired";
 
 const NAME_MIN = 2;
 const NAME_MAX = 80;
