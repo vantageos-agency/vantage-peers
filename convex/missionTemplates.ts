@@ -5,7 +5,6 @@ import { ConvexError } from "convex/values";
 import {
 	type QueryCtx,
 	internalMutation,
-	internalQuery,
 } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
 import { creatorValidator } from "./schema";

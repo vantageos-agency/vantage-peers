@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
-import { api, internal } from "../_generated/api";
+import { api } from "../_generated/api";
 import schema from "../schema";
 import { filterByOrgScope, requireScope, type OrgScope } from "./auth";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
