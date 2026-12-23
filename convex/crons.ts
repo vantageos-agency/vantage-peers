@@ -45,7 +45,8 @@ crons.interval( // allow-time-estimate: polling interval — cron config
 // Delete organisation requests past their retention
 // (organizationRequests.purgeExpiredOrganizationRequests: bounded take, by_expiresAt,
 // self-rescheduling while a batch is full).
-crons.interval( // allow-time-estimate: polling interval — cron config
+crons.interval(
+	// allow-time-estimate: polling interval — cron config
 	"purge expired organisation requests",
 	{ hours: 1 },
 	internal.organizationRequests.purgeExpiredOrganizationRequests,
