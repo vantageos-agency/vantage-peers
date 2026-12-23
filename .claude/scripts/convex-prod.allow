@@ -49,6 +49,7 @@ run migrations/clientRowOrgStamp:run
 run migrations/clientRowOrgStamp:revert
 run oauth:revokePersonRefreshTokens
 run errorMonitor:listDeployments
+run errorMonitor:listMonitorHealth
 data monitoredDeployments
 data errorLogs
 data githubRepoMapping
