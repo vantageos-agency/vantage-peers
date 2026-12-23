@@ -64,7 +64,8 @@ const inOrg = (t: T, org: string, role: string, sub = `user_${role}_${org}`) =>
 	} as Ident);
 const person = (t: T, sub = "user_newcomer", email = `${sub}@example.test`) =>
 	t.withIdentity({ subject: sub, email } as Ident);
-const operatorAdmin = (t: T) => inOrg(t, OPERATOR, "org:admin", "user_op_admin");
+const operatorAdmin = (t: T) =>
+	inOrg(t, OPERATOR, "org:admin", "user_op_admin");
 
 const rows = (t: T) =>
 	t.run(async (ctx) => ctx.db.query("organization_requests").collect());
@@ -78,7 +79,10 @@ async function refusedWith(p: Promise<unknown>, code: string, reason: string) {
 const NOT_OPERATOR_ADMIN: Array<[string, (t: T) => ReturnType<typeof person>]> =
 	[
 		["person with no organisation", (t) => person(t)],
-		["operator member who is not admin", (t) => inOrg(t, OPERATOR, "org:member")],
+		[
+			"operator member who is not admin",
+			(t) => inOrg(t, OPERATOR, "org:member"),
+		],
 		["admin of a client organisation", (t) => inOrg(t, CLIENT, "org:admin")],
 		["member of a client organisation", (t) => inOrg(t, CLIENT, "org:member")],
 		["fleet service account", (t) => t.withIdentity(SERVICE_ACCOUNT)],
@@ -137,18 +141,21 @@ describe("organizationRequests:requestOrganization", () => {
 		expect(await rows(t)).toHaveLength(2);
 	});
 
-	test.each(["", "   ", "a", "x".repeat(81), "bad\nname"])(
-		"REFUSED name %j, nothing written",
-		async (name) => {
-			const t = await world();
-			await expect(
-				person(t).mutation(api.organizationRequests.requestOrganization, {
-					name,
-				}),
-			).rejects.toThrow(/INVALID_ARGUMENT/);
-			expect(await rows(t)).toEqual([]);
-		},
-	);
+	test.each([
+		"",
+		"   ",
+		"a",
+		"x".repeat(81),
+		"bad\nname",
+	])("REFUSED name %j, nothing written", async (name) => {
+		const t = await world();
+		await expect(
+			person(t).mutation(api.organizationRequests.requestOrganization, {
+				name,
+			}),
+		).rejects.toThrow(/INVALID_ARGUMENT/);
+		expect(await rows(t)).toEqual([]);
+	});
 
 	test("REFUSED anonymous", async () => {
 		const t = await world();
@@ -208,15 +215,15 @@ describe("organizationRequests:requestOrganization", () => {
 	// (Subscribed reads such as `missions:list` answer that caller `[]`.)
 	test("asking, and being pending, gives access to nothing", async () => {
 		const t = await world();
-		await expect(person(t).query(api.messages.listMessages, {})).rejects.toThrow(
-			/RBAC_DENIED/,
-		);
+		await expect(
+			person(t).query(api.messages.listMessages, {}),
+		).rejects.toThrow(/RBAC_DENIED/);
 		await person(t).mutation(api.organizationRequests.requestOrganization, {
 			name: "Acme",
 		});
-		await expect(person(t).query(api.messages.listMessages, {})).rejects.toThrow(
-			/RBAC_DENIED/,
-		);
+		await expect(
+			person(t).query(api.messages.listMessages, {}),
+		).rejects.toThrow(/RBAC_DENIED/);
 		expect(
 			await t.run(async (ctx) => ctx.db.query("client_org_mapping").collect()),
 		).toHaveLength(2);
@@ -273,20 +280,19 @@ describe("organizationRequests:listOrganizationRequests", () => {
 		);
 	});
 
-	test.each(NOT_OPERATOR_ADMIN)(
-		"REFUSED %s: the typed envelope, never the rows and never a bare []",
-		async (_who, as) => {
-			const t = await world();
-			await person(t, "user_secret").mutation(
-				api.organizationRequests.requestOrganization,
-				{ name: "Secret Co" },
-			);
-			expect(await as(t).query(list, {})).toEqual({
-				refused: true,
-				items: [],
-			});
-		},
-	);
+	test.each(
+		NOT_OPERATOR_ADMIN,
+	)("REFUSED %s: the typed envelope, never the rows and never a bare []", async (_who, as) => {
+		const t = await world();
+		await person(t, "user_secret").mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Secret Co" },
+		);
+		expect(await as(t).query(list, {})).toEqual({
+			refused: true,
+			items: [],
+		});
+	});
 
 	test("REFUSED anonymous by raising", async () => {
 		const t = await world();
@@ -331,9 +337,9 @@ describe("organizationRequests:decideOrganizationRequest", () => {
 		);
 		expect((await rows(t))[0].status).toBe("approved");
 		// The approval itself grants the person nothing.
-		await expect(person(t).query(api.messages.listMessages, {})).rejects.toThrow(
-			/RBAC_DENIED/,
-		);
+		await expect(
+			person(t).query(api.messages.listMessages, {}),
+		).rejects.toThrow(/RBAC_DENIED/);
 	});
 
 	test("REFUSED approval of an organisation that is not provisioned", async () => {
@@ -390,7 +396,9 @@ describe("organizationRequests:decideOrganizationRequest", () => {
 		).toMatchObject({ status: "refused", refusalReason: "Duplicate." });
 	});
 
-	test.each(NOT_OPERATOR_ADMIN)("REFUSED %s, row unchanged", async (_who, as) => {
+	test.each(
+		NOT_OPERATOR_ADMIN,
+	)("REFUSED %s, row unchanged", async (_who, as) => {
 		const { t, requestId } = await pending();
 		await expect(
 			as(t).mutation(decide, { requestId, decision: { status: "refused" } }),

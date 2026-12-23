@@ -70,10 +70,10 @@ import { selectConvexClientForRequest } from "./src/authenticatedConvexClient.js
 import {
 	type AuthorizeRuntime,
 	buildAuthorizeRuntime,
+	type ClientReturn,
 	checkClientMetadataDocument,
 	checkClientMetadataForAuthorize,
 	clerkHandshakeConfig,
-	type ClientReturn,
 	clientIdInState,
 	clientReturnInState,
 	convexCodeStore,
@@ -783,7 +783,10 @@ async function respondToOutcome(
 				signInUrl &&
 				c.req.header("accept")?.toLowerCase().includes("text/html")
 			) {
-				c.header("Content-Security-Policy", await pickerContentSecurityPolicy());
+				c.header(
+					"Content-Security-Policy",
+					await pickerContentSecurityPolicy(),
+				);
 				return c.html(
 					renderNoOrganisationPage({
 						signInUrl,
