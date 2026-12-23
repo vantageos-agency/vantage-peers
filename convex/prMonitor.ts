@@ -26,7 +26,7 @@ export const pollOpenPRs = internalAction({
 		// production at bd8c60e9) it would have returned an empty page here and
 		// silently killed fleet-wide PR monitoring. `listExternalOpenForMonitor` is
 		// an internalQuery over the SAME shared body — same split, same reason, as
-		// `tasks.listForWebhook`.
+		// the other internal twins.
 		const [openResult, draftResult] = await Promise.all([
 			ctx.runQuery(internal.issues.listExternalOpenForMonitor, {
 				limit: 50,
