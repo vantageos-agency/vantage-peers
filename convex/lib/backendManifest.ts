@@ -191,6 +191,7 @@ export const BACKEND_FUNCTIONS: readonly string[] = [
 	"orgRoster:getMyOrgRoster",
 	"organizationRequests:decideOrganizationRequest",
 	"organizationRequests:getMyOrganizationRequest",
+	"organizationRequests:getProvisioningState",
 	"organizationRequests:listOrganizationRequests",
 	"organizationRequests:requestOrganization",
 	"profiles:getProfile",
