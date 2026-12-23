@@ -126,7 +126,7 @@ describe("github webhook delivery idempotency", () => {
 		vi.restoreAllMocks();
 	});
 
-	test("issue_comment bridge: same delivery twice -> one Bridge task and one mention task", async () => {
+	test("issue_comment bridge: same delivery twice -> one mention task and no Bridge beside it", async () => {
 		const t = await makeT();
 		const first = await post(t, commentPayload, "issue_comment", { delivery: "d-1" });
 		const second = await post(t, commentPayload, "issue_comment", { delivery: "d-1" });
@@ -136,9 +136,9 @@ describe("github webhook delivery idempotency", () => {
 		// a redelivered issue_comment skips its creating steps via the ledger and still answers OK
 		await expectWebhookProcessed(second);
 		const titles = await taskTitles(t);
-		expect(titles.filter((x) => x.startsWith("[Bridge #7]"))).toHaveLength(1);
+		expect(titles.filter((x) => x.startsWith("[Bridge #7]"))).toHaveLength(0);
 		expect(titles.filter((x) => x.includes("Mentioned"))).toHaveLength(1);
-		expect(titles).toHaveLength(2);
+		expect(titles).toHaveLength(1);
 	});
 
 	test("issues.assigned: same delivery twice -> one task", async () => {
@@ -154,7 +154,8 @@ describe("github webhook delivery idempotency", () => {
 		await expectWebhookProcessed(await post(t, assignedPayload, "issues", { delivery: "d-3a" }));
 		await expectWebhookProcessed(await post(t, assignedPayload, "issues", { delivery: "d-3b" }));
 		const titles = await taskTitles(t);
-		expect(titles.filter((x) => x.includes("Assigned:"))).toHaveLength(2);
+		// The second delivery is read as new; the open task already covers the issue.
+		expect(titles.filter((x) => x.includes("Assigned:"))).toHaveLength(1);
 		expect(await ledgerDeliveries(t)).toEqual(new Set(["d-3a", "d-3b"]));
 	});
 

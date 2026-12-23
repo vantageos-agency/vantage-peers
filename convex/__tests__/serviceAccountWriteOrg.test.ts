@@ -432,6 +432,7 @@ describe("githubRepoMapping:add/remove — a service-account write for a verifie
 			await ctx.db.insert("githubOwnerBindings", {
 				owner: "acme",
 				orgId: "org-a",
+				clerkOrgId: testClerkOrgId("org-a"),
 				installationId: 1,
 				accountType: "Organization",
 				githubUserLogin: "gh-org-a",

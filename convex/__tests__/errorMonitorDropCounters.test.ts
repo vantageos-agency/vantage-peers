@@ -443,24 +443,16 @@ describe("site 7: webhook routing refusals", () => {
 		expect(await counts(t)).toEqual({ tasks: 0, missions: 0 });
 	});
 
-	test("an issue whose mission already exists: still OK, counted, no second mission", async () => {
+	test("an issue an open task already covers: still OK, counted, no second task", async () => {
 		const t = await makeWebhookT();
 		await t.run(async (ctx) => {
-			await ctx.db.insert("missionTemplates", {
-				name: "issue-resolution-v3",
-				steps: [{ title: "T0", description: "d" }],
-				isDefault: false,
-				createdBy: "sigma",
-				createdAt: NOW,
-				updatedAt: NOW,
-			});
-			await ctx.db.insert("missions", {
-				name: "Fix #5 — already tracked",
+			await ctx.db.insert("tasks", {
+				title: "[GitHub #5] already tracked",
+				description: `https://github.com/${MAPPED}/issues/5`,
 				project: "drop-project",
-				status: "execute",
+				assignedTo: "sigma",
+				status: "todo",
 				priority: "high",
-				pilot: "sigma",
-				agents: ["sigma"],
 				createdBy: "sigma",
 				createdAt: NOW,
 				updatedAt: NOW,
@@ -480,10 +472,9 @@ describe("site 7: webhook routing refusals", () => {
 				user: { login: "someone" },
 			},
 		});
-		await expectWebhookShortCircuit(res, "mission exists");
-		expect(await res.text()).toBe("OK - mission exists");
+		await expectWebhookShortCircuit(res, "issue already covered");
 		expect(await countOf(t, "_webhook", "webhook-issue-covered")).toBe(1);
-		expect(await counts(t)).toEqual({ tasks: 0, missions: 1 });
+		expect(await counts(t)).toEqual({ tasks: 1, missions: 0 });
 	});
 });
 

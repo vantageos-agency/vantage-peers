@@ -219,9 +219,8 @@ describe("server-side path: internal twins serve with NO identity", () => {
 			},
 			body: payload,
 		});
-		// Mapped (not "unmapped repo"), then reached the template read (none seeded).
-		await expectWebhookShortCircuit(res, "no template");
-		expect(await res.text()).toBe("OK - no template");
+		// Mapped (not "unmapped repo") and processed to the end.
+		await expectWebhookProcessed(res);
 		const issue = await t.run(async (ctx) =>
 			ctx.db
 				.query("issues")

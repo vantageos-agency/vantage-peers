@@ -13,6 +13,7 @@
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { enableGithubReviewTasks } from "../../tests/lib/githubReviewTasks";
 import { actingWith, seedFleetAgents, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
@@ -63,6 +64,7 @@ async function seed(t: T) {
 			await ctx.db.insert("githubOwnerBindings", {
 				owner: slug,
 				orgId: slug,
+				clerkOrgId: testClerkOrgId(slug),
 				installationId: i + 1,
 				accountType: "Organization",
 				githubUserLogin: `gh-${slug}`,
@@ -305,6 +307,7 @@ describe("ADOPTED org: createOrUpdateReviewTask's assignedTo override", () => {
 	test("DENY: the same through the delivery mirror", async () => {
 		const t = makeT();
 		await seed(t);
+		await enableGithubReviewTasks(t, "org-a");
 		const msg = await refusal(
 			t.mutation(internal.tasks.createOrUpdateReviewTaskDelivery, {
 				...args("stranger"),
@@ -315,12 +318,12 @@ describe("ADOPTED org: createOrUpdateReviewTask's assignedTo override", () => {
 		expect(await taskCount(t)).toBe(0);
 	});
 
-	test("DENY: even the routed reviewer's label as override is refused for a client org (the row is stored on the fleet, not under the org's agents)", async () => {
+	test("ADMIT: the routed reviewer's label as override, the row stored in the client's organisation", async () => {
 		const t = makeT();
 		await seed(t);
-		const msg = await refusal(t.mutation(internal.tasks.createOrUpdateReviewTask, args("rev")));
-		expect(msg).toContain("reviewer-not-routed");
-		expect(await taskCount(t)).toBe(0);
+		const id = await t.mutation(internal.tasks.createOrUpdateReviewTask, args("rev"));
+		const row = await t.run(async (ctx) => (id ? await ctx.db.get(id) : null));
+		expect(row?.clerkOrgId).toBe(testClerkOrgId("org-a"));
 	});
 
 	test("ADMIT: no override (the reviewer is resolved from data)", async () => {

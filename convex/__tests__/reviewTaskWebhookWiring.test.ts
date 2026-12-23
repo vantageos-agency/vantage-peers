@@ -23,6 +23,7 @@
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
+import { enableGithubReviewTasks } from "../../tests/lib/githubReviewTasks";
 import schema from "../schema";
 import { expectWebhookProcessed } from "../../tests/lib/webhookResponse";
 
@@ -71,6 +72,8 @@ const createT = async () => {
 			dynamic: { lastSeen: Date.now(), sessionCount: 1 },
 		});
 	});
+	// Review tasks are a per-organisation setting; this suite runs with it on.
+	await enableGithubReviewTasks(t);
 	return t;
 };
 

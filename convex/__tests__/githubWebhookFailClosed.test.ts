@@ -138,8 +138,7 @@ describe("github webhook fails closed", () => {
 		const t = await makeT();
 		const res = await post(t, signGithubBody(payload));
 		expect(res.status).toBe(200);
-		// The issue is upserted BEFORE the template read, which is absent here: named, not exempt.
-		await expectWebhookShortCircuit(res, "no template");
+		await expectWebhookProcessed(res);
 		expect(await issueCount(t)).toBe(1);
 	});
 });
