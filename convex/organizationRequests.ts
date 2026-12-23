@@ -121,10 +121,7 @@ export const requestOrganization = mutation({
 				),
 			);
 		}
-		if (
-			caller.claimsOrg &&
-			caller.refusal.reason !== "org-mapping-not-found"
-		) {
+		if (caller.claimsOrg && caller.refusal.reason !== "org-mapping-not-found") {
 			throw refusalError(caller.refusal);
 		}
 		// The package's claim reader takes the first valid ID claim; a credential
