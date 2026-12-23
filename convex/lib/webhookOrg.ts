@@ -38,9 +38,9 @@ export async function mappingOrg(
 	if (row.clerkOrgId === undefined) return null;
 	// By permanent ID; two rows claiming one ID answer null (undecidable).
 	const mapping = await orgMappingLookups(ctx).orgById(row.clerkOrgId);
-	if (mapping === null || mapping === undefined || !mapping.isActive) return null;
+	if (mapping === null || mapping === undefined || !mapping.active) return null;
 	return {
-		orgSlug: mapping.clerkOrgSlug,
+		orgSlug: mapping.label,
 		clerkOrgId: row.clerkOrgId,
 		isOperator: row.clerkOrgId === operatorId,
 	};
