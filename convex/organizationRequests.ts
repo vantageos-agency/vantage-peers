@@ -19,7 +19,7 @@ import {
 } from "@vantageos/cloud-identity";
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { QueryCtx } from "./_generated/server";
 import { anonymousRefusal } from "./lib/agentIdentity";
 import {
 	lookupOrgMapping,
@@ -79,25 +79,6 @@ function invalid(
 	);
 }
 
-// Admitted: no organisation at all, or one no mapping row carries by ID.
-// `orgByIdLookups` throws on two rows for one ID, which the package refuses as
-// an unreadable mapping.
-async function requirePersonWithoutOrganisation(
-	ctx: MutationCtx,
-	door: string,
-) {
-	const person = await resolvePersonWithoutOrganisation(
-		await ctx.auth.getUserIdentity(),
-		{
-			orgLookups: orgByIdLookups(ctx),
-			serviceAccounts: serviceAccountIdentityLookups(ctx),
-		},
-		{ door },
-	);
-	if (!person.ok) throw refusalError(person.refusal);
-	return person;
-}
-
 // A signed-in person, in whatever organisation; never a service account.
 async function requirePerson(ctx: QueryCtx, door: string) {
 	const person = await resolvePersonSubjectFromIdentity(
@@ -115,10 +96,19 @@ export const requestOrganization = mutation({
 	handler: async (ctx, args) => {
 		// write-contract: imperative, never a render -- a form submission by a signed-in person with no mapped organisation (none, or a Clerk organisation with no mapping row). Anonymous, the service account and a member of a mapped organisation, active or not, are refused by raising.
 		const door = "organizationRequests:requestOrganization";
-		const { subject, email } = await requirePersonWithoutOrganisation(
-			ctx,
-			door,
+		// Admitted: no organisation at all, or one no mapping row carries by ID.
+		// `orgByIdLookups` throws on two rows for one ID, which the package
+		// refuses as an unreadable mapping.
+		const person = await resolvePersonWithoutOrganisation(
+			await ctx.auth.getUserIdentity(),
+			{
+				orgLookups: orgByIdLookups(ctx),
+				serviceAccounts: serviceAccountIdentityLookups(ctx),
+			},
+			{ door },
 		);
+		if (!person.ok) throw refusalError(person.refusal);
+		const { subject, email } = person;
 		const requestedName = args.name.trim();
 		if (
 			requestedName.length < NAME_MIN ||
