@@ -1,9 +1,13 @@
-// organizationRequests -- a person who signs in with no organisation names the
-// one they want (likewise one whose Clerk organisation has no mapping row);
-// the operator organisation's admin approves or refuses
+// organizationRequests -- a person whose session has no active organisation
+// (or one no mapping row carries) names the organisation they want; the
+// operator organisation's admin approves or refuses
 // (task k17brdmy8j5rf03mjnyr625cxd8mk3qe). A request grants NOTHING: access
 // stays by invitation. Approval is recorded only once an active
 // client_org_mapping row carries the organisation's permanent ID.
+//
+// The admission judges the SESSION, not the membership: a member of a known
+// organisation who signs in with none active is admitted. The operator's list
+// therefore names the organisations the requester is on record as a member of.
 //
 // The dashboard chains: create the Clerk organisation,
 // oauth:provisionOrganization, invite the person, then
@@ -38,6 +42,7 @@ import {
 	decidedRetentionMs,
 	undecidedRetentionMs,
 } from "./lib/organizationRequestRetention";
+import { RETIREMENT } from "./lib/retired";
 import {
 	orgByIdLookups,
 	orgByIdPrincipalLookups,
@@ -49,6 +54,7 @@ const NAME_MAX = 80;
 const REASON_MAX = 500;
 const LIST_LIMIT = 100;
 export const PURGE_BATCH = 100;
+const MEMBER_OF_LIMIT = 20;
 
 const statusValidator = v.union(
 	v.literal("pending"),
@@ -72,6 +78,15 @@ const operatorView = v.object({
 	...ownFields,
 	requesterSubject: v.string(),
 	decidedBy: v.optional(v.string()),
+	// The known organisations the requester is a live member of, on record.
+	memberOf: v.array(
+		v.object({
+			clerkOrgId: v.string(),
+			label: v.string(),
+			organisationActive: v.boolean(),
+		}),
+	),
+	memberOfTruncated: v.boolean(),
 });
 
 function toOwnView(row: Doc<"organization_requests">): Infer<typeof ownView> {
@@ -91,6 +106,31 @@ function invalid(
 	);
 }
 
+// The organisations a mapping row carries that this subject is a live member
+// of, by the person's ID and the organisation's permanent ID.
+async function knownMembershipsOf(ctx: QueryCtx, subject: string) {
+	const memberships = await ctx.db
+		.query("orgMembership")
+		.withIndex("by_user", (q) => q.eq("clerkUserId", subject))
+		.filter((q) => q.eq(q.field(RETIREMENT.orgMembership.field), undefined))
+		.take(MEMBER_OF_LIMIT + 1);
+	const memberOf = [];
+	for (const { clerkOrgId } of memberships.slice(0, MEMBER_OF_LIMIT)) {
+		if (clerkOrgId === undefined) continue;
+		const mapping = await lookupOrgMapping(ctx, { clerkOrgId });
+		if (mapping === null) continue;
+		memberOf.push({
+			clerkOrgId,
+			label: mapping.clerkOrgSlug,
+			organisationActive: mapping.isActive,
+		});
+	}
+	return {
+		memberOf,
+		memberOfTruncated: memberships.length > MEMBER_OF_LIMIT,
+	};
+}
+
 // A signed-in person, in whatever organisation; never a service account.
 async function requirePerson(ctx: QueryCtx, door: string) {
 	const person = await resolvePersonSubjectFromIdentity(
@@ -106,9 +146,10 @@ export const requestOrganization = mutation({
 	args: { name: v.string() },
 	returns: v.id("organization_requests"),
 	handler: async (ctx, args) => {
-		// write-contract: imperative, never a render -- a form submission by a signed-in person with no mapped organisation (none, or a Clerk organisation with no mapping row). Anonymous, the service account and a member of a mapped organisation, active or not, are refused by raising.
+		// write-contract: imperative, never a render -- a form submission by a signed-in person whose session has no active organisation, or one no mapping row carries. Anonymous, the service account and a session whose active organisation is mapped, active or not, are refused by raising.
 		const door = "organizationRequests:requestOrganization";
-		// Admitted: no organisation at all, or one no mapping row carries by ID.
+		// Admitted: a session with no active organisation, or one no mapping row
+		// carries by ID. The package judges the session, not the membership.
 		// `orgByIdLookups` throws on two rows for one ID, which the package
 		// refuses as an unreadable mapping.
 		const person = await resolvePersonWithoutOrganisation(
@@ -164,7 +205,7 @@ export const getMyOrganizationRequest = query({
 	args: {},
 	returns: v.union(v.null(), ownView),
 	handler: async (ctx) => {
-		// isolation-contract: a dashboard page subscribes to this as a signed-in person with no organisation, so that caller is never thrown at (R-50). `null` is an absence; anonymous and the service account are refused by raising. Only rows of the verified subject are read.
+		// isolation-contract: a dashboard page subscribes to this from a session with no active organisation, so that caller is never thrown at (R-50). `null` is an absence; anonymous and the service account are refused by raising. Only rows of the verified subject are read.
 		const door = "organizationRequests:getMyOrganizationRequest";
 		const { subject } = await requirePerson(ctx, door);
 		const latest = await ctx.db
@@ -197,7 +238,12 @@ export const listOrganizationRequests = query({
 			.query("organization_requests")
 			.withIndex("by_status", (q) => q.eq("status", status))
 			.take(LIST_LIMIT);
-		return rows.map(({ _creationTime, expiresAt, ...row }) => row);
+		return await Promise.all(
+			rows.map(async ({ _creationTime, expiresAt, ...row }) => ({
+				...row,
+				...(await knownMembershipsOf(ctx, row.requesterSubject)),
+			})),
+		);
 	},
 });
 
@@ -248,7 +294,7 @@ export const decideOrganizationRequest = mutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: imperative, never a render -- the operator admin's approve / refuse action. Everyone else, a signed-in person with no organisation included, is refused by raising.
+		// write-contract: imperative, never a render -- the operator admin's approve / refuse action. Everyone else, a session with no active organisation included, is refused by raising.
 		const door = "organizationRequests:decideOrganizationRequest";
 		const caller = await resolveCallerFromClaims(
 			await ctx.auth.getUserIdentity(),
@@ -349,7 +395,7 @@ export const deleteOrganizationRequest = mutation({
 	args: { requestId: v.id("organization_requests") },
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		// write-contract: imperative, never a render -- the operator admin's erasure action. Everyone else, a signed-in person with no organisation included, is refused by raising.
+		// write-contract: imperative, never a render -- the operator admin's erasure action. Everyone else, a session with no active organisation included, is refused by raising.
 		const door = "organizationRequests:deleteOrganizationRequest";
 		const caller = await resolveCallerFromClaims(
 			await ctx.auth.getUserIdentity(),

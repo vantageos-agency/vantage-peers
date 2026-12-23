@@ -986,7 +986,8 @@ function dashboardLink(raw: string | undefined): string | null {
 }
 
 /**
- * The page a browser gets when the signed-in person has no organisation. Same
+ * The page a browser gets when none of the signed-in person's memberships is a
+ * provisioned, active organisation. Same
  * style, so the same CSP, as the consent page. It links to the configured
  * dashboard URL only; the sign-in page is Clerk's, not the dashboard.
  */
@@ -1006,14 +1007,14 @@ export function renderNoOrganisationPage(context: {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="same-origin">
 <meta name="color-scheme" content="dark light">
-<title>No organisation - VantagePeers</title>
+<title>No organisation to connect with - VantagePeers</title>
 <style>${PICKER_STYLE}</style>
 </head>
 <body>
 <main>
 <p class="brand">VantagePeers</p>
-<h1>No organisation yet</h1>
-<p>This account has no organisation on VantagePeers Cloud.</p>
+<h1>No organisation to connect with</h1>
+<p>VantagePeers Cloud found no organisation this account can connect with.</p>
 <p>Either ask your administrator for an invitation, or request your organisation from the VantagePeers dashboard.</p>
 ${dashboard ? `<p><a href="${escapeHtml(dashboard)}">Open the dashboard to request your organisation</a></p>` : ""}
 ${denied ? `<p class="muted"><a href="${escapeHtml(denied)}">Return to the application without connecting</a></p>` : ""}

@@ -2157,7 +2157,7 @@ export default defineSchema({
 		.index("by_org", ["orgSlug"])
 		.index("by_org_clerk_id", ["clerkOrgId"]),
 
-	// A person with no organisation asks for one; the operator organisation's
+	// A person whose session has no active organisation asks for one; the operator organisation's
 	// admin decides (convex/organizationRequests.ts). A row grants nothing.
 	// It belongs to no tenant: `clerkOrgId` and `slug` record, on approval, the
 	// organisation that was provisioned for the requester.

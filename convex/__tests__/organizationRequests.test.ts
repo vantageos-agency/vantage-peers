@@ -230,7 +230,7 @@ describe("organizationRequests:requestOrganization", () => {
 		);
 	});
 
-	test("REFUSED a member of a mapped but INACTIVE organisation", async () => {
+	test("REFUSED a session in a mapped but INACTIVE organisation", async () => {
 		const t = await world();
 		await seedOrg(t, "dormant", "client", false);
 		await expect(
