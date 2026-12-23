@@ -78,7 +78,7 @@ export type MonitorDropPredicate =
 	| "webhook-unmapped-repo"
 	| "webhook-repo-out-of-scope"
 	| "webhook-unproven-repo-mapping"
-	| "webhook-mission-exists";
+	| "webhook-issue-covered";
 
 export const DROP_PREDICATE_RE = /^[a-z][a-z0-9-]{2,60}$/;
 

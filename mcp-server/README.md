@@ -410,7 +410,7 @@ _Applies to: Self-host._
 Before it serves anything, the server asks your backend for its contract manifest (`meta:backendContract`) and refuses to start, with a log line beginning `BACKEND INCOMPATIBLE (<reason>)`, when:
 
 - the backend has no manifest (it predates this check);
-- the backend's contract version is below **44**, the version this release requires;
+- the backend's contract version is below **45**, the version this release requires;
 - any of the **160** backend functions this release calls is missing (they are named in the log);
 - the server cannot present its service identity, or the backend refuses it.
 
@@ -440,7 +440,7 @@ Earlier releases: [release notes 8.0.0 and before](https://github.com/vantageos-
 
 _Applies to: Self-host._
 
-Node.js 26.12.1 (the October 2026 security release), for the Self-host stdio server and the `vantage-peers-mcp/api` exports: `engines.node` names that exact version. A backend of the same release (contract version 44, see [Backend compatibility check](#backend-compatibility-check)). VantagePeers Cloud clients need nothing installed.
+Node.js 26.12.1 (the October 2026 security release), for the Self-host stdio server and the `vantage-peers-mcp/api` exports: `engines.node` names that exact version. A backend of the same release (contract version 45, see [Backend compatibility check](#backend-compatibility-check)). VantagePeers Cloud clients need nothing installed.
 
 ## License
 

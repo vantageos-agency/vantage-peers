@@ -531,7 +531,7 @@ describe("issue opened", () => {
 		);
 		expect(await tasks(t)).toHaveLength(0);
 		const drops = await t.run(async (ctx) =>
-			JSON.stringify(await ctx.db.query("errorMonitorHealth").collect()),
+			JSON.stringify(await ctx.db.query("errorMonitorConfig").collect()),
 		);
 		expect(drops).toContain("webhook-unproven-repo-mapping");
 	});
