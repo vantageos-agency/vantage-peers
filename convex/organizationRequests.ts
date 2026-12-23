@@ -35,14 +35,14 @@ import {
 } from "./lib/auth";
 import { mutation, query } from "./lib/functions";
 import {
+	decidedRetentionMs,
+	undecidedRetentionMs,
+} from "./lib/organizationRequestRetention";
+import {
 	orgByIdLookups,
 	orgByIdPrincipalLookups,
 	serviceAccountIdentityLookups,
 } from "./lib/orgIdLookups";
-import {
-	decidedRetentionMs,
-	undecidedRetentionMs,
-} from "./lib/organizationRequestRetention";
 
 const NAME_MIN = 2;
 const NAME_MAX = 80;
