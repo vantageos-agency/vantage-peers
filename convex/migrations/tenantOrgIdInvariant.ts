@@ -83,6 +83,7 @@
 //   oauth_person_codes    clerkUserId (Clerk subject: a person)
 //   iframeEmbedSessions   userId (Clerk subject: a person)
 //   agentLinks            grantedBy (Clerk subject: a person)
+//   organization_requests requesterSubject (Clerk subject: a person)
 //   agent_credentials     agentId (id of the agent the credential belongs to)
 //   debateTemplates       updatedBy (label: the caller's actorName)
 //   debateSettings        updatedBy (label)
@@ -229,6 +230,7 @@ export const AUTHOR_FIELDS: Record<string, AuthorSpec> = {
 	oauth_person_codes: { fields: [id("clerkUserId")] },
 	iframeEmbedSessions: { fields: [id("userId")] },
 	agentLinks: { fields: [id("grantedBy")] },
+	organization_requests: { fields: [id("requesterSubject")] },
 	agent_credentials: { fields: [id("agentId")] },
 	debateTemplates: { fields: [label("updatedBy")] },
 	debateSettings: { fields: [label("updatedBy")] },

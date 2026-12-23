@@ -208,6 +208,7 @@ import type * as okfSerializer from "../okfSerializer.js";
 import type * as okfValidator from "../okfValidator.js";
 import type * as onboardPerson from "../onboardPerson.js";
 import type * as orgMembership from "../orgMembership.js";
+import type * as organizationRequests from "../organizationRequests.js";
 import type * as orgRoster from "../orgRoster.js";
 import type * as personalAgentBind from "../personalAgentBind.js";
 import type * as prMonitor from "../prMonitor.js";
@@ -437,6 +438,7 @@ declare const fullApi: ApiFromModules<{
   okfValidator: typeof okfValidator;
   onboardPerson: typeof onboardPerson;
   orgMembership: typeof orgMembership;
+  organizationRequests: typeof organizationRequests;
   orgRoster: typeof orgRoster;
   personalAgentBind: typeof personalAgentBind;
   prMonitor: typeof prMonitor;

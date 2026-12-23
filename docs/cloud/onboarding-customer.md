@@ -398,6 +398,10 @@ A connected person writes as itself. Leave the acting field empty (`createdBy`, 
 | `access_denied` / `org-not-a-member` | The organisation chosen is not one of yours | Pick an organisation from the list |
 | `invalid_target` | The client sent a `resource` that is not this server's `/mcp` URL | Reconnect using the exact endpoint URL |
 
+**You have no organisation yet.** After sign-in, a browser shows a page saying that the account has no organisation on VantagePeers Cloud, with two options: ask your administrator for an invitation, or request your organisation from the dashboard (name it; the operator approves it). The request grants no access by itself: you connect once you have accepted the invitation to the organisation. Clients that do not ask for HTML receive `403 {"error":"access_denied","error_description":"no-organization"}`.
+
+**Operator.** To approve a request: create the Clerk organisation, call `oauth:provisionOrganization`, invite the requester, then call `organizationRequests:decideOrganizationRequest` with the organisation's ID. Approval is refused while no active organisation carries that ID. Only an admin of the operator organisation can list and decide requests.
+
 ### FR
 
 Claude.ai, ChatGPT, Claude Code, Codex et tout client MCP se connectent à VantagePeers Cloud par le même flux OAuth. La connexion appartient à la PERSONNE qui se connecte et à UNE organisation dont elle est membre. Elle n'appartient jamais à l'application cliente.
@@ -429,6 +433,10 @@ Une personne connectée écrit en son nom. Laisser vide le champ d'acteur (`crea
 - Annuler ou supprimer reste réservé à `org:admin`, comme sur le dashboard.
 
 **Prérequis opérateur (Railway, à définir depuis le dashboard ; noms seulement)** : `AUTHORIZE_STATE_SECRET` (au moins 32 caractères aléatoires), `CLERK_DOMAIN` (requis, sans défaut depuis 6.0.0 : absent, vide ou fait d'espaces, il est refusé avant tout appel Clerk, #1795), `AUTHORIZE_SIGN_IN_URL`, `AUTHORIZE_CALLBACK_URL`, `PUBLIC_BASE_URL`, `CLERK_SECRET_KEY` ; en option `AUTHORIZE_AUTHORIZED_PARTIES`. Tant qu'une valeur requise manque, `/authorize` répond **503** et n'émet rien ; il ne retombe jamais sur une approbation automatique.
+
+**Vous n'avez pas encore d'organisation.** Après la connexion, un navigateur affiche une page indiquant que le compte n'a aucune organisation sur VantagePeers Cloud, avec deux possibilités : demander une invitation à votre administrateur, ou demander votre organisation depuis le dashboard (vous la nommez ; l'opérateur l'approuve). La demande ne donne aucun accès : vous vous connectez après avoir accepté l'invitation à l'organisation. Les clients qui ne demandent pas de HTML reçoivent `403 {"error":"access_denied","error_description":"no-organization"}`.
+
+**Opérateur.** Pour approuver une demande : créer l'organisation Clerk, appeler `oauth:provisionOrganization`, inviter le demandeur, puis appeler `organizationRequests:decideOrganizationRequest` avec l'identifiant de l'organisation. L'approbation est refusée tant qu'aucune organisation active ne porte cet identifiant. Seul un administrateur de l'organisation opérateur peut lister et décider les demandes.
 
 ---
 

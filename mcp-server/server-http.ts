@@ -73,7 +73,9 @@ import {
 	checkClientMetadataDocument,
 	checkClientMetadataForAuthorize,
 	clerkHandshakeConfig,
+	type ClientReturn,
 	clientIdInState,
+	clientReturnInState,
 	convexCodeStore,
 	currentAuthorizeOverrides,
 	getClerkUser,
@@ -82,6 +84,7 @@ import {
 	pickerContentSecurityPolicy,
 	readAuthorizeSettings,
 	redirectUriInState,
+	renderNoOrganisationPage,
 	renderOrgPicker,
 	sessionTokenFrom,
 } from "./src/authorize.js";
@@ -723,6 +726,9 @@ async function respondToOutcome(
 	outcome: AuthorizeOutcome,
 	state?: string,
 	runtime?: AuthorizeRuntime,
+	// Believed only on "no-organization", which the package answers after it
+	// validated the redirect_uri (and verified the signed state).
+	clientReturn?: ClientReturn | null,
 ): Promise<Response> {
 	c.header("Cache-Control", "no-store");
 	c.header("Referrer-Policy", "same-origin");
@@ -769,6 +775,24 @@ async function respondToOutcome(
 				`[oauth] ${c.req.path} refused: reason=${outcome.refusal.reason} client_id=${clientIdInState(state) ?? "unknown"}`,
 			);
 			const mapped = oauthErrorFor(outcome.refusal);
+			// A browser navigation by a person with no organisation gets a page
+			// saying what to do; every other caller keeps the JSON.
+			const signInUrl = setting("AUTHORIZE_SIGN_IN_URL");
+			if (
+				outcome.refusal.reason === "no-organization" &&
+				signInUrl &&
+				c.req.header("accept")?.toLowerCase().includes("text/html")
+			) {
+				c.header("Content-Security-Policy", await pickerContentSecurityPolicy());
+				return c.html(
+					renderNoOrganisationPage({
+						signInUrl,
+						issuer: resolveIssuer(c.req.raw),
+						clientReturn: clientReturn ?? null,
+					}),
+					mapped.status as 403,
+				);
+			}
 			return c.json(
 				{ error: mapped.error, error_description: outcome.refusal.reason },
 				mapped.status as 400 | 403 | 500 | 503,
@@ -838,6 +862,9 @@ app.get("/authorize", async (c) => {
 		await startAuthorize(query, sessionTokenFrom(c), cfg, deps),
 		undefined,
 		runtime,
+		query.redirect_uri
+			? { redirectUri: query.redirect_uri, state: query.state ?? null }
+			: null,
 	);
 });
 
@@ -928,6 +955,7 @@ app.get("/authorize/callback", async (c) => {
 		await resumeAuthorize({ state: state ?? "", sessionToken }, cfg, deps),
 		state,
 		runtime,
+		clientReturnInState(state),
 	);
 });
 
@@ -1036,6 +1064,7 @@ app.post("/authorize/org", async (c) => {
 		),
 		state,
 		runtime,
+		clientReturnInState(state),
 	);
 });
 

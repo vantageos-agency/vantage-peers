@@ -1,0 +1,238 @@
+// organizationRequests -- a person who signs in with no organisation names the
+// one they want; the operator organisation's admin approves or refuses
+// (task k17brdmy8j5rf03mjnyr625cxd8mk3qe). A request grants NOTHING: access
+// stays by invitation. Approval is recorded only once an active
+// client_org_mapping row carries the organisation's permanent ID.
+//
+// The dashboard chains: create the Clerk organisation,
+// oauth:provisionOrganization, invite the person, then
+// decideOrganizationRequest.
+
+import { ConvexError, type Infer, v } from "convex/values";
+import type { Doc } from "./_generated/dataModel";
+import {
+	lookupOrgMapping,
+	requireOperatorAdmin,
+	requirePersonWithoutOrganisation,
+	requireResolvedCaller,
+	requireSignedInPerson,
+	resolveOperatorAdmin,
+	withOrgScope,
+} from "./lib/auth";
+import { mutation, query } from "./lib/functions";
+
+const NAME_MIN = 2;
+const NAME_MAX = 80;
+const REASON_MAX = 500;
+const LIST_LIMIT = 100;
+
+const statusValidator = v.union(
+	v.literal("pending"),
+	v.literal("approved"),
+	v.literal("refused"),
+);
+
+const ownFields = {
+	_id: v.id("organization_requests"),
+	requestedName: v.string(),
+	email: v.optional(v.string()),
+	status: statusValidator,
+	createdAt: v.number(),
+	decidedAt: v.optional(v.number()),
+	refusalReason: v.optional(v.string()),
+	clerkOrgId: v.optional(v.string()),
+	slug: v.optional(v.string()),
+};
+const ownView = v.object(ownFields);
+const operatorView = v.object({
+	...ownFields,
+	requesterSubject: v.string(),
+	decidedBy: v.optional(v.string()),
+});
+
+function toOwnView(row: Doc<"organization_requests">): Infer<typeof ownView> {
+	const { _creationTime, requesterSubject, decidedBy, ...view } = row;
+	return view;
+}
+
+function invalid(
+	code: string,
+	door: string,
+	reason: string,
+	detail: string,
+): never {
+	throw new ConvexError(
+		`${code}: ${detail} -- ${JSON.stringify({ door, reason })}`,
+	);
+}
+
+export const requestOrganization = mutation({
+	args: { name: v.string() },
+	returns: v.id("organization_requests"),
+	handler: async (ctx, args) => {
+		// write-contract: imperative, never a render -- a form submission by a signed-in person with no organisation. Anonymous, the service account and a member of an organisation are refused by raising.
+		const door = "organizationRequests:requestOrganization";
+		const { subject, email } = await requirePersonWithoutOrganisation(ctx, door);
+		const requestedName = args.name.trim();
+		if (
+			requestedName.length < NAME_MIN ||
+			requestedName.length > NAME_MAX ||
+			/\p{Cc}/u.test(requestedName)
+		) {
+			invalid(
+				"INVALID_ARGUMENT",
+				door,
+				"organisation-name-invalid",
+				`the organisation name must be ${NAME_MIN} to ${NAME_MAX} characters with no control character`,
+			);
+		}
+		// A new row is written only when none is pending, so a pending row is
+		// always the person's latest.
+		const latest = await ctx.db
+			.query("organization_requests")
+			.withIndex("by_subject", (q) => q.eq("requesterSubject", subject))
+			.order("desc")
+			.first();
+		if (latest?.status === "pending") {
+			await ctx.db.patch(latest._id, {
+				requestedName,
+				...(email ? { email } : {}),
+			});
+			return latest._id;
+		}
+		return await ctx.db.insert("organization_requests", {
+			requesterSubject: subject,
+			requestedName,
+			...(email ? { email } : {}),
+			status: "pending",
+			createdAt: Date.now(),
+		});
+	},
+});
+
+export const getMyOrganizationRequest = query({
+	args: {},
+	returns: v.union(v.null(), ownView),
+	handler: async (ctx) => {
+		// isolation-contract: a dashboard page subscribes to this as a signed-in person with no organisation, so that caller is never thrown at (R-50). `null` is an absence; anonymous and the service account are refused by raising. Only rows of the verified subject are read.
+		const { subject } = await requireSignedInPerson(
+			ctx,
+			"organizationRequests:getMyOrganizationRequest",
+		);
+		const latest = await ctx.db
+			.query("organization_requests")
+			.withIndex("by_subject", (q) => q.eq("requesterSubject", subject))
+			.order("desc")
+			.first();
+		return latest ? toOwnView(latest) : null;
+	},
+});
+
+export const listOrganizationRequests = query({
+	args: { status: v.optional(statusValidator) },
+	returns: v.union(
+		v.array(operatorView),
+		v.object({ refused: v.literal(true), items: v.array(operatorView) }),
+	),
+	handler: async (ctx, args) => {
+		// isolation-contract: a subscribed list read. The operator organisation's admin gets a bare array; any other signed-in caller gets the typed envelope, never a throw and never the bytes of an absence; anonymous is refused by raising.
+		const verdict = await resolveOperatorAdmin(ctx);
+		if (!verdict.ok) {
+			if (!(await ctx.auth.getUserIdentity())) {
+				requireResolvedCaller(
+					await withOrgScope(ctx),
+					"organizationRequests:listOrganizationRequests",
+				);
+			}
+			return { refused: true as const, items: [] };
+		}
+		const status = args.status ?? "pending";
+		// Oldest first: a bounded queue never starves its oldest request.
+		const rows = await ctx.db
+			.query("organization_requests")
+			.withIndex("by_status", (q) => q.eq("status", status))
+			.take(LIST_LIMIT);
+		return rows.map(({ _creationTime, ...row }) => row);
+	},
+});
+
+export const decideOrganizationRequest = mutation({
+	args: {
+		requestId: v.id("organization_requests"),
+		decision: v.union(
+			v.object({ status: v.literal("approved"), clerkOrgId: v.string() }),
+			v.object({
+				status: v.literal("refused"),
+				reason: v.optional(v.string()),
+			}),
+		),
+	},
+	returns: v.null(),
+	handler: async (ctx, args) => {
+		// write-contract: imperative, never a render -- the operator admin's approve / refuse action. Everyone else, a signed-in person with no organisation included, is refused by raising.
+		const door = "organizationRequests:decideOrganizationRequest";
+		const { subject } = await requireOperatorAdmin(ctx, door);
+		const request = await ctx.db.get(args.requestId);
+		if (request === null) {
+			invalid(
+				"INVALID_TARGET",
+				door,
+				"request-not-found",
+				"no such organisation request",
+			);
+		}
+		if (request.status !== "pending") {
+			invalid(
+				"INVALID_TRANSITION",
+				door,
+				"already-decided",
+				`this request is already ${request.status}`,
+			);
+		}
+		const decided = { decidedAt: Date.now(), decidedBy: subject };
+		const { decision } = args;
+		if (decision.status === "refused") {
+			const reason = decision.reason?.trim();
+			if (reason && reason.length > REASON_MAX) {
+				invalid(
+					"REASON_TOO_LONG",
+					door,
+					"reason-too-long",
+					`the reason is limited to ${REASON_MAX} characters`,
+				);
+			}
+			await ctx.db.patch(request._id, {
+				...decided,
+				status: "refused",
+				...(reason ? { refusalReason: reason } : {}),
+			});
+			return null;
+		}
+		const mapping = await lookupOrgMapping(ctx, {
+			clerkOrgId: decision.clerkOrgId,
+		});
+		if (mapping === null) {
+			invalid(
+				"ORG_MAPPING_NOT_FOUND",
+				door,
+				"organisation-not-provisioned",
+				"no organisation is provisioned with this ID; provision it before approving",
+			);
+		}
+		if (!mapping.isActive) {
+			invalid(
+				"ORG_MAPPING_INACTIVE",
+				door,
+				"organisation-inactive",
+				"the organisation with this ID is not active",
+			);
+		}
+		await ctx.db.patch(request._id, {
+			...decided,
+			status: "approved",
+			clerkOrgId: decision.clerkOrgId,
+			slug: mapping.clerkOrgSlug,
+		});
+		return null;
+	},
+});
