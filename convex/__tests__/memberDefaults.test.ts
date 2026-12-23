@@ -313,7 +313,9 @@ describe("missions:list — a member's mission is not buried under other orgs' n
 	test("master path unchanged: reads fleet-wide, legacy rows included", async () => {
 		const t = createT();
 		await buried(t);
-		const rows = (await t.query(internal.missions.listForWebhook, {
+		const rows = (await t
+			.withIdentity({ subject: "test-service-account-user-id" })
+			.query(api.missions.list, {
 			limit: 100,
 		})) as Row[];
 		expect(rows).toHaveLength(OTHERS + 2);

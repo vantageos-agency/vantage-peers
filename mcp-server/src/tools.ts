@@ -12417,7 +12417,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 		},
 		"get_github_owner_bindings",
 		"List the GitHub owners bound to your organisation (master: all), and for master the org-owned repo mappings that have no proof. " +
-			"Returns { bindings[{ owner, orgId, installationId, accountType, githubUserLogin, boundAt, active }], nextCursor, unprovenMappings?[{ repo, orgId, project, reason }], unprovenNextCursor? }; the unproven fields are present for the fleet master only, and a null cursor means that list is exhausted. " +
+			"Returns { bindings[{ owner, orgId, installationId?, proof?, accountType, githubUserLogin, boundAt, active }], nextCursor, unprovenMappings?[{ repo, orgId, project, reason }], unprovenNextCursor? }; the unproven fields are present for the fleet master only, and a null cursor means that list is exhausted. " +
 			"WHEN: use to see which repos you may map, or to audit mappings created without GitHub proof. " +
 			"EXAMPLE: get_github_owner_bindings limit=100. " +
 			"Pages by cursor: pass `nextCursor` back as `cursor` (and `unprovenNextCursor` as `unprovenCursor`); null means exhausted.",
@@ -12497,6 +12497,8 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 					{
 						limit,
 						...doorClaim("githubOwnerBinding:listBindings", undefined),
+						// This server reads bindings that carry no installationId.
+						includeTokenProven: true,
 						...(bindingsCursor !== undefined ? { cursor: bindingsCursor } : {}),
 					},
 				);

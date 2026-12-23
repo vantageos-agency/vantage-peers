@@ -23,6 +23,7 @@ import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { actingWith, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
+import { resolveReviewer } from "../lib/reviewRouting";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -112,7 +113,8 @@ async function seed(t: T) {
 	}
 }
 
-const reviewerOf = (t: T, repo: string) => t.query(internal.reviewRouting.resolveForRepo, { repo });
+const reviewerOf = (t: T, repo: string) =>
+	t.run(async (ctx) => (await resolveReviewer(ctx, repo)).assignee);
 const mappingOf = (t: T, repo: string) =>
 	t.run(async (ctx) =>
 		ctx.db.query("githubRepoMapping").withIndex("by_repo", (q) => q.eq("repo", repo)).unique(),

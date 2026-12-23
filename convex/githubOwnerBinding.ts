@@ -1,9 +1,11 @@
 import { hasFleetRead, sameOrg } from "@vantageos/cloud-identity";
-import { v } from "convex/values";
+import { ConvexError, type Infer, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import {
 	type MutationCtx,
 	type QueryCtx,
+	internalAction,
 	internalMutation,
 	internalQuery,
 } from "./_generated/server";
@@ -14,6 +16,8 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { findOperatorOrg, fleetOperatorRef } from "./lib/operatorOrg";
+import { mappingOrg, mappingRowOfRepo } from "./lib/webhookOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // GitHub owner binding — the proof behind "this repo belongs to this org".
@@ -22,14 +26,13 @@ import {
 // "owner/name") is bound to that org here. A first claim proves nothing: org-a
 // could otherwise map "org-b/newrepo" and receive org-b's issues.
 //
-// HOW A BINDING IS CREATED: not in this module. The self-serve door that
-// started a binding (`startBinding`), the signed install state, the GitHub
-// setup callback and the writer of `githubOwnerBindings` were removed from this
-// change and move to a follow-up that restores them through a cloud-identity
-// admin primitive. What remains reads and revokes bindings:
-//   - `listBindings` / `listUnprovenMappings` report them (cursor-paged);
-//   - `repoRoutable` / `activeBindingForOwner` are the proof githubRepoMapping
-//     checks before it routes a repo to an org;
+// HOW A BINDING IS CREATED: `bindOperatorOwner` below, an internal action run by
+// the deployment admin, binds a GitHub owner to the OPERATOR organisation after
+// asking GitHub whether the backend's own token administers that owner. There is
+// no client door: binding a client's owner (GitHub App) is not built.
+//   - `listBindings` / `listUnprovenMappings` report bindings (cursor-paged);
+//   - `mappingRouteRefusal` is the one routing rule, used by the webhook and by
+//     the unproven-mapping report;
 //   - an `installation` webhook (HMAC-verified) with action deleted/suspend
 //     deactivates the bindings of that installation.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -55,50 +58,320 @@ export async function activeBindingForOwner(
 	return rows.find((r) => r.active) ?? null;
 }
 
-/** Is the owner of `repo` bound, with proof, to `orgId`? */
+/** Is the owner of `repo` bound, with proof, to the org with this permanent ID? */
 export async function repoOwnerBoundToOrg(
 	ctx: QueryCtx | MutationCtx,
 	repo: string,
-	orgId: string,
+	clerkOrgId: string | undefined,
 ): Promise<boolean> {
 	const owner = ownerOfRepo(repo);
 	if (owner === null) return false;
 	const binding = await activeBindingForOwner(ctx, owner);
-	return binding !== null && binding.orgId === orgId;
+	return (
+		binding !== null &&
+		sameOrg({ id: binding.clerkOrgId }, { id: clerkOrgId })
+	);
 }
 
+export type RouteRefusal =
+	| "owner-not-bound"
+	| "owner-bound-to-another-org"
+	| "mapping-org-not-active";
+
 /**
- * Does this mapping row still ROUTE? A fleet row (no orgId) always does. An
- * org-owned row routes only while its repo owner has an ACTIVE binding to that
- * same org: a deleted/suspended installation or a deactivated binding withdraws
- * the proof, and the row stops reaching issues, tasks, comments and deploy state
- * (it stays listed by listUnprovenMappings).
+ * Why this mapping row does NOT route, or null when it does. A fleet row (no
+ * orgId) always routes. An org row routes while its repo owner has an ACTIVE
+ * binding to the same org (permanent ID), or to the OPERATOR org (the operator's
+ * own GitHub account hosting a client's repository), and the row's organisation
+ * is still an active one.
  */
+export async function mappingRouteRefusal(
+	ctx: QueryCtx | MutationCtx,
+	row: Pick<Doc<"githubRepoMapping">, "repo" | "orgId" | "clerkOrgId">,
+): Promise<RouteRefusal | null> {
+	if (row.orgId === undefined) return null;
+	const owner = ownerOfRepo(row.repo);
+	const binding = owner === null ? null : await activeBindingForOwner(ctx, owner);
+	if (binding === null) return "owner-not-bound";
+	const covers =
+		sameOrg({ id: binding.clerkOrgId }, { id: row.clerkOrgId }) ||
+		sameOrg(
+			{ id: binding.clerkOrgId },
+			{ id: (await fleetOperatorRef(ctx.db))?.id },
+		);
+	if (!covers) return "owner-bound-to-another-org";
+	return (await mappingOrg(ctx, row)) === null ? "mapping-org-not-active" : null;
+}
+
 export async function mappingIsProven(
 	ctx: QueryCtx | MutationCtx,
-	row: Pick<Doc<"githubRepoMapping">, "repo" | "orgId">,
+	row: Pick<Doc<"githubRepoMapping">, "repo" | "orgId" | "clerkOrgId">,
 ): Promise<boolean> {
-	if (row.orgId === undefined) return true;
-	return await repoOwnerBoundToOrg(ctx, row.repo, row.orgId);
+	return (await mappingRouteRefusal(ctx, row)) === null;
 }
 
 // Internal door for the HMAC-verified webhook: may this repo's mapping route?
-export const repoRoutable = internalQuery({
+// null = no. `noticeTenant` is the organisation a notice about this repo is
+// written in: a client's slug, or null for the operator's own.
+export const webhookRoute = internalQuery({
 	args: { repo: v.string() },
-	returns: v.boolean(),
+	returns: v.union(
+		v.object({ noticeTenant: v.union(v.string(), v.null()) }),
+		v.null(),
+	),
 	handler: async (ctx, args) => {
-		const row = await ctx.db
-			.query("githubRepoMapping")
-			.withIndex("by_repo", (q) => q.eq("repo", args.repo))
-			.unique();
-		return row !== null && (await mappingIsProven(ctx, row));
+		const row = await mappingRowOfRepo(ctx, args.repo);
+		if (row === null || !(await mappingIsProven(ctx, row))) return null;
+		const org = await mappingOrg(ctx, row);
+		if (org === null) return null;
+		return {
+			noticeTenant: org.isOperator ? null : (org.orgSlug ?? null),
+		};
+	},
+});
+
+// ── The fleet-only bind door ────────────────────────────────────────────────
+
+const GITHUB_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER_SCAN_CAP = 1000;
+
+function bindRefusal(door: string, reason: string, detail: string) {
+	return new ConvexError(
+		`OWNER_BIND_REFUSED: ${reason}: ${detail} — ${JSON.stringify({ reason, door })}`,
+	);
+}
+
+function loginOfOwner(door: string, owner: string): string {
+	if (!GITHUB_LOGIN_RE.test(owner)) {
+		throw bindRefusal(door, "invalid-owner", "not a GitHub login");
+	}
+	return owner.toLowerCase();
+}
+
+/** The mapping rows of one owner, whatever the case they were written in. */
+async function mappingsOfOwner(ctx: QueryCtx | MutationCtx, owner: string) {
+	const rows = await ctx.db.query("githubRepoMapping").take(OWNER_SCAN_CAP + 1);
+	return {
+		scanTruncated: rows.length > OWNER_SCAN_CAP,
+		rows: rows
+			.slice(0, OWNER_SCAN_CAP)
+			.filter((r) => ownerOfRepo(r.repo) === owner),
+	};
+}
+
+async function requireOperator(ctx: QueryCtx | MutationCtx, door: string) {
+	const operator = await findOperatorOrg(ctx.db);
+	if (operator.kind !== "one" || operator.clerkOrgId === undefined) {
+		throw bindRefusal(
+			door,
+			"operator-org-not-one",
+			"exactly one active operator organisation with a permanent ID is required",
+		);
+	}
+	return { slug: operator.slug, clerkOrgId: operator.clerkOrgId };
+}
+
+const bindResult = v.object({
+	status: v.union(
+		v.literal("would-bind"),
+		v.literal("bound"),
+		v.literal("already-bound"),
+	),
+	owner: v.string(),
+	accountType: v.string(),
+	githubUserLogin: v.string(),
+	orgId: v.string(),
+	clerkOrgId: v.string(),
+	// Rows of OTHER organisations under this owner: once bound, their
+	// repositories' events reach those organisations. Read before apply.
+	otherOrgMappings: v.array(v.object({ repo: v.string(), orgId: v.string() })),
+	scanTruncated: v.boolean(),
+});
+
+// Writes only what `bindOperatorOwner` has proven with GitHub. The operator org
+// is derived here, never passed.
+export const writeOperatorBinding = internalMutation({
+	args: {
+		owner: v.string(),
+		accountType: v.union(v.literal("User"), v.literal("Organization")),
+		githubUserLogin: v.string(),
+		apply: v.boolean(),
+	},
+	returns: bindResult,
+	handler: async (ctx, args) => {
+		const door = "githubOwnerBinding:bindOperatorOwner";
+		const owner = loginOfOwner(door, args.owner);
+		const operator = await requireOperator(ctx, door);
+		const existing = await activeBindingForOwner(ctx, owner);
+		if (
+			existing !== null &&
+			!sameOrg({ id: existing.clerkOrgId }, { id: operator.clerkOrgId })
+		) {
+			throw bindRefusal(
+				door,
+				"owner-bound-to-another-org",
+				`"${owner}" is actively bound to org "${existing.orgId}"`,
+			);
+		}
+		const mappings = await mappingsOfOwner(ctx, owner);
+		const otherOrgMappings = mappings.rows.flatMap((r) =>
+			r.orgId !== undefined && r.clerkOrgId !== operator.clerkOrgId
+				? [{ repo: r.repo, orgId: r.orgId }]
+				: [],
+		);
+		const out = {
+			owner,
+			accountType: args.accountType,
+			githubUserLogin: args.githubUserLogin,
+			orgId: operator.slug,
+			clerkOrgId: operator.clerkOrgId,
+			otherOrgMappings,
+			scanTruncated: mappings.scanTruncated,
+		};
+		if (existing !== null) return { status: "already-bound" as const, ...out };
+		if (!args.apply) return { status: "would-bind" as const, ...out };
+		await ctx.db.insert("githubOwnerBindings", {
+			owner,
+			orgId: operator.slug,
+			clerkOrgId: operator.clerkOrgId,
+			accountType: args.accountType,
+			githubUserLogin: args.githubUserLogin,
+			proof: "github-token-admin",
+			boundAt: Date.now(),
+			active: true,
+		});
+		return { status: "bound" as const, ...out };
+	},
+});
+
+async function githubGet(
+	door: string,
+	path: string,
+	token: string,
+): Promise<Record<string, unknown>> {
+	let res: Response;
+	try {
+		res = await fetch(`https://api.github.com${path}`, {
+			headers: {
+				Authorization: `Bearer ${token}`,
+				Accept: "application/vnd.github+json",
+				"X-GitHub-Api-Version": "2022-11-28",
+				"User-Agent": "vantage-peers",
+			},
+		});
+	} catch (error) {
+		throw bindRefusal(
+			door,
+			"github-unreachable",
+			error instanceof Error ? error.message : String(error),
+		);
+	}
+	if (!res.ok) {
+		throw bindRefusal(door, `github-http-${res.status}`, `GET ${path}`);
+	}
+	let body: unknown;
+	try {
+		body = await res.json();
+	} catch {
+		throw bindRefusal(door, "github-answer-unreadable", `GET ${path} is not JSON`);
+	}
+	if (typeof body !== "object" || body === null) {
+		throw bindRefusal(door, "github-answer-unreadable", `GET ${path}`);
+	}
+	return body as Record<string, unknown>;
+}
+
+// Bind a GitHub owner to the OPERATOR organisation. Internal: the deployment
+// admin runs it (`convex run githubOwnerBinding:bindOperatorOwner`). Dry run
+// unless `apply: true`. The proof is GitHub's answer to the backend's own token:
+// the token is that User, or an active admin of that Organization.
+export const bindOperatorOwner = internalAction({
+	args: { owner: v.string(), apply: v.optional(v.boolean()) },
+	returns: bindResult,
+	handler: async (ctx, args): Promise<Infer<typeof bindResult>> => {
+		const door = "githubOwnerBinding:bindOperatorOwner";
+		const owner = loginOfOwner(door, args.owner);
+		const token = process.env.GITHUB_TOKEN;
+		if (!token) {
+			throw bindRefusal(door, "github-token-missing", "GITHUB_TOKEN is not set");
+		}
+		const me = await githubGet(door, "/user", token);
+		if (typeof me.login !== "string") {
+			throw bindRefusal(door, "github-answer-unreadable", "GET /user has no login");
+		}
+		let accountType: "User" | "Organization";
+		if (me.login.toLowerCase() === owner) {
+			if (me.type !== "User") {
+				throw bindRefusal(door, "github-answer-unreadable", "GET /user is not a User");
+			}
+			accountType = "User";
+		} else {
+			const membership = await githubGet(
+				door,
+				`/user/memberships/orgs/${owner}`,
+				token,
+			);
+			const org = membership.organization as { login?: unknown } | undefined;
+			if (typeof org?.login !== "string" || org.login.toLowerCase() !== owner) {
+				throw bindRefusal(
+					door,
+					"github-answer-unreadable",
+					"the membership answer does not name this organisation",
+				);
+			}
+			if (membership.state !== "active" || membership.role !== "admin") {
+				throw bindRefusal(
+					door,
+					"not-admin",
+					`the token user is not an active admin of "${owner}"`,
+				);
+			}
+			accountType = "Organization";
+		}
+		return await ctx.runMutation(internal.githubOwnerBinding.writeOperatorBinding, {
+			owner,
+			accountType,
+			githubUserLogin: me.login,
+			apply: args.apply === true,
+		});
+	},
+});
+
+// Withdraws the operator's binding of an owner. Dry run unless `apply: true`.
+export const unbindOperatorOwner = internalMutation({
+	args: { owner: v.string(), apply: v.optional(v.boolean()) },
+	returns: v.object({
+		status: v.union(
+			v.literal("would-unbind"),
+			v.literal("unbound"),
+			v.literal("not-bound"),
+		),
+		owner: v.string(),
+	}),
+	handler: async (ctx, args) => {
+		const door = "githubOwnerBinding:unbindOperatorOwner";
+		const owner = loginOfOwner(door, args.owner);
+		const operator = await requireOperator(ctx, door);
+		const binding = await activeBindingForOwner(ctx, owner);
+		if (binding === null) return { status: "not-bound" as const, owner };
+		if (!sameOrg({ id: binding.clerkOrgId }, { id: operator.clerkOrgId })) {
+			throw bindRefusal(
+				door,
+				"owner-bound-to-another-org",
+				`"${owner}" is bound to org "${binding.orgId}", not the operator's`,
+			);
+		}
+		if (args.apply !== true) return { status: "would-unbind" as const, owner };
+		await ctx.db.patch(binding._id, { active: false, deactivatedAt: Date.now() });
+		return { status: "unbound" as const, owner };
 	},
 });
 
 const bindingView = v.object({
 	owner: v.string(),
 	orgId: v.string(),
-	installationId: v.number(),
+	installationId: v.optional(v.number()),
+	proof: v.optional(v.literal("github-token-admin")),
 	accountType: v.string(),
 	githubUserLogin: v.string(),
 	boundAt: v.number(),
@@ -109,13 +382,54 @@ function toView(r: Doc<"githubOwnerBindings">) {
 	return {
 		owner: r.owner,
 		orgId: r.orgId,
-		installationId: r.installationId,
+		...(r.installationId !== undefined
+			? { installationId: r.installationId }
+			: {}),
+		...(r.proof !== undefined ? { proof: r.proof } : {}),
 		accountType: r.accountType,
 		githubUserLogin: r.githubUserLogin,
 		boundAt: r.boundAt,
 		active: r.active,
 	};
 }
+
+// Read back for the operator: the owner's binding and how each of its repo
+// mappings routes under the current rule.
+export const describeOwnerBinding = internalQuery({
+	args: { owner: v.string() },
+	returns: v.object({
+		binding: v.union(bindingView, v.null()),
+		mappings: v.array(
+			v.object({
+				repo: v.string(),
+				orgId: v.union(v.string(), v.null()),
+				routed: v.boolean(),
+				reason: v.union(v.string(), v.null()),
+			}),
+		),
+		scanTruncated: v.boolean(),
+	}),
+	handler: async (ctx, args) => {
+		const owner = loginOfOwner("githubOwnerBinding:describeOwnerBinding", args.owner);
+		const binding = await activeBindingForOwner(ctx, owner);
+		const found = await mappingsOfOwner(ctx, owner);
+		const mappings = [];
+		for (const row of found.rows) {
+			const reason = await mappingRouteRefusal(ctx, row);
+			mappings.push({
+				repo: row.repo,
+				orgId: row.orgId ?? null,
+				routed: reason === null,
+				reason,
+			});
+		}
+		return {
+			binding: binding === null ? null : toView(binding),
+			mappings,
+			scanTruncated: found.scanTruncated,
+		};
+	},
+});
 
 // HMAC-verified `installation` webhook (deleted / suspend): the proof is gone.
 export const deactivateInstallation = internalMutation({
@@ -156,6 +470,10 @@ export const listBindings = query({
 		// fleet service account (convex/lib/verifiedOrg.ts): the read then runs under
 		// that org's member scope, so the by_org range IS the read.
 		verifiedOrg: v.optional(verifiedOrgValidator),
+		// A binding proven with the backend's token has no installationId. A
+		// reader that predates that shape requires the number, so these rows are
+		// served only to a caller that says it reads them.
+		includeTokenProven: v.optional(v.boolean()),
 	},
 	returns: v.object({ items: v.array(bindingView), nextCursor: v.union(v.string(), v.null()) }),
 	handler: async (ctx, args) => {
@@ -190,7 +508,12 @@ export const listBindings = query({
 					.withIndex("by_clerk_org_id", (q) => q.eq("clerkOrgId", orgClerkId))
 					.paginate(opts);
 		return {
-			items: page.page.map(toView),
+			items: page.page
+				.filter(
+					(r) =>
+						args.includeTokenProven === true || r.installationId !== undefined,
+				)
+				.map(toView),
 			nextCursor: page.isDone ? null : page.continueCursor,
 		};
 	},
@@ -226,22 +549,9 @@ export async function collectUnprovenMappings(
 	const page = await rows.paginate({ numItems, cursor });
 	for (const m of page.page) {
 		if (m.orgId === undefined) continue;
-		const owner = ownerOfRepo(m.repo);
-		const binding = owner === null ? null : await activeBindingForOwner(ctx, owner);
-		if (binding === null) {
-			out.push({ repo: m.repo, orgId: m.orgId, project: m.project, reason: "owner-not-bound" });
-		} else if (
-			// The binding and the mapping belong to the same org only by permanent
-			// ID (the package's `sameOrg`); equal slugs prove nothing after a takeover,
-			// and a side with no ID matches nobody.
-			!sameOrg({ id: binding.clerkOrgId }, { id: m.clerkOrgId })
-		) {
-			out.push({
-				repo: m.repo,
-				orgId: m.orgId,
-				project: m.project,
-				reason: "owner-bound-to-another-org",
-			});
+		const reason = await mappingRouteRefusal(ctx, m);
+		if (reason !== null) {
+			out.push({ repo: m.repo, orgId: m.orgId, project: m.project, reason });
 		}
 	}
 	return { items: out, nextCursor: page.isDone ? null : page.continueCursor };

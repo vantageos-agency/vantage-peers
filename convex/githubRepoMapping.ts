@@ -596,7 +596,8 @@ export const add = mutation({
 					`INVALID_REPO: repo must be "owner/name" — ${JSON.stringify({ repo: args.repo })}`,
 				);
 			}
-			if (!(await repoOwnerBoundToOrg(ctx, args.repo, tenant))) {
+			const tenantId = scope.orgClerkId ?? (await clerkOrgIdForSlug(ctx, tenant));
+			if (!(await repoOwnerBoundToOrg(ctx, args.repo, tenantId))) {
 				throw rbacDenied(
 					"githubRepoMapping:add",
 					"github-owner-not-bound",

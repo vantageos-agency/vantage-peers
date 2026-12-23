@@ -723,7 +723,16 @@ export const getGithubOwnerBindingsServedOutputSchema = z.looseObject({
 					.describe("The slug of the organisation the owner is bound to."),
 				installationId: z
 					.number()
-					.describe("The GitHub App installation that proved the binding."),
+					.optional()
+					.describe(
+						"The GitHub App installation that proved the binding; absent when the backend's own token proved it (see proof).",
+					),
+				proof: z
+					.literal("github-token-admin")
+					.optional()
+					.describe(
+						"Present when the binding was proven with the backend's own GitHub token, which administers the owner.",
+					),
 				accountType: z
 					.string()
 					.describe(
@@ -731,7 +740,7 @@ export const getGithubOwnerBindingsServedOutputSchema = z.looseObject({
 					),
 				githubUserLogin: z
 					.string()
-					.describe("The GitHub user who authorised the installation."),
+					.describe("The GitHub user who authorised the proof."),
 				boundAt: ms("When the owner was bound"),
 				active: z
 					.boolean()

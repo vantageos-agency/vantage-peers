@@ -126,33 +126,54 @@ export async function isRoutingAdopted(
 }
 
 /**
+ * Organisations whose pull requests create a review task (and the reviewer's
+ * message): entries `id:<permanent org ID>`. Off for every org not listed. Set by
+ * clientOrgMapping:setGithubReviewTasks, read at the time of each event.
+ */
+export const GITHUB_REVIEW_TASKS_KEY = "githubReviewTaskOrgs";
+
+export async function githubReviewTasksOn(
+	ctx: QueryCtx,
+	clerkOrgId: string | undefined,
+): Promise<boolean> {
+	if (clerkOrgId === undefined) return false;
+	const row = await ctx.db
+		.query("taskClosureConfig")
+		.withIndex("by_key", (q) => q.eq("key", GITHUB_REVIEW_TASKS_KEY))
+		.unique();
+	return row?.value.includes(`id:${clerkOrgId}`) === true;
+}
+
+/**
  * The ONE writer that follows an identifier change of a mapping row. The org's
- * adoption entry, whichever form it holds now (`slug:<clerkOrgSlug>`, or
- * `id:<previousId>`), becomes `id:<newId>`, in the caller's own transaction, and
- * the list then holds exactly one entry for the org. A no-op when the org is not
- * adopted. Every door that changes a mapping row's clerkOrgId calls it:
- * clientOrgMapping:setClerkOrgId and migrations/restamp_clerk_ids (table
- * client_org_mapping). No door changes a mapping's clerkOrgSlug.
+ * entry in each per-org list (routing adoption, GitHub review tasks), whichever
+ * form it holds now (`slug:<clerkOrgSlug>`, or `id:<previousId>`), becomes
+ * `id:<newId>`, in the caller's own transaction, and the list then holds exactly
+ * one entry for the org. A list the org is not in is left alone. Every door that
+ * changes a mapping row's clerkOrgId calls it: clientOrgMapping:setClerkOrgId
+ * and migrations/restamp_clerk_ids (table client_org_mapping). No door changes a
+ * mapping's clerkOrgSlug.
  */
 export async function rewriteAdoptionKey(
 	ctx: MutationCtx,
 	org: { clerkOrgSlug: string; previousClerkOrgId: string | undefined },
 	newClerkOrgId: string,
 ): Promise<void> {
-	const config = await ctx.db
-		.query("taskClosureConfig")
-		.withIndex("by_key", (q) => q.eq("key", REVIEW_ROUTING_ADOPTED_KEY))
-		.unique();
-	if (config === null) return;
 	const idEntry = `id:${newClerkOrgId}`;
 	const old = new Set([`slug:${org.clerkOrgSlug}`, idEntry]);
 	if (org.previousClerkOrgId !== undefined) old.add(`id:${org.previousClerkOrgId}`);
-	if (!config.value.some((e) => old.has(e))) return;
-	const rest = config.value.filter((e) => !old.has(e));
-	await ctx.db.patch(config._id, {
-		value: [...rest, idEntry],
-		updatedAt: Date.now(),
-	});
+	for (const key of [REVIEW_ROUTING_ADOPTED_KEY, GITHUB_REVIEW_TASKS_KEY]) {
+		const config = await ctx.db
+			.query("taskClosureConfig")
+			.withIndex("by_key", (q) => q.eq("key", key))
+			.unique();
+		if (config === null || !config.value.some((e) => old.has(e))) continue;
+		const rest = config.value.filter((e) => !old.has(e));
+		await ctx.db.patch(config._id, {
+			value: [...rest, idEntry],
+			updatedAt: Date.now(),
+		});
+	}
 }
 
 /** The ONE active operator org, as the package settles it (never guessed), or null. */

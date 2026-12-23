@@ -126,7 +126,7 @@ async function lookupTemplateByName(ctx: QueryCtx, name: string) {
 //   grep -rn "api\.missionTemplates\." --include=*.tsx --include=*.ts app components hooks lib → 0 hits.
 // So `alsoRefusePreOrg` is safe: no mounted render exists for the throw to crash.
 // The webhook in convex/http.ts runs with NO identity and uses
-// `getByNameInternal` below.
+// a removed internal twin.
 export const getByName = query({
 	args: {
 		name: v.string(),
@@ -184,16 +184,6 @@ export const getByName = query({
 			return null;
 		}
 		return template;
-	},
-});
-
-// Internal twin — callable only from other Convex functions (the HMAC-verified
-// GitHub webhook). Not reachable from the public internet.
-export const getByNameInternal = internalQuery({
-	args: { name: v.string() },
-	returns: v.union(templateDocValidator, v.null()),
-	handler: async (ctx, args) => {
-		return await lookupTemplateByName(ctx, args.name);
 	},
 });
 
