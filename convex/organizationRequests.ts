@@ -54,7 +54,9 @@ const NAME_MAX = 80;
 const REASON_MAX = 500;
 const LIST_LIMIT = 100;
 export const PURGE_BATCH = 100;
-const MEMBER_OF_LIMIT = 20;
+// At most 30 memberships are read per request listed.
+const MEMBERSHIP_PAGE = 10;
+const MEMBERSHIP_PAGES = 3;
 
 const statusValidator = v.union(
 	v.literal("pending"),
@@ -86,7 +88,7 @@ const operatorView = v.object({
 			organisationActive: v.boolean(),
 		}),
 	),
-	memberOfTruncated: v.boolean(),
+	memberOfIncomplete: v.boolean(),
 });
 
 function toOwnView(row: Doc<"organization_requests">): Infer<typeof ownView> {
@@ -107,28 +109,45 @@ function invalid(
 }
 
 // The organisations a mapping row carries that this subject is a live member
-// of, by the person's ID and the organisation's permanent ID.
+// of, by the person's ID and the organisation's permanent ID. The read is a fill
+// loop, so memberships of organisations nobody provisioned hide no known one;
+// whatever could not be read is reported as incomplete, never left unsaid.
 async function knownMembershipsOf(ctx: QueryCtx, subject: string) {
-	const memberships = await ctx.db
-		.query("orgMembership")
-		.withIndex("by_user", (q) => q.eq("clerkUserId", subject))
-		.filter((q) => q.eq(q.field(RETIREMENT.orgMembership.field), undefined))
-		.take(MEMBER_OF_LIMIT + 1);
 	const memberOf = [];
-	for (const { clerkOrgId } of memberships.slice(0, MEMBER_OF_LIMIT)) {
-		if (clerkOrgId === undefined) continue;
-		const mapping = await lookupOrgMapping(ctx, { clerkOrgId });
-		if (mapping === null) continue;
-		memberOf.push({
-			clerkOrgId,
-			label: mapping.clerkOrgSlug,
-			organisationActive: mapping.isActive,
-		});
+	let memberOfIncomplete = false;
+	let after = 0;
+	for (let page = 0; page < MEMBERSHIP_PAGES; page++) {
+		const memberships = await ctx.db
+			.query("orgMembership")
+			.withIndex("by_user", (q) =>
+				q.eq("clerkUserId", subject).gt("_creationTime", after),
+			)
+			.filter((q) => q.eq(q.field(RETIREMENT.orgMembership.field), undefined))
+			.take(MEMBERSHIP_PAGE);
+		for (const membership of memberships) {
+			after = membership._creationTime;
+			const { clerkOrgId } = membership;
+			if (clerkOrgId === undefined) {
+				memberOfIncomplete = true;
+				continue;
+			}
+			const target = await readOrganisationById(
+				clerkOrgId,
+				orgByIdLookups(ctx),
+			);
+			if (target.kind === "unreadable") memberOfIncomplete = true;
+			if (target.kind !== "active" && target.kind !== "inactive") continue;
+			memberOf.push({
+				clerkOrgId,
+				label: target.label,
+				organisationActive: target.kind === "active",
+			});
+		}
+		if (memberships.length < MEMBERSHIP_PAGE) {
+			return { memberOf, memberOfIncomplete };
+		}
 	}
-	return {
-		memberOf,
-		memberOfTruncated: memberships.length > MEMBER_OF_LIMIT,
-	};
+	return { memberOf, memberOfIncomplete: true };
 }
 
 // A signed-in person, in whatever organisation; never a service account.
