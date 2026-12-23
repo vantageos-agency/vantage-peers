@@ -13,6 +13,7 @@ const crons = cronJobs();
 //   - tasks.resolveStaleDeployTasks       -> RESOLVE_STALE_DEPLOY_TASKS_SCAN_CAP (tasks.ts)
 //   - issueClosedSweep.sweepIssueClosed   -> SWEEP_MISSION_FANOUT_CAP (issueClosedSweep.ts)
 //   - taskDeliverable.recheckOpenDeliverables -> RECHECK_SCAN_PER_STATUS / RECHECK_MAX_PER_RUN (lib/taskDeliverable.ts)
+//   - organizationRequests.purgeExpiredOrganizationRequests -> PURGE_BATCH (organizationRequests.ts)
 
 // Process recurring tasks every 15 minutes
 crons.interval(
@@ -38,6 +39,16 @@ crons.interval( // allow-time-estimate: polling interval — cron config
 	"purge expired webhook deliveries",
 	{ hours: 1 },
 	internal.deliveryLedger.purgeExpired,
+	{},
+);
+
+// Delete organisation requests past their retention
+// (organizationRequests.purgeExpiredOrganizationRequests: bounded take, by_expiresAt,
+// self-rescheduling while a batch is full).
+crons.interval( // allow-time-estimate: polling interval — cron config
+	"purge expired organisation requests",
+	{ hours: 1 },
+	internal.organizationRequests.purgeExpiredOrganizationRequests,
 	{},
 );
 
