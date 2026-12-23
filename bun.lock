@@ -11,7 +11,7 @@
         "@modelcontextprotocol/sdk": "^1.32.0",
         "@types/pdf-parse": "^1.1.5",
         "@vantageos/agent-engine": "^0.4.0-alpha.0",
-        "@vantageos/cloud-identity": "^0.45.0",
+        "@vantageos/cloud-identity": "^0.47.0",
         "ai": "^6.0.134",
         "convex": "^1.42.1",
         "convex-helpers": "^0.1.114",
@@ -47,7 +47,7 @@
         "@clerk/backend": "^3.11.4",
         "@mcp-ui/server": "^6.1.0",
         "@modelcontextprotocol/server": "^2.3.0",
-        "@vantageos/cloud-identity": "^0.45.0",
+        "@vantageos/cloud-identity": "^0.47.0",
         "convex": ">=1.0.0",
         "dotenv": "^17.4.2",
         "tldts": "7.4.19",
@@ -324,7 +324,7 @@
 
     "@vantageos/agent-engine": ["@vantageos/agent-engine@0.4.0-alpha.0", "", { "dependencies": { "@convex-dev/agent": "0.6.4", "@convex-dev/aggregate": "^0.2.2", "@convex-dev/crons": "^0.2.2", "@convex-dev/rate-limiter": "^0.3.2", "@convex-dev/sharded-counter": "^0.2.1", "@convex-dev/workflow": "0.4.4", "@convex-dev/workpool": "0.4.7", "@vantageos/cloud-identity": "0.21.3", "@vercel/sandbox": "^2.6.1", "ai": "6.0.35", "convex": "1.42.1", "convex-helpers": "0.1.103" } }, "sha512-yO9B1Pes5L6tA55jp8op+a00c2PoMtZEGAEHiz28B5eL52iYG7Ko5r0htjElU44h5vODICkkD/Rc17XMZvlRiA=="],
 
-    "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.45.0", "", { "dependencies": { "@clerk/backend": "^3.23.2", "jose": "^6.3.1", "zod": "^4.6.7" } }, "sha512-ckkPgmGwrZtP+ITbTrBZbEqKhZJx40JqTdQthJ4lqx+nDPaj6TZLU3eW3ervwoVCvPD4UgxaNOU2aBjrEt53/Q=="],
+    "@vantageos/cloud-identity": ["@vantageos/cloud-identity@0.47.0", "", { "dependencies": { "@clerk/backend": "^3.23.2", "jose": "^6.3.1", "zod": "^4.6.7" } }, "sha512-bHqmuSaN1neEfomqu0xc/F+rnj+KE+ZL/kHg/HTUlaEU3EcrClR25MeB/SW37eMcfZ0j67yDhg5veFbym/L3LQ=="],
 
     "@vantageos/mcp-doctor": ["@vantageos/mcp-doctor@0.40.0", "", { "dependencies": { "standardwebhooks": "1.1.1", "typescript": "^5.7.2" }, "bin": { "mcp-doctor": "dist/doctor.js" } }, "sha512-6k2NBXdxeLyOY4Y2TGN/7FREmE6iVaXVDnbabYFMQdjDh1uuZkQtUMo+MZnExOkHspaVot7mAkakZH2lKNrwpw=="],
 
