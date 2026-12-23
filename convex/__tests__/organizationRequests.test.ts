@@ -1,0 +1,408 @@
+/// <reference types="vite/client" />
+/**
+ * A person who signs in with no organisation names the one they want; the
+ * operator organisation's admin decides (task k17brdmy8j5rf03mjnyr625cxd8mk3qe).
+ *
+ * Both poles of every refusal: anonymous, fleet service account, member of an
+ * organisation, person with none, operator admin, operator member who is not
+ * admin, admin of a client organisation. A request grants nothing.
+ */
+
+import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { api } from "../_generated/api";
+import schema from "../schema";
+
+const modules = Object.fromEntries(
+	Object.entries(import.meta.glob("../**/*.ts")).filter(
+		([path]) => !path.includes("ragSync") && !path.includes("backfill"),
+	),
+);
+
+const createT = () => convexTest(schema, modules);
+type T = ReturnType<typeof createT>;
+type Ident = Parameters<T["withIdentity"]>[0];
+
+const OPERATOR = "operator-org";
+const CLIENT = "client-org";
+const SERVICE_ACCOUNT = { subject: "test-service-account-user-id" };
+
+async function seedOrg(
+	t: T,
+	slug: string,
+	orgKind: "operator" | "client",
+	isActive = true,
+) {
+	await t.run(async (ctx) => {
+		await ctx.db.insert("client_org_mapping", {
+			clerkOrgSlug: slug,
+			clerkOrgId: testClerkOrgId(slug),
+			allowedOrchestrators: ["seat-x"],
+			scopes: ["view-own-tasks", "view-own-missions"],
+			displayName: slug,
+			isActive,
+			createdAt: Date.now(),
+			orgKind,
+		});
+	});
+}
+
+async function world() {
+	const t = createT();
+	await seedOrg(t, OPERATOR, "operator");
+	await seedOrg(t, CLIENT, "client");
+	return t;
+}
+
+const inOrg = (t: T, org: string, role: string, sub = `user_${role}_${org}`) =>
+	t.withIdentity({
+		subject: sub,
+		organizationSlug: org,
+		org_id: testClerkOrgId(org),
+		orgRole: role,
+	} as Ident);
+const person = (t: T, sub = "user_newcomer", email = `${sub}@example.test`) =>
+	t.withIdentity({ subject: sub, email } as Ident);
+const operatorAdmin = (t: T) => inOrg(t, OPERATOR, "org:admin", "user_op_admin");
+
+const rows = (t: T) =>
+	t.run(async (ctx) => ctx.db.query("organization_requests").collect());
+
+async function refusedWith(p: Promise<unknown>, code: string, reason: string) {
+	await expect(p).rejects.toThrow(new RegExp(code));
+	await expect(p).rejects.toThrow(new RegExp(`"reason":"${reason}"`));
+}
+
+/** Callers who are not the operator organisation's admin, with a credential. */
+const NOT_OPERATOR_ADMIN: Array<[string, (t: T) => ReturnType<typeof person>]> =
+	[
+		["person with no organisation", (t) => person(t)],
+		["operator member who is not admin", (t) => inOrg(t, OPERATOR, "org:member")],
+		["admin of a client organisation", (t) => inOrg(t, CLIENT, "org:admin")],
+		["member of a client organisation", (t) => inOrg(t, CLIENT, "org:member")],
+		["fleet service account", (t) => t.withIdentity(SERVICE_ACCOUNT)],
+	];
+
+describe("organizationRequests:requestOrganization", () => {
+	test("SERVED: a person with no organisation; subject and email from the credential, name trimmed", async () => {
+		const t = await world();
+		const id = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "  Acme Labs  " },
+		);
+		const all = await rows(t);
+		expect(all).toHaveLength(1);
+		expect(all[0]).toMatchObject({
+			_id: id,
+			requesterSubject: "user_newcomer",
+			requestedName: "Acme Labs",
+			email: "user_newcomer@example.test",
+			status: "pending",
+		});
+		expect(all[0].clerkOrgId).toBeUndefined();
+	});
+
+	test("a repeat updates the pending request, never adds a row", async () => {
+		const t = await world();
+		const first = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme" },
+		);
+		const second = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme Two" },
+		);
+		expect(second).toBe(first);
+		const all = await rows(t);
+		expect(all).toHaveLength(1);
+		expect(all[0].requestedName).toBe("Acme Two");
+	});
+
+	test("after a refusal the person may ask again (a new row)", async () => {
+		const t = await world();
+		const first = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme" },
+		);
+		await operatorAdmin(t).mutation(
+			api.organizationRequests.decideOrganizationRequest,
+			{ requestId: first, decision: { status: "refused" } },
+		);
+		const second = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme" },
+		);
+		expect(second).not.toBe(first);
+		expect(await rows(t)).toHaveLength(2);
+	});
+
+	test.each(["", "   ", "a", "x".repeat(81), "bad\nname"])(
+		"REFUSED name %j, nothing written",
+		async (name) => {
+			const t = await world();
+			await expect(
+				person(t).mutation(api.organizationRequests.requestOrganization, {
+					name,
+				}),
+			).rejects.toThrow(/INVALID_ARGUMENT/);
+			expect(await rows(t)).toEqual([]);
+		},
+	);
+
+	test("REFUSED anonymous", async () => {
+		const t = await world();
+		await refusedWith(
+			t.mutation(api.organizationRequests.requestOrganization, {
+				name: "Acme",
+			}),
+			"RBAC_DENIED",
+			"no-credential",
+		);
+		expect(await rows(t)).toEqual([]);
+	});
+
+	test("REFUSED fleet service account", async () => {
+		const t = await world();
+		await refusedWith(
+			t
+				.withIdentity(SERVICE_ACCOUNT)
+				.mutation(api.organizationRequests.requestOrganization, {
+					name: "Acme",
+				}),
+			"RBAC_DENIED",
+			"not-a-person",
+		);
+		expect(await rows(t)).toEqual([]);
+	});
+
+	test.each([
+		[CLIENT, "org:member"],
+		[CLIENT, "org:admin"],
+		[OPERATOR, "org:admin"],
+	])("REFUSED a caller of %s (%s): already in an organisation", async (org, role) => {
+		const t = await world();
+		await refusedWith(
+			inOrg(t, org, role).mutation(
+				api.organizationRequests.requestOrganization,
+				{ name: "Acme" },
+			),
+			"RBAC_DENIED",
+			"already-in-organisation",
+		);
+		expect(await rows(t)).toEqual([]);
+	});
+
+	test("REFUSED a credential naming an organisation no mapping holds", async () => {
+		const t = await world();
+		await expect(
+			inOrg(t, "ghost-org", "org:admin").mutation(
+				api.organizationRequests.requestOrganization,
+				{ name: "Acme" },
+			),
+		).rejects.toThrow(/RBAC_DENIED/);
+		expect(await rows(t)).toEqual([]);
+	});
+
+	test("asking, and being pending, gives access to nothing", async () => {
+		const t = await world();
+		await expect(person(t).query(api.missions.list, {})).rejects.toThrow(
+			/RBAC_DENIED/,
+		);
+		await person(t).mutation(api.organizationRequests.requestOrganization, {
+			name: "Acme",
+		});
+		await expect(person(t).query(api.missions.list, {})).rejects.toThrow(
+			/RBAC_DENIED/,
+		);
+		expect(
+			await t.run(async (ctx) => ctx.db.query("client_org_mapping").collect()),
+		).toHaveLength(2);
+	});
+});
+
+describe("organizationRequests:getMyOrganizationRequest", () => {
+	test("ABSENT is null; PRESENT is the caller's own, another person reads nothing of it", async () => {
+		const t = await world();
+		const get = api.organizationRequests.getMyOrganizationRequest;
+		expect(await person(t).query(get, {})).toBeNull();
+		await person(t).mutation(api.organizationRequests.requestOrganization, {
+			name: "Acme",
+		});
+		const mine = await person(t).query(get, {});
+		expect(mine).toMatchObject({ requestedName: "Acme", status: "pending" });
+		expect(mine).not.toHaveProperty("requesterSubject");
+		expect(mine).not.toHaveProperty("decidedBy");
+		expect(await person(t, "user_other").query(get, {})).toBeNull();
+		expect(await inOrg(t, CLIENT, "org:admin").query(get, {})).toBeNull();
+		expect(await operatorAdmin(t).query(get, {})).toBeNull();
+	});
+
+	test("REFUSED anonymous and fleet service account, by raising", async () => {
+		const t = await world();
+		const get = api.organizationRequests.getMyOrganizationRequest;
+		await refusedWith(t.query(get, {}), "RBAC_DENIED", "no-credential");
+		await refusedWith(
+			t.withIdentity(SERVICE_ACCOUNT).query(get, {}),
+			"RBAC_DENIED",
+			"not-a-person",
+		);
+	});
+});
+
+describe("organizationRequests:listOrganizationRequests", () => {
+	const list = api.organizationRequests.listOrganizationRequests;
+
+	test("operator admin: a bare array, pending by default, absence is []", async () => {
+		const t = await world();
+		expect(await operatorAdmin(t).query(list, {})).toEqual([]);
+		await person(t).mutation(api.organizationRequests.requestOrganization, {
+			name: "Acme",
+		});
+		expect(await operatorAdmin(t).query(list, {})).toMatchObject([
+			{
+				requesterSubject: "user_newcomer",
+				requestedName: "Acme",
+				status: "pending",
+			},
+		]);
+		expect(await operatorAdmin(t).query(list, { status: "refused" })).toEqual(
+			[],
+		);
+	});
+
+	test.each(NOT_OPERATOR_ADMIN)(
+		"REFUSED %s: the typed envelope, never the rows and never a bare []",
+		async (_who, as) => {
+			const t = await world();
+			await person(t, "user_secret").mutation(
+				api.organizationRequests.requestOrganization,
+				{ name: "Secret Co" },
+			);
+			expect(await as(t).query(list, {})).toEqual({
+				refused: true,
+				items: [],
+			});
+		},
+	);
+
+	test("REFUSED anonymous by raising", async () => {
+		const t = await world();
+		await refusedWith(t.query(list, {}), "RBAC_DENIED", "no-credential");
+	});
+});
+
+describe("organizationRequests:decideOrganizationRequest", () => {
+	const decide = api.organizationRequests.decideOrganizationRequest;
+
+	async function pending() {
+		const t = await world();
+		const requestId = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme" },
+		);
+		return { t, requestId };
+	}
+
+	test("approval records org ID and slug from the active mapping; a second decision is refused", async () => {
+		const { t, requestId } = await pending();
+		await seedOrg(t, "acme", "client");
+		await operatorAdmin(t).mutation(decide, {
+			requestId,
+			decision: { status: "approved", clerkOrgId: testClerkOrgId("acme") },
+		});
+		const [row] = await rows(t);
+		expect(row).toMatchObject({
+			status: "approved",
+			clerkOrgId: testClerkOrgId("acme"),
+			slug: "acme",
+			decidedBy: "user_op_admin",
+		});
+		expect(row.decidedAt).toBeTypeOf("number");
+		await refusedWith(
+			operatorAdmin(t).mutation(decide, {
+				requestId,
+				decision: { status: "refused" },
+			}),
+			"INVALID_TRANSITION",
+			"already-decided",
+		);
+		expect((await rows(t))[0].status).toBe("approved");
+		// The approval itself grants the person nothing.
+		await expect(person(t).query(api.missions.list, {})).rejects.toThrow(
+			/RBAC_DENIED/,
+		);
+	});
+
+	test("REFUSED approval of an organisation that is not provisioned", async () => {
+		const { t, requestId } = await pending();
+		await refusedWith(
+			operatorAdmin(t).mutation(decide, {
+				requestId,
+				decision: { status: "approved", clerkOrgId: testClerkOrgId("nope") },
+			}),
+			"ORG_MAPPING_NOT_FOUND",
+			"organisation-not-provisioned",
+		);
+		expect((await rows(t))[0].status).toBe("pending");
+	});
+
+	test("REFUSED approval of an inactive mapping", async () => {
+		const { t, requestId } = await pending();
+		await seedOrg(t, "dormant", "client", false);
+		await refusedWith(
+			operatorAdmin(t).mutation(decide, {
+				requestId,
+				decision: {
+					status: "approved",
+					clerkOrgId: testClerkOrgId("dormant"),
+				},
+			}),
+			"ORG_MAPPING_INACTIVE",
+			"organisation-inactive",
+		);
+		expect((await rows(t))[0].status).toBe("pending");
+	});
+
+	test("refusal stores a trimmed short reason; a too long one is refused", async () => {
+		const { t, requestId } = await pending();
+		await expect(
+			operatorAdmin(t).mutation(decide, {
+				requestId,
+				decision: { status: "refused", reason: "x".repeat(501) },
+			}),
+		).rejects.toThrow(/REASON_TOO_LONG/);
+		await operatorAdmin(t).mutation(decide, {
+			requestId,
+			decision: { status: "refused", reason: "  Duplicate.  " },
+		});
+		expect((await rows(t))[0]).toMatchObject({
+			status: "refused",
+			refusalReason: "Duplicate.",
+		});
+		expect(
+			await person(t).query(
+				api.organizationRequests.getMyOrganizationRequest,
+				{},
+			),
+		).toMatchObject({ status: "refused", refusalReason: "Duplicate." });
+	});
+
+	test.each(NOT_OPERATOR_ADMIN)("REFUSED %s, row unchanged", async (_who, as) => {
+		const { t, requestId } = await pending();
+		await expect(
+			as(t).mutation(decide, { requestId, decision: { status: "refused" } }),
+		).rejects.toThrow(/RBAC_DENIED/);
+		expect((await rows(t))[0].status).toBe("pending");
+	});
+
+	test("REFUSED anonymous", async () => {
+		const { t, requestId } = await pending();
+		await refusedWith(
+			t.mutation(decide, { requestId, decision: { status: "refused" } }),
+			"RBAC_DENIED",
+			"anonymous",
+		);
+		expect((await rows(t))[0].status).toBe("pending");
+	});
+});
