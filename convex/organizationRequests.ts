@@ -7,7 +7,8 @@
 //
 // The dashboard chains: create the Clerk organisation,
 // oauth:provisionOrganization, invite the person, then
-// decideOrganizationRequest.
+// decideOrganizationRequest. getProvisioningState says whether the organisation
+// is already provisioned, to resume a chain that stopped after provisioning.
 
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
@@ -157,6 +158,43 @@ export const listOrganizationRequests = query({
 			.withIndex("by_status", (q) => q.eq("status", status))
 			.take(LIST_LIMIT);
 		return rows.map(({ _creationTime, ...row }) => row);
+	},
+});
+
+// Lets the operator resume an approval whose provisioning answer was lost: the
+// organisation may already be provisioned, so decide without provisioning again.
+export const getProvisioningState = query({
+	args: { clerkOrgId: v.string() },
+	returns: v.union(
+		v.object({
+			state: v.union(
+				v.literal("none"),
+				v.literal("active"),
+				v.literal("inactive"),
+			),
+		}),
+		v.object({ refused: v.literal(true) }),
+	),
+	handler: async (ctx, args) => {
+		// isolation-contract: may be subscribed. The operator organisation's admin gets the state; any other signed-in caller gets the typed refusal, never a throw; anonymous is refused by raising. Nothing else of the organisation is returned.
+		const verdict = await resolveOperatorAdmin(ctx);
+		if (!verdict.ok) {
+			if (!(await ctx.auth.getUserIdentity())) {
+				requireResolvedCaller(
+					await withOrgScope(ctx),
+					"organizationRequests:getProvisioningState",
+				);
+			}
+			return { refused: true as const };
+		}
+		// By the permanent ID only.
+		const mapping = await lookupOrgMapping(ctx, {
+			clerkOrgId: args.clerkOrgId,
+		});
+		if (mapping === null) return { state: "none" as const };
+		return {
+			state: mapping.isActive ? ("active" as const) : ("inactive" as const),
+		};
 	},
 });
 
