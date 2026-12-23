@@ -2171,6 +2171,9 @@ export default defineSchema({
 			v.literal("refused"),
 		),
 		createdAt: v.number(),
+		// Retention: the purge deletes the row past this date (undecided: from
+		// creation; decided: from the decision).
+		expiresAt: v.number(),
 		decidedAt: v.optional(v.number()),
 		decidedBy: v.optional(v.string()), // operator admin's subject
 		refusalReason: v.optional(v.string()),
@@ -2178,7 +2181,8 @@ export default defineSchema({
 		slug: v.optional(v.string()),
 	})
 		.index("by_subject", ["requesterSubject"])
-		.index("by_status", ["status"]),
+		.index("by_status", ["status"])
+		.index("by_expiresAt", ["expiresAt"]),
 
 	// ── client_org_mapping ───────────────────────────────────────────────────
 	// Dashboard Beta multi-tenant scope registry. One row per Clerk organisation

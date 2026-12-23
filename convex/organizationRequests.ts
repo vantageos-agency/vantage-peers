@@ -9,6 +9,11 @@
 // oauth:provisionOrganization, invite the person, then
 // decideOrganizationRequest. getProvisioningState says whether the organisation
 // is already provisioned, to resume a chain that stopped after provisioning.
+//
+// Retention: each row carries `expiresAt`, set from the settings when the
+// request is made and again when it is decided; an hourly cron deletes the rows
+// past it (lib/organizationRequestRetention.ts). Editing a pending request moves
+// no date.
 
 import {
 	readOrganisationById,
@@ -18,8 +23,9 @@ import {
 	resolvePersonWithoutOrganisation,
 } from "@vantageos/cloud-identity";
 import { ConvexError, type Infer, v } from "convex/values";
+import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import { internalMutation, type QueryCtx } from "./_generated/server";
 import { anonymousRefusal } from "./lib/agentIdentity";
 import {
 	lookupOrgMapping,
@@ -33,11 +39,16 @@ import {
 	orgByIdPrincipalLookups,
 	serviceAccountIdentityLookups,
 } from "./lib/orgIdLookups";
+import {
+	decidedRetentionMs,
+	undecidedRetentionMs,
+} from "./lib/organizationRequestRetention";
 
 const NAME_MIN = 2;
 const NAME_MAX = 80;
 const REASON_MAX = 500;
 const LIST_LIMIT = 100;
+export const PURGE_BATCH = 100;
 
 const statusValidator = v.union(
 	v.literal("pending"),
@@ -64,7 +75,8 @@ const operatorView = v.object({
 });
 
 function toOwnView(row: Doc<"organization_requests">): Infer<typeof ownView> {
-	const { _creationTime, requesterSubject, decidedBy, ...view } = row;
+	const { _creationTime, requesterSubject, decidedBy, expiresAt, ...view } =
+		row;
 	return view;
 }
 
@@ -136,12 +148,14 @@ export const requestOrganization = mutation({
 			});
 			return latest._id;
 		}
+		const now = Date.now();
 		return await ctx.db.insert("organization_requests", {
 			requesterSubject: subject,
 			requestedName,
 			...(email ? { email } : {}),
 			status: "pending",
-			createdAt: Date.now(),
+			createdAt: now,
+			expiresAt: now + undecidedRetentionMs(),
 		});
 	},
 });
@@ -183,7 +197,7 @@ export const listOrganizationRequests = query({
 			.query("organization_requests")
 			.withIndex("by_status", (q) => q.eq("status", status))
 			.take(LIST_LIMIT);
-		return rows.map(({ _creationTime, ...row }) => row);
+		return rows.map(({ _creationTime, expiresAt, ...row }) => row);
 	},
 });
 
@@ -273,7 +287,12 @@ export const decideOrganizationRequest = mutation({
 				`this request is already ${request.status}`,
 			);
 		}
-		const decided = { decidedAt: Date.now(), decidedBy: subject };
+		const decidedAt = Date.now();
+		const decided = {
+			decidedAt,
+			decidedBy: subject,
+			expiresAt: decidedAt + decidedRetentionMs(),
+		};
 		const { decision } = args;
 		if (decision.status === "refused") {
 			const reason = decision.reason?.trim();
@@ -319,5 +338,32 @@ export const decideOrganizationRequest = mutation({
 			slug: target.label,
 		});
 		return null;
+	},
+});
+
+// Cron target: deletes the requests past their retention. Bounded; a full batch
+// re-schedules itself. Only `organization_requests` rows are removed, never the
+// organisation an approved one names.
+export const purgeExpiredOrganizationRequests = internalMutation({
+	args: {},
+	returns: v.object({ deleted: v.number(), rescheduled: v.boolean() }),
+	handler: async (ctx): Promise<{ deleted: number; rescheduled: boolean }> => {
+		const rows = await ctx.db
+			.query("organization_requests")
+			.withIndex("by_expiresAt", (q) => q.lt("expiresAt", Date.now()))
+			.take(PURGE_BATCH);
+		for (const row of rows) await ctx.db.delete(row._id);
+		const rescheduled = rows.length === PURGE_BATCH;
+		if (rescheduled) {
+			await ctx.scheduler.runAfter(
+				0,
+				internal.organizationRequests.purgeExpiredOrganizationRequests,
+				{},
+			);
+		}
+		console.log(
+			`[organizationRequests.purgeExpiredOrganizationRequests] deleted ${rows.length} (batch cap ${PURGE_BATCH}, rescheduled ${rescheduled})`,
+		);
+		return { deleted: rows.length, rescheduled };
 	},
 });
