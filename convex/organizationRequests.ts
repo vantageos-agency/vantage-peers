@@ -11,13 +11,15 @@
 // is already provisioned, to resume a chain that stopped after provisioning.
 
 import {
-	assertOrgAdmin,
-	requireSubjectFromIdentity,
+	readOrganisationById,
+	requireOperatorAdminStanding,
 	resolveCallerFromClaims,
+	resolvePersonSubjectFromIdentity,
+	resolvePersonWithoutOrganisation,
 } from "@vantageos/cloud-identity";
-import { refusal } from "@vantageos/cloud-identity/identity-refusal";
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { anonymousRefusal } from "./lib/agentIdentity";
 import {
 	lookupOrgMapping,
@@ -26,8 +28,11 @@ import {
 	resolveOperatorAdmin,
 } from "./lib/auth";
 import { mutation, query } from "./lib/functions";
-import { orgByIdLookups, orgByIdPrincipalLookups } from "./lib/orgIdLookups";
-import { resolveServiceAccount } from "./lib/serviceAccount";
+import {
+	orgByIdLookups,
+	orgByIdPrincipalLookups,
+	serviceAccountIdentityLookups,
+} from "./lib/orgIdLookups";
 
 const NAME_MIN = 2;
 const NAME_MAX = 80;
@@ -74,16 +79,34 @@ function invalid(
 	);
 }
 
-// The package's refusal for a caller that is not a person.
-function notAPerson(door: string): ConvexError<string> {
-	return refusalError(
-		refusal(
-			"RBAC_DENIED",
-			"principal-not-a-person",
-			door,
-			"This door admits a signed-in person only.",
-		),
+// Admitted: no organisation at all, or one no mapping row carries by ID.
+// `orgByIdLookups` throws on two rows for one ID, which the package refuses as
+// an unreadable mapping.
+async function requirePersonWithoutOrganisation(
+	ctx: MutationCtx,
+	door: string,
+) {
+	const person = await resolvePersonWithoutOrganisation(
+		await ctx.auth.getUserIdentity(),
+		{
+			orgLookups: orgByIdLookups(ctx),
+			serviceAccounts: serviceAccountIdentityLookups(ctx),
+		},
+		{ door },
 	);
+	if (!person.ok) throw refusalError(person.refusal);
+	return person;
+}
+
+// A signed-in person, in whatever organisation; never a service account.
+async function requirePerson(ctx: QueryCtx, door: string) {
+	const person = await resolvePersonSubjectFromIdentity(
+		await ctx.auth.getUserIdentity(),
+		{ serviceAccounts: serviceAccountIdentityLookups(ctx) },
+		{ door },
+	);
+	if (!person.ok) throw refusalError(person.refusal);
+	return person;
 }
 
 export const requestOrganization = mutation({
@@ -92,55 +115,10 @@ export const requestOrganization = mutation({
 	handler: async (ctx, args) => {
 		// write-contract: imperative, never a render -- a form submission by a signed-in person with no mapped organisation (none, or a Clerk organisation with no mapping row). Anonymous, the service account and a member of a mapped organisation, active or not, are refused by raising.
 		const door = "organizationRequests:requestOrganization";
-		const identity = await ctx.auth.getUserIdentity();
-		// Admitted: no organisation at all, or one no mapping row carries by ID.
-		// `orgByIdLookups` throws on two rows for one ID, which the package
-		// refuses as an unreadable mapping.
-		const caller = await resolveCallerFromClaims(
-			identity,
-			{
-				orgLookups: orgByIdLookups(ctx),
-				principalLookups: orgByIdPrincipalLookups(ctx),
-			},
-			{ adminRoles: ORG_ADMIN_ROLES, door },
+		const { subject, email } = await requirePersonWithoutOrganisation(
+			ctx,
+			door,
 		);
-		const { subject } = caller;
-		if (identity === null || subject === undefined) {
-			throw anonymousRefusal(door);
-		}
-		const service = await resolveServiceAccount(ctx, subject, door);
-		if (service.ok || service.claimsServiceAccount) throw notAPerson(door);
-		if (caller.ok) {
-			throw refusalError(
-				refusal(
-					"RBAC_DENIED",
-					"standing-not-allowed",
-					door,
-					"This door admits a person with no organisation only.",
-				),
-			);
-		}
-		if (caller.claimsOrg && caller.refusal.reason !== "org-mapping-not-found") {
-			throw refusalError(caller.refusal);
-		}
-		// The package's claim reader takes the first valid ID claim; a credential
-		// whose ID claims disagree is refused here.
-		const ids = [
-			identity.org_id,
-			identity.orgId,
-			identity.organizationId,
-		].filter((id) => id !== undefined && id !== null);
-		if (ids.some((id) => id !== ids[0])) {
-			throw refusalError(
-				refusal(
-					"RBAC_DENIED",
-					"no-verified-organisation",
-					door,
-					"The credential's organisation ID claims disagree.",
-				),
-			);
-		}
-		const { email } = identity;
 		const requestedName = args.name.trim();
 		if (
 			requestedName.length < NAME_MIN ||
@@ -184,11 +162,7 @@ export const getMyOrganizationRequest = query({
 	handler: async (ctx) => {
 		// isolation-contract: a dashboard page subscribes to this as a signed-in person with no organisation, so that caller is never thrown at (R-50). `null` is an absence; anonymous and the service account are refused by raising. Only rows of the verified subject are read.
 		const door = "organizationRequests:getMyOrganizationRequest";
-		const identity = await ctx.auth.getUserIdentity();
-		if (identity === null) throw anonymousRefusal(door);
-		const subject = requireSubjectFromIdentity(identity, { door });
-		const service = await resolveServiceAccount(ctx, subject, door);
-		if (service.ok || service.claimsServiceAccount) throw notAPerson(door);
+		const { subject } = await requirePerson(ctx, door);
 		const latest = await ctx.db
 			.query("organization_requests")
 			.withIndex("by_subject", (q) => q.eq("requesterSubject", subject))
@@ -284,23 +258,13 @@ export const decideOrganizationRequest = mutation({
 			if (caller.subject === undefined) throw anonymousRefusal(door);
 			throw refusalError(caller.refusal);
 		}
-		// A request belongs to no organisation: only the operator organisation,
-		// the fleet-scoped one, decides it.
-		if (!(caller.org.orgKind === "operator")) {
-			throw refusalError(
-				refusal(
-					"RBAC_DENIED",
-					"standing-not-allowed",
-					door,
-					"Only the operator organisation decides a request.",
-				),
-			);
-		}
-		const admin = assertOrgAdmin(caller.principal, caller.org.id, {
+		// A request belongs to no organisation: only an admin of the operator
+		// organisation, the fleet-scoped one, decides it.
+		requireOperatorAdminStanding(caller, {
 			adminRoles: ORG_ADMIN_ROLES,
 			door,
+			toError: refusalError,
 		});
-		if (!admin.ok) throw refusalError(admin.refusal);
 		const { subject } = caller;
 		const request = await ctx.db.get(args.requestId);
 		if (request === null) {
@@ -338,10 +302,11 @@ export const decideOrganizationRequest = mutation({
 			});
 			return null;
 		}
-		const mapping = await lookupOrgMapping(ctx, {
-			clerkOrgId: decision.clerkOrgId,
-		});
-		if (mapping === null) {
+		const target = await readOrganisationById(
+			decision.clerkOrgId,
+			orgByIdLookups(ctx),
+		);
+		if (target.kind === "unknown" || target.kind === "unreadable") {
 			invalid(
 				"ORG_MAPPING_NOT_FOUND",
 				door,
@@ -349,7 +314,7 @@ export const decideOrganizationRequest = mutation({
 				"no organisation is provisioned with this ID; provision it before approving",
 			);
 		}
-		if (!mapping.isActive) {
+		if (target.kind === "inactive") {
 			invalid(
 				"ORG_MAPPING_INACTIVE",
 				door,
@@ -361,7 +326,7 @@ export const decideOrganizationRequest = mutation({
 			...decided,
 			status: "approved",
 			clerkOrgId: decision.clerkOrgId,
-			slug: mapping.clerkOrgSlug,
+			slug: target.label,
 		});
 		return null;
 	},
