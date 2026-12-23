@@ -4,7 +4,7 @@
 // the owner-binding routing rule, so they cannot disagree.
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { lookupOrgMapping } from "./authOrgMapping";
+import { orgMappingRows } from "./authOrgMapping";
 import { fleetOperatorRef } from "./operatorOrg";
 
 export type MappingOrg = {
@@ -36,8 +36,10 @@ export async function mappingOrg(
 		};
 	}
 	if (row.clerkOrgId === undefined) return null;
-	const mapping = await lookupOrgMapping(ctx, { clerkOrgId: row.clerkOrgId });
-	if (mapping === null || !mapping.isActive) return null;
+	// Two rows claiming one ID make the organisation undecidable: not routed.
+	const rows = await orgMappingRows(ctx.db, { clerkOrgId: row.clerkOrgId });
+	const mapping = rows.length === 1 ? rows[0] : undefined;
+	if (mapping === undefined || !mapping.isActive) return null;
 	return {
 		orgSlug: mapping.clerkOrgSlug,
 		clerkOrgId: row.clerkOrgId,

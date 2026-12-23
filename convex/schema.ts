@@ -1323,6 +1323,7 @@ export default defineSchema({
 		.index("by_owner", ["owner"])
 		.index("by_org", ["orgId"])
 		.index("by_clerk_org_id", ["clerkOrgId"])
+		.index("by_clerk_org_id_installation", ["clerkOrgId", "installationId"])
 		.index("by_installation", ["installationId"]),
 
 	// ── businessUnits ─────────────────────────────────────────────────────────
