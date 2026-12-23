@@ -18,6 +18,7 @@ import {
 	type MonitorDropPredicate,
 } from "./errorMonitorHealth";
 import { computeRecurrenceDecision } from "./errorMonitorRecurrence";
+import { ownerOfRepo } from "./githubOwnerBinding";
 import { requireResolvedCaller, withOrgScope } from "./lib/auth";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
 import { mutation, query } from "./lib/functions";
@@ -269,6 +270,45 @@ export const updateCursor = internalMutation({
 			await ctx.db.patch(dep._id, { lastCursor: args.cursor });
 		}
 		return null;
+	},
+});
+
+/**
+ * Corrects the repository name of one monitored deployment (a repository that
+ * moved to another owner). Internal: no client can call it, only a holder of
+ * the deployment's admin key. `addDeployment` is not used for this because it
+ * selects the row by name, rewrites every field and switches the row on.
+ *
+ * The row is selected by its ID and only `githubRepo` is written. The caller
+ * states the repository it expects to replace, so a stale command is refused.
+ */
+export const setDeploymentRepo = internalMutation({
+	args: {
+		deploymentId: v.id("monitoredDeployments"),
+		expectedRepo: v.string(),
+		githubRepo: v.string(),
+	},
+	returns: v.object({ before: v.string(), after: v.string() }),
+	handler: async (ctx, args) => {
+		const door = "errorMonitor:setDeploymentRepo";
+		if (ownerOfRepo(args.githubRepo) === null) {
+			throw new ConvexError(
+				`INVALID_REPO: githubRepo must be "owner/name": ${JSON.stringify({ door, githubRepo: args.githubRepo })}`,
+			);
+		}
+		const dep = await ctx.db.get(args.deploymentId);
+		if (dep === null) {
+			throw new ConvexError(
+				`DEPLOYMENT_NOT_FOUND: no monitored deployment has this ID: ${JSON.stringify({ door, deploymentId: args.deploymentId })}`,
+			);
+		}
+		if (dep.githubRepo !== args.expectedRepo) {
+			throw new ConvexError(
+				`DEPLOYMENT_REPO_MISMATCH: the row does not hold the expected repository, nothing was changed: ${JSON.stringify({ door, deploymentId: args.deploymentId, expectedRepo: args.expectedRepo, currentRepo: dep.githubRepo })}`,
+			);
+		}
+		await ctx.db.patch(dep._id, { githubRepo: args.githubRepo });
+		return { before: dep.githubRepo, after: args.githubRepo };
 	},
 });
 
