@@ -14,6 +14,7 @@ import {
 	sha256Base64Url,
 	sha256Hex,
 } from "../src/auth.js";
+import { declaredSetting, validateSettings } from "../src/settings.js";
 import {
 	authorizeUrl,
 	HARNESS_ENV,
@@ -38,6 +39,7 @@ const REDIRECT = 'https://client.example/callback?a="><script>x</script>';
 const CLIENT_ID = "client-claude";
 const VERIFIER = "authorize-test-verifier-0123456789-0123456789-0123456789";
 const HOSTILE_STATE = '"><script>alert(1)</script>';
+const DASHBOARD = "https://app.dashboard.example/organisations/request";
 const BROWSER_ACCEPT =
 	"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 const JSON_BODY =
@@ -63,6 +65,7 @@ let challenge: string;
 beforeEach(async () => {
 	harness = await installAuthorizeHarness();
 	challenge = await sha256Base64Url(VERIFIER);
+	process.env.AUTHORIZE_DASHBOARD_URL = DASHBOARD;
 	const t = convexTest(schema, modules);
 	_setInternalClientForTest(
 		// biome-ignore lint/suspicious/noExplicitAny: test bridge
@@ -82,6 +85,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	delete process.env.AUTHORIZE_DASHBOARD_URL;
 	harness.restore();
 	_setInternalClientForTest(null);
 });
@@ -113,7 +117,10 @@ async function signedCallbackUrl(): Promise<string> {
 	return signIn.searchParams.get("redirect_url") as string;
 }
 
-async function assertPage(res: Response) {
+async function assertPage(
+	res: Response,
+	dashboardLink: string | null = DASHBOARD,
+) {
 	expect(res.status).toBe(403);
 	expect(res.headers.get("content-type")).toContain("text/html");
 	expect(res.headers.get("cache-control")).toBe("no-store");
@@ -124,8 +131,14 @@ async function assertPage(res: Response) {
 	const html = await res.text();
 	expect(html).toContain("no organisation on VantagePeers Cloud");
 	expect(html).toContain("invitation");
-	const dashboard = new URL(HARNESS_ENV.AUTHORIZE_SIGN_IN_URL).origin;
-	expect(html).toContain(`href="${dashboard}/"`);
+	expect(html).toContain("VantagePeers dashboard");
+	const signIn = new URL(HARNESS_ENV.AUTHORIZE_SIGN_IN_URL).origin;
+	expect(html).not.toContain(signIn);
+	const hrefs = [...html.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+	// The return link to the client, plus the dashboard link only when set.
+	expect(hrefs.filter((h) => !h.startsWith("https://client.example"))).toEqual(
+		dashboardLink === null ? [] : [dashboardLink],
+	);
 	// Nothing the client chose reaches the page unescaped.
 	expect(html).not.toContain("<script");
 	expect(html).not.toContain("<img");
@@ -145,6 +158,51 @@ describe("no organisation: browser navigation", () => {
 
 	it("GET /authorize/callback answers the page", async () => {
 		await assertPage(await get(await signedCallbackUrl(), BROWSER_ACCEPT));
+	});
+});
+
+describe("AUTHORIZE_DASHBOARD_URL", () => {
+	it.each([
+		"http://localhost:3001/request",
+		"http://127.0.0.1:3001/request",
+		"http://[::1]:3001/request",
+	])("set to %s (http on a loopback host): linked", async (value) => {
+		process.env.AUTHORIZE_DASHBOARD_URL = value;
+		await assertPage(await get(url(), BROWSER_ACCEPT), value);
+	});
+
+	it("unset: the page is still shown, without a dashboard link", async () => {
+		delete process.env.AUTHORIZE_DASHBOARD_URL;
+		await assertPage(await get(url(), BROWSER_ACCEPT), null);
+	});
+
+	it.each([
+		"",
+		"   ",
+		"not a url",
+		"/dashboard",
+		"http://dashboard.example",
+		"http://localhost.example",
+		"ftp://dashboard.example",
+		"javascript:alert(1)",
+	])("malformed %j counts as unset", async (value) => {
+		process.env.AUTHORIZE_DASHBOARD_URL = value;
+		await assertPage(await get(url(), BROWSER_ACCEPT), null);
+	});
+
+	it("is optional, not secret, and refuses no start-up", () => {
+		expect(declaredSetting("AUTHORIZE_DASHBOARD_URL")).toMatchObject({
+			required: false,
+			secret: false,
+		});
+		for (const value of [undefined, "", "not a url"]) {
+			expect(
+				validateSettings({
+					CONVEX_URL_INTERNAL: "https://x.convex.cloud",
+					AUTHORIZE_DASHBOARD_URL: value,
+				}).ok,
+			).toBe(true);
+		}
 	});
 });
 
