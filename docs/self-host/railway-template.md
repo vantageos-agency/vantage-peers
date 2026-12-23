@@ -111,6 +111,7 @@ auto-approve (`server-http.ts:668-690`):
 | `PUBLIC_BASE_URL` | a URL with an origin | `authorize.ts:90-91` |
 | `CLERK_SECRET_KEY` | non-empty | `authorize.ts:92-96` |
 | `AUTHORIZE_AUTHORIZED_PARTIES` | optional, comma-separated extra origins | `authorize.ts:106-110` |
+| `AUTHORIZE_DASHBOARD_URL` | optional; https, or http on a loopback host; linked from the no-organisation page, no link when unset or otherwise | `authorize.ts` (`dashboardLink`) |
 
 Optional:
 
@@ -172,6 +173,8 @@ CLERK_DOMAIN=<your Clerk Frontend API domain>
 AUTHORIZE_STATE_SECRET=<32+ characters>
 AUTHORIZE_SIGN_IN_URL=<sign-in page URL>
 AUTHORIZE_CALLBACK_URL=<https://your-domain/authorize/callback>
+# Optional: dashboard page linked from the no-organisation page
+AUTHORIZE_DASHBOARD_URL=<https://your-dashboard-page>
 CLERK_PUBLISHABLE_KEY=<Clerk publishable key>
 ```
 Whether `BEARER_SECRET_MASTER` must also be set in Convex is UNKNOWN: the

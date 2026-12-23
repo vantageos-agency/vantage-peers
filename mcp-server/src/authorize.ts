@@ -969,16 +969,33 @@ function accessDeniedLink(back: ClientReturn, issuer: string): string | null {
 }
 
 /**
+ * The configured dashboard link: https, or http on a loopback host. Anything
+ * else (absent, unparsable, another scheme) counts as unset.
+ */
+function dashboardLink(raw: string | undefined): string | null {
+	if (!raw) return null;
+	try {
+		const url = new URL(raw);
+		const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+		return url.protocol === "https:" || (url.protocol === "http:" && loopback)
+			? url.toString()
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+/**
  * The page a browser gets when the signed-in person has no organisation. Same
- * style, so the same CSP, as the consent page. The dashboard link is the origin
- * of the configured sign-in page.
+ * style, so the same CSP, as the consent page. It links to the configured
+ * dashboard URL only; the sign-in page is Clerk's, not the dashboard.
  */
 export function renderNoOrganisationPage(context: {
-	signInUrl: string;
+	dashboardUrl: string | undefined;
 	issuer: string;
 	clientReturn: ClientReturn | null;
 }): string {
-	const dashboard = originOf(context.signInUrl);
+	const dashboard = dashboardLink(context.dashboardUrl);
 	const denied = context.clientReturn
 		? accessDeniedLink(context.clientReturn, context.issuer)
 		: null;
@@ -997,8 +1014,8 @@ export function renderNoOrganisationPage(context: {
 <p class="brand">VantagePeers</p>
 <h1>No organisation yet</h1>
 <p>This account has no organisation on VantagePeers Cloud.</p>
-<p>Either ask your administrator for an invitation, or request your organisation from the dashboard.</p>
-${dashboard ? `<p><a href="${escapeHtml(`${dashboard}/`)}">Open the dashboard to request your organisation</a></p>` : ""}
+<p>Either ask your administrator for an invitation, or request your organisation from the VantagePeers dashboard.</p>
+${dashboard ? `<p><a href="${escapeHtml(dashboard)}">Open the dashboard to request your organisation</a></p>` : ""}
 ${denied ? `<p class="muted"><a href="${escapeHtml(denied)}">Return to the application without connecting</a></p>` : ""}
 </main>
 </body>
