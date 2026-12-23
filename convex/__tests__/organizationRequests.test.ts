@@ -200,14 +200,107 @@ describe("organizationRequests:requestOrganization", () => {
 		expect(await rows(t)).toEqual([]);
 	});
 
-	test("REFUSED a credential naming an organisation no mapping holds", async () => {
+	// A Clerk organisation the person created themselves, with no mapping row:
+	// unusable here, so they may ask. It grants nothing.
+	test.each([
+		[
+			"ID and slug",
+			{ organizationSlug: "ghost-org", org_id: testClerkOrgId("ghost-org") },
+		],
+		["ID only", { org_id: testClerkOrgId("ghost-org") }],
+	])("SERVED: a Clerk organisation with no mapping row (%s), and still no access", async (_what, claims) => {
 		const t = await world();
+		const who = t.withIdentity({
+			subject: "user_self_made",
+			orgRole: "org:admin",
+			...claims,
+		} as Ident);
+		const id = await who.mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme" },
+		);
+		expect(await rows(t)).toMatchObject([
+			{ _id: id, requesterSubject: "user_self_made", status: "pending" },
+		]);
+		expect(
+			await who.query(api.organizationRequests.getMyOrganizationRequest, {}),
+		).toMatchObject({ status: "pending" });
+		await expect(who.query(api.messages.listMessages, {})).rejects.toThrow(
+			/RBAC_DENIED/,
+		);
+	});
+
+	test("REFUSED a member of a mapped but INACTIVE organisation", async () => {
+		const t = await world();
+		await seedOrg(t, "dormant", "client", false);
 		await expect(
-			inOrg(t, "ghost-org", "org:admin").mutation(
+			inOrg(t, "dormant", "org:admin").mutation(
 				api.organizationRequests.requestOrganization,
 				{ name: "Acme" },
 			),
 		).rejects.toThrow(/RBAC_DENIED/);
+		expect(await rows(t)).toEqual([]);
+	});
+
+	test("REFUSED an organisation ID two mapping rows claim", async () => {
+		const t = await world();
+		await seedOrg(t, "twin", "client");
+		await seedOrg(t, "twin", "client");
+		await expect(
+			inOrg(t, "twin", "org:admin").mutation(
+				api.organizationRequests.requestOrganization,
+				{ name: "Acme" },
+			),
+		).rejects.toThrow(/RBAC_DENIED/);
+		expect(await rows(t)).toEqual([]);
+	});
+
+	const GHOST_ID = testClerkOrgId("ghost-org");
+	test.each([
+		[
+			"an unmapped ID with a mapped organisation's slug",
+			{ org_id: GHOST_ID, organizationSlug: CLIENT },
+		],
+		[
+			"a mapped ID beside an unmapped one",
+			{ org_id: GHOST_ID, organizationId: testClerkOrgId(CLIENT) },
+		],
+		[
+			"two different unmapped IDs",
+			{ org_id: GHOST_ID, orgId: testClerkOrgId("other-ghost") },
+		],
+		[
+			"two different slugs",
+			{ org_id: GHOST_ID, organizationSlug: "a-ghost", org_slug: "b-ghost" },
+		],
+		["a slug with no ID", { organizationSlug: "ghost-org" }],
+		["an ID that is not a Clerk organisation ID", { org_id: "ghost" }],
+		["an empty ID", { org_id: "" }],
+		["a non-string ID", { org_id: 42 }],
+		["an empty slug", { org_id: GHOST_ID, organizationSlug: "" }],
+	])("REFUSED %s", async (_what, claims) => {
+		const t = await world();
+		await expect(
+			t
+				.withIdentity({ subject: "user_odd", ...claims } as unknown as Ident)
+				.mutation(api.organizationRequests.requestOrganization, {
+					name: "Acme",
+				}),
+		).rejects.toThrow(/RBAC_DENIED/);
+		expect(await rows(t)).toEqual([]);
+	});
+
+	test("REFUSED fleet service account carrying an unmapped organisation", async () => {
+		const t = await world();
+		await refusedWith(
+			t
+				.withIdentity({ ...SERVICE_ACCOUNT, org_id: GHOST_ID } as Ident)
+				.mutation(api.organizationRequests.requestOrganization, {
+					name: "Acme",
+				}),
+			"RBAC_DENIED",
+			"not-a-person",
+		);
 		expect(await rows(t)).toEqual([]);
 	});
 
