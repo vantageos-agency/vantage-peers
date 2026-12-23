@@ -204,15 +204,17 @@ describe("organizationRequests:requestOrganization", () => {
 		expect(await rows(t)).toEqual([]);
 	});
 
+	// `messages:listMessages` raises for a caller with no organisation.
+	// (Subscribed reads such as `missions:list` answer that caller `[]`.)
 	test("asking, and being pending, gives access to nothing", async () => {
 		const t = await world();
-		await expect(person(t).query(api.missions.list, {})).rejects.toThrow(
+		await expect(person(t).query(api.messages.listMessages, {})).rejects.toThrow(
 			/RBAC_DENIED/,
 		);
 		await person(t).mutation(api.organizationRequests.requestOrganization, {
 			name: "Acme",
 		});
-		await expect(person(t).query(api.missions.list, {})).rejects.toThrow(
+		await expect(person(t).query(api.messages.listMessages, {})).rejects.toThrow(
 			/RBAC_DENIED/,
 		);
 		expect(
@@ -329,7 +331,7 @@ describe("organizationRequests:decideOrganizationRequest", () => {
 		);
 		expect((await rows(t))[0].status).toBe("approved");
 		// The approval itself grants the person nothing.
-		await expect(person(t).query(api.missions.list, {})).rejects.toThrow(
+		await expect(person(t).query(api.messages.listMessages, {})).rejects.toThrow(
 			/RBAC_DENIED/,
 		);
 	});
