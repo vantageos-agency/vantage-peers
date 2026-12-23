@@ -338,7 +338,14 @@ export const decideOrganizationRequest = mutation({
 			});
 			return null;
 		}
-		const mapping = await orgByIdLookups(ctx).orgById(decision.clerkOrgId);
+		// The one row carrying this permanent ID; two rows are undecidable.
+		const mappings = await ctx.db
+			.query("client_org_mapping")
+			.withIndex("by_clerk_org_id", (q) =>
+				q.eq("clerkOrgId", decision.clerkOrgId),
+			)
+			.take(2);
+		const mapping = mappings.length === 1 ? mappings[0] : null;
 		if (mapping === null) {
 			invalid(
 				"ORG_MAPPING_NOT_FOUND",
@@ -347,7 +354,7 @@ export const decideOrganizationRequest = mutation({
 				"no organisation is provisioned with this ID; provision it before approving",
 			);
 		}
-		if (!mapping.active) {
+		if (!mapping.isActive) {
 			invalid(
 				"ORG_MAPPING_INACTIVE",
 				door,
@@ -359,7 +366,7 @@ export const decideOrganizationRequest = mutation({
 			...decided,
 			status: "approved",
 			clerkOrgId: decision.clerkOrgId,
-			slug: mapping.label,
+			slug: mapping.clerkOrgSlug,
 		});
 		return null;
 	},
