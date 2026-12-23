@@ -25,9 +25,11 @@ The error monitor's log fetch and GitHub filing run as a HOST process on the fab
 When a monitored repository moves to another owner or is renamed, the row's `githubRepo` is corrected with `errorMonitor:setDeploymentRepo`, an internal function. It selects the row by its `_id`, changes only `githubRepo` (the active flag, cursor, URL, key variable and orchestrator stay as they are) and returns `{ before, after }`. A production run is made under a coordinator's token, once the function is deployed:
 
 ```bash
-CONVEX_DEPLOY_KEY=<prod key> npx convex run errorMonitor:setDeploymentRepo \
+vault-run --path /fab1/root-coding-vantage-memory -- bash -c 'CONVEX_DEPLOY_KEY="$CONVEX_DEPLOY_KEY_PROD_VP" npx --no-install convex run errorMonitor:setDeploymentRepo "$1"' _ \
   '{"deploymentId":"<row _id>","expectedRepo":"<owner/name on the row now>","githubRepo":"<new owner/name>"}'
 ```
+
+The key is read from the vault inside the command; it is never typed.
 
 Where `.claude/scripts/convex-prod.sh` exists on the host, `.claude/scripts/convex-prod.sh run errorMonitor:setDeploymentRepo '<json>'` is the guarded way to run it; the function must be on the root-installed allow list first.
 
