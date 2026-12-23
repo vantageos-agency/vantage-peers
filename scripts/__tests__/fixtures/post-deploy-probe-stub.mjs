@@ -28,10 +28,14 @@
 // recurring-delete-noop    delete_recurring_task answers deleted:true but the row stays
 // recurring-no-org-stamp   the recurring row carries no clerkOrgId
 
-import { writeFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const MODE = process.env.STUB_MODE ?? "ok";
+// When set: every tools/call is appended there, one JSON line { name, args }, so
+// mcp-server/test/post-deploy-probe-args.test.ts can hold the probe's calls against
+// the real tool schemas. This stub checks no argument itself.
+const RECORD = process.env.STUB_RECORD;
 const AG = {
 	"bearer-a": {
 		agent: "agentA0000000000000000000000000aa",
@@ -59,6 +63,8 @@ const rows = new Map(); // memoryId -> { slug, content }
 const recurring = new Map(); // recurringTaskId -> { slug, active, assignedTo, createdBy }
 const msgs = new Map(); // messageId -> { slug, from, to, content }
 let seq = 0;
+// 29 characters after a 3-letter prefix: the 32 the real tools ask of an ID.
+const idTail = () => String(++seq).padStart(29, "0");
 
 const text = (t, isError = false) => ({
 	content: [{ type: "text", text: t }],
@@ -67,7 +73,7 @@ const text = (t, isError = false) => ({
 
 function recurringTool(me, name, args) {
 	if (name === "create_recurring_task") {
-		const id = `rec${String(++seq).padStart(4, "0")}`;
+		const id = `rec${idTail()}`;
 		recurring.set(id, {
 			slug: me.slug,
 			active: true,
@@ -152,7 +158,7 @@ function callTool(bearer, name, args) {
 			);
 		}
 		if (ownNs || (otherNs && MODE === "admit-other")) {
-			const id = `mem${String(++seq).padStart(4, "0")}`;
+			const id = `mem${idTail()}`;
 			rows.set(id, { slug: me.slug, content: args.content });
 			return text(JSON.stringify({ memoryId: id, namespace: ns }));
 		}
@@ -207,7 +213,7 @@ function callTool(bearer, name, args) {
 		}
 		if (MODE === "send-second-refused")
 			return text("RBAC_DENIED: recipient not addressable", true);
-		const id = `msg${String(++seq).padStart(4, "0")}`;
+		const id = `msg${idTail()}`;
 		msgs.set(id, { slug: me.slug, from: me.agent, to, content: args.content });
 		return text(
 			JSON.stringify({
@@ -286,6 +292,11 @@ const server = createServer((req, res) => {
 				serverInfo: { name: "stub", version: "0" },
 			};
 		} else if (msg.method === "tools/call") {
+			if (RECORD)
+				appendFileSync(
+					RECORD,
+					`${JSON.stringify({ name: msg.params.name, args: msg.params.arguments ?? {} })}\n`,
+				);
 			result = callTool(bearer, msg.params.name, msg.params.arguments ?? {});
 		} else {
 			result = {};
