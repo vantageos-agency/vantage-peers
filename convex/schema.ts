@@ -2175,6 +2175,29 @@ export default defineSchema({
 	// Seed rows (post-merge, Sigma runs npx convex run):
 	//   acme-hr   → allowedOrchestrators=["orch-a"], scopes=["view-own-tasks","view-own-missions","view-orchestrator-summary"]
 	//   <redacted-client> → allowedOrchestrators=["phi"],    scopes=["view-own-tasks","view-own-missions"]
+	// A person with no organisation asks for one; the operator organisation's
+	// admin decides (convex/organizationRequests.ts). A row grants nothing.
+	// It belongs to no tenant: `clerkOrgId` and `slug` record, on approval, the
+	// organisation that was provisioned for the requester.
+	organization_requests: defineTable({
+		requesterSubject: v.string(), // verified Clerk subject
+		requestedName: v.string(),
+		email: v.optional(v.string()), // verified identity claim only
+		status: v.union(
+			v.literal("pending"),
+			v.literal("approved"),
+			v.literal("refused"),
+		),
+		createdAt: v.number(),
+		decidedAt: v.optional(v.number()),
+		decidedBy: v.optional(v.string()), // operator admin's subject
+		refusalReason: v.optional(v.string()),
+		clerkOrgId: v.optional(v.string()),
+		slug: v.optional(v.string()),
+	})
+		.index("by_subject", ["requesterSubject"])
+		.index("by_status", ["status"]),
+
 	client_org_mapping: defineTable({
 		clerkOrgSlug: v.string(), // "acme-hr"
 		// The permanent Clerk org id (org_...) of this organisation: the SOURCE OF

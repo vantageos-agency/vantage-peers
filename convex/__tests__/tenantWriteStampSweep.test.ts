@@ -535,7 +535,10 @@ const CATALOG =
 const ELSEWHERE =
 	"oauth_person_codes and the durable OKF export tables keep the permanent ID in another column than the one the schema derivation reads.";
 
+const REQUEST =
+	"A pending organisation request belongs to no tenant yet: no organisation exists. The ID is written at approval, from the provisioned mapping.";
 const DECLARED: Declared[] = [
+	{ file: "organizationRequests.ts", fn: "requestOrganization", table: "organization_requests", sites: 1, reason: REQUEST },
 	{ file: "migrations/backfill_seat_memory_org_stamp.ts", fn: "revert", table: "memories", sites: 1, reason: ROLLBACK },
 	{ file: "migrations/clientRowOrgStamp.ts", fn: "clearStamp", table: "diary", sites: 1, reason: ROLLBACK },
 	{ file: "migrations/clientRowOrgStamp.ts", fn: "clearStamp", table: "memories", sites: 1, reason: ROLLBACK },

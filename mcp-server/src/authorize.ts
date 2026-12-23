@@ -676,6 +676,37 @@ export function redirectUriInState(state: string | undefined): string | null {
 	}
 }
 
+/** Where the flow would return the person to the client. */
+export type ClientReturn = { redirectUri: string; state: string | null };
+
+/**
+ * Reads `ru` and `st` out of a signed state blob WITHOUT verifying it. Call it
+ * ONLY after the package verified that state (it refuses "no-organization"
+ * after the signature, the client and the redirect_uri all passed).
+ */
+export function clientReturnInState(
+	state: string | undefined,
+): ClientReturn | null {
+	const redirectUri = redirectUriInState(state);
+	if (!state || redirectUri === null) return null;
+	try {
+		const payload = state.split(".")[0] ?? "";
+		const bytes = Uint8Array.from(
+			atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+			(ch) => ch.charCodeAt(0),
+		);
+		const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+			st?: unknown;
+		};
+		return {
+			redirectUri,
+			state: typeof parsed.st === "string" ? parsed.st : null,
+		};
+	} catch {
+		return null;
+	}
+}
+
 /**
  * Whether Clerk's handshake can run: it needs BOTH the instance secret key and
  * its publishable key. Names only, never values. The first missing name wins
@@ -758,6 +789,7 @@ const PICKER_STYLE = [
 		"color:var(--muted-foreground)}",
 	"h1{margin:0 0 .5rem;font-size:1.25rem;font-weight:600;letter-spacing:-.01em}",
 	"p{margin:0 0 1rem}.muted{color:var(--muted-foreground);font-size:.875rem}",
+	"a{color:inherit;text-underline-offset:2px}",
 	"code{font-family:ui-monospace,'SF Mono',monospace;font-size:.8125rem;background:var(--secondary);" +
 		"padding:.1rem .35rem;border-radius:.375rem}",
 	".alert{border:1px solid var(--warning);border-radius:.5rem;padding:.75rem;color:var(--warning);font-size:.875rem}",
@@ -914,6 +946,60 @@ ${orgs}
 <button type="submit" name="approved" value="false" formnovalidate>Deny</button>
 </p>
 </form>
+</main>
+</body>
+</html>
+`;
+}
+
+/** The link that hands the client `error=access_denied` (RFC 6749 4.1.2.1, `iss` per RFC 9207). */
+function accessDeniedLink(back: ClientReturn, issuer: string): string | null {
+	try {
+		const url = new URL(back.redirectUri);
+		if (["javascript:", "data:", "vbscript:"].includes(url.protocol)) {
+			return null;
+		}
+		url.searchParams.set("error", "access_denied");
+		if (back.state !== null) url.searchParams.set("state", back.state);
+		url.searchParams.set("iss", issuer);
+		return url.toString();
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * The page a browser gets when the signed-in person has no organisation. Same
+ * style, so the same CSP, as the consent page. The dashboard link is the origin
+ * of the configured sign-in page.
+ */
+export function renderNoOrganisationPage(context: {
+	signInUrl: string;
+	issuer: string;
+	clientReturn: ClientReturn | null;
+}): string {
+	const dashboard = originOf(context.signInUrl);
+	const denied = context.clientReturn
+		? accessDeniedLink(context.clientReturn, context.issuer)
+		: null;
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<meta name="color-scheme" content="dark light">
+<title>No organisation - VantagePeers</title>
+<style>${PICKER_STYLE}</style>
+</head>
+<body>
+<main>
+<p class="brand">VantagePeers</p>
+<h1>No organisation yet</h1>
+<p>This account has no organisation on VantagePeers Cloud.</p>
+<p>Either ask your administrator for an invitation, or request your organisation from the dashboard.</p>
+${dashboard ? `<p><a href="${escapeHtml(`${dashboard}/`)}">Open the dashboard to request your organisation</a></p>` : ""}
+${denied ? `<p class="muted"><a href="${escapeHtml(denied)}">Return to the application without connecting</a></p>` : ""}
 </main>
 </body>
 </html>

@@ -1004,6 +1004,73 @@ export async function resolveOperatorAdmin(
 	};
 }
 
+/**
+ * The operator organisation's admin, judged by `resolveOperatorAdmin` (no second
+ * predicate), for a door that creates no organisation. Raises `RBAC_DENIED` with
+ * the verdict's reason; returns the admin's verified subject.
+ */
+export async function requireOperatorAdmin(
+	ctx: QueryCtx | MutationCtx,
+	door: string,
+): Promise<{ subject: string }> {
+	const v = await resolveOperatorAdmin(ctx);
+	if (!v.ok) {
+		throw new ConvexError(
+			`RBAC_DENIED: "${door}" admits an admin of the operator organisation only (${v.reason}) -- ${JSON.stringify({ door, reason: v.reason })}`,
+		);
+	}
+	return { subject: v.subject };
+}
+
+const notAPerson = (door: string): ConvexError<string> =>
+	new ConvexError(
+		`RBAC_DENIED: "${door}" admits a signed-in person only -- ${JSON.stringify({ door, reason: "not-a-person" })}`,
+	);
+
+/**
+ * A signed-in PERSON, whatever their organisation: the verified subject, for a
+ * read of the caller's OWN rows. Anonymous is refused by
+ * `requireResolvedCaller`; the fleet service account is not a person. No
+ * organisation is resolved, so a render mounted before one exists is not crashed.
+ */
+export async function requireSignedInPerson(
+	ctx: QueryCtx | MutationCtx,
+	door: string,
+): Promise<{ subject: string }> {
+	const identity = await ctx.auth.getUserIdentity();
+	if (!identity) {
+		requireResolvedCaller(await withOrgScope(ctx), door);
+		throw notAPerson(door);
+	}
+	const service = await resolveServiceAccount(ctx, identity.subject, door);
+	if (service.ok || service.claimsServiceAccount) throw notAPerson(door);
+	return { subject: identity.subject };
+}
+
+/**
+ * A signed-in person with NO organisation (`scope.refused`). Refuses, by
+ * raising: anonymous, the fleet service account, a member of an organisation,
+ * and (in `withOrgScope`) a credential naming an organisation it cannot prove.
+ * The email is the verified claim, never an argument.
+ */
+export async function requirePersonWithoutOrganisation(
+	ctx: MutationCtx,
+	door: string,
+): Promise<{ subject: string; email?: string }> {
+	const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+	requireResolvedCaller(scope, door);
+	if (!scope.refused) {
+		if (scope.masterSource === "service-account" || scope.serviceTransport) {
+			throw notAPerson(door);
+		}
+		throw new ConvexError(
+			`RBAC_DENIED: "${door}" admits a person with no organisation only -- ${JSON.stringify({ door, reason: "already-in-organisation" })}`,
+		);
+	}
+	const email = (await ctx.auth.getUserIdentity())?.email;
+	return { subject: scope.userId, ...(email ? { email } : {}) };
+}
+
 export async function requireOperatorAdminToCreateOrg(
 	ctx: QueryCtx | MutationCtx,
 	targetOrgSlug: string,
