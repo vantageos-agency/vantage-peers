@@ -18,7 +18,6 @@ import {
 import { refusal } from "@vantageos/cloud-identity/identity-refusal";
 import { ConvexError, type Infer, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
-import { personPrincipalLookups } from "./lib/actingPrincipal";
 import { anonymousRefusal } from "./lib/agentIdentity";
 import {
 	lookupOrgMapping,
@@ -27,7 +26,7 @@ import {
 	resolveOperatorAdmin,
 } from "./lib/auth";
 import { mutation, query } from "./lib/functions";
-import { orgByIdLookups } from "./lib/orgIdLookups";
+import { orgByIdLookups, orgByIdPrincipalLookups } from "./lib/orgIdLookups";
 import { resolveServiceAccount } from "./lib/serviceAccount";
 
 const NAME_MIN = 2;
@@ -101,7 +100,7 @@ export const requestOrganization = mutation({
 			identity,
 			{
 				orgLookups: orgByIdLookups(ctx),
-				principalLookups: personPrincipalLookups(ctx),
+				principalLookups: orgByIdPrincipalLookups(ctx),
 			},
 			{ adminRoles: ORG_ADMIN_ROLES, door },
 		);
@@ -277,7 +276,7 @@ export const decideOrganizationRequest = mutation({
 			await ctx.auth.getUserIdentity(),
 			{
 				orgLookups: orgByIdLookups(ctx),
-				principalLookups: personPrincipalLookups(ctx),
+				principalLookups: orgByIdPrincipalLookups(ctx),
 			},
 			{ adminRoles: ORG_ADMIN_ROLES, door },
 		);
@@ -287,7 +286,8 @@ export const decideOrganizationRequest = mutation({
 		}
 		// A request belongs to no organisation: only the operator organisation,
 		// the fleet-scoped one, decides it.
-		if (caller.org.orgKind !== "operator") {
+		const operatorOrganisation = caller.org.orgKind === "operator";
+		if (!operatorOrganisation) {
 			throw refusalError(
 				refusal(
 					"RBAC_DENIED",
