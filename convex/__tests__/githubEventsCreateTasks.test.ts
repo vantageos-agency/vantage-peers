@@ -746,6 +746,101 @@ describe("pull requests", () => {
 	);
 });
 
+describe("pull requests, per-organisation setting", () => {
+	const ACME_REPO = "elpiarthera/acme-site";
+	const GLOBEX_REPO = "elpiarthera/globex-site";
+
+	const setup = async () => {
+		const t = makeT();
+		await seed(t);
+		await bindRow(t, "elpiarthera", OP);
+		await seedOrgAgents(t, [
+			[ACME, "rev"],
+			[GLOBEX, "rev"],
+		]);
+		for (const [repo, org] of [
+			[ACME_REPO, ACME],
+			[GLOBEX_REPO, GLOBEX],
+		]) {
+			const id = await mapRepo(t, repo, org);
+			await t.run(async (ctx) => ctx.db.patch(id, { reviewer: "rev" }));
+		}
+		return t;
+	};
+	const switchOn = (t: T, slug: string) =>
+		t.mutation(internal.clientOrgMapping.setGithubReviewTasks, {
+			clerkOrgSlug: slug,
+			enabled: true,
+		});
+
+	test("on for A: one task in A, and nothing for B", async () => {
+		const t = await setup();
+		await switchOn(t, ACME);
+		await expectWebhookProcessed(
+			await post(t, "pull_request", pr(ACME_REPO, "opened")),
+		);
+		await expectWebhookProcessed(
+			await post(t, "pull_request", pr(ACME_REPO, "synchronize")),
+		);
+		await expectWebhookProcessed(
+			await post(t, "pull_request", pr(GLOBEX_REPO, "opened")),
+		);
+		const rows = await tasks(t);
+		expect(rows.map((r) => r.clerkOrgId)).toEqual([testClerkOrgId(ACME)]);
+	});
+
+	test("closed: only the mapping's organisation's review task is closed", async () => {
+		const t = await setup();
+		for (const org of [ACME, GLOBEX]) {
+			await t.run(async (ctx) =>
+				ctx.db.insert("tasks", {
+					title: `[Review] ${ACME_REPO} PR #12: feat: x`,
+					assignedTo: "rev",
+					priority: "high",
+					status: "todo",
+					createdBy: "sigma",
+					project: "proj",
+					orgId: org,
+					clerkOrgId: testClerkOrgId(org),
+					reviewPrRepoFullName: ACME_REPO,
+					reviewPrNumber: 12,
+					createdAt: 1,
+					updatedAt: 1,
+				}),
+			);
+		}
+		await expectWebhookProcessed(
+			await post(t, "pull_request", pr(ACME_REPO, "closed", true)),
+		);
+		const rows = await tasks(t);
+		expect(rows.map((r) => [r.orgId, r.status])).toEqual([
+			[ACME, "done"],
+			[GLOBEX, "todo"],
+		]);
+	});
+});
+
+describe("a deactivated organisation", () => {
+	test("its repository is no longer routed", async () => {
+		const t = makeT();
+		await seed(t);
+		await mapRepo(t, CLIENT_REPO, ACME);
+		await bindRow(t, "elpiarthera", OP);
+		await t.run(async (ctx) => {
+			const row = await ctx.db
+				.query("client_org_mapping")
+				.withIndex("by_clerk_slug", (q) => q.eq("clerkOrgSlug", ACME))
+				.unique();
+			if (row) await ctx.db.patch(row._id, { isActive: false });
+		});
+		await expectWebhookShortCircuit(
+			await post(t, "issues", opened(CLIENT_REPO)),
+			"unproven repo mapping",
+		);
+		expect(await tasks(t)).toHaveLength(0);
+	});
+});
+
 describe("add is unchanged for clients", () => {
 	test("a client cannot add a mapping under our owner", async () => {
 		const t = makeT();
