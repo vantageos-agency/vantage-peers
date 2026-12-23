@@ -516,6 +516,7 @@ async function recurringPole(org, other, stamp) {
 		assignedTo: actingName,
 		createdBy: actingName,
 		priority: "low",
+		project: "vantage-peers",
 		cronExpression: RECURRING_CRON,
 	});
 	const id = c.isError ? null : (rowOf(c.text)?.taskId ?? null);
