@@ -286,8 +286,7 @@ export const decideOrganizationRequest = mutation({
 		}
 		// A request belongs to no organisation: only the operator organisation,
 		// the fleet-scoped one, decides it.
-		const operatorOrganisation = caller.org.orgKind === "operator";
-		if (!operatorOrganisation) {
+		if (!(caller.org.orgKind === "operator")) {
 			throw refusalError(
 				refusal(
 					"RBAC_DENIED",
@@ -339,9 +338,7 @@ export const decideOrganizationRequest = mutation({
 			});
 			return null;
 		}
-		const mapping = await lookupOrgMapping(ctx, {
-			clerkOrgId: decision.clerkOrgId,
-		});
+		const mapping = await orgByIdLookups(ctx).orgById(decision.clerkOrgId);
 		if (mapping === null) {
 			invalid(
 				"ORG_MAPPING_NOT_FOUND",
@@ -350,7 +347,7 @@ export const decideOrganizationRequest = mutation({
 				"no organisation is provisioned with this ID; provision it before approving",
 			);
 		}
-		if (!mapping.isActive) {
+		if (!mapping.active) {
 			invalid(
 				"ORG_MAPPING_INACTIVE",
 				door,
@@ -362,7 +359,7 @@ export const decideOrganizationRequest = mutation({
 			...decided,
 			status: "approved",
 			clerkOrgId: decision.clerkOrgId,
-			slug: mapping.clerkOrgSlug,
+			slug: mapping.label,
 		});
 		return null;
 	},
