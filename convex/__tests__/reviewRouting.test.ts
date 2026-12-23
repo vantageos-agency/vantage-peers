@@ -19,6 +19,7 @@ import { internal } from "../_generated/api";
 import { api } from "../_generated/api";
 import schema from "../schema";
 import { expectWebhookProcessed, expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
+import { enableGithubReviewTasks } from "../../tests/lib/githubReviewTasks";
 import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 
 const FILE_LABELS = ["argus", "eta", "omega", "pi", "sigma"];
@@ -104,7 +105,9 @@ afterEach(() => {
 const assigneeOf = (t: T, id: string) =>
 	t.run(async (ctx) => (await ctx.db.get(id as never) as { assignedTo?: string }).assignedTo);
 
-const postPrOpened = (t: T) => {
+const postPrOpened = async (t: T) => {
+	// Review tasks are a per-organisation setting; these poles run with it on.
+	await enableGithubReviewTasks(t);
 	const body = JSON.stringify({
 		action: "opened",
 		pull_request: {

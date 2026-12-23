@@ -611,7 +611,6 @@ const DECLARED: Declared[] = [
 	{ file: "migrations/backfill_task_actor_ids.ts", fn: "run", table: "tasks", sites: 1, reason: ACTOR },
 	{ file: "migrations/backfill_recurring_task_actor_ids.ts", fn: "run", table: "recurringTasks", sites: 1, reason: ACTOR },
 	{ file: "tasks.ts", fn: "createDeployTaskWithDedup", table: "tasks", sites: 2, reason: AUTOMATION },
-	{ file: "tasks.ts", fn: "createOrUpdateReviewTask", table: "tasks", sites: 1, reason: AUTOMATION },
 	{ file: "oauth.ts", fn: "seedDefaultProfiles", table: "oauth_scope_profiles", sites: 1, reason: CATALOG },
 	{ file: "oauth.ts", fn: "seedTestTenantTrio", table: "oauth_scope_profiles", sites: 1, reason: CATALOG },
 	{ file: "oauth.ts", fn: "putPersonCode", table: "oauth_person_codes", sites: 1, reason: ELSEWHERE },

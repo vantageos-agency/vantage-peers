@@ -345,6 +345,7 @@ describe("the repo-mapping audience of a task follows the org ID", () => {
 			await ctx.db.insert("githubOwnerBindings", {
 				owner: "acme",
 				orgId: ACME.slug,
+				clerkOrgId: ACME.id,
 				installationId: 1,
 				accountType: "Organization",
 				githubUserLogin: "gh-acme",

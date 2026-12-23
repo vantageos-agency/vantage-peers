@@ -10,6 +10,7 @@ import { resolve } from "node:path";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { TEST_WEBHOOK_SECRET, signGithubBody } from "../../tests/lib/githubWebhookSignature";
+import { enableGithubReviewTasks } from "../../tests/lib/githubReviewTasks";
 import schema from "../schema";
 import { expectWebhookProcessed, expectWebhookShortCircuit } from "../../tests/lib/webhookResponse";
 
@@ -42,6 +43,7 @@ const seedMapping = async (t: T) => {
 			});
 		}
 	});
+	await enableGithubReviewTasks(t);
 };
 
 const post = (t: T, delivery: string = crypto.randomUUID()) => {
@@ -93,7 +95,7 @@ describe("the strings the helper judges are the strings the route answers", () =
 	test("convex/http.ts still carries the processed body and the two named short-circuits", () => {
 		expect(http).toContain('new Response("OK", { status: 200 })');
 		expect(http).toContain('"OK - unmapped repo"');
-		expect(http.match(/"OK - duplicate delivery"/g)).toHaveLength(2);
+		expect(http.match(/"OK - duplicate delivery"/g)).toHaveLength(1);
 	});
 });
 

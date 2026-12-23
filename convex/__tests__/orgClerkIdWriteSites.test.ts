@@ -125,6 +125,7 @@ async function mapAcmeRepo(t: T) {
 		await ctx.db.insert("githubOwnerBindings", {
 			owner: "acme-gh",
 			orgId: ACME.slug,
+			clerkOrgId: ACME.id,
 			installationId: 1,
 			accountType: "Organization",
 			githubUserLogin: "gh-acme",

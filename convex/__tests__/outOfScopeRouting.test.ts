@@ -62,6 +62,7 @@ async function seed(t: T) {
 			await ctx.db.insert("githubOwnerBindings", {
 				owner: slug,
 				orgId: slug,
+				clerkOrgId: testClerkOrgId(slug),
 				installationId: i + 1,
 				accountType: "Organization",
 				githubUserLogin: `gh-${slug}`,

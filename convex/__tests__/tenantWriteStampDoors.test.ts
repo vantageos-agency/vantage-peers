@@ -484,6 +484,10 @@ describe("webhook, cron and imports", () => {
 		githubUpdatedAt: 1,
 	};
 
+	// The permanent ID of an organisation that has one.
+	const idOf = (orgId: string) =>
+		orgId === NOID ? {} : { clerkOrgId: testClerkOrgId(orgId) as string };
+
 	async function mapRepo(t: T, orgId: string | undefined) {
 		await t.run(async (ctx) => {
 			const [old] = await ctx.db.query("githubRepoMapping").collect();
@@ -495,10 +499,12 @@ describe("webhook, cron and imports", () => {
 				project: "p",
 				active: true,
 				orgId,
+				...idOf(orgId),
 			});
 			await ctx.db.insert("githubOwnerBindings", {
 				owner: "acme-gh",
 				orgId,
+				...idOf(orgId),
 				installationId: 1,
 				accountType: "Organization",
 				githubUserLogin: "x",
@@ -528,7 +534,7 @@ describe("webhook, cron and imports", () => {
 		await mapRepo(u, NOID);
 		await expect(
 			u.mutation(internal.issues.upsertFromGitHub, event),
-		).rejects.toThrow(NOT_FOUND_ID);
+		).rejects.toThrow("MAPPING_UNPROVEN");
 		expect(await rows(u, "issues")).toHaveLength(0);
 	});
 

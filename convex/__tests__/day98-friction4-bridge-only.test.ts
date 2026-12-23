@@ -183,7 +183,7 @@ describe("F4.1 — issue_comment on true issue spawns Bridge task, never T0-T12 
 		expect(bridge.project).toBe("vantage-memory");
 		expect(bridge.status).toBe("todo");
 		expect(bridge.tags).toContain("github");
-		expect(bridge.tags).toContain("irp");
+		expect(bridge.tags).toContain("bridge");
 	});
 
 	it("is idempotent — second comment on same issue does NOT create a second Bridge task when mission exists", async () => {
