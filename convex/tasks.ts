@@ -64,7 +64,6 @@ import { agentLinkAdmits } from "./lib/agentLinks";
 import { mappingIsProven, ownerOfRepo } from "./githubOwnerBinding";
 import {
 	isTaskOfOrg,
-	type MappingOrg,
 	mappingOrg,
 	mappingRowOfRepo,
 	storedRouteAgentId,
