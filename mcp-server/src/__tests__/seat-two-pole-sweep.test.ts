@@ -1796,6 +1796,7 @@ describe("foreign missionId: a task references only a mission of its own tenant"
 		assignedTo: "ivo",
 		priority: "low",
 		createdBy: "mimir",
+		project: "p",
 		missionId,
 	});
 

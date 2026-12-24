@@ -45,7 +45,9 @@ type T = ReturnType<typeof makeT>;
 // The modules this file calls are loaded lazily by convex-test: loaded here, so
 // the first test does not pay for it inside its own time limit.
 beforeAll(async () => {
-	await Promise.all(Object.values(modules).map((load) => load()));
+	await Promise.all(
+		["../tasks.ts", "../schema.ts"].map((file) => modules[file]()),
+	);
 }, 60_000);
 
 beforeEach(() => {
