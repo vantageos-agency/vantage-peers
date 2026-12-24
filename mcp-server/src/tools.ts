@@ -12498,7 +12498,7 @@ EXAMPLE: list_repo_mappings limit=20 fields='lite'.`,
 						limit,
 						...doorClaim("githubOwnerBinding:listBindings", undefined),
 						// This server reads bindings that carry no installationId.
-						includeTokenProven: true,
+						includeProven: true,
 						...(bindingsCursor !== undefined ? { cursor: bindingsCursor } : {}),
 					},
 				);

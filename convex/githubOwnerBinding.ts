@@ -479,7 +479,7 @@ export const listBindings = query({
 		// A binding proven with the backend's token has no installationId. A
 		// reader that predates that shape requires the number, so these rows are
 		// served only to a caller that says it reads them.
-		includeTokenProven: v.optional(v.boolean()),
+		includeProven: v.optional(v.boolean()),
 	},
 	returns: v.object({ items: v.array(bindingView), nextCursor: v.union(v.string(), v.null()) }),
 	handler: async (ctx, args) => {
@@ -507,10 +507,10 @@ export const listBindings = query({
 		if (!hasFleetRead(scope) && orgClerkId === undefined) {
 			return { items: [], nextCursor: null };
 		}
-		// Without `includeTokenProven` the index range starts at the first number:
+		// Without `includeProven` the index range starts at the first number:
 		// a row with no installationId sorts before it and is never read.
 		const bindings = () => ctx.db.query("githubOwnerBindings");
-		const withToken = args.includeTokenProven === true;
+		const withToken = args.includeProven === true;
 		const page = hasFleetRead(scope)
 			? await (withToken
 					? bindings()
