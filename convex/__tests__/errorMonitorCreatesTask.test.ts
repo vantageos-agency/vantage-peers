@@ -8,7 +8,15 @@
  * action (`poll`) and the host poller's ingest mutation (`ingest`).
  */
 import { convexTest } from "convex-test";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+	afterEach,
+	beforeAll,
+	beforeEach,
+	describe,
+	expect,
+	test,
+	vi,
+} from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
@@ -24,6 +32,20 @@ const modules = Object.fromEntries(
 );
 const makeT = () => convexTest(schema, modules);
 type T = ReturnType<typeof makeT>;
+
+// convex-test loads modules lazily: the ones both paths run are loaded here, so
+// the first test does not pay for it inside its own time limit.
+beforeAll(async () => {
+	await Promise.all(
+		[
+			"../errorMonitor.ts",
+			"../errorMonitorActions.ts",
+			"../errorMonitorIngest.ts",
+			"../tasks.ts",
+		].map((file) => modules[file]()),
+	);
+	await makeT().run(async (ctx) => ctx.db.query("tasks").collect());
+}, 60_000);
 
 const DEP = "prod-logs";
 const REPO = "vantageos-agency/vantage-peers";
@@ -154,7 +176,7 @@ async function alreadyOpenCount(t: T) {
 }
 
 describe.each(PATHS)("D1: threshold and dedup (%s path)", (path) => {
-	test("1 task at the threshold, still 1 while open, 2 after it closes and the window rules are met again", async () => {
+	test("1 task at the threshold, still 1 while open, a second at the third occurrence counted after it closes", async () => {
 		const t = makeT();
 		const id = await seed(t);
 		await times(2, t, path, id);
@@ -167,16 +189,17 @@ describe.each(PATHS)("D1: threshold and dedup (%s path)", (path) => {
 		const [first] = await tasks(t);
 		await setStatus(t, first._id, "done");
 		vi.setSystemTime(NOW + 25 * HOUR);
-		// The first occurrence after the gap only arms the measurement window.
+		// Counted from the closing: two new occurrences are below the threshold.
 		await times(2, t, path, id);
 		expect(await tasks(t)).toHaveLength(1);
+		// The third raises; 24h+ after the closing, it is titled RECURRING.
 		await times(1, t, path, id);
 		const all = await tasks(t);
 		expect(all).toHaveLength(2);
 		const second = all.find((x) => x._id !== first._id);
 		expect(second?.title).toContain("[RECURRING 24h+");
 		expect((await rows(t))[0].taskId).toBe(second?._id);
-		// The gap is consumed by that one task.
+		// One task only: later occurrences find it open.
 		await times(4, t, path, id);
 		expect(await tasks(t)).toHaveLength(2);
 	});
