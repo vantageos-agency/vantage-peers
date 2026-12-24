@@ -185,10 +185,7 @@ export const pollDeploymentLogs = internalAction({
 					deployment: args.deploymentName,
 					functionName,
 					errorMessage: errorMessage.slice(0, 500),
-					stackTrace: (Array.isArray(logLines)
-						? logLines.join("\n")
-						: String(logLines)
-					).slice(0, 2000),
+					stackTrace: storedStackTrace(logLines),
 					githubRepo: args.githubRepo,
 					orchestrator: args.orchestrator,
 				});
