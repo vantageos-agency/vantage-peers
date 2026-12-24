@@ -1,11 +1,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
-// errorMonitorIssueShape — the PUBLIC issue carries shape only
+// errorMonitorIssueShape — an error leaves the private log as shape only
 // ─────────────────────────────────────────────────────────────────────────────
-// Operator ruling (2026-11-28, via Pi): the GitHub issue is the trigger of the
-// repair loop and it is filed on a PUBLIC repository. Its title and body name
-// only: the function(s), the error CLASS (and a code prefix such as
-// RBAC_DENIED), the deployment, first/last seen, the count and the repo
-// file:line of the throw.
+// The monitor writes its TASK from this shape, and the issues filed before on a
+// PUBLIC repository are redacted to it. Title and body name only: the
+// function(s), the error CLASS (and a code prefix such as RBAC_DENIED), the
+// deployment, first/last seen, the count and the repo file:line of the throw.
 //
 // Everything else a raw error carries — the message sentence, "Path:" /
 // "Value:" argument echoes, row contents, ids, stack message lines, emails,
@@ -14,7 +13,7 @@
 // The shaping is an ALLOW-LIST: each output field is built from a value that
 // matched a closed pattern. Text that matches no pattern is dropped, never
 // echoed. Pure module: no Convex imports, so it is unit-testable and shared by
-// the issue filer and by the redaction of already-filed issues.
+// the task writer and by the redaction of already-filed issues.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { knownErrorCode } from "./lib/knownErrorCodes";
@@ -140,7 +139,7 @@ function isoOrNull(ms: number | undefined): string | null {
 	return new Date(ms).toISOString();
 }
 
-/** The one place a public issue title and body are built. */
+/** The one place an error title and body are built. */
 export function shapeIssue(input: ShapeInput): ShapedIssue {
 	const cls = classifyError(input.errorMessage);
 	const site = extractThrowSite(input.errorMessage, input.stackTrace);
@@ -170,7 +169,7 @@ export function shapeIssue(input: ShapeInput): ShapedIssue {
 	}
 	lines.push(
 		"",
-		"The error message, arguments and stack are withheld from this public issue by design. The full record is kept in the private error log.",
+		"The error message, arguments and stack are withheld here by design. The full record is kept in the private error log.",
 	);
 	if (input.footer && SAFE_FOOTER_RE.test(input.footer)) {
 		lines.push("", "---", input.footer);

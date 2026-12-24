@@ -73,7 +73,7 @@ export type MonitorDropPredicate =
 	| "filter-log-only"
 	| "working-refusal"
 	| "issue-transient-skipped"
-	| "issue-comment-instead-of-file"
+	| "task-already-open"
 	| "webhook-no-repo"
 	| "webhook-unmapped-repo"
 	| "webhook-repo-out-of-scope"

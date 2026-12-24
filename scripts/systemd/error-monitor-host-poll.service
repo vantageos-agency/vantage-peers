@@ -4,14 +4,11 @@
 # the operator decides to switch the prod monitor over (see
 # runbooks/error-monitor-host-poll.md). Applies to: VantagePeers Cloud.
 #
-# Credentials: the two vault folders are read by `infisical run` under the
-# host's machine identity (credentials-come-from-infisical.md; exact login and
-# commands in the runbook `infisical-secrets`). Nothing here holds a value:
+# Credential: one vault folder, read by `infisical run` under the host's machine
+# identity (credentials-come-from-infisical.md; exact login and commands in the
+# runbook `infisical-secrets`). Nothing here holds a value:
 #   /fab1/root-coding-vantage-memory  -> CONVEX_DEPLOY_KEY_PROD_VP
-#   /code-vantageos/home-elpi         -> GITHUB_TOKEN
-# The two `infisical run` calls are nested: the outer one injects the deploy
-# key, the inner one adds the GitHub token, then the script runs with both as
-# environment variables only (never argv, never a file).
+# The script gets it as an environment variable only (never argv, never a file).
 #
 # Replace <ma-fabrique project id> with the project id and <monitoredDeployments row id>
 # with the `_id` of the prod row (configuration, not a credential); the machine-identity
@@ -25,6 +22,6 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=/root/coding/vantage-memory
 EnvironmentFile=%h/.config/vantage-error-monitor/identity.env
-ExecStart=/usr/bin/infisical run --projectId=<ma-fabrique project id> --env=prod --path=/fab1/root-coding-vantage-memory -- /usr/bin/infisical run --projectId=<ma-fabrique project id> --env=prod --path=/code-vantageos/home-elpi -- /usr/bin/node scripts/error-monitor-host-poll.mjs --row-id <monitoredDeployments row id>
+ExecStart=/usr/bin/infisical run --projectId=<ma-fabrique project id> --env=prod --path=/fab1/root-coding-vantage-memory -- /usr/bin/node scripts/error-monitor-host-poll.mjs --row-id <monitoredDeployments row id>
 # Exit 1 = a recorded failure (codes on stderr, journalctl --user -u error-monitor-host-poll).
 TimeoutStartSec=300

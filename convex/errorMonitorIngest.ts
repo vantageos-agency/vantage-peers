@@ -1,44 +1,33 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // errorMonitorIngest -- the backend half of the HOST error-monitor poller
 // ─────────────────────────────────────────────────────────────────────────────
-// Operator ruling (Pi, 2026-11-29): the log fetch and the GitHub filing leave
-// the backend and run as a host process (`scripts/error-monitor-host-poll.mjs`)
-// under `infisical run`; the production environment carries neither
-// credential. What stays here is the bookkeeping, as INTERNAL functions only
-// (no public door):
+// Operator ruling (Pi, 2026-11-29): the log fetch leaves the backend and runs
+// as a host process (`scripts/error-monitor-host-poll.mjs`) under
+// `infisical run`; the production environment carries no log credential. What
+// stays here is the bookkeeping, as INTERNAL functions only (no public door):
 //
 //   ingestPolled   entries the host fetched -> the same processing the
 //                  in-backend poll action does (filters, grouping, thresholds,
-//                  dedup, loud-failure records, cursor), returning the
-//                  shape-only issue CANDIDATES the host must file.
-//   linking        the host records a filed issue with the existing
-//                  `errorMonitor:linkIssue`; nothing new is needed.
+//                  dedup, task, loud-failure records, cursor), returning
+//                  counts only.
 //
 // The in-backend path (`pollDeploymentLogs`, rows with active=true) is
 // unchanged; grouping and the per-group decision are shared through
-// `errorMonitorPollPlan.ts`, the upsert through `upsertErrorCore`.
+// `errorMonitorPollPlan.ts`, the upsert and the task through `upsertErrorCore`.
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation, type MutationCtx } from "./_generated/server";
-import {
-	RECURRING_ESCALATION_TITLE_PREFIX,
-	upsertErrorCore,
-} from "./errorMonitor";
+import { upsertErrorCore } from "./errorMonitor";
 import { isDeployWindowActive } from "./errorMonitorDeployWindow";
-import {
-	deserializeRule,
-	type FilterRule,
-	isTransientErrorMessage,
-} from "./errorMonitorFilters";
+import { deserializeRule, type FilterRule } from "./errorMonitorFilters";
 import {
 	recordMonitorDropInMutation,
 	reportMonitorFailure,
 	skipPredicate,
 } from "./errorMonitorHealth";
-import { shapeIssue } from "./errorMonitorIssueShape";
 import { isKillSwitchActive } from "./errorMonitorKillSwitch";
 import { planFailureGroups, storedStackTrace } from "./errorMonitorPollPlan";
 
@@ -52,33 +41,14 @@ const polledEntryValidator = v.object({
 	timestamp: v.optional(v.number()),
 });
 
-const candidateValidator = v.object({
-	errorId: v.id("errorLogs"),
-	githubRepo: v.string(),
-	title: v.string(),
-	body: v.string(),
-	labels: v.array(v.string()),
-	count: v.number(),
-	recurringEscalation: v.boolean(),
-	// Set when the row already names an issue: the host checks it is still
-	// open and comments on it instead of filing a duplicate.
-	existingIssueNumber: v.optional(v.number()),
+const countsValidator = v.object({
+	tasksCreated: v.number(),
+	tasksAlreadyOpen: v.number(),
+	// Stops recorded as monitor failures during this batch.
+	failed: v.number(),
 });
 
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
 type PolledEntry = Infer<typeof polledEntryValidator>;
-
-interface IssueCandidate {
-	errorId: Id<"errorLogs">;
-	githubRepo: string;
-	title: string;
-	body: string;
-	labels: string[];
-	count: number;
-	recurringEscalation: boolean;
-	existingIssueNumber?: number;
-}
 
 export const ingestPolled = internalMutation({
 	args: {
@@ -90,17 +60,14 @@ export const ingestPolled = internalMutation({
 		// records the recovery marker. Earlier batches only process entries.
 		cursor: v.optional(v.number()),
 	},
-	returns: v.object({
-		candidates: v.array(candidateValidator),
-		failed: v.boolean(),
-	}),
+	returns: countsValidator,
 	handler: async (ctx, args) => {
 		const deployment = await ctx.db.get(args.deploymentId);
 		if (deployment === null) {
 			console.error(
 				"[ErrorMonitor] FAILURE DEPLOYMENT_ROW_MISSING stage=poll:row",
 			);
-			return { candidates: [], failed: true };
+			return { tasksCreated: 0, tasksAlreadyOpen: 0, failed: 1 };
 		}
 		return await ingestForDeployment(ctx, deployment._id, {
 			deploymentName: deployment.name,
@@ -122,10 +89,12 @@ async function ingestForDeployment(
 		entries: PolledEntry[];
 		cursor: number | undefined;
 	},
-): Promise<{ candidates: IssueCandidate[]; failed: boolean }> {
-	let failed = false;
+): Promise<Infer<typeof countsValidator>> {
+	let failed = 0;
+	let tasksCreated = 0;
+	let tasksAlreadyOpen = 0;
 	const report = async (stage: string, code: string): Promise<void> => {
-		failed = true;
+		failed += 1;
 		await reportMonitorFailure(ctx, {
 			deployment: args.deploymentName,
 			stage,
@@ -137,7 +106,7 @@ async function ingestForDeployment(
 	// cursor stays, so the window is read again once the switch is off.
 	if (isKillSwitchActive()) {
 		await report("poll:kill-switch", "KILL_SWITCH_ACTIVE");
-		return { candidates: [], failed };
+		return { tasksCreated, tasksAlreadyOpen, failed };
 	}
 
 	const rawRules = await ctx.runQuery(
@@ -147,7 +116,6 @@ async function ingestForDeployment(
 	const filterRules: FilterRule[] = rawRules.map(deserializeRule);
 
 	let deployWindowSuppressed = false;
-	const candidates: IssueCandidate[] = [];
 
 	for (const plan of planFailureGroups(args.entries, filterRules)) {
 		const { hash, functionName, errorMessage, logLines, action } = plan;
@@ -192,69 +160,19 @@ async function ingestForDeployment(
 			continue;
 		}
 
-		// What the row stores is also what the issue is shaped from, exactly as
-		// the scheduled `createGitHubIssue` receives it.
-		const storedMessage = errorMessage.slice(0, 500);
-		const storedStack = storedStackTrace(logLines);
-		const { errorId, issue } = await upsertErrorCore(ctx, {
+		const outcome = await upsertErrorCore(ctx, {
 			hash,
 			deployment: args.deploymentName,
 			functionName,
-			errorMessage: storedMessage,
-			stackTrace: storedStack,
+			errorMessage: errorMessage.slice(0, 500),
+			stackTrace: storedStackTrace(logLines),
 			githubRepo: args.githubRepo,
 			orchestrator: args.orchestrator,
 		});
-		if (!issue) continue;
-
-		// The guards `createGitHubIssue` applies before it files.
-		if (isTransientErrorMessage(storedMessage)) {
-			console.log(
-				`[ingestPolled] Skipped -- transient retry-class error in ${functionName} on ${args.deploymentName}.`,
-			);
-			await recordMonitorDropInMutation(ctx.db, {
-				deployment: args.deploymentName,
-				predicate: "issue-transient-skipped",
-			});
-			continue;
-		}
-		if (!REPO_RE.test(args.githubRepo)) {
-			await report("issue:repo", "GITHUB_REPO_INVALID");
-			continue;
-		}
-		const row = await ctx.db.get(errorId);
-		if (row === null) {
-			await report("issue:row", "ERRORLOG_ROW_MISSING");
-			continue;
-		}
-		const now = new Date();
-		// SHAPE ONLY on the public issue: the raw message and stack stay in
-		// the private errorLogs row.
-		const shaped = shapeIssue({
-			functionNames: functionName.split(", "),
-			errorMessage: storedMessage,
-			stackTrace: storedStack,
-			deployment: args.deploymentName,
-			firstSeen: row.firstSeen,
-			lastSeen: row.lastSeen,
-			count: row.count,
-			titlePrefix: issue.recurringEscalation
-				? RECURRING_ESCALATION_TITLE_PREFIX
-				: undefined,
-			footer: `*Auto-created by VantagePeers Error Monitor. Orchestrator: ${args.orchestrator.charAt(0).toUpperCase() + args.orchestrator.slice(1)} — VantageOS Team | ${now.toISOString().split("T")[0]}*`,
-		});
-		candidates.push({
-			errorId,
-			githubRepo: args.githubRepo,
-			title: shaped.title,
-			body: shaped.body,
-			labels: issue.recurringEscalation
-				? ["bug", "auto-detected", "recurring-24h"]
-				: ["bug", "auto-detected"],
-			count: row.count,
-			recurringEscalation: issue.recurringEscalation,
-			existingIssueNumber: row.issueNumber,
-		});
+		if (outcome === "created") tasksCreated += 1;
+		if (outcome === "already-open") tasksAlreadyOpen += 1;
+		// Recorded by the task writer; the poll is not clean.
+		if (outcome === "suppressed") failed += 1;
 	}
 
 	if (deployWindowSuppressed) {
@@ -267,12 +185,12 @@ async function ingestForDeployment(
 		} else {
 			await ctx.db.patch(deploymentId, { lastCursor: args.cursor });
 		}
-		if (!failed) {
+		if (failed === 0) {
 			await ctx.runMutation(internal.errorMonitor.recordPollOk, {
 				deployment: args.deploymentName,
 			});
 		}
 	}
 
-	return { candidates, failed };
+	return { tasksCreated, tasksAlreadyOpen, failed };
 }

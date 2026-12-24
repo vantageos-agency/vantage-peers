@@ -19,8 +19,8 @@
 // FIX PRINCIPLE (non-negotiable): "we could not measure recurrence" and
 // "this has been recurring for 24h" must never produce the same label. The
 // RECURRING label is only ever emitted once recurrence is REALLY measured:
-//   - a prior GitHub issue must be genuinely attested (issueCreated AND a
-//     concrete issueNumber — not just a boolean flag)
+//   - a prior raise must be genuinely attested (issueCreated AND a concrete
+//     task ID, or the issue number of an older row — not just a boolean flag)
 //   - the 24h gap must be real (measured against lastSeen)
 //   - AND, critically, once the 24h-gap condition is observed we ARM a fresh
 //     measurement baseline (`reRaiseBaselineCount`) instead of firing
@@ -49,8 +49,10 @@ export interface RecurrenceDecisionInput {
 	newCount: number;
 	/** Whether the existing row currently has `issueCreated === true`. */
 	existingIssueCreated: boolean;
-	/** Whether the existing row has a concrete, attested GitHub issue number. */
+	/** The GitHub issue number of a row raised before tasks replaced issues. */
 	existingIssueNumber: number | undefined;
+	/** The task written for the existing row, if any: attests a prior raise too. */
+	existingTaskId?: string;
 	/**
 	 * Baseline count recorded the moment a re-raise measurement window was
 	 * armed (i.e. the `count` value AT arm time). `undefined` when no
@@ -77,7 +79,7 @@ export interface RecurrenceDecisionOutput {
 	 * condition allowed to produce the RECURRING label.
 	 */
 	isMeasuredReRaise: boolean;
-	/** Whether a createGitHubIssue should be scheduled at all (fresh or measured-recurring). */
+	/** Whether the error is due to be raised at all (fresh or measured-recurring). */
 	shouldCreateIssue: boolean;
 }
 
@@ -91,7 +93,8 @@ export function computeRecurrenceDecision(
 	input: RecurrenceDecisionInput,
 ): RecurrenceDecisionOutput {
 	const hasAttestedPriorIssue =
-		input.existingIssueCreated === true && input.existingIssueNumber != null;
+		input.existingIssueCreated === true &&
+		(input.existingIssueNumber != null || input.existingTaskId != null);
 	const gapExceeded =
 		input.now - input.previousLastSeen >= input.reraiseWindowMs;
 

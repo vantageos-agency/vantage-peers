@@ -1,0 +1,131 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// errorMonitorTask -- a raised error becomes a TASK, never a GitHub issue
+// ─────────────────────────────────────────────────────────────────────────────
+// Operator ruling (Pi, task k173pkvdab0cbnxv3fj1eapq298mp2xe): the repository
+// is public, so no text of a production error leaves for GitHub. The one writer
+// below is reached from `upsertErrorCore`, so both ways a log batch arrives
+// (the in-backend poll and the host poller) write in the same transaction as
+// the errorLogs row.
+//
+// The task carries the SHAPE only (errorMonitorIssueShape); the raw message and
+// stack stay in the private errorLogs row, named by its ID.
+// ─────────────────────────────────────────────────────────────────────────────
+
+import type { Id } from "./_generated/dataModel";
+import type { MutationCtx } from "./_generated/server";
+import { isDeployWindowActive } from "./errorMonitorDeployWindow";
+import { isTransientErrorMessage } from "./errorMonitorFilters";
+import {
+	recordMonitorDropInMutation,
+	reportMonitorFailure,
+} from "./errorMonitorHealth";
+import { shapeIssue } from "./errorMonitorIssueShape";
+import { isKillSwitchActive } from "./errorMonitorKillSwitch";
+import { trimmedProjectOrNull } from "./lib/taskProject";
+import { mappingRowOfRepo } from "./lib/webhookOrg";
+import { insertFleetAutomationTask } from "./tasks";
+
+/**
+ * `not-due`: below the threshold or already raised. `created` / `already-open`:
+ * what happened to a due raise. `transient`: dropped and counted. `suppressed`:
+ * stopped by the kill switch or a deploy window, and recorded as a failure.
+ */
+export type ErrorTaskOutcome =
+	| "not-due"
+	| "created"
+	| "already-open"
+	| "transient"
+	| "suppressed";
+
+const OPEN_STATUSES: ReadonlySet<string> = new Set([
+	"todo",
+	"in_progress",
+	"blocked",
+	"review",
+	"parked",
+]);
+
+export async function fileErrorTask(
+	ctx: MutationCtx,
+	args: {
+		errorId: Id<"errorLogs">;
+		orchestrator: string;
+		titlePrefix: string | undefined;
+	},
+): Promise<ErrorTaskOutcome> {
+	const row = await ctx.db.get(args.errorId);
+	if (row === null) return "not-due";
+	const deployment = row.deployment;
+
+	if (isKillSwitchActive()) {
+		await reportMonitorFailure(ctx, {
+			deployment,
+			stage: "task:kill-switch",
+			code: "KILL_SWITCH_ACTIVE",
+		});
+		return "suppressed";
+	}
+	if (isDeployWindowActive(Date.now())) {
+		await reportMonitorFailure(ctx, {
+			deployment,
+			stage: "task:deploy-window",
+			code: "DEPLOY_WINDOW_SUPPRESSED",
+		});
+		return "suppressed";
+	}
+	// A "Server Error + Request ID" envelope that succeeded on the caller's
+	// immediate retry never creates work (issue #632).
+	if (isTransientErrorMessage(row.errorMessage)) {
+		await recordMonitorDropInMutation(ctx.db, {
+			deployment,
+			predicate: "issue-transient-skipped",
+		});
+		return "transient";
+	}
+	if (row.taskId !== undefined) {
+		const linked = await ctx.db.get(row.taskId);
+		if (linked !== null && OPEN_STATUSES.has(linked.status)) {
+			await recordMonitorDropInMutation(ctx.db, {
+				deployment,
+				predicate: "task-already-open",
+			});
+			return "already-open";
+		}
+	}
+
+	const shaped = shapeIssue({
+		functionNames: row.functionName.split(", "),
+		errorMessage: row.errorMessage,
+		stackTrace: row.stackTrace ?? "",
+		deployment,
+		firstSeen: row.firstSeen,
+		lastSeen: row.lastSeen,
+		count: row.count,
+		titlePrefix: args.titlePrefix,
+	});
+
+	// The project (billing line) is read from existing data: the repository's
+	// mapping row, else the repository's name, else the deployment's name.
+	const repo = row.githubRepo ?? "";
+	const mapping = await mappingRowOfRepo(ctx, repo);
+	const project =
+		trimmedProjectOrNull(mapping?.project) ??
+		trimmedProjectOrNull(repo.split("/")[1]) ??
+		deployment;
+
+	const taskId = await insertFleetAutomationTask(ctx, {
+		title: shaped.title,
+		description: `${shaped.body}
+
+**Error log ID:** ${args.errorId}
+Open the full record with the get_error tool.`,
+		project,
+		tags: ["auto-detected"],
+		assignedTo: args.orchestrator,
+		priority: "high",
+		status: "todo",
+		createdBy: "system",
+	});
+	await ctx.db.patch(args.errorId, { taskId, issueCreated: true });
+	return "created";
+}

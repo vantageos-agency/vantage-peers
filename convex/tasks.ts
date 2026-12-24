@@ -128,7 +128,11 @@ import {
 } from "./lib/taskQueue";
 import { loadAgentOfPrincipalOrg, resolveSessionCaller } from "./lib/agentIdentity";
 import { orgByIdLookups, orgByIdPrincipalLookups, serviceAccountIdentityLookups } from "./lib/orgIdLookups";
-import { fleetOperatorRef, fleetWriteClerkOrgId } from "./lib/operatorOrg";
+import {
+	fleetOperatorRef,
+	fleetWriteClerkOrgId,
+	operatorClerkOrgId,
+} from "./lib/operatorOrg";
 import { orgRefOfRow } from "./lib/authOrgMapping";
 import {
 	closeSegmentsForCompletion,
@@ -1245,6 +1249,24 @@ export const create = mutation({
 		);
 	},
 });
+
+// A task the system writes for the fleet itself, with no caller and no
+// repository mapping to prove (the error monitor, errorMonitorTask.ts). Fleet
+// row: no organisation slug, the operator organisation's permanent ID, the
+// server-only "automation-webhook" origin (never billing-exempt).
+export async function insertFleetAutomationTask(
+	ctx: MutationCtx,
+	args: CreateTaskArgs,
+): Promise<Id<"tasks">> {
+	return await insertTask(
+		ctx,
+		args,
+		undefined,
+		"automation-webhook",
+		undefined,
+		await operatorClerkOrgId(ctx.db),
+	);
+}
 
 // Internal-only mirror of `create`, used exclusively by convex/http.ts's
 // GitHub webhook handler (HMAC-signature-verified, not Clerk-identity

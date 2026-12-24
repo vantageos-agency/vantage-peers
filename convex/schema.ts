@@ -1973,14 +1973,15 @@ export default defineSchema({
 	// hash = simpleHash(functionName + ":" + errorMessage) for deduplication.
 	//
 	// Anti-flood additions (Day 76):
-	//   issueCreated   — true once the GH issue + IRP mission have been created.
-	//                    Prevents re-triggering if the errorLog is touched again.
+	//   issueCreated   — true once the error group has been raised (a task, or a
+	//                    GitHub issue on older rows).
+	//                    Prevents re-raising if the errorLog is touched again.
 	//   irpMissionId   — ID of the auto-IRP mission spawned for this error, so
 	//                    the auto-resolver can cascade-close it.
 	//   autoResolved   — true once the auto-resolver has closed the mission.
 	//                    Prevents the resolver from double-processing.
-	//   recurrenceThreshold — overrides the deployment-level default; the GH issue
-	//                    is NOT created until count >= this value.
+	//   recurrenceThreshold — overrides the deployment-level default; no task
+	//                    is written until count >= this value.
 	errorLogs: defineTable({
 		hash: v.string(),
 		deployment: v.string(),
@@ -1993,7 +1994,12 @@ export default defineSchema({
 		issueNumber: v.optional(v.number()),
 		githubRepo: v.optional(v.string()),
 		// Day 76 anti-flood fields
+		// True once the error group has been raised: a task, or a GitHub issue
+		// on rows older than the task writer.
 		issueCreated: v.optional(v.boolean()),
+		// The task written for this error group; a new one is written only once
+		// this one is closed or gone (errorMonitorTask.ts).
+		taskId: v.optional(v.id("tasks")),
 		irpMissionId: v.optional(v.id("missions")),
 		autoResolved: v.optional(v.boolean()),
 		recurrenceThreshold: v.optional(v.number()),

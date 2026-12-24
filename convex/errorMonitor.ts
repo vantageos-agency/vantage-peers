@@ -18,6 +18,7 @@ import {
 	type MonitorDropPredicate,
 } from "./errorMonitorHealth";
 import { computeRecurrenceDecision } from "./errorMonitorRecurrence";
+import { type ErrorTaskOutcome, fileErrorTask } from "./errorMonitorTask";
 import { ownerOfRepo } from "./githubOwnerBinding";
 import { requireResolvedCaller, withOrgScope } from "./lib/auth";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
@@ -69,8 +70,8 @@ async function requireMasterScope(ctx: Parameters<typeof withOrgScope>[0]) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Default number of recurrences required before a GitHub issue + IRP mission
- * is created for a detected error. This prevents transient one-shot errors
+ * Default number of recurrences required before a task is written for a
+ * detected error. This prevents transient one-shot errors
  * (schema migrations, brief network blips, warmup spikes) from flooding the
  * fleet queue.
  *
@@ -93,24 +94,23 @@ export const AUTO_RESOLVE_QUIET_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours —
  *
  * When an errorLog row is hit AGAIN after this many ms have elapsed since
  * the previous `lastSeen`, AND the row already has `issueCreated=true`, the
- * upsert path re-arms the issue-creation gate and schedules a NEW
- * createGitHubIssue with `recurringEscalation=true`. The resulting mission
- * is tagged `[RECURRING 24h+ — root cause not fixed]` so the orchestrator
- * recognises it as an escalation, not a fresh report.
+ * upsert path re-arms the gate and, once the recurrence is measured, writes a
+ * NEW task titled `[RECURRING 24h+ — root cause not fixed]` so the
+ * orchestrator reads it as an escalation, not a fresh report.
  *
  * Within this window, the existing `issueCreated` guard suppresses any
- * duplicate scheduling — that is the "cross-tick dedup" behaviour we are
- * preserving (and now have explicit test coverage for in
- * convex/__tests__/auto-irp-dedup-tuple.test.ts).
+ * duplicate (covered by convex/__tests__/auto-irp-dedup-tuple.test.ts).
+ *
+ * `issueCreated` keeps its historical name: it means "this error group has
+ * been raised" (a task today, a GitHub issue on older rows).
  *
  * Reference: fix-pattern m97cw4xf93qxgf3gg1f46fz4eh87xgfp.
  */
 export const AUTO_IRP_24H_RERAISE_WINDOW_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 /**
- * Mission title prefix applied when `createGitHubIssue` is fired with
- * `recurringEscalation=true`. Surfaced verbatim so downstream parsers
- * (orchestrator dashboards, regex routers) can grep for this string.
+ * Task title prefix of a measured 24h+ re-raise. Surfaced verbatim so
+ * downstream parsers (orchestrator dashboards, regex routers) can grep for it.
  */
 export const RECURRING_ESCALATION_TITLE_PREFIX =
 	"[RECURRING 24h+ — root cause not fixed]";
@@ -131,25 +131,15 @@ export interface UpsertErrorArgs {
 }
 
 /**
- * What an upsert decided about the GitHub issue: `null` = none is due,
- * otherwise one is, and `recurringEscalation` says whether it is the 24h+
- * escalation. Who FILES it is the caller's choice: `upsertError` schedules the
- * in-Convex action, `errorMonitorIngest:ingestPolled` hands it to the host.
- */
-export interface UpsertIssueDecision {
-	errorId: Id<"errorLogs">;
-	issue: { recurringEscalation: boolean } | null;
-}
-
-/**
  * The bookkeeping of one detected error group: insert the row, or bump its
- * count and decide (threshold, dedup, measured re-raise) whether an issue is
- * due. Shared by both ways a batch of log entries reaches the monitor.
+ * count and decide (threshold, dedup, measured re-raise) whether it is raised.
+ * When it is, the task is written here, in the same transaction as the row.
+ * Shared by both ways a batch of log entries reaches the monitor.
  */
 export async function upsertErrorCore(
 	ctx: MutationCtx,
 	args: UpsertErrorArgs,
-): Promise<UpsertIssueDecision> {
+): Promise<ErrorTaskOutcome> {
 	const existing = await ctx.db
 		.query("errorLogs")
 		.withIndex("by_hash", (q) => q.eq("hash", args.hash))
@@ -173,6 +163,7 @@ export async function upsertErrorCore(
 			newCount,
 			existingIssueCreated: existing.issueCreated === true,
 			existingIssueNumber: existing.issueNumber,
+			existingTaskId: existing.taskId,
 			existingReRaiseBaselineCount: existing.reRaiseBaselineCount,
 			effectiveThreshold,
 			reraiseWindowMs: AUTO_IRP_24H_RERAISE_WINDOW_MS,
@@ -184,26 +175,27 @@ export async function upsertErrorCore(
 			reRaiseBaselineCount: decision.nextReRaiseBaselineCount,
 		};
 		if (decision.isMeasuredReRaise) {
-			// Re-arm the issue-creation gate so the next createGitHubIssue can
-			// land. We do NOT touch irpMissionId or issueNumber so the
-			// auto-resolver can still cascade-close the stale mission if needed.
+			// Re-arm the gate so the re-raise can be written. We do NOT touch
+			// irpMissionId or issueNumber so the auto-resolver can still
+			// cascade-close a stale mission of an older row.
 			patch.issueCreated = false;
 		}
 		await ctx.db.patch(existing._id, patch);
 
-		return {
+		if (!decision.shouldCreateIssue) return "not-due";
+		return await fileErrorTask(ctx, {
 			errorId: existing._id,
-			issue: decision.shouldCreateIssue
-				? { recurringEscalation: decision.isMeasuredReRaise }
-				: null,
-		};
+			orchestrator: args.orchestrator,
+			titlePrefix: decision.isMeasuredReRaise
+				? RECURRING_ESCALATION_TITLE_PREFIX
+				: undefined,
+		});
 	}
 
-	// New error -- insert WITHOUT asking for issue creation yet. Issue creation
-	// is deferred until count >= threshold (handled above on subsequent
-	// upserts). This is the primary anti-flood gate: a single transient error
-	// never produces a GitHub issue or IRP mission.
-	const errorId = await ctx.db.insert("errorLogs", {
+	// New error -- the row is inserted WITHOUT a task: the task waits for
+	// count >= threshold (handled above on later upserts). This is the primary
+	// anti-flood gate: a single transient error never creates work.
+	await ctx.db.insert("errorLogs", {
 		hash: args.hash,
 		deployment: args.deployment,
 		functionName: args.functionName,
@@ -216,7 +208,7 @@ export async function upsertErrorCore(
 		recurrenceThreshold: args.recurrenceThreshold,
 		issueCreated: false,
 	});
-	return { errorId, issue: null };
+	return "not-due";
 }
 
 export const upsertError = internalMutation({
@@ -234,23 +226,7 @@ export const upsertError = internalMutation({
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
-		const { errorId, issue } = await upsertErrorCore(ctx, args);
-		if (issue) {
-			await ctx.scheduler.runAfter(
-				0,
-				internal.errorMonitorActions.createGitHubIssue,
-				{
-					errorId,
-					githubRepo: args.githubRepo,
-					functionName: args.functionName,
-					errorMessage: args.errorMessage,
-					stackTrace: args.stackTrace ?? "",
-					deployment: args.deployment,
-					orchestrator: args.orchestrator,
-					recurringEscalation: issue.recurringEscalation,
-				},
-			);
-		}
+		await upsertErrorCore(ctx, args);
 		return null;
 	},
 });
@@ -309,35 +285,6 @@ export const setDeploymentRepo = internalMutation({
 		}
 		await ctx.db.patch(dep._id, { githubRepo: args.githubRepo });
 		return { before: dep.githubRepo, after: args.githubRepo };
-	},
-});
-
-export const linkIssue = internalMutation({
-	args: {
-		errorId: v.id("errorLogs"),
-		issueNumber: v.number(),
-		githubRepo: v.string(),
-	},
-	returns: v.null(),
-	handler: async (ctx, args) => {
-		// Issue dedup fix — APPEND to issueHistory rather than only
-		// overwriting `issueNumber`. Before this, each re-link erased the
-		// previous pointer, so a row that had spawned four issues (#1121,
-		// #1167, #1237, #1262 for hash `detbs8`) could only ever name the
-		// last one. `issueNumber` still tracks the current/most-recent
-		// issue — nothing downstream that reads it changes.
-		const existing = await ctx.db.get(args.errorId);
-		const priorHistory = existing?.issueHistory ?? [];
-		await ctx.db.patch(args.errorId, {
-			issueNumber: args.issueNumber,
-			githubRepo: args.githubRepo,
-			issueCreated: true,
-			issueHistory: [
-				...priorHistory,
-				{ issueNumber: args.issueNumber, linkedAt: Date.now() },
-			],
-		});
-		return null;
 	},
 });
 
@@ -615,57 +562,6 @@ export const listMonitorHealth = internalQuery({
 	},
 });
 
-/**
- * Issue dedup fix — reads a single errorLog row by ID so `createGitHubIssue`
- * (a node-runtime action, `errorMonitorActions.ts`) can check whether the
- * row already carries a linked GH issue number before deciding to POST a
- * new one. Internal (not a client-facing tool) — server-to-server only.
- */
-export const getErrorLogById = internalQuery({
-	args: { errorId: v.id("errorLogs") },
-	returns: v.union(
-		v.object({
-			_id: v.id("errorLogs"),
-			_creationTime: v.number(),
-			hash: v.string(),
-			deployment: v.string(),
-			functionName: v.string(),
-			errorMessage: v.string(),
-			stackTrace: v.optional(v.string()),
-			firstSeen: v.number(),
-			lastSeen: v.number(),
-			count: v.number(),
-			issueNumber: v.optional(v.number()),
-			githubRepo: v.optional(v.string()),
-			issueCreated: v.optional(v.boolean()),
-			irpMissionId: v.optional(v.id("missions")),
-			autoResolved: v.optional(v.boolean()),
-			recurrenceThreshold: v.optional(v.number()),
-			reRaiseBaselineCount: v.optional(v.number()),
-			issueHistory: v.optional(
-				v.array(
-					v.object({
-						issueNumber: v.number(),
-						linkedAt: v.number(),
-					}),
-				),
-			),
-		}),
-		v.null(),
-	),
-	handler: async (ctx, args) => {
-		return await ctx.db.get(args.errorId);
-	},
-});
-
-/**
- * Returns errorLog rows that have had a GH issue + IRP mission created but
- * whose error has gone quiet (lastSeen older than quietWindowMs) and whose
- * mission has NOT yet been auto-resolved. The auto-resolver cron iterates
- * these and closes the mission + tasks + GH issue.
- *
- * Uses the by_issue_created index to avoid a full table scan.
- */
 export const listStaleAutoIrp = internalQuery({
 	args: {
 		quietWindowMs: v.number(),
@@ -685,6 +581,7 @@ export const listStaleAutoIrp = internalQuery({
 			issueNumber: v.optional(v.number()),
 			githubRepo: v.optional(v.string()),
 			issueCreated: v.optional(v.boolean()),
+			taskId: v.optional(v.id("tasks")),
 			irpMissionId: v.optional(v.id("missions")),
 			autoResolved: v.optional(v.boolean()),
 			recurrenceThreshold: v.optional(v.number()),
@@ -939,6 +836,7 @@ export const listErrors = query({
 			issueNumber: v.optional(v.number()),
 			githubRepo: v.optional(v.string()),
 			issueCreated: v.optional(v.boolean()),
+			taskId: v.optional(v.id("tasks")),
 			irpMissionId: v.optional(v.id("missions")),
 			autoResolved: v.optional(v.boolean()),
 			recurrenceThreshold: v.optional(v.number()),
@@ -1069,6 +967,7 @@ export const getError = query({
 			issueNumber: v.optional(v.number()),
 			githubRepo: v.optional(v.string()),
 			issueCreated: v.optional(v.boolean()),
+			taskId: v.optional(v.id("tasks")),
 			irpMissionId: v.optional(v.id("missions")),
 			autoResolved: v.optional(v.boolean()),
 			recurrenceThreshold: v.optional(v.number()),
