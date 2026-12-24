@@ -121,7 +121,7 @@ export async function fileErrorTask(
 		description: `${shaped.body}
 
 **Error log ID:** ${args.errorId}
-Open the full record with the get_error tool.`,
+The full record is in the private error log (errorMonitor:getError).`,
 		project,
 		tags: ["auto-detected"],
 		assignedTo: args.orchestrator,
