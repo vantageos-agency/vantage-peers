@@ -13,6 +13,18 @@ The error monitor's log fetch runs as a HOST process on the fab-vp host under `i
 | `errorMonitorIngest:ingestPolled` | backend, internal | keyed by the same row ID; the same processing as the in-backend poll, writes the tasks, returns counts |
 | `scripts/systemd/error-monitor-host-poll.{service,timer}` | host, TEMPLATE | every 5 minutes, not installed by a delivery |
 
+## When an error is raised
+
+One occurrence is counted per polled batch and error group. The default threshold is 3.
+
+| Linked task | Next task |
+|---|---|
+| none yet | when the count reaches the threshold |
+| open (todo, in_progress, blocked, review, parked) | none |
+| closed, cancelled, failed or deleted | when the occurrences counted since then reach the threshold; those seen while it was open do not count, and no 24h gap is needed. Titled `[RECURRING 24h+ ...]` when it comes 24h or more after the closing |
+
+A row raised before tasks existed (an issue number, no task) is raised again only after a 24h gap followed by a full threshold of occurrences.
+
 ## Before the first poll
 
 `AUTO_IRP_PAUSED` must be off, or the poll processes nothing and records `KILL_SWITCH_ACTIVE`. Read it with `convex env get AUTO_IRP_PAUSED` against the production deployment.
