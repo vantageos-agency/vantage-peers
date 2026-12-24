@@ -11,6 +11,7 @@
 // stack stay in the private errorLogs row, named by its ID.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { isDeployWindowActive } from "./errorMonitorDeployWindow";
@@ -23,7 +24,6 @@ import { shapeIssue } from "./errorMonitorIssueShape";
 import { isKillSwitchActive } from "./errorMonitorKillSwitch";
 import { trimmedProjectOrNull } from "./lib/taskProject";
 import { mappingRowOfRepo } from "./lib/webhookOrg";
-import { insertFleetAutomationTask } from "./tasks";
 
 /**
  * `not-due`: below the threshold or already raised. `created` / `already-open`:
@@ -116,7 +116,8 @@ export async function fileErrorTask(
 		trimmedProjectOrNull(repo.split("/")[1]) ??
 		deployment;
 
-	const taskId = await insertFleetAutomationTask(ctx, {
+	// A sub-mutation of a mutation: the task and the row commit together or not at all.
+	const taskId: Id<"tasks"> = await ctx.runMutation(internal.tasks.createForWebhook, {
 		title: shaped.title,
 		description: `${shaped.body}
 
