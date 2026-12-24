@@ -341,6 +341,15 @@ describe("bind door", () => {
 			"github-answer-unreadable",
 		],
 	];
+	test("refused when the token's own account is not a User (a bot): nothing written", async () => {
+		const t = makeT();
+		await seed(t);
+		stubGithub({ "/user": json(200, { login: "elpiarthera", type: "Bot" }) });
+		await expect(bind(t, "elpiarthera", true)).rejects.toThrow(
+			"GET /user is not a User",
+		);
+		expect(await bindings(t)).toHaveLength(0);
+	});
 	test.each(refusals)("refused (%s): nothing written", async (_n, routes, reason) => {
 		const t = makeT();
 		await seed(t);
@@ -643,6 +652,84 @@ describe("issue opened", () => {
 		expect(await tasks(t)).toHaveLength(3);
 	});
 
+	const openTask = (t: T, row: { title: string; description?: string; project?: string }) =>
+		t.run(async (ctx) =>
+			ctx.db.insert("tasks", {
+				project: "proj",
+				...row,
+				orgId: OP,
+				clerkOrgId: testClerkOrgId(OP),
+				assignedTo: "eta",
+				status: "todo",
+				priority: "high",
+				createdBy: "sigma",
+				createdAt: 1,
+				updatedAt: 1,
+			}),
+		);
+	const boundOwnRepo = async () => {
+		const t = makeT();
+		await seed(t);
+		await mapRepo(t, OWN_REPO, OP);
+		await bindRow(t, "vantageos-agency", OP);
+		return t;
+	};
+
+	test.each([
+		[
+			"a review of another repository's PR #7",
+			{ title: "[REVIEW] PR #7 vantageos-agency/logo-book" },
+		],
+		["a #7 that is not an issue", { title: "Fix demand #7 of the brief" }],
+		[
+			"a repository whose name extends this one, in another project",
+			{ title: `Fix ${OWN_REPO}-worker #7`, project: "other" },
+		],
+		[
+			"another repository's issue #7 by URL, in the same project",
+			{
+				title: "fix #7",
+				description: "https://github.com/vantageos-agency/logo-book/issues/7",
+			},
+		],
+	])("does not cover: %s", async (_name, row) => {
+		const t = await boundOwnRepo();
+		await openTask(t, row);
+		await expectWebhookProcessed(await post(t, "issues", opened(OWN_REPO)));
+		expect(await tasks(t)).toHaveLength(2);
+		expect(await messages(t)).toHaveLength(1);
+	});
+
+	test("does not cover: the webhook's own task for another repository's issue #7 in the same project", async () => {
+		const t = await boundOwnRepo();
+		await mapRepo(t, "vantageos-agency/logo-book", OP);
+		await post(t, "issues", opened("vantageos-agency/logo-book"));
+		await expectWebhookProcessed(await post(t, "issues", opened(OWN_REPO)));
+		expect(await tasks(t)).toHaveLength(2);
+		expect(await messages(t)).toHaveLength(2);
+	});
+
+	test.each([
+		["the exact repository name with #7", { title: `Fix ${OWN_REPO} #7` }],
+		[
+			"the name ending a sentence",
+			{ title: "Fix #7", description: `Reported in ${OWN_REPO}.` },
+		],
+		[
+			"the issue's URL",
+			{ title: "fix", description: `https://github.com/${OWN_REPO}/issues/7` },
+		],
+	])("covers, whatever the project: %s", async (_name, row) => {
+		const t = await boundOwnRepo();
+		await openTask(t, { ...row, project: "other" });
+		await expectWebhookShortCircuit(
+			await post(t, "issues", opened(OWN_REPO)),
+			"issue already covered",
+		);
+		expect(await tasks(t)).toHaveLength(1);
+		expect(await messages(t)).toHaveLength(0);
+	});
+
 	test("a done task does not cover", async () => {
 		const t = makeT();
 		await seed(t);
@@ -842,6 +929,30 @@ describe("pull requests, per-organisation setting", () => {
 			[ACME, "done"],
 			[GLOBEX, "todo"],
 		]);
+	});
+
+	test("closed on a client's repository: a review task that names no organisation is left alone", async () => {
+		const t = await setup();
+		await t.run(async (ctx) =>
+			ctx.db.insert("tasks", {
+				title: `[Review] ${ACME_REPO} PR #12: feat: x`,
+				assignedTo: "eta",
+				priority: "high",
+				status: "todo",
+				createdBy: "sigma",
+				project: "proj",
+				reviewPrRepoFullName: ACME_REPO,
+				reviewPrNumber: 12,
+				createdAt: 1,
+				updatedAt: 1,
+			}),
+		);
+		await expectWebhookProcessed(
+			await post(t, "pull_request", pr(ACME_REPO, "closed", true)),
+		);
+		const [row] = await tasks(t);
+		expect(row.status).toBe("todo");
+		expect(row.completionNote).toBeUndefined();
 	});
 });
 
