@@ -2,23 +2,38 @@
 
 Applies to: VantagePeers Cloud (the factory's self-repair loop).
 
-The error monitor's log fetch and GitHub filing run as a HOST process on the fab-vp host under `infisical run`. The backend keeps the bookkeeping as internal functions; production's backend environment carries neither credential (Pi ruling 2026-11-29, task k1720mqw5xsp23pwgf0w6vys4d8k2dba).
+The error monitor's log fetch runs as a HOST process on the fab-vp host under `infisical run`. The backend keeps the bookkeeping as internal functions and writes a VantagePeers task for a raised error (never a GitHub issue: the repository is public); production's backend environment carries no log credential (Pi ruling 2026-11-29, task k1720mqw5xsp23pwgf0w6vys4d8k2dba).
 
 ## Pieces
 
 | Piece | Where | Role |
 |---|---|---|
-| `scripts/error-monitor-host-poll.mjs` | host | one run = one poll: reads the row, fetches the prod log stream, files issues |
+| `scripts/error-monitor-host-poll.mjs` | host | one run = one poll: reads the row, fetches the prod log stream |
 | `errorMonitor:getDeploymentForHostPoll` | backend, internal | the row to poll, read by its row ID (url, repo, orchestrator, cursor) |
-| `errorMonitorIngest:ingestPolled` | backend, internal | keyed by the same row ID; the same processing as the in-backend poll, returns the shape-only issue candidates |
-| `errorMonitor:linkIssue` | backend, internal | records a filed issue number (reused) |
+| `errorMonitorIngest:ingestPolled` | backend, internal | keyed by the same row ID; the same processing as the in-backend poll, writes the tasks, returns counts |
 | `scripts/systemd/error-monitor-host-poll.{service,timer}` | host, TEMPLATE | every 5 minutes, not installed by a delivery |
+
+## When an error is raised
+
+One occurrence is counted per polled batch and error group. The default threshold is 3.
+
+| Linked task | Next task |
+|---|---|
+| none yet | when the count reaches the threshold |
+| open (todo, in_progress, blocked, review, parked) | none |
+| closed, cancelled, failed or deleted | when the occurrences counted since then reach the threshold; those seen while it was open do not count, and no 24h gap is needed. Titled `[RECURRING 24h+ ...]` when it comes 24h or more after the closing |
+
+A row raised before tasks existed (an issue number, no task) is raised again only after a 24h gap followed by a full threshold of occurrences.
+
+## Before the first poll
+
+`AUTO_IRP_PAUSED` must be off, or the poll processes nothing and records `KILL_SWITCH_ACTIVE`. Read it with `convex env get AUTO_IRP_PAUSED` against the production deployment.
 
 ## Switching a deployment to the host poller
 
 1. The `monitoredDeployments` row is set `active: false`: the in-backend cron (`pollAllDeployments`) only polls `active: true`, so the two paths never poll the same row.
-2. Read the row's `_id` (it is configuration, not a credential) and put it in the service's `--row-id` argument: the host never names a deployment, repo or orchestrator, the backend reads them from the row. Install and enable the timer (commands in the timer file's header). The credentials are injected by `infisical run`: `CONVEX_DEPLOY_KEY_PROD_VP` from `/fab1/root-coding-vantage-memory`, `GITHUB_TOKEN` from `/code-vantageos/home-elpi`.
-3. Remove both from the backend environment only after a clean host poll is read back (`errorMonitor:listMonitorHealth` shows the `monitorPollOk:<deployment>` marker moving).
+2. Read the row's `_id` (it is configuration, not a credential) and put it in the service's `--row-id` argument: the host never names a deployment, repo or orchestrator, the backend reads them from the row. Install and enable the timer (commands in the timer file's header). The one credential, `CONVEX_DEPLOY_KEY_PROD_VP`, is injected by `infisical run` from `/fab1/root-coding-vantage-memory`.
+3. Remove the log deploy key from the backend environment only after a clean host poll is read back (`errorMonitor:listMonitorHealth` shows the `monitorPollOk:<deployment>` marker moving).
 
 ## Changing the repository name of a row
 
@@ -35,18 +50,18 @@ Where `.claude/scripts/convex-prod.sh` exists on the host, `.claude/scripts/conv
 
 Read it back. `errorMonitor:listDeployments` returns only `active: true` rows and only to a verified fleet caller, so it never shows a host-polled row (`active: false`). Read that row with `.claude/scripts/convex-prod.sh data monitoredDeployments`, and check that `githubRepo` is the new name and that `active` is unchanged (`lastCursor` advances only if a host poll ran in between).
 
-Refusals, each writing nothing: `INVALID_REPO` (the new name is not `owner/name`), `DEPLOYMENT_NOT_FOUND` (no row has this ID), `DEPLOYMENT_REPO_MISMATCH` (the row does not hold `expectedRepo`; the message gives the name it holds). An error group already in `errorLogs` keeps the repository name it was stored with until its next issue is linked.
+Refusals, each writing nothing: `INVALID_REPO` (the new name is not `owner/name`), `DEPLOYMENT_NOT_FOUND` (no row has this ID), `DEPLOYMENT_REPO_MISMATCH` (the row does not hold `expectedRepo`; the message gives the name it holds). An error group already in `errorLogs` keeps the repository name it was stored with.
 
 The MCP tools `add_deployment` and `remove_deployment` are closed to clients on purpose (they are not in `mcp-server/tool-exposure.json`): they change which deployments the whole fleet monitors, and `add_deployment` also switches an existing row back on.
 
 ## Output and failure codes
 
-One stdout line of counts: `error-monitor-host-poll ok=1 entries=N candidates=N filed=N commented=N unfiled=N unlinked=N failures=N`. Exit 0 = clean, 1 = a failure. Every stop prints `FAILURE code=<CODE> stage=<stage>` on stderr and, when the backend answers, is recorded through `errorMonitor:recordMonitorFailure` (read with `errorMonitor:listMonitorHealth`).
+One stdout line of counts: `error-monitor-host-poll ok=1 entries=N tasks_created=N tasks_open=N failures=N`. Exit 0 = clean, 1 = a failure. Every stop prints `FAILURE code=<CODE> stage=<stage>` on stderr and, when the backend answers, is recorded through `errorMonitor:recordMonitorFailure` (read with `errorMonitor:listMonitorHealth`).
 
-Codes: `ARGS_INVALID` (missing or malformed `--row-id`), `DEPLOY_KEY_MISSING`, `GITHUB_TOKEN_MISSING` (both checked before any network call), `DEPLOYMENT_LOOKUP_FAILED`, `DEPLOYMENT_NOT_FOUND`, `DEPLOY_KEY_MALFORMED` (the key is not `<kind>:<deployment-name>|<secret>`), `DEPLOYMENT_URL_REFUSED` (the key is only sent to `https://<deployment-name>.convex.cloud`, the host of the key's own deployment, read from the name part of the key; never to another Convex deployment), `LOG_FETCH_HTTP_<status>`, `LOG_FETCH_THROWN`, `LOG_PARSE_FAILED`, `LOG_SHAPE_INVALID`, `LOG_ENTRY_MALFORMED`, `CURSOR_MISSING`, `CURSOR_INVALID`, `INGEST_FAILED`, `INGEST_RESPONSE_INVALID`, `ISSUE_CREATE_THROWN`, `ISSUE_CREATE_HTTP_<status>`, `ISSUE_RESPONSE_PARSE_FAILED`, `ISSUE_NUMBER_MISSING`, `ISSUE_LINK_FAILED`, `GITHUB_REPO_INVALID`; degraded but not failed: `ISSUE_OPEN_CHECK_FAILED`, `ISSUE_COMMENT_FAILED` (both fall back to filing a new issue).
+Codes: `ARGS_INVALID` (missing or malformed `--row-id`), `DEPLOY_KEY_MISSING` (checked before any network call), `DEPLOYMENT_LOOKUP_FAILED`, `DEPLOYMENT_NOT_FOUND`, `DEPLOY_KEY_MALFORMED` (the key is not `<kind>:<deployment-name>|<secret>`), `DEPLOYMENT_URL_REFUSED` (the key is only sent to `https://<deployment-name>.convex.cloud`, the host of the key's own deployment, read from the name part of the key; never to another Convex deployment), `LOG_FETCH_HTTP_<status>`, `LOG_FETCH_THROWN`, `LOG_PARSE_FAILED`, `LOG_SHAPE_INVALID`, `LOG_ENTRY_MALFORMED`, `CURSOR_MISSING`, `CURSOR_INVALID`, `INGEST_FAILED`, `INGEST_RESPONSE_INVALID`.
 
-A candidate whose GitHub call failed stays unlinked in its `errorLogs` row; the next threshold crossing offers it again.
+A failure the backend records itself (kill switch, deploy window) counts in `failures` and prints no line here: read it with `errorMonitor:listMonitorHealth`.
 
 ## What it never does
 
-Credential values never reach argv, stdout, stderr or a file. The deploy key reaches `npx convex run` only as that child's `CONVEX_DEPLOY_KEY` environment variable, and the log request's `Authorization` header. The GitHub token never reaches a child. Arguments on argv are log entries (capped, batched under 60 KB), never credentials. Never run the script against real prod or GitHub from a test: `scripts/__tests__/error-monitor-host-poll.test.mjs` stubs both.
+Credential values never reach argv, stdout, stderr or a file. The deploy key reaches `npx convex run` only as that child's `CONVEX_DEPLOY_KEY` environment variable, and the log request's `Authorization` header. Arguments on argv are log entries (capped, batched under 60 KB), never credentials. Never run the script against real prod from a test: `scripts/__tests__/error-monitor-host-poll.test.mjs` stubs it.

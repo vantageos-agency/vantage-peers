@@ -1,14 +1,13 @@
 /// <reference types="vite/client" />
 /**
  * errorMonitorIngestPolled -- the host poller (scripts/error-monitor-host-poll.mjs)
- * fetches the prod log stream and files the GitHub issues; Convex keeps the
- * bookkeeping. `errorMonitorIngest:ingestPolled` must process the entries
+ * fetches the prod log stream; Convex keeps the bookkeeping and writes the task. `errorMonitorIngest:ingestPolled` must process the entries
  * EXACTLY like the in-Convex poll action does.
  *
  * Poles:
  *   - parity: same entries -> same errorLogs rows, same cursor, same health
- *     records, and a candidate equal to what createGitHubIssue would POST;
- *   - shape only: no candidate title/body carries message text;
+ *     records, and the same task;
+ *   - shape only: no task title/description carries message text;
  *   - the in-Convex path (pollDeploymentLogs) is unchanged by the refactor;
  *   - a refusal-to-ingest (kill switch) is recorded loudly, cursor untouched.
  */
@@ -148,25 +147,31 @@ const normalizedState = async (t: T) =>
 		};
 	});
 
-type GhPost = { title: string; body: string; labels: string[] };
+const taskShapes = async (t: T) =>
+	await t.run(async (ctx) =>
+		(await ctx.db.query("tasks").collect()).map((task) => ({
+			title: task.title,
+			// The errorLogs row ID differs between the two worlds.
+			description: task.description?.replace(/\*\*Error log ID:\*\* \S+/, ""),
+			assignedTo: task.assignedTo,
+			priority: task.priority,
+			project: task.project,
+			tags: task.tags,
+		})),
+	);
 
 describe("ingestPolled -- parity with the in-Convex poll action", () => {
-	test("same rows, same cursor, same health records, same issue content", async () => {
+	test("same rows, same cursor, same health records, same task", async () => {
 		// World A: the action path.
-		const posts: GhPost[] = [];
 		vi.stubGlobal(
 			"fetch",
-			vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+			vi.fn().mockImplementation(async (url: string) => {
 				if (url.includes("stream_function_logs")) {
 					return {
 						ok: true,
 						status: 200,
 						json: async () => ({ entries: ENTRIES, newCursor: NEXT_CURSOR }),
 					};
-				}
-				if (url.endsWith("/issues") && init?.method === "POST") {
-					posts.push(JSON.parse(String(init.body)) as GhPost);
-					return { ok: true, status: 201, json: async () => ({ number: 77 }) };
 				}
 				return { ok: false, status: 404, json: async () => ({}) };
 			}),
@@ -181,10 +186,9 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 			githubRepo: REPO,
 			orchestrator: "sigma",
 		});
-		await new Promise((r) => setTimeout(r, 100));
-		await a.finishInProgressScheduledFunctions();
 		const stateA = await normalizedState(a);
-		expect(posts).toHaveLength(1);
+		const tasksA = await taskShapes(a);
+		expect(tasksA).toHaveLength(1);
 
 		// World B: the host path -- no fetch at all inside Convex.
 		vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("no network")));
@@ -196,28 +200,23 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		await new Promise((r) => setTimeout(r, 100));
-		await b.finishInProgressScheduledFunctions();
 		const stateB = await normalizedState(b);
 
-		// issueCreated/issueNumber are not compared: world A's scheduled
-		// createGitHubIssue links the row itself, world B's host does it later.
 		expect(stateB.rows).toEqual(stateA.rows);
 		expect(stateB.cursors).toEqual(stateA.cursors);
 		expect(stateB.config.map((c) => c.key)).toEqual(
 			stateA.config.map((c) => c.key),
 		);
 		expect(fetch).not.toHaveBeenCalled();
-
-		expect(result.candidates).toHaveLength(1);
-		const c = result.candidates[0];
-		expect(c.title).toBe(posts[0].title);
-		expect(c.body).toBe(posts[0].body);
-		expect(c.labels).toEqual(posts[0].labels);
-		expect(c.githubRepo).toBe(REPO);
+		expect(result).toEqual({
+			tasksCreated: 1,
+			tasksAlreadyOpen: 0,
+			failed: 0,
+		});
+		expect(await taskShapes(b)).toEqual(tasksA);
 	});
 
-	test("below the threshold: rows and cursor advance, no candidate", async () => {
+	test("below the threshold: rows and cursor advance, no task", async () => {
 		const t = makeT();
 		const id = await seedDeployment(t, false);
 		const r = await t.mutation(internal.errorMonitorIngest.ingestPolled, {
@@ -225,7 +224,8 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		expect(r.candidates).toEqual([]);
+		expect(r.tasksCreated).toBe(0);
+		expect(await taskShapes(t)).toEqual([]);
 		const s = await normalizedState(t);
 		expect(s.rows).toHaveLength(1);
 		expect(s.rows[0].count).toBe(1);
@@ -248,7 +248,7 @@ describe("ingestPolled -- parity with the in-Convex poll action", () => {
 });
 
 describe("ingestPolled -- shape only", () => {
-	test("no candidate carries message text", async () => {
+	test("no task and no answer carries message text", async () => {
 		const t = makeT();
 		const id = await seedDeployment(t, false);
 		await seedAlmostThreshold(t);
@@ -257,15 +257,16 @@ describe("ingestPolled -- shape only", () => {
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		expect(r.candidates).toHaveLength(1);
-		const everything = JSON.stringify(r);
+		const shapes = await taskShapes(t);
+		expect(shapes).toHaveLength(1);
+		const everything = JSON.stringify([r, shapes]);
 		expect(everything).not.toContain(LOG_VALUE);
 		expect(everything).not.toContain("invoice 4412");
 		expect(everything).not.toContain("line two");
-		expect(r.candidates[0].title).toContain("billing:charge");
+		expect(shapes[0].title).toContain("billing:charge");
 	});
 
-	test("a transient retry-class error never becomes a candidate", async () => {
+	test("a transient retry-class error never becomes a task", async () => {
 		const t = makeT();
 		const id = await seedDeployment(t, false);
 		const entry = {
@@ -294,12 +295,13 @@ describe("ingestPolled -- shape only", () => {
 			entries: [entry],
 			cursor: 5,
 		});
-		expect(r.candidates).toEqual([]);
+		expect(r.tasksCreated).toBe(0);
+		expect(await taskShapes(t)).toEqual([]);
 	});
 });
 
 describe("ingestPolled -- loud refusals", () => {
-	test("kill switch: recorded, cursor and rows untouched, no candidate", async () => {
+	test("kill switch: recorded, cursor and rows untouched, no task", async () => {
 		process.env.AUTO_IRP_PAUSED = "true";
 		const t = makeT();
 		const id = await seedDeployment(t, false);
@@ -308,8 +310,8 @@ describe("ingestPolled -- loud refusals", () => {
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		expect(r.candidates).toEqual([]);
-		expect(r.failed).toBe(true);
+		expect(r.tasksCreated).toBe(0);
+		expect(r.failed).toBe(1);
 		const s = await normalizedState(t);
 		expect(s.rows).toEqual([]);
 		expect(s.cursors).toEqual([null]);
@@ -327,7 +329,7 @@ describe("ingestPolled -- loud refusals", () => {
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		expect(r.failed).toBe(true);
+		expect(r.failed).toBe(1);
 		const s = await normalizedState(t);
 		expect(s.rows).toEqual([]);
 		expect(s.cursors).toEqual([NEXT_CURSOR]);
@@ -336,7 +338,7 @@ describe("ingestPolled -- loud refusals", () => {
 		]);
 	});
 
-	test("invalid repo: recorded, no candidate", async () => {
+	test("a repo name that is not owner/name does not stop the task", async () => {
 		const t = makeT();
 		const id = await seedDeployment(t, false, "not-a-repo");
 		await seedAlmostThreshold(t);
@@ -345,17 +347,12 @@ describe("ingestPolled -- loud refusals", () => {
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		expect(r.candidates).toEqual([]);
-		expect(r.failed).toBe(true);
-		const s = await normalizedState(t);
-		expect(s.config.map((c) => c.key)).toContain(
-			`monitorFailure:${DEP}:GITHUB_REPO_INVALID`,
-		);
+		expect(r).toEqual({ tasksCreated: 1, tasksAlreadyOpen: 0, failed: 0 });
 	});
 });
 
-describe("ingestPolled -- an already-linked issue is handed over, not re-filed blind", () => {
-	test("the candidate carries the linked issue number", async () => {
+describe("ingestPolled -- a row linked to an old issue is not re-raised blind", () => {
+	test("within the window: no task", async () => {
 		const t = makeT();
 		const id = await seedDeployment(t, false);
 		const hash = await groupHash();
@@ -378,9 +375,8 @@ describe("ingestPolled -- an already-linked issue is handed over, not re-filed b
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		// issueCreated=true and no measured re-raise: the recurrence gate does
-		// not ask for another issue, so there is nothing to hand over.
-		expect(r.candidates).toEqual([]);
+		expect(r.tasksCreated).toBe(0);
+		expect(await taskShapes(t)).toEqual([]);
 	});
 });
 
@@ -396,7 +392,11 @@ describe("ingestPolled -- keyed by the row id", () => {
 			entries: ENTRIES,
 			cursor: NEXT_CURSOR,
 		});
-		expect(r).toEqual({ candidates: [], failed: true });
+		expect(r).toEqual({
+			tasksCreated: 0,
+			tasksAlreadyOpen: 0,
+			failed: 1,
+		});
 		expect((await normalizedState(t)).rows).toEqual([]);
 	});
 });

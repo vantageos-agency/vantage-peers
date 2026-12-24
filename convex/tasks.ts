@@ -129,7 +129,11 @@ import {
 import { loadAgentOfPrincipalOrg, resolveSessionCaller } from "./lib/agentIdentity";
 import { orgByIdLookups, orgByIdPrincipalLookups, serviceAccountIdentityLookups } from "./lib/orgIdLookups";
 import { missionIsOfTenant, requireMissionInTenant } from "./lib/missionTenant";
-import { fleetOperatorRef, fleetWriteClerkOrgId } from "./lib/operatorOrg";
+import {
+	fleetOperatorRef,
+	fleetWriteClerkOrgId,
+	operatorClerkOrgId,
+} from "./lib/operatorOrg";
 import { orgRefOfRow } from "./lib/authOrgMapping";
 import {
 	closeSegmentsForCompletion,
@@ -1275,7 +1279,9 @@ export const createForWebhook = internalMutation({
 		const { mappingRepo, ...args } = rawArgs;
 		// TENANT: this path is the HMAC-verified GitHub webhook; there is no Clerk
 		// principal. The organisation is the repo mapping row's (a client's task is
-		// that client's only); with no repo named it is the fleet's (`undefined`).
+		// that client's only); with no repo named it is the fleet's (no slug, the
+		// operator organisation's permanent ID). The error monitor writes its tasks
+		// through this branch (errorMonitorTask.ts).
 		// ORIGIN: "automation-webhook", server-stamped — the unforgeable signal
 		// that lets a configured canceller close the incident-chain tasks no
 		// station may cancel as their creator (taskClosureConfig
@@ -1286,7 +1292,14 @@ export const createForWebhook = internalMutation({
 			project: requireProject(args.project, "tasks:createForWebhook"),
 		};
 		if (mappingRepo === undefined) {
-			return await insertTask(ctx, task, undefined, "automation-webhook");
+			return await insertTask(
+				ctx,
+				task,
+				undefined,
+				"automation-webhook",
+				undefined,
+				await operatorClerkOrgId(ctx.db),
+			);
 		}
 		const row = await mappingRowOfRepo(ctx, mappingRepo);
 		const org = row === null ? null : await mappingOrg(ctx, row);

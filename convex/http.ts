@@ -11,7 +11,6 @@ import {
 	recordMonitorDrop,
 	WEBHOOK_DROP_DEPLOYMENT,
 } from "./errorMonitorHealth";
-import { isKillSwitchActive } from "./errorMonitorKillSwitch";
 import { prTouchesDeployableConvex } from "./githubDeployGate";
 
 // The orchestrator field in githubRepoMapping is stored as plain string.
@@ -256,17 +255,6 @@ http.route({
 		if (eventType === "issues" && action === "opened") {
 			const issue = payload.issue as Record<string, unknown>;
 			await ctx.runMutation(internal.issues.upsertFromGitHub, extractIssueFields(issue, "open"));
-
-			// The error monitor's own [Auto] issues create nothing while paused.
-			if (
-				isKillSwitchActive() &&
-				(issue.title as string).startsWith("[Auto]")
-			) {
-				console.log(
-					`[webhook.issues.opened] Skipped #${issue.number as number} — AUTO_IRP_PAUSED=true and title is [Auto]-prefixed.`,
-				);
-				return new Response("OK - kill-switch active", { status: 200 });
-			}
 
 			const isUrgent = (issue.labels as Array<Record<string, unknown>>)?.some(
 				(l) =>

@@ -96,18 +96,9 @@ describe("issue #1088 — fabricated RECURRING escalation from a single occurren
 			recurrenceThreshold: 3,
 		});
 
-		const rowsAfterThreshold = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitor.listErrors, {});
-		const rowAfterThreshold = rowsAfterThreshold.find(
-			(r) => r.hash === "issue-1088-repro",
-		);
-		if (!rowAfterThreshold) throw new Error("row not found");
-
-		// Attest the GH issue (as createGitHubIssue would via linkIssue).
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: rowAfterThreshold._id,
-			issueNumber: 555,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
+		// The third occurrence crossed the threshold and wrote the task.
+		const tasks = await t.run(async (ctx) => ctx.db.query("tasks").collect());
+		expect(tasks).toHaveLength(1);
 
 		// 10 days pass (well past the 24h re-raise window) with NO further
 		// occurrences — the incident was actually resolved.

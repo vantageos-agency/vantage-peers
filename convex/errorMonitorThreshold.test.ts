@@ -13,6 +13,7 @@
 import { convexTest } from "../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { seedFleetAgents } from "../tests/lib/seedFleetAgents";
 
@@ -32,8 +33,7 @@ const modules = Object.fromEntries(
 );
 
 // Freeze time: scheduled actions (ctx.scheduler.runAfter) are queued but
-// never executed, so createGitHubIssue never fires and we can test the
-// threshold logic cleanly without a real GITHUB_TOKEN.
+// never executed. The task is written inside upsertError itself.
 beforeEach(() => {
 	vi.useFakeTimers();
 });
@@ -74,6 +74,17 @@ async function upsertError(
 	});
 }
 
+/** A row as an issue filed before the monitor wrote tasks left it. */
+async function seedLegacyIssue(
+	t: ReturnType<typeof createTestConvex>,
+	errorId: Id<"errorLogs">,
+	issueNumber: number,
+) {
+	await t.run(async (ctx) => {
+		await ctx.db.patch(errorId, { issueNumber, issueCreated: true });
+	});
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Suite 1 — recurrence threshold gate
 // ─────────────────────────────────────────────────────────────────────────────
@@ -105,10 +116,7 @@ describe("recurrence threshold — false-positive gate", () => {
 		expect(row?.issueCreated).toBe(false);
 	});
 
-	test("three occurrences (count=3, threshold=3) schedules issue creation without throwing", async () => {
-		// The third upsert crosses the threshold and schedules createGitHubIssue.
-		// With fake timers the action is queued but never executed. We verify:
-		// count=3 and no exception thrown.
+	test("three occurrences (count=3, threshold=3) write the task", async () => {
 		const t = createTestConvex();
 		await seedFleetAgents(t, FILE_LABELS);
 
@@ -119,9 +127,8 @@ describe("recurrence threshold — false-positive gate", () => {
 		const errors = await t.query(api.errorMonitor.listErrors, {});
 		const row = errors.find((e) => e.hash === "fp-gate-3");
 		expect(row?.count).toBe(3);
-		// issueCreated remains false because createGitHubIssue (action) was
-		// only scheduled, not executed (fake timers + excluded module).
-		expect(row?.issueCreated).toBe(false);
+		expect(row?.issueCreated).toBe(true);
+		expect(row?.taskId).toBeDefined();
 	});
 
 	test("recurrenceThreshold omitted — row is inserted without crash", async () => {
@@ -169,19 +176,7 @@ describe("dedup — issueCreated guard", () => {
 		await seedFleetAgents(t, FILE_LABELS);
 
 		await upsertError(t, { hash: "dedup-001", recurrenceThreshold: 1 });
-
-		const errorsInitial = await t.query(api.errorMonitor.listErrors, {});
-		const insertedRow = errorsInitial.find((e) => e.hash === "dedup-001");
-		if (!insertedRow) throw new Error("errorLog not found after upsert");
-
-		// Simulate linkIssue (called by createGitHubIssue) setting issueCreated=true
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: insertedRow._id,
-			issueNumber: 999,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
-
-		// Two more upserts on the same hash
+		// The second occurrence crosses and writes the task.
 		await upsertError(t, { hash: "dedup-001", recurrenceThreshold: 1 });
 		await upsertError(t, { hash: "dedup-001", recurrenceThreshold: 1 });
 
@@ -189,34 +184,11 @@ describe("dedup — issueCreated guard", () => {
 		const finalRow = errorsFinal.find((e) => e.hash === "dedup-001");
 		if (!finalRow) throw new Error("errorLog not found after dedup upserts");
 
-		expect(finalRow.issueNumber).toBe(999);
 		expect(finalRow.issueCreated).toBe(true);
-		// count: 1 initial + 2 subsequent upserts = 3
 		expect(finalRow.count).toBe(3);
-	});
-
-	test("linkIssue sets issueCreated=true on the correct row", async () => {
-		const t = createTestConvex();
-		await seedFleetAgents(t, FILE_LABELS);
-
-		await upsertError(t, { hash: "linkissue-001" });
-
-		const errorsBeforeLink = await t.query(api.errorMonitor.listErrors, {});
-		const row = errorsBeforeLink.find((e) => e.hash === "linkissue-001");
-		if (!row) throw new Error("errorLog not found");
-		expect(row.issueCreated).toBe(false);
-
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: row._id,
-			issueNumber: 42,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
-
-		const errorsAfterLink = await t.query(api.errorMonitor.listErrors, {});
-		const updated = errorsAfterLink.find((e) => e.hash === "linkissue-001");
-		if (!updated) throw new Error("errorLog not found after link");
-		expect(updated.issueCreated).toBe(true);
-		expect(updated.issueNumber).toBe(42);
+		expect(
+			await t.run(async (ctx) => ctx.db.query("tasks").collect()),
+		).toHaveLength(1);
 	});
 });
 
@@ -388,11 +360,7 @@ describe("listStaleAutoIrp — query filter", () => {
 		const errorLogStale = errorsForStale.find((e) => e.hash === "stale-query");
 		if (!errorLogStale) throw new Error("errorLog not found");
 
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: errorLogStale._id,
-			issueNumber: 500,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
+		await seedLegacyIssue(t, errorLogStale._id, 500);
 		await t.mutation(internal.errorMonitor.linkIrpMission, {
 			errorId: errorLogStale._id,
 			missionId,
@@ -432,11 +400,7 @@ describe("listStaleAutoIrp — query filter", () => {
 		);
 		if (!errResolved) throw new Error("errorLog not found");
 
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: errResolved._id,
-			issueNumber: 501,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
+		await seedLegacyIssue(t, errResolved._id, 501);
 		await t.mutation(internal.errorMonitor.linkIrpMission, {
 			errorId: errResolved._id,
 			missionId,
@@ -465,11 +429,7 @@ describe("listStaleAutoIrp — query filter", () => {
 		if (!errNoMission) throw new Error("errorLog not found");
 
 		// Set issueCreated but no irpMissionId
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: errNoMission._id,
-			issueNumber: 502,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
+		await seedLegacyIssue(t, errNoMission._id, 502);
 
 		const stale = await t.query(internal.errorMonitor.listStaleAutoIrp, {
 			quietWindowMs: 0,

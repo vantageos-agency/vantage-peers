@@ -3467,7 +3467,13 @@ const errorRow = z.looseObject({
 	issueCreated: z
 		.boolean()
 		.optional()
-		.describe("True once the GitHub issue and its mission were created."),
+		.describe(
+			"True once the error was raised: a task, or a GitHub issue on older rows.",
+		),
+	taskId: z
+		.string()
+		.optional()
+		.describe("The task written for the error; absent when none was."),
 	irpMissionId: z
 		.string()
 		.optional()
