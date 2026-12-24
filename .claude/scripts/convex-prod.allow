@@ -60,3 +60,5 @@ run migrations/profileIdNormalisation:revert
 run githubOwnerBinding:describeOwnerBinding
 run githubOwnerBinding:bindOperatorOwner
 run githubOwnerBinding:unbindOperatorOwner
+run migrations/taskMissionTenantLinks:count
+run errorMonitor:updateCursor
