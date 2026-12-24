@@ -331,6 +331,33 @@ describe("how the task is stamped", () => {
 	});
 });
 
+describe("atomicity: the task cannot be written", () => {
+	test("the errorLogs row is not marked as raised, and nothing is left behind", async () => {
+		const t = makeT();
+		await seed(t);
+		// A blank deployment name and a repository with no owner leave no project,
+		// so the task writer refuses (TASK_PROJECT_REQUIRED).
+		const args = {
+			hash: "h",
+			deployment: "  ",
+			functionName: "rooms:join",
+			errorMessage: "Uncaught Error: x",
+			githubRepo: "not-a-repo",
+			orchestrator: "sigma",
+			recurrenceThreshold: 1,
+		};
+		await t.mutation(internal.errorMonitor.upsertError, args);
+		await expect(
+			t.mutation(internal.errorMonitor.upsertError, args),
+		).rejects.toThrow("TASK_PROJECT_REQUIRED");
+		const [row] = await rows(t);
+		expect(row.count).toBe(1);
+		expect(row.issueCreated).toBe(false);
+		expect(row.taskId).toBeUndefined();
+		expect(await tasks(t)).toHaveLength(0);
+	});
+});
+
 describe.each(PATHS)("guards (%s path)", (path) => {
 	const almost = async (t: T, id: Id<"monitoredDeployments">) => {
 		await times(2, t, path, id);

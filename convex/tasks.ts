@@ -1250,24 +1250,6 @@ export const create = mutation({
 	},
 });
 
-// A task the system writes for the fleet itself, with no caller and no
-// repository mapping to prove (the error monitor, errorMonitorTask.ts). Fleet
-// row: no organisation slug, the operator organisation's permanent ID, the
-// server-only "automation-webhook" origin (never billing-exempt).
-export async function insertFleetAutomationTask(
-	ctx: MutationCtx,
-	args: CreateTaskArgs,
-): Promise<Id<"tasks">> {
-	return await insertTask(
-		ctx,
-		args,
-		undefined,
-		"automation-webhook",
-		undefined,
-		await operatorClerkOrgId(ctx.db),
-	);
-}
-
 // Internal-only mirror of `create`, used exclusively by convex/http.ts's
 // GitHub webhook handler (HMAC-signature-verified, not Clerk-identity
 // gated — same split as `create`/`createForWebhook` above). `internal.*`
@@ -1282,7 +1264,9 @@ export const createForWebhook = internalMutation({
 		const { mappingRepo, ...args } = rawArgs;
 		// TENANT: this path is the HMAC-verified GitHub webhook; there is no Clerk
 		// principal. The organisation is the repo mapping row's (a client's task is
-		// that client's only); with no repo named it is the fleet's (`undefined`).
+		// that client's only); with no repo named it is the fleet's (no slug, the
+		// operator organisation's permanent ID). The error monitor writes its tasks
+		// through this branch (errorMonitorTask.ts).
 		// ORIGIN: "automation-webhook", server-stamped — the unforgeable signal
 		// that lets a configured canceller close the incident-chain tasks no
 		// station may cancel as their creator (taskClosureConfig
@@ -1293,7 +1277,14 @@ export const createForWebhook = internalMutation({
 			project: requireProject(args.project, "tasks:createForWebhook"),
 		};
 		if (mappingRepo === undefined) {
-			return await insertTask(ctx, task, undefined, "automation-webhook");
+			return await insertTask(
+				ctx,
+				task,
+				undefined,
+				"automation-webhook",
+				undefined,
+				await operatorClerkOrgId(ctx.db),
+			);
 		}
 		const row = await mappingRowOfRepo(ctx, mappingRepo);
 		const org = row === null ? null : await mappingOrg(ctx, row);
