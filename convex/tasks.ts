@@ -1294,18 +1294,21 @@ export const createForWebhook = internalMutation({
 
 /**
  * Does an open task of the repo's organisation already cover this issue: it names
- * the issue's URL, or "#N" together with the repo (by project or by name)?
+ * the issue's URL, or "#N" together with the repo's exact full name ("owner/name")?
+ * A project holds several repositories, so it names none of them.
  */
 async function issueAlreadyCovered(
 	ctx: QueryCtx,
 	repo: string,
 	issue: { number: number; url: string },
-	project: string | undefined,
 ): Promise<boolean> {
 	const org = await mappingOrg(ctx, await mappingRowOfRepo(ctx, repo));
 	if (org === null) return false;
 	const url = new RegExp(`${issue.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\d)`);
 	const ref = new RegExp(`#${issue.number}\\b`);
+	const named = new RegExp(
+		`(?<![\\w.-])${repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`,
+	);
 	for (const status of REVIEW_OPEN_STATUSES) {
 		// The organisation's rows by its permanent ID. The operator's own work
 		// also includes the rows that name no organisation.
@@ -1330,10 +1333,7 @@ async function issueAlreadyCovered(
 		const covered = open.some((t) => {
 			if (!isTaskOfOrg(t, org)) return false;
 			const text = `${t.title}\n${t.description ?? ""}`;
-			return (
-				url.test(text) ||
-				(ref.test(text) && (t.project === project || text.includes(repo)))
-			);
+			return url.test(text) || (ref.test(text) && named.test(text));
 		});
 		if (covered) return true;
 	}
@@ -8524,12 +8524,7 @@ export const createForWebhookDelivery = internalMutation({
 		if (
 			unlessCovers !== undefined &&
 			args.mappingRepo !== undefined &&
-			(await issueAlreadyCovered(
-				ctx,
-				args.mappingRepo,
-				unlessCovers,
-				args.project,
-			))
+			(await issueAlreadyCovered(ctx, args.mappingRepo, unlessCovers))
 		) {
 			await claimDeliveryStep(ctx, { ...delivery, step: unlessCovers.noticeStep });
 			return "covered" as const;
