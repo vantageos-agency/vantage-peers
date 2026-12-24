@@ -393,13 +393,13 @@ describe("tasks:create under a signed-in member (no agent credential)", () => {
 				org_role: "org:admin",
 			} as Parameters<T["withIdentity"]>[0])
 			.mutation(api.tasks.create, {
-			title: "from the dashboard",
-			assignedTo: SEAT,
-			priority: "high",
-			status: "todo",
-			project: "p",
-			missionId,
-		});
+				title: "from the dashboard",
+				assignedTo: SEAT,
+				priority: "high",
+				status: "todo",
+				project: "p",
+				missionId,
+			});
 
 	test("PRESENT: own mission is served", async () => {
 		const t = makeT();

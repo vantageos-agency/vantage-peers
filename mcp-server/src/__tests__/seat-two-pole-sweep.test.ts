@@ -1815,7 +1815,11 @@ describe("foreign missionId: a task references only a mission of its own tenant"
 	});
 
 	it("update_task with a foreign missionId is refused, the task is unchanged", async () => {
-		const foreign = await seed(seatB, "create_mission", missionArgs("B only 2"));
+		const foreign = await seed(
+			seatB,
+			"create_mission",
+			missionArgs("B only 2"),
+		);
 		const own = await seedTask(A, "todo");
 		const before = JSON.stringify(await rows("tasks", (r) => r._id === own));
 		const res = await as(seatA, "update_task", {
@@ -1853,10 +1857,9 @@ describe("foreign missionId: a task references only a mission of its own tenant"
 				callerOrchestrator: "mimir",
 			}),
 		);
-		const row = (await rows<{ missionId?: string }>(
-			"tasks",
-			(r) => r._id === own,
-		))[0];
+		const row = (
+			await rows<{ missionId?: string }>("tasks", (r) => r._id === own)
+		)[0];
 		expect(row.missionId).toBe(mine.missionId);
 	});
 });
