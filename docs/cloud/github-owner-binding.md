@@ -74,7 +74,7 @@ task is visible to that client only.
 | Review submitted, issue labelled urgent | One message. |
 
 A task covers an issue when it is open and names the issue's URL, or `#N`
-together with the repository (by project or by name).
+together with the repository's full name (`owner/name`).
 
 ## Review tasks, per organisation
 
