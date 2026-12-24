@@ -186,6 +186,8 @@ export async function upsertErrorCore(
 		return await fileErrorTask(ctx, {
 			errorId: existing._id,
 			orchestrator: args.orchestrator,
+			errorMessage: args.errorMessage,
+			stackTrace: args.stackTrace,
 			titlePrefix: decision.isMeasuredReRaise
 				? RECURRING_ESCALATION_TITLE_PREFIX
 				: undefined,
