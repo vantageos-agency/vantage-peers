@@ -487,6 +487,60 @@ describe("a mission with no organisation ID", () => {
 	}
 });
 
+// A seat of the OPERATOR organisation reaches Convex on the service account with
+// its `verifiedActor` and `verifiedOrg`. Its write stays unstamped (the fleet's),
+// but it is not the fleet master acting for no organisation.
+describe("tasks:create under an operator-organisation seat", () => {
+	const OPERATOR = "org-a";
+	async function seed(t: T) {
+		await seedOrgs(t);
+		await t.run(async (ctx) => {
+			const rows = await ctx.db.query("client_org_mapping").collect();
+			const row = rows.find((r) => r.clerkOrgSlug === OPERATOR);
+			if (row) await ctx.db.patch(row._id, { orgKind: "operator" });
+		});
+	}
+
+	test("REFUSED: naming a client's mission, no task row written", async () => {
+		const t = makeT();
+		await seed(t);
+		const missionId = await t.run((ctx) =>
+			ctx.db.insert("missions", missionRow("org-b")),
+		);
+		await expect(createIn(t, OPERATOR, missionId)).rejects.toThrow(REFUSAL);
+		expect(await t.run((ctx) => ctx.db.query("tasks").collect())).toEqual([]);
+	});
+
+	test("PRESENT: naming its own organisation's mission", async () => {
+		const t = makeT();
+		await seed(t);
+		const missionId = await t.run((ctx) =>
+			ctx.db.insert("missions", missionRow(OPERATOR)),
+		);
+		const id = await createIn(t, OPERATOR, missionId);
+		expect((await t.run((ctx) => ctx.db.get(id)))?.missionId).toBe(missionId);
+	});
+
+	test("PRESENT: the fleet master with no verifiedOrg still links a client's mission", async () => {
+		const t = makeT();
+		await seed(t);
+		await seedFleetAgents(t, ["sigma"]);
+		const missionId = await t.run((ctx) =>
+			ctx.db.insert("missions", missionRow("org-b")),
+		);
+		const id = await asMaster(t).mutation(api.tasks.create, {
+			title: "master task",
+			project: "p",
+			assignedTo: "sigma",
+			priority: "high",
+			status: "todo",
+			createdBy: "sigma",
+			missionId,
+		});
+		expect((await t.run((ctx) => ctx.db.get(id)))?.missionId).toBe(missionId);
+	});
+});
+
 // The webhook door accepts a missionId too: the same rule, with no caller to
 // exempt.
 describe("tasks:createForWebhook", () => {
