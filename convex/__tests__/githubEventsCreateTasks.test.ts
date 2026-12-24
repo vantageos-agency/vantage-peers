@@ -445,7 +445,7 @@ describe("bind door", () => {
 		).toBe(true);
 		expect(old.items).toEqual([]);
 		const fresh = await master.query(api.githubOwnerBinding.listBindings, {
-			includeTokenProven: true,
+			includeProven: true,
 		});
 		expect(fresh.items).toHaveLength(1);
 		const current = getZodOutputSchema("current");
