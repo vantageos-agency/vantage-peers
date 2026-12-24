@@ -563,6 +563,14 @@ export const listMonitorHealth = internalQuery({
 	},
 });
 
+/**
+ * Returns errorLog rows that carry an IRP mission (older rows: nothing links
+ * one any more) but whose error has gone quiet (lastSeen older than
+ * quietWindowMs) and whose mission has NOT yet been auto-resolved. The
+ * auto-resolver cron iterates these and closes the mission + tasks + GH issue.
+ *
+ * Uses the by_issue_created index to avoid a full table scan.
+ */
 export const listStaleAutoIrp = internalQuery({
 	args: {
 		quietWindowMs: v.number(),
