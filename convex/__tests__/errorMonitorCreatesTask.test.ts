@@ -140,7 +140,13 @@ const tasks = (t: T) => t.run(async (ctx) => ctx.db.query("tasks").collect());
 const rows = (t: T) =>
 	t.run(async (ctx) => ctx.db.query("errorLogs").collect());
 const setStatus = (t: T, id: Id<"tasks">, status: Doc<"tasks">["status"]) =>
-	t.run(async (ctx) => ctx.db.patch(id, { status }));
+	t.run(async (ctx) =>
+		ctx.db.patch(id, {
+			status,
+			updatedAt: Date.now(),
+			...(status === "done" ? { completedAt: Date.now() } : {}),
+		}),
+	);
 
 async function alreadyOpenCount(t: T) {
 	const h = await t.query(internal.errorMonitor.listMonitorHealth, {});
@@ -170,6 +176,9 @@ describe.each(PATHS)("D1: threshold and dedup (%s path)", (path) => {
 		const second = all.find((x) => x._id !== first._id);
 		expect(second?.title).toContain("[RECURRING 24h+");
 		expect((await rows(t))[0].taskId).toBe(second?._id);
+		// The gap is consumed by that one task.
+		await times(4, t, path, id);
+		expect(await tasks(t)).toHaveLength(2);
 	});
 
 	test("a 24h+ re-raise while the task is still open creates nothing and is counted", async () => {
@@ -180,6 +189,132 @@ describe.each(PATHS)("D1: threshold and dedup (%s path)", (path) => {
 		await times(3, t, path, id);
 		expect(await tasks(t)).toHaveLength(1);
 		expect(await alreadyOpenCount(t)).toBe(1);
+	});
+});
+
+describe.each(PATHS)("D1: an error that never stops (%s path)", (path) => {
+	// 3 occurrences -> a task; the task is closed; NOW + n hours thereafter.
+	const raisedThenClosed = async (
+		status: Doc<"tasks">["status"] = "done",
+	) => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, path, id);
+		const [first] = await tasks(t);
+		await setStatus(t, first._id, status);
+		return { t, id, first };
+	};
+	const hourly = async (
+		t: T,
+		id: Id<"monitoredDeployments">,
+		from: number,
+		to: number,
+	) => {
+		for (let h = from; h <= to; h++) {
+			vi.setSystemTime(NOW + h * HOUR);
+			await occur(t, path, id);
+		}
+	};
+
+	test("hourly for 72h after closure: a second task at the third new occurrence, and only that one", async () => {
+		const { t, id, first } = await raisedThenClosed();
+		await hourly(t, id, 1, 2);
+		expect(await tasks(t)).toHaveLength(1);
+		await hourly(t, id, 3, 3);
+		const all = await tasks(t);
+		expect(all).toHaveLength(2);
+		const second = all.find((x) => x._id !== first._id);
+		expect(second?.title).not.toContain("[RECURRING");
+		await hourly(t, id, 4, 72);
+		expect(await tasks(t)).toHaveLength(2);
+	});
+
+	test.each(["cancelled", "failed"] as const)(
+		"%s, then 2 occurrences -> still 1; the third raises",
+		async (status) => {
+			const { t, id } = await raisedThenClosed(status);
+			await hourly(t, id, 1, 2);
+			expect(await tasks(t)).toHaveLength(1);
+			await hourly(t, id, 3, 3);
+			expect(await tasks(t)).toHaveLength(2);
+		},
+	);
+
+	test("occurrences during the open task do not count", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(13, t, path, id);
+		const [first] = await tasks(t);
+		await setStatus(t, first._id, "done");
+		await hourly(t, id, 1, 2);
+		expect(await tasks(t)).toHaveLength(1);
+		await hourly(t, id, 3, 3);
+		expect(await tasks(t)).toHaveLength(2);
+	});
+
+	test("nor do those of a 24h re-raise counted while the task was open", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, path, id);
+		vi.setSystemTime(NOW + 25 * HOUR);
+		await times(4, t, path, id);
+		const [first] = await tasks(t);
+		await setStatus(t, first._id, "done");
+		await hourly(t, id, 26, 27);
+		expect(await tasks(t)).toHaveLength(1);
+		await hourly(t, id, 28, 28);
+		expect(await tasks(t)).toHaveLength(2);
+	});
+
+	test("a task re-opened while counting: the count starts again at the next closure", async () => {
+		const { t, id, first } = await raisedThenClosed();
+		await hourly(t, id, 1, 2);
+		await setStatus(t, first._id, "todo");
+		await hourly(t, id, 3, 6);
+		await setStatus(t, first._id, "done");
+		await hourly(t, id, 7, 8);
+		expect(await tasks(t)).toHaveLength(1);
+		await hourly(t, id, 9, 9);
+		expect(await tasks(t)).toHaveLength(2);
+	});
+});
+
+describe("D1: the counting unit after closure", () => {
+	test("one batch holding several occurrences of the group counts once, as for the first raise", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, "ingest", id);
+		const [first] = await tasks(t);
+		await setStatus(t, first._id, "done");
+		const batch = () =>
+			t.mutation(internal.errorMonitorIngest.ingestPolled, {
+				deploymentId: id,
+				entries: [ENTRY, ENTRY, ENTRY, ENTRY, ENTRY],
+			});
+		expect((await batch()).tasksCreated).toBe(0);
+		expect((await batch()).tasksCreated).toBe(0);
+		expect((await batch()).tasksCreated).toBe(1);
+	});
+
+	test("threshold 1: the first occurrence after closure raises", async () => {
+		const t = makeT();
+		await seed(t);
+		const upsert = () =>
+			t.mutation(internal.errorMonitor.upsertError, {
+				hash: "h",
+				deployment: DEP,
+				functionName: "rooms:join",
+				errorMessage: "Uncaught Error: x",
+				githubRepo: REPO,
+				orchestrator: "sigma",
+				recurrenceThreshold: 1,
+			});
+		await upsert();
+		await upsert();
+		const [first] = await tasks(t);
+		await setStatus(t, first._id, "done");
+		await upsert();
+		expect(await tasks(t)).toHaveLength(2);
 	});
 });
 
@@ -194,10 +329,15 @@ describe("dedup by the status of the linked task", () => {
 		} else {
 			await setStatus(t, first._id, status);
 		}
-		await t.run(async (ctx) => {
-			const [row] = await ctx.db.query("errorLogs").collect();
-			await ctx.db.patch(row._id, { issueCreated: false });
-		});
+		if (status !== "gone" && !["done", "cancelled", "failed"].includes(status)) {
+			// Open task: re-open the gate, as a measured 24h re-raise does.
+			await t.run(async (ctx) => {
+				const [row] = await ctx.db.query("errorLogs").collect();
+				await ctx.db.patch(row._id, { issueCreated: false });
+			});
+		} else {
+			await times(2, t, "ingest", id);
+		}
 		const result = await occur(t, "ingest", id);
 		return { result, count: (await tasks(t)).length };
 	};
