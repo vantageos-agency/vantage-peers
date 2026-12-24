@@ -1,27 +1,26 @@
 #!/usr/bin/env node
 // error-monitor-host-poll -- the HOST half of the VantagePeers error monitor.
 //
-// One run = one poll. The log fetch and the GitHub filing run here, on the
-// host, under `infisical run`; the backend keeps only the bookkeeping, as
-// internal functions (`errorMonitorIngest:ingestPolled`, `errorMonitor:linkIssue`).
-// Production's backend environment carries neither credential (Pi ruling,
-// 2026-11-29; credentials-come-from-infisical.md).
+// One run = one poll. The log fetch runs here, on the host, under
+// `infisical run`; the backend does the bookkeeping and writes a task for a
+// raised error, as internal functions (`errorMonitorIngest:ingestPolled`).
+// Nothing about an error is sent anywhere else. Production's backend
+// environment carries no log credential (Pi ruling, 2026-11-29;
+// credentials-come-from-infisical.md).
 //
 //   node scripts/error-monitor-host-poll.mjs --row-id <monitoredDeployments row id>
 //
 // The row id is configuration, not a credential: the backend reads the
-// deployment's name, repo, orchestrator and cursor from that row, so the host
-// never names an identity.
+// deployment's name, orchestrator and cursor from that row, so the host never
+// names an identity.
 //
-// Credentials, both ONLY as environment variables injected by `infisical run`:
+// One credential, ONLY as an environment variable injected by `infisical run`:
 //   CONVEX_DEPLOY_KEY_PROD_VP   vault /fab1/root-coding-vantage-memory
-//   GITHUB_TOKEN                vault /code-vantageos/home-elpi
 //
-// What this script never does with a credential value: put it on a command
-// line, print it, write it to a file, or hand it to a child that does not need
-// it. The deploy key reaches `npx convex run` as the CHILD's CONVEX_DEPLOY_KEY
-// environment variable and the log request's Authorization header, nowhere
-// else. The GitHub token is used by this process only.
+// What this script never does with it: put it on a command line, print it,
+// write it to a file, or hand it to a child that does not need it. It reaches
+// `npx convex run` as the CHILD's CONVEX_DEPLOY_KEY environment variable and
+// the log request's Authorization header, nowhere else.
 //
 // Output: ONE stdout summary line of counts, never message text or a value.
 // Every stop prints a loud `FAILURE code=<CODE>` line on stderr (codes only)
@@ -35,7 +34,6 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 export const DEPLOY_KEY_ENV = "CONVEX_DEPLOY_KEY_PROD_VP";
-export const GITHUB_TOKEN_ENV = "GITHUB_TOKEN";
 
 // One argv element is capped at 128 KiB by the kernel; a batch stays far below.
 const BATCH_MAX_BYTES = 60_000;
@@ -45,14 +43,6 @@ const MAX_LOG_CHARS = 2000;
 const HTTP_TIMEOUT_MS = 30_000;
 const CHILD_TIMEOUT_MS = 120_000;
 const ROW_ID_RE = /^[A-Za-z0-9]{10,64}$/;
-const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
-
-const ghHeaders = (token, extra = {}) => ({
-	Authorization: `Bearer ${token}`,
-	Accept: "application/vnd.github.v3+json",
-	"User-Agent": "vantagepeers-bot/1.0",
-	...extra,
-});
 
 function parseArgs(argv) {
 	if (argv.length !== 2 || argv[0] !== "--row-id") return null;
@@ -134,17 +124,14 @@ export async function runHostPoll({
 }) {
 	const counts = {
 		entries: 0,
-		candidates: 0,
-		filed: 0,
-		commented: 0,
-		unfiled: 0,
-		unlinked: 0,
+		tasksCreated: 0,
+		tasksOpen: 0,
 		failures: 0,
 	};
 	const finish = () => {
 		const ok = counts.failures === 0 ? 1 : 0;
 		stdout(
-			`error-monitor-host-poll ok=${ok} entries=${counts.entries} candidates=${counts.candidates} filed=${counts.filed} commented=${counts.commented} unfiled=${counts.unfiled} unlinked=${counts.unlinked} failures=${counts.failures}`,
+			`error-monitor-host-poll ok=${ok} entries=${counts.entries} tasks_created=${counts.tasksCreated} tasks_open=${counts.tasksOpen} failures=${counts.failures}`,
 		);
 		return ok === 1 ? 0 : 1;
 	};
@@ -159,13 +146,13 @@ export async function runHostPoll({
 		return finish();
 	}
 
-	// Credentials: both must be present and non-empty before any network call
-	// or child process. No fallback to another name, file or platform variable.
+	// The credential must be present and non-empty before any network call or
+	// child process. No fallback to another name, file or platform variable.
 	const deployKey = env[DEPLOY_KEY_ENV];
-	const ghToken = env[GITHUB_TOKEN_ENV];
-	if (!deployKey) loud("DEPLOY_KEY_MISSING", "env");
-	if (!ghToken) loud("GITHUB_TOKEN_MISSING", "env");
-	if (!deployKey || !ghToken) return finish();
+	if (!deployKey) {
+		loud("DEPLOY_KEY_MISSING", "env");
+		return finish();
+	}
 	const keyDeployment = deploymentNameOfKey(deployKey);
 	if (keyDeployment === null) {
 		loud("DEPLOY_KEY_MALFORMED", "env");
@@ -173,7 +160,7 @@ export async function runHostPoll({
 	}
 
 	// The child gets the deploy key as ITS environment variable, and only what
-	// it needs to run. Never the GitHub token, never an Infisical identity.
+	// it needs to run. Never an Infisical identity.
 	const childEnv = { CONVEX_DEPLOY_KEY: deployKey };
 	for (const k of ["PATH", "HOME", "TMPDIR", "LANG"]) {
 		if (env[k] !== undefined) childEnv[k] = env[k];
@@ -212,24 +199,6 @@ export async function runHostPoll({
 			);
 		}
 	};
-	// Recorded, but the poll itself still succeeded (a degraded step that fell
-	// back toward noise): not counted as a failed run.
-	const recordDegraded = async (code, stage) => {
-		stderr(`error-monitor-host-poll DEGRADED code=${code} stage=${stage}`);
-		if (deploymentName === null) return;
-		try {
-			await convexRun("errorMonitor:recordMonitorFailure", {
-				deployment: deploymentName,
-				stage,
-				code,
-			});
-		} catch {
-			stderr(
-				`error-monitor-host-poll FAILURE code=MONITOR_FAILURE_UNRECORDED stage=${stage}`,
-			);
-		}
-	};
-
 	let row;
 	try {
 		row = await convexRun("errorMonitor:getDeploymentForHostPoll", {
@@ -314,7 +283,6 @@ export async function runHostPoll({
 		cursorToSend = data.newCursor;
 	}
 
-	const candidates = [];
 	const batches = toBatches(failures);
 	for (let i = 0; i < batches.length; i++) {
 		const payload = {
@@ -333,131 +301,19 @@ export async function runHostPoll({
 			await record("INGEST_FAILED", "poll:ingest");
 			return finish();
 		}
-		if (result === null || !Array.isArray(result.candidates)) {
+		if (
+			!Number.isInteger(result?.tasksCreated) ||
+			!Number.isInteger(result.tasksAlreadyOpen) ||
+			!Number.isInteger(result.failed)
+		) {
 			await record("INGEST_RESPONSE_INVALID", "poll:ingest");
 			return finish();
 		}
-		if (result.failed === true) counts.failures += 1; // recorded by the backend
-		candidates.push(...result.candidates);
-	}
-	counts.candidates = candidates.length;
-
-	// ── file on GitHub ───────────────────────────────────────────────────────
-	for (const c of candidates) {
-		await fileCandidate(c);
+		counts.tasksCreated += result.tasksCreated;
+		counts.tasksOpen += result.tasksAlreadyOpen;
+		counts.failures += result.failed; // recorded by the backend
 	}
 	return finish();
-
-	async function fileCandidate(c) {
-		if (
-			typeof c?.errorId !== "string" ||
-			typeof c.githubRepo !== "string" ||
-			!REPO_RE.test(c.githubRepo)
-		) {
-			counts.unfiled += 1;
-			await record("GITHUB_REPO_INVALID", "issue:repo");
-			return;
-		}
-		const api = `https://api.github.com/repos/${c.githubRepo}`;
-
-		if (typeof c.existingIssueNumber === "number") {
-			const state = await issueState(api, c.existingIssueNumber);
-			if (state === "error") {
-				await recordDegraded("ISSUE_OPEN_CHECK_FAILED", "issue:open-check");
-			}
-			if (state === "open") {
-				if (await comment(api, c.existingIssueNumber, c.count)) {
-					counts.commented += 1;
-					return;
-				}
-				await recordDegraded("ISSUE_COMMENT_FAILED", "issue:comment");
-			}
-			// closed, error, or a comment that did not land: file a new issue. A
-			// duplicate is the cheap failure; a recurrence nobody hears about is not.
-		}
-
-		let resp;
-		try {
-			resp = await fetchImpl(`${api}/issues`, {
-				method: "POST",
-				headers: ghHeaders(ghToken, { "Content-Type": "application/json" }),
-				body: JSON.stringify({
-					title: c.title,
-					body: c.body,
-					labels: c.labels,
-				}),
-				signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-			});
-		} catch {
-			counts.unfiled += 1;
-			await record("ISSUE_CREATE_THROWN", "issue:create");
-			return;
-		}
-		if (!resp.ok) {
-			counts.unfiled += 1;
-			await record(`ISSUE_CREATE_HTTP_${resp.status}`, "issue:create");
-			return;
-		}
-		let issueNumber;
-		try {
-			issueNumber = (await resp.json()).number;
-		} catch {
-			counts.unfiled += 1;
-			await record("ISSUE_RESPONSE_PARSE_FAILED", "issue:create");
-			return;
-		}
-		if (typeof issueNumber !== "number" || !Number.isFinite(issueNumber)) {
-			counts.unfiled += 1;
-			await record("ISSUE_NUMBER_MISSING", "issue:create");
-			return;
-		}
-		counts.filed += 1;
-		try {
-			await convexRun("errorMonitor:linkIssue", {
-				errorId: c.errorId,
-				issueNumber,
-				githubRepo: c.githubRepo,
-			});
-		} catch {
-			// The issue exists on GitHub but is not linked to its row: the next
-			// threshold crossing would file a duplicate. Reported, not silent.
-			counts.unlinked += 1;
-			await record("ISSUE_LINK_FAILED", "issue:link");
-		}
-	}
-
-	async function issueState(api, number) {
-		try {
-			const resp = await fetchImpl(`${api}/issues/${number}`, {
-				headers: ghHeaders(ghToken),
-				signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-			});
-			if (!resp.ok) return "error";
-			const s = (await resp.json()).state;
-			return s === "open" || s === "closed" ? s : "error";
-		} catch {
-			return "error";
-		}
-	}
-
-	async function comment(api, number, count) {
-		try {
-			const resp = await fetchImpl(`${api}/issues/${number}/comments`, {
-				method: "POST",
-				headers: ghHeaders(ghToken, { "Content-Type": "application/json" }),
-				body: JSON.stringify({
-					body: [
-						`**New occurrence:** ${new Date().toISOString()}`,
-						`**Total occurrences (this error group):** ${count}`,
-					].join("\n"),
-				}),
-				signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-			});
-			return resp.ok === true;
-		} catch {
-			return false;
-		}
-	}
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
