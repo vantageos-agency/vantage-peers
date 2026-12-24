@@ -50,6 +50,9 @@ export async function fileErrorTask(
 	args: {
 		errorId: Id<"errorLogs">;
 		orchestrator: string;
+		// The CURRENT occurrence: the row keeps the first one it was inserted with.
+		errorMessage: string;
+		stackTrace: string | undefined;
 		titlePrefix: string | undefined;
 	},
 ): Promise<ErrorTaskOutcome> {
@@ -75,7 +78,7 @@ export async function fileErrorTask(
 	}
 	// A "Server Error + Request ID" envelope that succeeded on the caller's
 	// immediate retry never creates work (issue #632).
-	if (isTransientErrorMessage(row.errorMessage)) {
+	if (isTransientErrorMessage(args.errorMessage)) {
 		await recordMonitorDropInMutation(ctx.db, {
 			deployment,
 			predicate: "issue-transient-skipped",
@@ -95,8 +98,8 @@ export async function fileErrorTask(
 
 	const shaped = shapeIssue({
 		functionNames: row.functionName.split(", "),
-		errorMessage: row.errorMessage,
-		stackTrace: row.stackTrace ?? "",
+		errorMessage: args.errorMessage,
+		stackTrace: args.stackTrace ?? "",
 		deployment,
 		firstSeen: row.firstSeen,
 		lastSeen: row.lastSeen,

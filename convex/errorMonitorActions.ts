@@ -4,10 +4,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction } from "./_generated/server";
 import { isDeployWindowActive } from "./errorMonitorDeployWindow";
-import {
-	deserializeRule,
-	type FilterRule,
-} from "./errorMonitorFilters";
+import { deserializeRule, type FilterRule } from "./errorMonitorFilters";
 import {
 	DEPLOY_POLL_CAP,
 	FLEET_DROP_DEPLOYMENT,
@@ -19,10 +16,7 @@ import {
 	assertKillSwitchHealth,
 	isKillSwitchActive,
 } from "./errorMonitorKillSwitch";
-import {
-	planFailureGroups,
-	storedStackTrace,
-} from "./errorMonitorPollPlan";
+import { planFailureGroups, storedStackTrace } from "./errorMonitorPollPlan";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // pollDeploymentLogs — fetch failure entries from a single deployment
