@@ -49,6 +49,6 @@ export async function requireMissionInTenant(
 	if (mission === null) return;
 	if (missionIsOfTenant(mission, input.rowTenant, input.operatorRef)) return;
 	throw new ConvexError(
-		`RBAC_DENIED: a task may reference only a mission of its own organisation — ${JSON.stringify({ code: "MISSION_FOREIGN_TENANT", door: input.door, missionId: input.missionId })}`,
+		`MISSION_FOREIGN_TENANT: a task may reference only a mission of its own organisation — ${JSON.stringify({ code: "MISSION_FOREIGN_TENANT", door: input.door, missionId: input.missionId })}`,
 	);
 }
