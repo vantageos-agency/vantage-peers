@@ -194,9 +194,7 @@ describe.each(PATHS)("D1: threshold and dedup (%s path)", (path) => {
 
 describe.each(PATHS)("D1: an error that never stops (%s path)", (path) => {
 	// 3 occurrences -> a task; the task is closed; NOW + n hours thereafter.
-	const raisedThenClosed = async (
-		status: Doc<"tasks">["status"] = "done",
-	) => {
+	const raisedThenClosed = async (status: Doc<"tasks">["status"] = "done") => {
 		const t = makeT();
 		const id = await seed(t);
 		await times(3, t, path, id);
@@ -229,16 +227,16 @@ describe.each(PATHS)("D1: an error that never stops (%s path)", (path) => {
 		expect(await tasks(t)).toHaveLength(2);
 	});
 
-	test.each(["cancelled", "failed"] as const)(
-		"%s, then 2 occurrences -> still 1; the third raises",
-		async (status) => {
-			const { t, id } = await raisedThenClosed(status);
-			await hourly(t, id, 1, 2);
-			expect(await tasks(t)).toHaveLength(1);
-			await hourly(t, id, 3, 3);
-			expect(await tasks(t)).toHaveLength(2);
-		},
-	);
+	test.each([
+		"cancelled",
+		"failed",
+	] as const)("%s, then 2 occurrences -> still 1; the third raises", async (status) => {
+		const { t, id } = await raisedThenClosed(status);
+		await hourly(t, id, 1, 2);
+		expect(await tasks(t)).toHaveLength(1);
+		await hourly(t, id, 3, 3);
+		expect(await tasks(t)).toHaveLength(2);
+	});
 
 	test("occurrences during the open task do not count", async () => {
 		const t = makeT();
@@ -329,7 +327,10 @@ describe("dedup by the status of the linked task", () => {
 		} else {
 			await setStatus(t, first._id, status);
 		}
-		if (status !== "gone" && !["done", "cancelled", "failed"].includes(status)) {
+		if (
+			status !== "gone" &&
+			!["done", "cancelled", "failed"].includes(status)
+		) {
 			// Open task: re-open the gate, as a measured 24h re-raise does.
 			await t.run(async (ctx) => {
 				const [row] = await ctx.db.query("errorLogs").collect();

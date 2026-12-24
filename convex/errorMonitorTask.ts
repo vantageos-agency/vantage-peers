@@ -122,19 +122,22 @@ export async function fileErrorTask(
 		deployment;
 
 	// A sub-mutation of a mutation: the task and the row commit together or not at all.
-	const taskId: Id<"tasks"> = await ctx.runMutation(internal.tasks.createForWebhook, {
-		title: shaped.title,
-		description: `${shaped.body}
+	const taskId: Id<"tasks"> = await ctx.runMutation(
+		internal.tasks.createForWebhook,
+		{
+			title: shaped.title,
+			description: `${shaped.body}
 
 **Error log ID:** ${args.errorId}
 The full record is in the private error log (errorMonitor:getError).`,
-		project,
-		tags: ["auto-detected"],
-		assignedTo: args.orchestrator,
-		priority: "high",
-		status: "todo",
-		createdBy: "system",
-	});
+			project,
+			tags: ["auto-detected"],
+			assignedTo: args.orchestrator,
+			priority: "high",
+			status: "todo",
+			createdBy: "system",
+		},
+	);
 	await ctx.db.patch(args.errorId, {
 		taskId,
 		issueCreated: true,
