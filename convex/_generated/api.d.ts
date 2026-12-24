@@ -41,6 +41,7 @@ import type * as errorMonitorKillSwitch from "../errorMonitorKillSwitch.js";
 import type * as errorMonitorPollDecision from "../errorMonitorPollDecision.js";
 import type * as errorMonitorPollPlan from "../errorMonitorPollPlan.js";
 import type * as errorMonitorRecurrence from "../errorMonitorRecurrence.js";
+import type * as errorMonitorTask from "../errorMonitorTask.js";
 import type * as errorMonitorRefusalClassifier from "../errorMonitorRefusalClassifier.js";
 import type * as fixPatterns from "../fixPatterns.js";
 import type * as fleetVisibility from "../fleetVisibility.js";
@@ -271,6 +272,7 @@ declare const fullApi: ApiFromModules<{
   errorMonitorPollDecision: typeof errorMonitorPollDecision;
   errorMonitorPollPlan: typeof errorMonitorPollPlan;
   errorMonitorRecurrence: typeof errorMonitorRecurrence;
+  errorMonitorTask: typeof errorMonitorTask;
   errorMonitorRefusalClassifier: typeof errorMonitorRefusalClassifier;
   fixPatterns: typeof fixPatterns;
   fleetVisibility: typeof fleetVisibility;

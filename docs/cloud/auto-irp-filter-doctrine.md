@@ -1,14 +1,14 @@
 # Auto-IRP Filter Doctrine
 
 **Audience:** orchestrators reading or extending the auto-IRP error filter.
-**Scope:** which production errors create GitHub issues + IRP missions, and which
+**Scope:** which production errors create a task (never a GitHub issue: the repository is public), and which
 do not. Canonical filter code lives in `convex/errorMonitorFilters.ts`.
 
 ---
 
 ## TL;DR
 
-The auto-IRP bot creates GitHub issues + 13-task IRP missions for **unexpected
+The error monitor creates a VantagePeers task for **unexpected
 errors** only. Typed business errors (`Uncaught ConvexError:`) are the
 contract's deliberate refusals (`CLIENT_REVOKED`, `TASK_BLOCKED`,
 `UNAUTHORIZED`, `NOT_FOUND`, etc.) — they belong in audit logs + occurrence
@@ -19,8 +19,8 @@ Severity ladder (returned by `evaluateFilter`):
 | Severity | Behavior | When used |
 |---|---|---|
 | `skip` | error not even recorded in catalogue | rare — transient envelope errors that succeeded on retry |
-| `log-only` | error stored in catalogue + occurrence counter, NO GitHub issue | typed business errors (Day 98 Cat D) — audit trail kept |
-| `create-issue` | error stored + GitHub issue + 13-task IRP mission spawned | real unhandled crashes (`Uncaught Error:` without `ConvexError:`) |
+| `log-only` | error stored in catalogue + occurrence counter, NO task | typed business errors (Day 98 Cat D) — audit trail kept |
+| `create-issue` | error stored + one task written at the recurrence threshold | real unhandled crashes (`Uncaught Error:` without `ConvexError:`) |
 
 ## ConvexError vs Uncaught Error
 
@@ -67,7 +67,7 @@ filter — the wildcard rule already covers it.
 | `NOT_FOUND` | several | A row referenced by id does not exist. |
 | `REASON_TOO_SHORT` | mandates, audit | Free-text justification missed minimum length. |
 
-If a typed-ConvexError occurrence ever needs to escalate to a GitHub issue,
+If a typed-ConvexError occurrence ever needs to escalate to a task,
 add an explicit higher-priority rule (priority > 90) targeting the specific
 `functionName` and a regex tighter than `Uncaught ConvexError:`. See the
 `errorMonitorFilterRules` runtime table for hot-reloadable overrides.
