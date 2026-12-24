@@ -264,7 +264,7 @@ describe.each(PATHS)("D2: no error text leaves (%s path)", (path) => {
 		const [row] = await rows(t);
 		expect(row.errorMessage).toContain(MARKER);
 		expect(task.description).toContain(row._id);
-		expect(task.description).toContain("get_error");
+		expect(task.description).toContain("errorMonitor:getError");
 		expect(task.title).toContain("billing:charge");
 	});
 });
