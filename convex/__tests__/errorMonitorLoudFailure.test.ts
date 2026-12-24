@@ -275,165 +275,52 @@ describe("pollAllDeployments -- silent stop paths", () => {
 	});
 });
 
-describe("createGitHubIssue -- silent stop paths", () => {
-	const insertLog = async (t: T, extra = {}) =>
-		await t.run(async (ctx) =>
-			ctx.db.insert("errorLogs", {
-				hash: "h1",
-				deployment: DEP,
-				functionName: "rooms:join",
-				errorMessage: "Uncaught Error: x",
-				firstSeen: 1,
-				lastSeen: 2,
-				count: 3,
-				...extra,
-			}),
-		);
-
-	const run = (
-		t: T,
-		errorId: Id<"errorLogs">,
-		githubRepo = REPO,
-	) =>
-		t.action(internal.errorMonitorActions.createGitHubIssue, {
-			errorId,
-			githubRepo,
+describe("the task writer -- silent stop paths", () => {
+	const run = async (t: T) => {
+		const args = {
+			hash: "h1",
+			deployment: DEP,
 			functionName: "rooms:join",
 			errorMessage: `Uncaught Error: ${LOG_VALUE}`,
-			stackTrace: "",
-			deployment: DEP,
+			githubRepo: REPO,
 			orchestrator: "sigma",
-		});
+			recurrenceThreshold: 1,
+		};
+		await t.mutation(internal.errorMonitor.upsertError, args);
+		await t.mutation(internal.errorMonitor.upsertError, args);
+	};
+	const tasks = (t: T) => t.run(async (ctx) => ctx.db.query("tasks").collect());
 
-	test("GITHUB_TOKEN missing", async () => {
-		delete process.env.GITHUB_TOKEN;
-		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id);
-		expectLoud(await health(t), "GITHUB_TOKEN_MISSING", "issue:token");
-	});
-
-	test("githubRepo malformed", async () => {
-		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id, "not-a-repo");
-		expectLoud(await health(t), "GITHUB_REPO_INVALID", "issue:repo");
-	});
-
-	test("kill switch active at the issue layer", async () => {
+	test("kill switch active at the task layer", async () => {
 		process.env.AUTO_IRP_PAUSED = "true";
 		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id);
-		expectLoud(await health(t), "KILL_SWITCH_ACTIVE", "issue:kill-switch");
+		await run(t);
+		expectLoud(await health(t), "KILL_SWITCH_ACTIVE", "task:kill-switch");
+		expect(await tasks(t)).toEqual([]);
 	});
 
-	test("the errorLogs row is missing", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue(resp(true, 201, { number: 5 })),
+	test("deploy window at the task layer", async () => {
+		process.env.DEPLOY_WINDOW_UNTIL_MS = String(Date.now() + 3_600_000);
+		const t = makeT();
+		await run(t);
+		expectLoud(
+			await health(t),
+			"DEPLOY_WINDOW_SUPPRESSED",
+			"task:deploy-window",
 		);
-		const t = makeT();
-		const id = await insertLog(t);
-		await t.run(async (ctx) => ctx.db.delete(id));
-		await run(t, id);
-		const h = await health(t);
-		expectLoud(h, "ERRORLOG_ROW_MISSING", "issue:row");
-		expectLoud(h, "ISSUE_LINK_FAILED", "issue:link");
+		expect(await tasks(t)).toEqual([]);
 	});
 
-	test("open-check fails: files a new issue AND records the failure", async () => {
-		const calls: string[] = [];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-				calls.push(`${init?.method ?? "GET"} ${url}`);
-				if (!init?.method) return resp(false, 502);
-				return resp(true, 201, { number: 77 });
-			}),
-		);
+	test("a successful creation records no failure and writes a shape-only task", async () => {
 		const t = makeT();
-		const id = await insertLog(t, { issueNumber: 10, issueCreated: true });
-		await run(t, id);
-		expect(calls.some((c) => c.startsWith("POST") && c.endsWith("/issues"))).toBe(true);
-		expectLoud(await health(t), "ISSUE_OPEN_CHECK_FAILED", "issue:open-check");
-	});
-
-	test("comment on the open issue fails", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-				if (!init?.method) return resp(true, 200, { state: "open" });
-				if (url.endsWith("/comments")) return resp(false, 403);
-				return resp(true, 201, { number: 78 });
-			}),
-		);
-		const t = makeT();
-		const id = await insertLog(t, { issueNumber: 10, issueCreated: true });
-		await run(t, id);
-		expectLoud(await health(t), "ISSUE_COMMENT_FAILED", "issue:comment");
-	});
-
-	test("issue creation answers non-2xx", async () => {
-		vi.stubGlobal("fetch", vi.fn().mockResolvedValue(resp(false, 422, { message: LOG_VALUE })));
-		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id);
-		const h = await health(t);
-		expectLoud(h, "ISSUE_CREATE_HTTP_422", "issue:create");
-		expectNoLeak(h);
-	});
-
-	test("issue creation fetch throws", async () => {
-		vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error(`net ${LOG_VALUE}`)));
-		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id);
-		const h = await health(t);
-		expectLoud(h, "ISSUE_CREATE_THROWN", "issue:create");
-		expectNoLeak(h);
-	});
-
-	test("issue creation succeeds but the number is missing", async () => {
-		vi.stubGlobal("fetch", vi.fn().mockResolvedValue(resp(true, 201, {})));
-		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id);
-		expectLoud(await health(t), "ISSUE_NUMBER_MISSING", "issue:create");
-	});
-
-	test("issue creation succeeds but the body is not JSON", async () => {
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockResolvedValue({
-				...resp(true, 201),
-				json: async () => {
-					throw new SyntaxError("bad");
-				},
-			}),
-		);
-		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id);
-		expectLoud(await health(t), "ISSUE_RESPONSE_PARSE_FAILED", "issue:create");
-	});
-
-	test("a successful creation records no failure and posts a shape-only body", async () => {
-		const posted: Array<{ title: string; body: string }> = [];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockImplementation(async (_u: string, init?: RequestInit) => {
-				posted.push(JSON.parse(String(init?.body)));
-				return resp(true, 201, { number: 91 });
-			}),
-		);
-		const t = makeT();
-		const id = await insertLog(t);
-		await run(t, id);
+		await run(t);
 		expect((await health(t)).failures).toEqual([]);
-		expect(posted).toHaveLength(1);
-		expect(`${posted[0].title}\n${posted[0].body}`).not.toContain(LOG_VALUE);
-		expect(posted[0].body).toContain("Uncaught Error");
+		const written = await tasks(t);
+		expect(written).toHaveLength(1);
+		expect(`${written[0].title}\n${written[0].description}`).not.toContain(
+			LOG_VALUE,
+		);
+		expect(written[0].description).toContain("Uncaught Error");
 	});
 });
 

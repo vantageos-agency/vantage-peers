@@ -14,7 +14,7 @@
  *   3 log-only filter
  *   4 working refusal (#1297)
  *   5 transient retry-class drop
- *   6 comment on an open issue instead of filing
+ *   6 a task already open instead of a new one
  *   7 webhook routing refusals + "mission exists"
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -141,7 +141,7 @@ async function runEntries(t: T, path: PathName, entries: Entry[]) {
 			githubRepo: REPO,
 			orchestrator: "sigma",
 		});
-		return { candidates: [] as unknown[] };
+		return { tasksCreated: 0 };
 	}
 	const id = await seedDeployment(t, false);
 	return await t.mutation(internal.errorMonitorIngest.ingestPolled, {
@@ -175,7 +175,7 @@ for (const path of ["poll", "ingest"] as const) {
 			const r = await runEntries(t, path, [RBAC_DENY]);
 			expect(await countOf(t, DEP, "filter-skip-default-rule")).toBeGreaterThan(0);
 			expect(await errorLogCount(t)).toBe(0);
-			expect(r.candidates).toHaveLength(0);
+			expect(r.tasksCreated).toBe(0);
 		});
 
 		test("site 2: a pending-alias skip is counted, and nothing is filed", async () => {
@@ -191,7 +191,7 @@ for (const path of ["poll", "ingest"] as const) {
 			expect(await countOf(t, DEP, "filter-skip-pending-alias")).toBeGreaterThan(0);
 			expect(await countOf(t, DEP, "filter-skip-default-rule")).toBe(0);
 			expect(await errorLogCount(t)).toBe(0);
-			expect(r.candidates).toHaveLength(0);
+			expect(r.tasksCreated).toBe(0);
 		});
 
 		test("site 2: a stored-rule skip is counted, and nothing is filed", async () => {
@@ -205,7 +205,7 @@ for (const path of ["poll", "ingest"] as const) {
 			const r = await runEntries(t, path, [RBAC_DENY]);
 			expect(await countOf(t, DEP, "filter-skip-stored-rule")).toBeGreaterThan(0);
 			expect(await errorLogCount(t)).toBe(0);
-			expect(r.candidates).toHaveLength(0);
+			expect(r.tasksCreated).toBe(0);
 		});
 
 		test("site 3: a log-only filter is counted, and no row is written", async () => {
@@ -213,7 +213,7 @@ for (const path of ["poll", "ingest"] as const) {
 			const r = await runEntries(t, path, [TYPED_BUSINESS_ERROR]);
 			expect(await countOf(t, DEP, "filter-log-only")).toBeGreaterThan(0);
 			expect(await errorLogCount(t)).toBe(0);
-			expect(r.candidates).toHaveLength(0);
+			expect(r.tasksCreated).toBe(0);
 		});
 
 		test("site 4: a working refusal is counted, and nothing is filed", async () => {
@@ -221,7 +221,7 @@ for (const path of ["poll", "ingest"] as const) {
 			const r = await runEntries(t, path, [PUBLIC_VALIDATION_REFUSAL]);
 			expect(await countOf(t, DEP, "working-refusal")).toBeGreaterThan(0);
 			expect(await errorLogCount(t)).toBe(0);
-			expect(r.candidates).toHaveLength(0);
+			expect(r.tasksCreated).toBe(0);
 		});
 	});
 }
@@ -229,37 +229,26 @@ for (const path of ["poll", "ingest"] as const) {
 describe("site 5: the transient retry-class drop", () => {
 	const TRANSIENT = "Server Error\nRequest ID: abc123\nUncaught Error: boom";
 
-	test("createGitHubIssue skips a transient error: counted, no GitHub call", async () => {
-		const fetchSpy = vi.fn();
-		vi.stubGlobal("fetch", fetchSpy);
+	test("upsertError writes no task for a transient error: counted", async () => {
 		const t = makeT();
-		const errorId = await t.run(async (ctx) =>
-			ctx.db.insert("errorLogs", {
-				hash: "transient-hash",
-				deployment: DEP,
-				functionName: "billing:charge",
-				errorMessage: TRANSIENT,
-				firstSeen: NOW,
-				lastSeen: NOW,
-				count: 5,
-				githubRepo: REPO,
-				issueCreated: false,
-			}),
-		);
-		await t.action(internal.errorMonitorActions.createGitHubIssue, {
-			errorId,
-			githubRepo: REPO,
+		const args = {
+			hash: "transient-hash",
+			deployment: DEP,
 			functionName: "billing:charge",
 			errorMessage: TRANSIENT,
-			stackTrace: "at x",
-			deployment: DEP,
+			githubRepo: REPO,
 			orchestrator: "sigma",
-		});
+			recurrenceThreshold: 1,
+		};
+		await t.mutation(internal.errorMonitor.upsertError, args);
+		await t.mutation(internal.errorMonitor.upsertError, args);
 		expect(await countOf(t, DEP, "issue-transient-skipped")).toBe(1);
-		expect(fetchSpy).not.toHaveBeenCalled();
+		expect(await t.run(async (ctx) => ctx.db.query("tasks").collect())).toEqual(
+			[],
+		);
 	});
 
-	test("ingestPolled hands over no candidate for a transient error: counted", async () => {
+	test("ingestPolled writes no task for a transient error: counted", async () => {
 		const t = makeT();
 		const { computeGroupKey } = await import("../errorMonitorGroupKey");
 		const { simpleHash } = await import("../errorMonitorPollPlan");
@@ -287,54 +276,33 @@ describe("site 5: the transient retry-class drop", () => {
 		});
 		const r = await runEntries(t, "ingest", [entry]);
 		expect(await countOf(t, DEP, "issue-transient-skipped")).toBeGreaterThan(0);
-		expect(r.candidates).toHaveLength(0);
+		expect(r.tasksCreated).toBe(0);
 	});
 });
 
-describe("site 6: comment on the open issue instead of filing", () => {
-	test("a repeat occurrence with an OPEN linked issue is counted; nothing is created", async () => {
-		const calls: Array<{ url: string; method: string }> = [];
-		vi.stubGlobal(
-			"fetch",
-			vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
-				const method = init?.method ?? "GET";
-				calls.push({ url, method });
-				if (method === "GET") {
-					return { ok: true, status: 200, json: async () => ({ state: "open" }) };
-				}
-				return { ok: true, status: 201, json: async () => ({ id: 1 }) };
-			}),
-		);
+describe("site 6: a task already open instead of a new one", () => {
+	test("a repeat crossing with an OPEN linked task is counted; nothing is created", async () => {
 		const t = makeT();
-		const errorId = await t.run(async (ctx) =>
-			ctx.db.insert("errorLogs", {
-				hash: "dedup-hash",
-				deployment: DEP,
-				functionName: "recurringTasks:processDueTasks",
-				errorMessage: "boom",
-				firstSeen: NOW,
-				lastSeen: NOW,
-				count: 18,
-				issueNumber: 1237,
-				githubRepo: REPO,
-				issueCreated: true,
-			}),
-		);
-		await t.action(internal.errorMonitorActions.createGitHubIssue, {
-			errorId,
-			githubRepo: REPO,
+		const args = {
+			hash: "dedup-hash",
+			deployment: DEP,
 			functionName: "recurringTasks:processDueTasks",
 			errorMessage: "boom",
-			stackTrace: "at x",
-			deployment: DEP,
+			githubRepo: REPO,
 			orchestrator: "sigma",
+			recurrenceThreshold: 1,
+		};
+		await t.mutation(internal.errorMonitor.upsertError, args);
+		await t.mutation(internal.errorMonitor.upsertError, args);
+		// Re-open the gate, as a measured 24h re-raise does.
+		await t.run(async (ctx) => {
+			const [row] = await ctx.db.query("errorLogs").collect();
+			await ctx.db.patch(row._id, { issueCreated: false });
 		});
-		expect(await countOf(t, DEP, "issue-comment-instead-of-file")).toBe(1);
+		await t.mutation(internal.errorMonitor.upsertError, args);
+		expect(await countOf(t, DEP, "task-already-open")).toBe(1);
 		expect(
-			calls.filter((c) => c.method === "POST" && c.url.endsWith("/issues")),
-		).toHaveLength(0);
-		expect(
-			calls.filter((c) => c.url.endsWith("/issues/1237/comments")),
+			await t.run(async (ctx) => ctx.db.query("tasks").collect()),
 		).toHaveLength(1);
 	});
 });
