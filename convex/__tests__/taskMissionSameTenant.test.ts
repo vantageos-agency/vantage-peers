@@ -383,6 +383,40 @@ describe("tasks:complete all-done count — same-tenant tasks only", () => {
 	});
 });
 
+describe("a missing or already complete mission", () => {
+	test("PRESENT: a missionId whose mission no longer exists is accepted", async () => {
+		const t = makeT();
+		await seedOrgs(t);
+		const missionId = await t.run(async (ctx) => {
+			const id = await ctx.db.insert("missions", missionRow("org-a"));
+			await ctx.db.delete(id);
+			return id;
+		});
+		const id = await createIn(t, "org-a", missionId);
+		expect((await t.run((ctx) => ctx.db.get(id)))?.missionId).toBe(missionId);
+	});
+
+	test("an already complete mission is not written again when its last task completes", async () => {
+		const t = makeT();
+		await seedOrgs(t);
+		const missionId = await t.run((ctx) =>
+			ctx.db.insert("missions", {
+				...missionRow("org-a"),
+				status: "complete",
+			}),
+		);
+		const taskId = await createIn(t, "org-a", missionId);
+		const before = await t.run((ctx) => ctx.db.get(missionId));
+		await asSeat(t, "org-a").mutation(api.tasks.complete, {
+			taskId,
+			callerOrchestrator: SEAT,
+			completionNote: NOTE,
+		});
+		expect((await t.run((ctx) => ctx.db.get(taskId)))?.status).toBe("done");
+		expect(await t.run((ctx) => ctx.db.get(missionId))).toEqual(before);
+	});
+});
+
 describe("tasks:create under a signed-in member (no agent credential)", () => {
 	const createAsPerson = (t: T, org: string, missionId: Id<"missions">) =>
 		t
