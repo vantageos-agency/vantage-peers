@@ -1,7 +1,6 @@
 import { ConvexError, v } from "convex/values";
-import { internal } from "./_generated/api";
 // convex-strict-mode-doc-type-import-needed-when-refactoring-list-query-from-early-return-to-accumulator-post-filter
-import type { Doc, Id } from "./_generated/dataModel";
+import type { Doc } from "./_generated/dataModel";
 import {
 	internalMutation,
 	internalQuery,
