@@ -128,6 +128,7 @@ import {
 } from "./lib/taskQueue";
 import { loadAgentOfPrincipalOrg, resolveSessionCaller } from "./lib/agentIdentity";
 import { orgByIdLookups, orgByIdPrincipalLookups, serviceAccountIdentityLookups } from "./lib/orgIdLookups";
+import { missionIsOfTenant, requireMissionInTenant } from "./lib/missionTenant";
 import {
 	fleetOperatorRef,
 	fleetWriteClerkOrgId,
@@ -853,6 +854,9 @@ async function insertTask(
 	// undefined, written by the master scope): the slug-less stamp the erase rule
 	// reads. Only `create` passes it; the webhook and derivation paths have no master.
 	fleetClerkOrgId?: string,
+	// True only for the fleet master acting for no organisation (`create`): it
+	// may link any organisation's mission.
+	actsAsMaster?: boolean,
 ): Promise<import("./_generated/dataModel").Id<"tasks">> {
 	// Day 130 follow-up #2 (Eta REVISE, PR #1089) — the closure-gate
 	// exemption is NOT driven by `createdBy` (see taskClosureGate.ts):
@@ -896,6 +900,15 @@ async function insertTask(
 				"the new task's",
 			);
 		}
+	}
+	// A mission of the NEW row's own organisation, or none.
+	if (args.missionId !== undefined && actsAsMaster !== true) {
+		await requireMissionInTenant(ctx, {
+			missionId: args.missionId,
+			rowTenant: { id: orgStamp.clerkOrgId, label: orgId },
+			operatorRef: await fleetOperatorRef(ctx.db),
+			door: origin === undefined ? "tasks:create" : "tasks:createForWebhook",
+		});
 	}
 	const insertedId = await ctx.db.insert("tasks", {
 		...args,
@@ -1219,6 +1232,7 @@ export const create = mutation({
 					undefined,
 					{ createdById: actor, assignedToId },
 					fleetClerkOrgId,
+					scope.isMaster && verifiedOrg === undefined,
 				),
 			);
 		}
@@ -1245,6 +1259,7 @@ export const create = mutation({
 				undefined,
 				{ ...(createdById !== undefined ? { createdById } : {}), assignedToId },
 				fleetClerkOrgId,
+				scope.isMaster && verifiedOrg === undefined,
 			),
 		);
 	},
@@ -2639,6 +2654,8 @@ async function requireDependencyInTenant(
 	}
 }
 
+/** Most task rows the mission all-done scan reads before it leaves the mission open. */
+export const MISSION_OPEN_SCAN_CAP = 500;
 /** Most ids one `addDependsOn` may carry. */
 export const ADD_DEPENDENCIES_MAX_IDS = 100;
 /** Most tasks the cycle walk may visit before the call is refused. */
@@ -2930,6 +2947,21 @@ export const update = mutation({
 				status: effectiveStatus,
 				title: fields.title ?? task.title,
 				description: fields.description ?? task.description,
+				door: "tasks:update",
+			});
+		}
+
+		// A mission of THIS task's organisation, judged after authorisation so a
+		// refused caller learns nothing about the mission. A link already stored is
+		// not re-judged: only a `missionId` named by this call is.
+		if (
+			fields.missionId !== undefined &&
+			!(callerScope.isMaster && verifiedOrgSlug === undefined)
+		) {
+			await requireMissionInTenant(ctx, {
+				missionId: fields.missionId,
+				rowTenant: orgRefOfRow(task),
+				operatorRef: await fleetOperatorRef(ctx.db),
 				door: "tasks:update",
 			});
 		}
@@ -4489,47 +4521,48 @@ export const complete = mutation({
 
 		// Auto-complete mission: if this task belongs to a mission, check if all tasks are done
 		if (task.missionId) {
-			// "Every task of the mission is done" is an EXISTENCE question — is there
-			// any OTHER task whose status is not "done"? — so it is answered with two
-			// index ranges either side of "done" (`by_mission` is [missionId, status]),
-			// each read to at most 2 rows (enough to see one that is not this task),
-			// never the mission's whole task set.
 			const missionId = task.missionId;
-			const notDone = [
-				...(await ctx.db
-					.query("tasks")
-					.withIndex("by_mission", (q) =>
-						q.eq("missionId", missionId).lt("status", "done"),
-					)
-					.take(2)),
-				...(await ctx.db
-					.query("tasks")
-					.withIndex("by_mission", (q) =>
-						q.eq("missionId", missionId).gt("status", "done"),
-					)
-					.take(2)),
-			];
-			const allDone = notDone.every(
-				(t) => t._id.toString() === args.taskId.toString(),
-			);
-			if (allDone) {
-				const mission = await ctx.db.get(task.missionId);
-				// R-52 — `task.missionId` is set by the caller (create/update accept
-				// it as an argument), so the mission is a caller-chosen target. It is
-				// closed only when ITS server-stamped tenant is the task's own (equal,
-				// or both the fleet's: unstamped and operator-stamped are one tenant)
-				// (itself stamped from the caller's scope at create). A foreign or
-				// fleet mission is left untouched; the task completion is not refused.
-				if (
-					mission &&
-					sameTenantStamp(
-						orgRefOfRow(mission),
-						orgRefOfRow(task),
-						await fleetOperatorRef(ctx.db),
-					) &&
-					mission.status !== "complete"
-				) {
-					await ctx.db.patch(task.missionId, {
+			const mission = await ctx.db.get(missionId);
+			const operatorRef = await fleetOperatorRef(ctx.db);
+			// R-52 — `task.missionId` is set by the caller (create/update accept
+			// it as an argument), so the mission is a caller-chosen target. It is
+			// closed only when it is of the task's own organisation. A foreign
+			// mission is left untouched; the task completion is not refused.
+			if (
+				mission &&
+				mission.status !== "complete" &&
+				missionIsOfTenant(mission, orgRefOfRow(task), operatorRef)
+			) {
+				// "Every task of the mission is done" is an EXISTENCE question: is there
+				// any OTHER task of the mission's organisation whose status is not
+				// "done"? Two index ranges either side of "done" (`by_mission` is
+				// [missionId, status]). A task of another organisation naming this
+				// mission (stored before the reference was refused) is skipped. The
+				// scan is bounded: more rows than the cap leave the mission open.
+				let scanned = 0;
+				let blocked = false;
+				for (const side of ["lt", "gt"] as const) {
+					for await (const t of ctx.db
+						.query("tasks")
+						.withIndex("by_mission", (q) =>
+							side === "lt"
+								? q.eq("missionId", missionId).lt("status", "done")
+								: q.eq("missionId", missionId).gt("status", "done"),
+						)) {
+						if (++scanned > MISSION_OPEN_SCAN_CAP) {
+							blocked = true;
+							break;
+						}
+						if (t._id === args.taskId) continue;
+						if (missionIsOfTenant(mission, orgRefOfRow(t), operatorRef)) {
+							blocked = true;
+							break;
+						}
+					}
+					if (blocked) break;
+				}
+				if (!blocked) {
+					await ctx.db.patch(missionId, {
 						status: "complete",
 						updatedAt: Date.now(),
 					});

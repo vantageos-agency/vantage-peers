@@ -57,3 +57,6 @@ run migrations/profileIdNormalisation:inventory
 run migrations/profileIdNormalisation:backfill
 run migrations/profileIdNormalisation:markComplete
 run migrations/profileIdNormalisation:revert
+run githubOwnerBinding:describeOwnerBinding
+run githubOwnerBinding:bindOperatorOwner
+run githubOwnerBinding:unbindOperatorOwner
