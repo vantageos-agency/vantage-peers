@@ -118,6 +118,7 @@ const createIn = (t: T, org: string, missionId: Id<"missions"> | undefined) =>
 	asOrg(t, org).mutation(api.tasks.create, {
 		agentCredentialSecret: seatSecrets.get(org),
 		title: "t",
+		project: "p",
 		assignedTo: SEAT,
 		priority: "high",
 		status: "todo",
@@ -180,6 +181,7 @@ describe("tasks:create — foreign missionId", () => {
 		);
 		const id = await asMaster(t).mutation(api.tasks.create, {
 			title: "master task",
+			project: "p",
 			assignedTo: "sigma",
 			priority: "high",
 			status: "todo",
