@@ -24,6 +24,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import {
+	actingWith,
 	insertTaskRow,
 	mintAgentSecret,
 	seedFleetAgents,
@@ -97,6 +98,10 @@ async function seedOrgs(t: T) {
 	}
 }
 
+// The seat of `org` with its agent credential, the way a live seat reaches Convex.
+const asSeat = (t: T, org: string) =>
+	actingWith(asOrg(t, org), seatSecrets.get(org) as string);
+
 const missionRow = (orgId: string | undefined) => ({
 	name: "m",
 	project: "p",
@@ -115,8 +120,7 @@ const NOTE =
 const REFUSAL = /MISSION_FOREIGN_TENANT/;
 
 const createIn = (t: T, org: string, missionId: Id<"missions"> | undefined) =>
-	asOrg(t, org).mutation(api.tasks.create, {
-		agentCredentialSecret: seatSecrets.get(org),
+	asSeat(t, org).mutation(api.tasks.create, {
 		title: "t",
 		project: "p",
 		assignedTo: SEAT,
@@ -199,8 +203,7 @@ describe("tasks:update — foreign missionId", () => {
 		taskId: Id<"tasks">,
 		missionId: Id<"missions">,
 	) =>
-		asOrg(t, org).mutation(api.tasks.update, {
-			agentCredentialSecret: seatSecrets.get(org),
+		asSeat(t, org).mutation(api.tasks.update, {
 			taskId,
 			callerOrchestrator: SEAT,
 			missionId,
@@ -255,8 +258,7 @@ describe("tasks:update — foreign missionId", () => {
 			}),
 		);
 		// Pole 1: a non-mission edit by its own org member is served.
-		await asOrg(t, "org-a").mutation(api.tasks.update, {
-			agentCredentialSecret: seatSecrets.get("org-a"),
+		await asSeat(t, "org-a").mutation(api.tasks.update, {
 			taskId,
 			callerOrchestrator: SEAT,
 			title: "legacy renamed",
@@ -293,8 +295,7 @@ describe("tasks:update — foreign missionId", () => {
 
 describe("tasks:complete all-done count — same-tenant tasks only", () => {
 	async function complete(t: T, taskId: Id<"tasks">) {
-		await asOrg(t, "org-a").mutation(api.tasks.complete, {
-			agentCredentialSecret: seatSecrets.get("org-a"),
+		await asSeat(t, "org-a").mutation(api.tasks.complete, {
 			taskId,
 			callerOrchestrator: SEAT,
 			completionNote: NOTE,
@@ -380,7 +381,14 @@ describe("tasks:complete all-done count — same-tenant tasks only", () => {
 
 describe("tasks:create under a signed-in member (no agent credential)", () => {
 	const createAsPerson = (t: T, org: string, missionId: Id<"missions">) =>
-		asOrg(t, org).mutation(api.tasks.create, {
+		t
+			.withIdentity({
+				subject: `admin-${org}`,
+				organizationId: org,
+				org_id: testClerkOrgId(org),
+				org_role: "org:admin",
+			} as Parameters<T["withIdentity"]>[0])
+			.mutation(api.tasks.create, {
 			title: "from the dashboard",
 			assignedTo: SEAT,
 			priority: "high",
@@ -444,8 +452,7 @@ describe("a mission with no organisation ID", () => {
 			);
 			const created = await createIn(t, "org-a", missionId);
 			const other = await ownTask(t, "org-a");
-			await asOrg(t, "org-a").mutation(api.tasks.update, {
-				agentCredentialSecret: seatSecrets.get("org-a"),
+			await asSeat(t, "org-a").mutation(api.tasks.update, {
 				taskId: other,
 				callerOrchestrator: SEAT,
 				missionId,
@@ -454,8 +461,7 @@ describe("a mission with no organisation ID", () => {
 				expect((await t.run((ctx) => ctx.db.get(missionId)))?.status).toBe(
 					"execute",
 				);
-				await asOrg(t, "org-a").mutation(api.tasks.complete, {
-					agentCredentialSecret: seatSecrets.get("org-a"),
+				await asSeat(t, "org-a").mutation(api.tasks.complete, {
 					taskId,
 					callerOrchestrator: SEAT,
 					completionNote: NOTE,
