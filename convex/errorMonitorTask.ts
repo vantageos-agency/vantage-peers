@@ -12,7 +12,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { isDeployWindowActive } from "./errorMonitorDeployWindow";
 import { isTransientErrorMessage } from "./errorMonitorFilters";
@@ -44,6 +44,11 @@ const OPEN_STATUSES: ReadonlySet<string> = new Set([
 	"review",
 	"parked",
 ]);
+
+/** A linked task that is closed, cancelled, failed or gone is not open. */
+export function isOpenTask(task: Doc<"tasks"> | null): boolean {
+	return task !== null && OPEN_STATUSES.has(task.status);
+}
 
 export async function fileErrorTask(
 	ctx: MutationCtx,
@@ -87,7 +92,7 @@ export async function fileErrorTask(
 	}
 	if (row.taskId !== undefined) {
 		const linked = await ctx.db.get(row.taskId);
-		if (linked !== null && OPEN_STATUSES.has(linked.status)) {
+		if (isOpenTask(linked)) {
 			await recordMonitorDropInMutation(ctx.db, {
 				deployment,
 				predicate: "task-already-open",
@@ -130,6 +135,11 @@ The full record is in the private error log (errorMonitor:getError).`,
 		status: "todo",
 		createdBy: "system",
 	});
-	await ctx.db.patch(args.errorId, { taskId, issueCreated: true });
+	await ctx.db.patch(args.errorId, {
+		taskId,
+		issueCreated: true,
+		// A count started after the previous task closed ends with this one.
+		reRaiseBaselineCount: undefined,
+	});
 	return "created";
 }

@@ -17,7 +17,11 @@ import {
 	type MonitorDropPredicate,
 } from "./errorMonitorHealth";
 import { computeRecurrenceDecision } from "./errorMonitorRecurrence";
-import { type ErrorTaskOutcome, fileErrorTask } from "./errorMonitorTask";
+import {
+	type ErrorTaskOutcome,
+	fileErrorTask,
+	isOpenTask,
+} from "./errorMonitorTask";
 import { ownerOfRepo } from "./githubOwnerBinding";
 import { requireResolvedCaller, withOrgScope } from "./lib/auth";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
@@ -131,7 +135,8 @@ export interface UpsertErrorArgs {
 
 /**
  * The bookkeeping of one detected error group: insert the row, or bump its
- * count and decide (threshold, dedup, measured re-raise) whether it is raised.
+ * count and decide (threshold, dedup, measured re-raise, count since the linked
+ * task closed) whether it is raised.
  * When it is, the task is written here, in the same transaction as the row.
  * Shared by both ways a batch of log entries reaches the monitor.
  */
@@ -150,6 +155,16 @@ export async function upsertErrorCore(
 	if (existing) {
 		const newCount = existing.count + 1;
 		const effectiveThreshold = existing.recurrenceThreshold ?? threshold;
+
+		if (existing.taskId !== undefined) {
+			const linked = await ctx.db.get(existing.taskId);
+			if (!isOpenTask(linked)) {
+				return await countSinceTaskClosed(ctx, existing, linked, args, {
+					now,
+					effectiveThreshold,
+				});
+			}
+		}
 
 		// Day 128 fix (issue #1088 fabricated incident) -- the RECURRING
 		// escalation label is now only emitted from GENUINELY MEASURED
@@ -178,6 +193,11 @@ export async function upsertErrorCore(
 			// irpMissionId or issueNumber so the auto-resolver can still
 			// cascade-close a stale mission of an older row.
 			patch.issueCreated = false;
+		}
+		// The linked task is open. A count left from before it was re-opened must
+		// not survive: it would hold occurrences seen while the task is open.
+		if (existing.taskId !== undefined && existing.issueCreated !== true) {
+			patch.reRaiseBaselineCount = undefined;
 		}
 		await ctx.db.patch(existing._id, patch);
 
@@ -210,6 +230,52 @@ export async function upsertErrorCore(
 		issueCreated: false,
 	});
 	return "not-due";
+}
+
+/**
+ * The linked task is closed, cancelled, failed or gone: occurrences are counted
+ * from here, and the error is raised again when that count reaches the
+ * threshold, however close together they are (an error that never stops has no
+ * 24h gap to measure).
+ *
+ * `issueCreated: false` with `reRaiseBaselineCount` set marks that count in
+ * progress; no other path produces that pair (the 24h window is only armed on a
+ * raised row, and is consumed when it fires), so no new field is needed. The
+ * first occurrence that finds the task closed sets the baseline to the count
+ * BEFORE it: every earlier occurrence saw the task open.
+ */
+async function countSinceTaskClosed(
+	ctx: MutationCtx,
+	row: Doc<"errorLogs">,
+	closed: Doc<"tasks"> | null,
+	args: UpsertErrorArgs,
+	{ now, effectiveThreshold }: { now: number; effectiveThreshold: number },
+): Promise<ErrorTaskOutcome> {
+	const baseline =
+		row.issueCreated !== true && row.reRaiseBaselineCount !== undefined
+			? row.reRaiseBaselineCount
+			: row.count;
+	const count = row.count + 1;
+	await ctx.db.patch(row._id, {
+		lastSeen: now,
+		count,
+		issueCreated: false,
+		reRaiseBaselineCount: baseline,
+	});
+	if (count - baseline < effectiveThreshold) return "not-due";
+
+	// Labelled RECURRING when it is raised 24h or more after the closing.
+	const closedAt = closed?.completedAt ?? closed?.updatedAt;
+	return await fileErrorTask(ctx, {
+		errorId: row._id,
+		orchestrator: args.orchestrator,
+		errorMessage: args.errorMessage,
+		stackTrace: args.stackTrace,
+		titlePrefix:
+			closedAt !== undefined && now - closedAt >= AUTO_IRP_24H_RERAISE_WINDOW_MS
+				? RECURRING_ESCALATION_TITLE_PREFIX
+				: undefined,
+	});
 }
 
 export const upsertError = internalMutation({

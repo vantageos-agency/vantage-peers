@@ -1995,7 +1995,8 @@ export default defineSchema({
 		githubRepo: v.optional(v.string()),
 		// Day 76 anti-flood fields
 		// True once the error group has been raised: a task, or a GitHub issue
-		// on rows older than the task writer.
+		// on rows older than the task writer. False again while occurrences are
+		// counted after the linked task closed (errorMonitor.ts).
 		issueCreated: v.optional(v.boolean()),
 		// The task written for this error group; a new one is written only once
 		// this one is closed or gone (errorMonitorTask.ts).

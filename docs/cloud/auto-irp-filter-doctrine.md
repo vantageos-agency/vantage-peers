@@ -22,6 +22,11 @@ Severity ladder (returned by `evaluateFilter`):
 | `log-only` | error stored in catalogue + occurrence counter, NO task | typed business errors (Day 98 Cat D) — audit trail kept |
 | `create-issue` | error stored + one task written at the recurrence threshold | real unhandled crashes (`Uncaught Error:` without `ConvexError:`) |
 
+While that task is open, no other is written. Once it is closed (or cancelled,
+failed, deleted), occurrences are counted from then and a new task is written
+when they reach the threshold again. See `runbooks/error-monitor-host-poll.md`,
+"When an error is raised".
+
 ## ConvexError vs Uncaught Error
 
 The Convex runtime distinguishes two error families at the platform-log layer:
