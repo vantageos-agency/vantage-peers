@@ -6,8 +6,8 @@
 //
 // Internal: reachable only with the deployment admin credential. The output holds
 // counts and org slugs only: never a task or mission id, title or any row content.
-// The tenant rule is the one the write doors enforce (lib/missionTenant.ts):
-// `sameTenantStamp` over the mission's and the task's server-stamped org.
+// The rule is the one the write doors enforce: `missionIsOfTenant`
+// (lib/missionTenant.ts).
 //
 // Bounded: one call reads at most `limit` task rows (default 1000, hard max 2000)
 // through `.paginate`. When the table holds more, `truncated` is true and
@@ -15,11 +15,11 @@
 // then a LOWER BOUND over the table, and the caller sums the pages until
 // `nextCursor` is null.
 
-import { sameTenantStamp } from "@vantageos/cloud-identity";
 import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalQuery } from "../_generated/server";
 import { orgRefOfRow } from "../lib/authOrgMapping";
+import { missionIsOfTenant } from "../lib/missionTenant";
 import { fleetOperatorRef } from "../lib/operatorOrg";
 
 const DEFAULT_LIMIT = 1000;
@@ -70,7 +70,7 @@ export const count = internalQuery({
 				dangling++;
 				bucket.dangling++;
 			} else if (
-				sameTenantStamp(orgRefOfRow(mission), orgRefOfRow(task), operatorRef)
+				missionIsOfTenant(mission, orgRefOfRow(task), operatorRef)
 			) {
 				own++;
 			} else {
