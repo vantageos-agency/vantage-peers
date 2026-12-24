@@ -144,9 +144,7 @@ const setStatus = (t: T, id: Id<"tasks">, status: Doc<"tasks">["status"]) =>
 
 async function alreadyOpenCount(t: T) {
 	const h = await t.query(internal.errorMonitor.listMonitorHealth, {});
-	return (
-		h.drops?.find((d) => d.predicate === "task-already-open")?.count ?? 0
-	);
+	return h.drops?.find((d) => d.predicate === "task-already-open")?.count ?? 0;
 }
 
 describe.each(PATHS)("D1: threshold and dedup (%s path)", (path) => {
@@ -204,27 +202,31 @@ describe("dedup by the status of the linked task", () => {
 		return { result, count: (await tasks(t)).length };
 	};
 
-	test.each(["todo", "in_progress", "blocked", "review", "parked"] as const)(
-		"%s: no second task",
-		async (status) => {
-			const r = await cross(status);
-			expect(r.count).toBe(1);
-			expect(r.result).toEqual({
-				tasksCreated: 0,
-				tasksAlreadyOpen: 1,
-				failed: 0,
-			});
-		},
-	);
+	test.each([
+		"todo",
+		"in_progress",
+		"blocked",
+		"review",
+		"parked",
+	] as const)("%s: no second task", async (status) => {
+		const r = await cross(status);
+		expect(r.count).toBe(1);
+		expect(r.result).toEqual({
+			tasksCreated: 0,
+			tasksAlreadyOpen: 1,
+			failed: 0,
+		});
+	});
 
-	test.each(["done", "cancelled", "failed"] as const)(
-		"%s: a new task",
-		async (status) => {
-			const r = await cross(status);
-			expect(r.count).toBe(2);
-			expect(r.result?.tasksCreated).toBe(1);
-		},
-	);
+	test.each([
+		"done",
+		"cancelled",
+		"failed",
+	] as const)("%s: a new task", async (status) => {
+		const r = await cross(status);
+		expect(r.count).toBe(2);
+		expect(r.result?.tasksCreated).toBe(1);
+	});
 
 	test("the linked task is gone: a new task", async () => {
 		const r = await cross("gone");
