@@ -75,6 +75,10 @@ const seatSecrets = new Map<string, string>();
 
 async function seedOrgs(t: T) {
 	await t.run(async (ctx) => {
+		await ctx.db.insert("memberWriterRoles", {
+			roles: ["org:admin"],
+			updatedAt: 0,
+		});
 		await ctx.db.insert("taskClosureConfig", {
 			key: "billableProjects",
 			value: [],
