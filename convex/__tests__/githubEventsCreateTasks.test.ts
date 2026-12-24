@@ -745,17 +745,19 @@ describe("issue opened", () => {
 		expect(await tasks(t)).toHaveLength(2);
 	});
 
-	test("kill switch: an [Auto] issue creates nothing", async () => {
+	test("kill switch: an [Auto] issue creates one task like any other issue, and nothing is fetched", async () => {
 		const t = makeT();
 		await seed(t);
 		await mapRepo(t, OWN_REPO, OP);
 		await bindRow(t, "vantageos-agency", OP);
 		vi.stubEnv("AUTO_IRP_PAUSED", "true");
-		await expectWebhookShortCircuit(
+		const calls = stubGithub({});
+		await expectWebhookProcessed(
 			await post(t, "issues", opened(OWN_REPO, 7, "[Auto] boom")),
-			"kill-switch active",
 		);
-		expect(await tasks(t)).toHaveLength(0);
+		const rows = await tasks(t);
+		expect(rows.map((r) => r.title)).toEqual(["[GitHub #7] [Auto] boom"]);
+		expect(calls).toEqual([]);
 	});
 
 	test("no GitHub acknowledgment comment is posted", async () => {

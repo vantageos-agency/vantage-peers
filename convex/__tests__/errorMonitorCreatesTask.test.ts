@@ -1,0 +1,394 @@
+/// <reference types="vite/client" />
+/**
+ * errorMonitorCreatesTask -- a production error becomes a TASK, never a GitHub
+ * issue (task k173pkvdab0cbnxv3fj1eapq298mp2xe). The repository is public: no
+ * text of an error leaves for GitHub.
+ *
+ * Two paths reach the monitor and both are driven here: the in-backend poll
+ * action (`poll`) and the host poller's ingest mutation (`ingest`).
+ */
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { internal } from "../_generated/api";
+import type { Doc, Id } from "../_generated/dataModel";
+import schema from "../schema";
+
+const modules = Object.fromEntries(
+	Object.entries(import.meta.glob("../**/*.ts")).filter(
+		([path]) =>
+			!path.includes("ragSync") &&
+			!path.includes("search") &&
+			!path.includes("backfill"),
+	),
+);
+const makeT = () => convexTest(schema, modules);
+type T = ReturnType<typeof makeT>;
+
+const DEP = "prod-logs";
+const REPO = "vantageos-agency/vantage-peers";
+const OP = "vp-op";
+const MARKER = "ghp_SECRETMARKER0123456789abcdefABCDEF";
+const NOW = Date.UTC(2026, 11, 24, 10, 0, 0);
+const HOUR = 3_600_000;
+const PATHS = ["poll", "ingest"] as const;
+type PathName = (typeof PATHS)[number];
+
+const ENTRY = {
+	kind: "Completion",
+	identifier: "billing:charge",
+	error: `Uncaught Error: token ${MARKER} rejected\n    at handler (../convex/billing.ts:88:13)`,
+	logLines: [`log line ${MARKER}`],
+	timestamp: 1,
+};
+
+let fetched: string[] = [];
+
+beforeEach(() => {
+	vi.useFakeTimers({ toFake: ["Date"] });
+	vi.setSystemTime(NOW);
+	fetched = [];
+	vi.stubEnv("TEST_DEPLOY_KEY", "SENTINEL-DEPLOY-KEY");
+	vi.stubEnv("GITHUB_TOKEN", "ghp_TESTTOKENVALUE");
+	vi.stubEnv("AUTO_IRP_PAUSED", "false");
+	vi.stubEnv("DEPLOY_WINDOW_UNTIL_MS", "");
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	vi.spyOn(console, "log").mockImplementation(() => {});
+});
+afterEach(() => {
+	vi.useRealTimers();
+	vi.unstubAllGlobals();
+	vi.unstubAllEnvs();
+	vi.restoreAllMocks();
+});
+
+async function seed(t: T, githubRepo = REPO) {
+	return await t.run(async (ctx) => {
+		await ctx.db.insert("client_org_mapping", {
+			clerkOrgSlug: OP,
+			clerkOrgId: testClerkOrgId(OP),
+			allowedOrchestrators: ["sigma"],
+			scopes: ["view-own-tasks"],
+			displayName: OP,
+			isActive: true,
+			createdAt: 1,
+			orgKind: "operator",
+		});
+		return await ctx.db.insert("monitoredDeployments", {
+			name: DEP,
+			deploymentUrl: "https://example.convex.cloud",
+			deployKeyEnvVar: "TEST_DEPLOY_KEY",
+			githubRepo,
+			orchestrator: "sigma",
+			active: true,
+			createdAt: NOW,
+		});
+	});
+}
+
+/** One occurrence of ENTRY through one of the two paths. */
+async function occur(
+	t: T,
+	path: PathName,
+	deploymentId: Id<"monitoredDeployments">,
+	entry: typeof ENTRY = ENTRY,
+) {
+	const dep = await t.run(async (ctx) => ctx.db.get(deploymentId));
+	if (dep === null) throw new Error("no deployment");
+	vi.stubGlobal(
+		"fetch",
+		vi.fn().mockImplementation(async (url: string) => {
+			fetched.push(url);
+			return {
+				ok: true,
+				status: 200,
+				json: async () => ({ entries: [entry], newCursor: 9 }),
+			};
+		}),
+	);
+	if (path === "poll") {
+		await t.action(internal.errorMonitorActions.pollDeploymentLogs, {
+			deploymentName: dep.name,
+			deploymentUrl: dep.deploymentUrl,
+			deployKeyEnvVar: dep.deployKeyEnvVar,
+			githubRepo: dep.githubRepo,
+			orchestrator: dep.orchestrator,
+		});
+		await t.finishInProgressScheduledFunctions();
+		return null;
+	}
+	return await t.mutation(internal.errorMonitorIngest.ingestPolled, {
+		deploymentId,
+		entries: [entry],
+		cursor: 9,
+	});
+}
+
+async function times(
+	n: number,
+	t: T,
+	path: PathName,
+	id: Id<"monitoredDeployments">,
+) {
+	for (let i = 0; i < n; i++) await occur(t, path, id);
+	// Let any scheduled function start, then finish it.
+	await new Promise((r) => setTimeout(r, 50));
+	await t.finishInProgressScheduledFunctions();
+}
+
+const tasks = (t: T) => t.run(async (ctx) => ctx.db.query("tasks").collect());
+const rows = (t: T) =>
+	t.run(async (ctx) => ctx.db.query("errorLogs").collect());
+const setStatus = (t: T, id: Id<"tasks">, status: Doc<"tasks">["status"]) =>
+	t.run(async (ctx) => ctx.db.patch(id, { status }));
+
+async function alreadyOpenCount(t: T) {
+	const h = await t.query(internal.errorMonitor.listMonitorHealth, {});
+	return (
+		h.drops?.find((d) => d.predicate === "task-already-open")?.count ?? 0
+	);
+}
+
+describe.each(PATHS)("D1: threshold and dedup (%s path)", (path) => {
+	test("1 task at the threshold, still 1 while open, 2 after it closes and the window rules are met again", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(2, t, path, id);
+		expect(await tasks(t)).toHaveLength(0);
+		await times(1, t, path, id);
+		expect(await tasks(t)).toHaveLength(1);
+		await times(3, t, path, id);
+		expect(await tasks(t)).toHaveLength(1);
+
+		const [first] = await tasks(t);
+		await setStatus(t, first._id, "done");
+		vi.setSystemTime(NOW + 25 * HOUR);
+		// The first occurrence after the gap only arms the measurement window.
+		await times(2, t, path, id);
+		expect(await tasks(t)).toHaveLength(1);
+		await times(1, t, path, id);
+		const all = await tasks(t);
+		expect(all).toHaveLength(2);
+		const second = all.find((x) => x._id !== first._id);
+		expect(second?.title).toContain("[RECURRING 24h+");
+		expect((await rows(t))[0].taskId).toBe(second?._id);
+	});
+
+	test("a 24h+ re-raise while the task is still open creates nothing and is counted", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, path, id);
+		vi.setSystemTime(NOW + 25 * HOUR);
+		await times(3, t, path, id);
+		expect(await tasks(t)).toHaveLength(1);
+		expect(await alreadyOpenCount(t)).toBe(1);
+	});
+});
+
+describe("dedup by the status of the linked task", () => {
+	const cross = async (status: Doc<"tasks">["status"] | "gone") => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, "ingest", id);
+		const [first] = await tasks(t);
+		if (status === "gone") {
+			await t.run(async (ctx) => ctx.db.delete(first._id));
+		} else {
+			await setStatus(t, first._id, status);
+		}
+		await t.run(async (ctx) => {
+			const [row] = await ctx.db.query("errorLogs").collect();
+			await ctx.db.patch(row._id, { issueCreated: false });
+		});
+		const result = await occur(t, "ingest", id);
+		return { result, count: (await tasks(t)).length };
+	};
+
+	test.each(["todo", "in_progress", "blocked", "review", "parked"] as const)(
+		"%s: no second task",
+		async (status) => {
+			const r = await cross(status);
+			expect(r.count).toBe(1);
+			expect(r.result).toEqual({
+				tasksCreated: 0,
+				tasksAlreadyOpen: 1,
+				failed: 0,
+			});
+		},
+	);
+
+	test.each(["done", "cancelled", "failed"] as const)(
+		"%s: a new task",
+		async (status) => {
+			const r = await cross(status);
+			expect(r.count).toBe(2);
+			expect(r.result?.tasksCreated).toBe(1);
+		},
+	);
+
+	test("the linked task is gone: a new task", async () => {
+		const r = await cross("gone");
+		expect(r.count).toBe(1);
+		expect(r.result?.tasksCreated).toBe(1);
+	});
+});
+
+describe("a distinct new error", () => {
+	test("gets its own task while the first one is open", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, "ingest", id);
+		const other = {
+			...ENTRY,
+			identifier: "rooms:join",
+			error: "Uncaught TypeError: nope",
+		};
+		for (let i = 0; i < 3; i++) await occur(t, "ingest", id, other);
+		expect(await tasks(t)).toHaveLength(2);
+	});
+});
+
+describe.each(PATHS)("D2: no error text leaves (%s path)", (path) => {
+	test("no request to api.github.com; the marker is in neither title nor description", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, path, id);
+		const [task] = await tasks(t);
+		expect(task).toBeDefined();
+		expect(fetched.filter((u) => u.includes("api.github.com"))).toEqual([]);
+		expect(task.title).not.toContain(MARKER);
+		expect(task.description).not.toContain(MARKER);
+		// The raw message stays in the private errorLogs row, named by the task.
+		const [row] = await rows(t);
+		expect(row.errorMessage).toContain(MARKER);
+		expect(task.description).toContain(row._id);
+		expect(task.description).toContain("get_error");
+		expect(task.title).toContain("billing:charge");
+	});
+});
+
+describe("D2: source guard", () => {
+	const sources = import.meta.glob(
+		["../errorMonitor*.ts", "../../scripts/error-monitor-host-poll.mjs"],
+		{ query: "?raw", import: "default", eager: true },
+	) as Record<string, string>;
+
+	test("no file of the error path names api.github.com (the auto-resolver aside)", () => {
+		const files = Object.keys(sources).filter(
+			(f) => !f.endsWith(".test.ts") && !f.endsWith("AutoResolver.ts"),
+		);
+		expect(files.length).toBeGreaterThan(5);
+		expect(files.some((f) => f.endsWith("host-poll.mjs"))).toBe(true);
+		expect(files.filter((f) => sources[f].includes("api.github.com"))).toEqual(
+			[],
+		);
+	});
+});
+
+describe("how the task is stamped", () => {
+	test("assignee, priority, operator organisation, origin; project falls back to the repository name", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await times(3, t, "ingest", id);
+		const [task] = await tasks(t);
+		expect(task).toMatchObject({
+			assignedTo: "sigma",
+			createdBy: "system",
+			priority: "high",
+			status: "todo",
+			origin: "automation-webhook",
+			clerkOrgId: testClerkOrgId(OP),
+			project: "vantage-peers",
+		});
+		expect(task.orgId).toBeUndefined();
+		const [row] = await rows(t);
+		expect(row.taskId).toBe(task._id);
+		expect(row.issueCreated).toBe(true);
+	});
+
+	test("project comes from the repository's mapping row, proven or not", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await t.run(async (ctx) => {
+			await ctx.db.insert("githubRepoMapping", {
+				repo: REPO,
+				orchestrator: "sigma",
+				project: "mapped-project",
+				active: true,
+			});
+		});
+		await times(3, t, "ingest", id);
+		expect((await tasks(t))[0].project).toBe("mapped-project");
+	});
+
+	test("a repository name with no owner: the project is the deployment name", async () => {
+		const t = makeT();
+		const id = await seed(t, "not-a-repo");
+		await times(3, t, "ingest", id);
+		expect((await tasks(t))[0].project).toBe(DEP);
+	});
+});
+
+describe.each(PATHS)("guards (%s path)", (path) => {
+	const almost = async (t: T, id: Id<"monitoredDeployments">) => {
+		await times(2, t, path, id);
+	};
+
+	test("deploy window: no task", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await almost(t, id);
+		vi.stubEnv("DEPLOY_WINDOW_UNTIL_MS", String(NOW + HOUR));
+		await times(1, t, path, id);
+		expect(await tasks(t)).toHaveLength(0);
+	});
+
+	test("kill switch: no task", async () => {
+		const t = makeT();
+		const id = await seed(t);
+		await almost(t, id);
+		vi.stubEnv("AUTO_IRP_PAUSED", "true");
+		await times(1, t, path, id);
+		expect(await tasks(t)).toHaveLength(0);
+	});
+});
+
+describe("guards applied where the task is written (upsertError)", () => {
+	const upsert = (t: T, errorMessage: string) =>
+		t.mutation(internal.errorMonitor.upsertError, {
+			hash: "h",
+			deployment: DEP,
+			functionName: "rooms:join",
+			errorMessage,
+			githubRepo: REPO,
+			orchestrator: "sigma",
+			recurrenceThreshold: 1,
+		});
+
+	test.each([
+		["AUTO_IRP_PAUSED", "true", "KILL_SWITCH_ACTIVE"],
+		["DEPLOY_WINDOW_UNTIL_MS", String(NOW + HOUR), "DEPLOY_WINDOW_SUPPRESSED"],
+	])("%s: no task, recorded as %s", async (name, value, code) => {
+		const t = makeT();
+		await seed(t);
+		vi.stubEnv(name, value);
+		await upsert(t, "Uncaught Error: x");
+		await upsert(t, "Uncaught Error: x");
+		expect(await tasks(t)).toHaveLength(0);
+		const h = await t.query(internal.errorMonitor.listMonitorHealth, {});
+		expect(h.failures.map((f) => f.code)).toEqual([code]);
+	});
+
+	test("a transient retry-class error: no task, counted", async () => {
+		const t = makeT();
+		await seed(t);
+		const transient = "Server Error\nRequest ID: abc123\nConvexError: boom";
+		await upsert(t, transient);
+		await upsert(t, transient);
+		expect(await tasks(t)).toHaveLength(0);
+		const h = await t.query(internal.errorMonitor.listMonitorHealth, {});
+		expect(h.drops?.map((d) => d.predicate)).toEqual([
+			"issue-transient-skipped",
+		]);
+	});
+});

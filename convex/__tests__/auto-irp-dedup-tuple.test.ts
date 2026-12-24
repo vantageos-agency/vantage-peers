@@ -14,7 +14,7 @@
 //
 //   2. 24h cross-tick re-raise window. Within 24h the existing
 //      `issueCreated` guard suppresses duplicate IRPs. After 24h the upsert
-//      path re-arms the gate and schedules a NEW createGitHubIssue with
+//      path re-arms the gate and writes a NEW task with
 //      `recurringEscalation=true` so the mission title carries the
 //      `[RECURRING 24h+ — root cause not fixed]` prefix.
 //
@@ -59,7 +59,7 @@ const FLEET_IDENTITY = { subject: "test-service-account-user-id" };
 // Exclude "use node" action files + auto-resolver from the convex-test
 // sandbox — same pattern as errorMonitorThreshold.test.ts. Scheduled
 // actions are queued but never executed, which is exactly what we want
-// when asserting on whether a NEW createGitHubIssue was scheduled.
+// when asserting on whether a NEW task was written.
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
 		([path]) =>
@@ -203,16 +203,6 @@ describe("auto-irp dedup — 24h cross-tick window + RECURRING escalation", () =
 		await upsertError(t, { hash: "win-24h", recurrenceThreshold: 3 });
 		await upsertError(t, { hash: "win-24h", recurrenceThreshold: 3 });
 
-		// Simulate linkIssue (createGitHubIssue would have called it on success).
-		const initial = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitor.listErrors, {});
-		const row = initial.find((e) => e.hash === "win-24h");
-		if (!row) throw new Error("row not found");
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: row._id,
-			issueNumber: 100,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
-
 		// Advance only 1 hour and re-fire — issueCreated guard must hold.
 		vi.setSystemTime(new Date("2026-06-19T01:00:00Z"));
 		await upsertError(t, { hash: "win-24h", recurrenceThreshold: 3 });
@@ -220,40 +210,37 @@ describe("auto-irp dedup — 24h cross-tick window + RECURRING escalation", () =
 
 		const after = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitor.listErrors, {});
 		const rowAfter = after.find((e) => e.hash === "win-24h");
-		// Count bumps, but issueCreated stays true, issueNumber unchanged.
+		// Count bumps, issueCreated stays true, and there is still one task.
 		expect(rowAfter?.count).toBe(5);
 		expect(rowAfter?.issueCreated).toBe(true);
-		expect(rowAfter?.issueNumber).toBe(100);
+		expect(
+			await t.run(async (ctx) => ctx.db.query("tasks").collect()),
+		).toHaveLength(1);
 	});
 
 	test("test_re_raise_pattern_at_24h_plus_escalation — re-arms gate + tags escalation", async () => {
 		const t = createTestConvex();
 		vi.setSystemTime(new Date("2026-06-19T00:00:00Z"));
 
-		// Reach threshold then mark issueCreated.
+		// Threshold 1: the second occurrence writes the task.
 		await upsertError(t, { hash: "reraise-24h", recurrenceThreshold: 1 });
-		const initial = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitor.listErrors, {});
-		const row = initial.find((e) => e.hash === "reraise-24h");
-		if (!row) throw new Error("row not found");
-		await t.mutation(internal.errorMonitor.linkIssue, {
-			errorId: row._id,
-			issueNumber: 200,
-			githubRepo: "elpiarthera/vantage-memory",
-		});
+		await upsertError(t, { hash: "reraise-24h", recurrenceThreshold: 1 });
+		const [first] = await t.run(async (ctx) => ctx.db.query("tasks").collect());
 
-		// Advance >24h. Same error fires again → re-arm gate.
+		// Advance >24h. Same error fires again → re-arm gate. The task is still
+		// open, so the gate stays re-armed and nothing is created.
 		vi.setSystemTime(new Date(Date.now() + TWENTY_FOUR_HOURS_MS + 60_000));
 		await upsertError(t, { hash: "reraise-24h", recurrenceThreshold: 1 });
 
 		const after = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitor.listErrors, {});
 		const rowAfter = after.find((e) => e.hash === "reraise-24h");
-		expect(rowAfter?.count).toBe(2);
-		// Gate re-armed: issueCreated dropped back to false so the scheduled
-		// createGitHubIssue (queued but not executed under fake timers) can
-		// land a NEW mission with the RECURRING escalation tag.
+		expect(rowAfter?.count).toBe(3);
 		expect(rowAfter?.issueCreated).toBe(false);
-		// linkage to prior issue preserved — auto-resolver can still cascade.
-		expect(rowAfter?.issueNumber).toBe(200);
+		// linkage to the prior task preserved.
+		expect(rowAfter?.taskId).toBe(first._id);
+		expect(
+			await t.run(async (ctx) => ctx.db.query("tasks").collect()),
+		).toHaveLength(1);
 	});
 
 	test("synthetic Day 90 cascade — 5 dups + 1 distinct collapses to 2 rows (not 6)", async () => {
