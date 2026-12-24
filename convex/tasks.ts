@@ -1232,7 +1232,7 @@ export const create = mutation({
 					undefined,
 					{ createdById: actor, assignedToId },
 					fleetClerkOrgId,
-					scope.isMaster,
+					scope.isMaster && verifiedOrg === undefined,
 				),
 			);
 		}
@@ -1259,7 +1259,7 @@ export const create = mutation({
 				undefined,
 				{ ...(createdById !== undefined ? { createdById } : {}), assignedToId },
 				fleetClerkOrgId,
-				scope.isMaster,
+				scope.isMaster && verifiedOrg === undefined,
 			),
 		);
 	},
