@@ -197,6 +197,13 @@ export function withActorClaim<T>(client: T): T {
 			) => {
 				const claimless =
 					args.verifiedActor === undefined && args.verifiedOrg === undefined;
+				if (claimless && getFunctionName(ref) === "orgRoster:getForAccessToken") {
+					const verifiedOrg = await tokenOrgClaim(client, args.tokenHash as string);
+					return (value as (...a: unknown[]) => unknown).call(target, ref, {
+						...args,
+						verifiedOrg,
+					});
+				}
 				const callArgs =
 					claimless && ACTOR_DOORS.has(getFunctionName(ref))
 						? {
@@ -216,4 +223,31 @@ export function withActorClaim<T>(client: T): T {
 			};
 		},
 	}) as T;
+}
+
+/**
+ * TEST FIXTURE ONLY. The `verifiedOrg` claim of the organisation the token was
+ * minted for, read from the stored rows. A token that is unknown or carries no
+ * organisation gets the operator organisation's claim, so the call still reaches
+ * the refusal about the token itself.
+ */
+async function tokenOrgClaim(
+	t: unknown,
+	tokenHash: string,
+): Promise<{ orgSlug: string; orgId: string }> {
+	await seedFleetAgents(t as Parameters<typeof seedFleetAgents>[0], ["sigma"]);
+	return await (t as Parameters<typeof seedFleetAgents>[0]).run(async (ctx) => {
+		const token = await ctx.db
+			.query("oauth_access_tokens")
+			.withIndex("by_tokenHash", (q) => q.eq("tokenHash", tokenHash))
+			.first();
+		const mappings = await ctx.db.query("client_org_mapping").collect();
+		const row =
+			mappings.find((m) => m.clerkOrgId === token?.clerkOrgId && m.isActive) ??
+			mappings.find((m) => m.isActive && m.orgKind === "operator");
+		return {
+			orgSlug: row?.clerkOrgSlug as string,
+			orgId: row?.clerkOrgId as string,
+		};
+	});
 }

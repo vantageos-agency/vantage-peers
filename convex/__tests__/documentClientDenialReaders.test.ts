@@ -136,7 +136,9 @@ const readers: [string, (t: T, hash: string) => Promise<unknown>][] = [
 	[
 		"orgRoster:getForAccessToken",
 		(t, hash) =>
-			service(t).query(api.orgRoster.getForAccessToken, { tokenHash: hash }),
+			withActorClaim(service(t)).query(api.orgRoster.getForAccessToken, {
+				tokenHash: hash,
+			}),
 	],
 ];
 

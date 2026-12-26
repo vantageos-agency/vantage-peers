@@ -216,9 +216,11 @@ describe("orgMembership.getMembership — direction 1: who administers org X", (
 			const previousServiceAccount = process.env.CLERK_SERVICE_ACCOUNT_USER_ID;
 			process.env.CLERK_SERVICE_ACCOUNT_USER_ID = "service-account-membership";
 			try {
-				const tMaster = t.withIdentity({
-					subject: "service-account-membership",
-				} as Parameters<typeof t.withIdentity>[0]);
+				const tMaster = withActorClaim(
+					t.withIdentity({
+						subject: "service-account-membership",
+					} as Parameters<typeof t.withIdentity>[0]),
+				);
 				const rows = await tMaster.query(api.orgMembership.getMembership, {
 					clerkOrgSlug: "org-membership-d",
 				});

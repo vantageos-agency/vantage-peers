@@ -476,7 +476,7 @@ describe("orgRoster:getForAccessToken and getMyOrgRoster — proved to stay insi
 		expect(out).toContain("token-outside-verified-org");
 	});
 
-	test("getMyOrgRoster lists no agent of any org for a master: the claimless answer is the wildcard sentinel, a claim answers that org's names", async () => {
+	test("getMyOrgRoster lists no agent of any org for a master: an operator-agent claim answers the wildcard sentinel, an org claim answers that org's names", async () => {
 		const w = await world();
 		expect(await q(asMaster(w.t), api.orgRoster.getMyOrgRoster, {})).toEqual(["*"]);
 		expect(

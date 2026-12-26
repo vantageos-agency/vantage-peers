@@ -273,7 +273,7 @@ describe("orgRoster.getForAccessToken requires master or service-account scope",
 	test("service-account caller with an unknown token hash still gets RBAC_DENIED (token not found)", async () => {
 		const t = createT();
 		await expect(
-			asServiceAccount(t).query(api.orgRoster.getForAccessToken, {
+			withActorClaim(asServiceAccount(t)).query(api.orgRoster.getForAccessToken, {
 				tokenHash: "no-such-hash",
 			}),
 		).rejects.toThrow(/RBAC_DENIED/);

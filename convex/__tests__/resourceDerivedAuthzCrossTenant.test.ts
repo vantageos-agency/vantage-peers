@@ -29,6 +29,7 @@
  * fix — it merely looks like one.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
@@ -331,7 +332,7 @@ describe("briefingNotes.deleteBriefingNote — omitting callerOrchestrator is re
 		);
 
 		await expect(
-			t.mutation(api.briefingNotes.deleteBriefingNote, { noteId }),
+			withActorClaim(t).mutation(api.briefingNotes.deleteBriefingNote, { noteId }),
 		).rejects.toThrow(/callerOrchestrator is required/);
 
 		expect(await t.run((ctx) => ctx.db.get(noteId))).not.toBeNull();
@@ -351,7 +352,7 @@ describe("briefingNotes.deleteBriefingNote — omitting callerOrchestrator is re
 			}),
 		);
 
-		const result = await t.mutation(api.briefingNotes.deleteBriefingNote, {
+		const result = await withActorClaim(t).mutation(api.briefingNotes.deleteBriefingNote, {
 			noteId,
 			callerOrchestrator: TENANT_A,
 		});
@@ -370,7 +371,7 @@ describe("diary.deleteDiary — omitting callerOrchestrator is refused, not exem
 		});
 
 		await expect(
-			t.mutation(api.diary.deleteDiary, { diaryId }),
+			withActorClaim(t).mutation(api.diary.deleteDiary, { diaryId }),
 		).rejects.toThrow(/callerOrchestrator is required/);
 
 		expect(await t.run((ctx) => ctx.db.get(diaryId))).not.toBeNull();
@@ -385,7 +386,7 @@ describe("diary.deleteDiary — omitting callerOrchestrator is refused, not exem
 			content: "A's day",
 		});
 
-		const result = await t.mutation(api.diary.deleteDiary, {
+		const result = await withActorClaim(t).mutation(api.diary.deleteDiary, {
 			diaryId,
 			callerOrchestrator: TENANT_A,
 		});

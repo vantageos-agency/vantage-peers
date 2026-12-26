@@ -200,11 +200,13 @@ describe("orgRoster:getForAccessToken applies the verified org inside the read",
 		expect(out).toContain("RBAC_DENIED");
 		expect(out).toContain("token-outside-verified-org");
 	});
-	test("UNCHANGED: the service account with no claim reads B's token roster", async () => {
+	test("UNCHANGED: the service account with B's org claim reads B's token roster", async () => {
 		const t = await world();
-		const r = await q<string[]>(asService(t), api.orgRoster.getForAccessToken, {
-			tokenHash: `tok-${B}`,
-		});
+		const r = await q<string[]>(
+			withActorClaim(asService(t)),
+			api.orgRoster.getForAccessToken,
+			{ tokenHash: `tok-${B}` },
+		);
 		expect(r).toEqual(["bob"]);
 	});
 	test("REFUSED: a member presenting verifiedOrg is refused RBAC_DENIED", async () => {

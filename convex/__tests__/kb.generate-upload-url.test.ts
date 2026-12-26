@@ -52,6 +52,15 @@ async function withFakeCtx(
 	const t = convexTest(schema, import.meta.glob("../_generated/*.ts"));
 	await seedServiceAccount(t, SERVICE_SUBJECT);
 	await t.run(async (dbCtx) => {
+		await dbCtx.db.insert("client_org_mapping", {
+			clerkOrgSlug: "org_test123",
+			clerkOrgId: "org_test123",
+			allowedOrchestrators: [],
+			scopes: [],
+			displayName: "org_test123",
+			isActive: true,
+			createdAt: 1,
+		});
 		const ctx = {
 			db: dbCtx.db,
 			auth: {
@@ -83,7 +92,10 @@ function invokeHandler(ctx: any, args: { orgId: string; namespace: string }) {
 			"generateUploadUrl is not exported (or has no ._handler) from convex/kbMutations.ts.",
 		);
 	}
-	return fn._handler(ctx, args);
+	return fn._handler(ctx, {
+		...args,
+		verifiedOrg: { orgSlug: "org_test123" },
+	});
 }
 
 describe("kbMutations.generateUploadUrl", () => {

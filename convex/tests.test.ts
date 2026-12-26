@@ -363,7 +363,7 @@ describe("Episodes", () => {
 			severity: "critical",
 		});
 
-		const alphaEpisodes = await t
+		const alphaEpisodes = await withActorClaim(t)
 		.query(api.episodes.listEpisodes, {
 			namespace: "project/alpha",
 		});
@@ -412,7 +412,7 @@ describe("Episodes", () => {
 			severity: "critical",
 		});
 
-		const criticals = await t
+		const criticals = await withActorClaim(t)
 		.query(api.episodes.getCriticalInsights, {});
 
 		expect(criticals).toHaveLength(2);

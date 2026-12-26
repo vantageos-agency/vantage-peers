@@ -106,13 +106,15 @@ describe("kbMutations.generateUploadUrl — write-scope enforcement", () => {
 		expect(url.length).toBeGreaterThan(0);
 	});
 
-	test("the master/service-account identity may mint an upload URL for any orgId (legacy/internal)", async () => {
+	test("the master/service-account identity may mint an upload URL for the org it verified", async () => {
 		const t = createT();
+		await seedOrgMapping(t, "any-org");
 		const tMaster = asMaster(t);
 
 		const url = await tMaster.mutation(api.kbMutations.generateUploadUrl, {
 			orgId: "any-org",
 			namespace: "team/any-org/doc-1",
+			verifiedOrg: { orgSlug: "any-org" },
 		});
 		expect(typeof url).toBe("string");
 		expect(url.length).toBeGreaterThan(0);

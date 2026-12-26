@@ -191,6 +191,7 @@ describe("every new upload row carries the organisation's permanent ID", () => {
 				orgId,
 				namespace: `team/${orgId}`,
 				sha256: SHA,
+				verifiedOrg: { orgSlug: B },
 			});
 		}
 		expect(await ticketsOf(t)).toMatchObject([
@@ -212,6 +213,7 @@ describe("every new upload row carries the organisation's permanent ID", () => {
 				orgId,
 				namespace: `team/${orgId}`,
 				sha256: SHA,
+				verifiedOrg: { orgSlug: orgId },
 			}),
 		).rejects.toThrow(/ORG_MAPPING_NOT_FOUND/);
 		expect(await ticketsOf(t)).toHaveLength(0);

@@ -23,6 +23,7 @@
  *   - org_role claim that is not a string     -> no role, no TypeError
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { ConvexError } from "convex/values";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -84,8 +85,12 @@ async function sigmaCredential(t: T): Promise<string> {
 	return await mintAgentSecret(t, OPERATOR_ORG, "sigma");
 }
 
+// A machine token (no organisation role) is sent with a fleet claim, as the
+// MCP transport would; a human session is untouched.
 const as = (t: T, identity: Record<string, unknown>) =>
-	t.withIdentity(identity as Identity);
+	identity.org_role === undefined && identity.subject === SA
+		? withActorClaim(t.withIdentity(identity as Identity))
+		: t.withIdentity(identity as Identity);
 const read = (c: ReturnType<typeof as>) =>
 	c.query(api.fixPatterns.listByStack, { stack: "convex" });
 

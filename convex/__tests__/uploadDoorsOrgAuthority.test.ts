@@ -66,8 +66,9 @@ const BYTES = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
 const SHA = createHash("sha256").update(BYTES).digest("hex");
 
 type Caller = ReturnType<typeof asOrg>;
-const generate = (c: Caller, orgId: string) =>
+const generate = (c: Caller, orgId: string, verifiedOrg?: { orgSlug: string }) =>
 	c.mutation(GENERATE, {
+		...(verifiedOrg !== undefined ? { verifiedOrg } : {}),
 		orgId,
 		namespace: `team/${orgId}`,
 		sha256: SHA,
@@ -110,10 +111,12 @@ describe("generateUploadUrlWithTicket — who may mint", () => {
 		expect(tickets).toEqual([]);
 	});
 
-	test("PRESENT — the fleet service account mints for any org", async () => {
+	test("PRESENT — the fleet service account mints for the org it verified", async () => {
 		const t = createT();
 		await seedOrg(t, "org-A");
-		const r = await generate(asService(t), "org-A");
+		const r = await generate(asService(t), "org-A", {
+			orgSlug: "org-A",
+		});
 		expect(r.ticket).toMatch(/^[0-9a-f]{64}$/);
 		const rows = await t.run(async (ctx) =>
 			ctx.db.query("uploadTickets").collect(),

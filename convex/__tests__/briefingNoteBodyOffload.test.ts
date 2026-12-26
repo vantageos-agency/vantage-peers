@@ -463,7 +463,7 @@ describe("writes on an offloaded note", () => {
 		expect(await chunksOf(t, id)).toHaveLength(0);
 	});
 
-	test("deleteBriefingNote by the fleet system caller (agent path) removes the chunks too", async () => {
+	test("deleteBriefingNote by the author agent through the service account removes the chunks too", async () => {
 		const t = createT();
 		await seedOrgs(t);
 		const id = await seedNote(t, bodyOf(350_000), {
@@ -476,7 +476,7 @@ describe("writes on an offloaded note", () => {
 		} as Parameters<typeof t.withIdentity>[0]));
 		await master.mutation(api.briefingNotes.deleteBriefingNote, {
 			noteId: id,
-			callerOrchestrator: "system",
+			callerOrchestrator: "sigma",
 		});
 		expect(await rowOf(t, id)).toBeNull();
 		expect(await chunksOf(t, id)).toHaveLength(0);

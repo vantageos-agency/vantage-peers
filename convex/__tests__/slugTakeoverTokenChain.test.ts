@@ -410,7 +410,11 @@ describe("A-4 verifiedOrg doors resolve and gate by permanent ID", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe("A-5 orgRoster:getForAccessToken is keyed on token.clerkOrgId", () => {
 	const roster = (t: T, tokenHash: string) =>
-		outcome(asService(t).query(api.orgRoster.getForAccessToken, { tokenHash }));
+		outcome(
+			withActorClaim(asService(t)).query(api.orgRoster.getForAccessToken, {
+				tokenHash,
+			}),
+		);
 
 	test("REFUSE-OR-A: a token minted for A never returns B's roster", async () => {
 		const { t } = await takeover();

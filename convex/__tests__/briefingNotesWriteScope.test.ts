@@ -550,7 +550,7 @@ describe("briefingNotes.deleteBriefingNote — write-scope enforcement", () => {
 
 		const result = await tMaster.mutation(api.briefingNotes.deleteBriefingNote, {
 			noteId,
-			callerOrchestrator: "system",
+			callerOrchestrator: "seat-b",
 		});
 		expect(result.deleted).toBe(true);
 	});

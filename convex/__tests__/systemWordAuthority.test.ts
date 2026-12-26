@@ -220,12 +220,12 @@ describe("briefingNotes.deleteBriefingNote — the word 'system' is not authorit
 		expect(await t.run((ctx) => ctx.db.get(noteId))).toBeNull();
 	});
 
-	test("MASTER: the verified master typing 'system' still deletes", async () => {
+	test("MASTER: the service account carrying the author's claim still deletes", async () => {
 		const t = createT();
 		const noteId = await seedNote(t, "seat-b");
 		const result = await asMaster(t).mutation(
 			api.briefingNotes.deleteBriefingNote,
-			{ noteId, callerOrchestrator: "system" },
+			{ noteId, callerOrchestrator: "seat-b" },
 		);
 		expect(result.deleted).toBe(true);
 	});
