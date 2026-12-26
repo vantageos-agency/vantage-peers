@@ -596,8 +596,10 @@ export function isActiveOperatorMapping(
  * decision is the package's (`resolveAgentWriterFromIdentity`, the form of
  * `resolveAgentWriter` that reads the service account from the transport, so it
  * holds when that account also acts for an org): the caller is the fleet service
- * account, the agent is active and of the claimed organisation, and that
- * organisation is `targetOrgId`. This adapter converts the wire's org label to
+ * account, the agent is active and of the claimed organisation, and, when the
+ * call carries a verified organisation (`targetOrgId`), that organisation is it.
+ * `targetOrgId` is undefined only for the fleet service account's own call, which
+ * carries no verified organisation. This adapter converts the wire's org label to
  * the permanent ID the mapping row stores and relays the refusal unchanged.
  */
 export async function requireForwardedAgentOfOrg(
@@ -612,9 +614,7 @@ export async function requireForwardedAgentOfOrg(
 		{
 			verifiedActor:
 				orgId === undefined ? null : { agentId: verifiedActor.agentId, orgId },
-			// A write with no organisation ID to bind to matches no agent (the
-			// package skips the compare for an absent target, so never pass one).
-			targetOrgId: targetOrgId ?? "",
+			targetOrgId,
 		},
 		{
 			principalLookups: orgByIdPrincipalLookups(ctx),

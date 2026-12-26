@@ -450,9 +450,7 @@ export const create = mutation({
 			await requireForwardedAgentOfOrg(
 				ctx,
 				verifiedActor,
-				stampScope.isMaster
-					? await fleetWriteClerkOrgId(ctx.db, true)
-					: stampScope.orgClerkId,
+				stampScope.orgClerkId,
 				"briefingNotes:create",
 			);
 		}
@@ -1250,9 +1248,7 @@ export const update = mutation({
 			await requireForwardedAgentOfOrg(
 				ctx,
 				verifiedActor,
-				scope.isMaster
-					? await fleetWriteClerkOrgId(ctx.db, true)
-					: scope.orgClerkId,
+				scope.orgClerkId,
 				"briefingNotes:update",
 			);
 		}

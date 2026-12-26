@@ -6,7 +6,7 @@
 // 1. The admin-role and writer-role refusals are @vantageos/cloud-identity's
 //    refusals, on the wire UNCHANGED.
 // 2. An agent the transport forwards (`verifiedActor`) is bound to the
-//    organisation the call writes in: an agent of another organisation is
+//    verified organisation the call writes in: an agent of another one is
 //    refused at briefingNotes:create, briefingNotes:update and diary:write, and
 //    nothing is written.
 
@@ -186,20 +186,6 @@ describe("role refusals are the package's, unchanged", () => {
 });
 
 describe("briefingNotes:create binds the forwarded agent to the written org", () => {
-	test("REFUSED: a client org's agent, no verified org (the note is fleet-owned)", async () => {
-		const { t, ids } = await world();
-		expect(
-			await dataOf(
-				asMaster(t).mutation(api.briefingNotes.create, {
-					...noteArgs,
-					createdBy: SEAT,
-					verifiedActor: actor(ids.b, "bind-b"),
-				}),
-			),
-		).toBe(otherOrg("briefingNotes:create"));
-		expect(await count(t, "briefingNotes")).toBe(0);
-	});
-
 	test("REFUSED: B's agent in a write made for A", async () => {
 		const { t, ids } = await world();
 		expect(
@@ -241,15 +227,25 @@ describe("briefingNotes:create binds the forwarded agent to the written org", ()
 });
 
 describe("briefingNotes:update binds the forwarded agent to the written org", () => {
-	test("REFUSED: a client org's agent with no verified org; the note is unchanged", async () => {
+	test("REFUSED: B's agent in a write made for A; the note is unchanged", async () => {
 		const { t, ids } = await world();
-		const noteId = await seedNoteOfB(t, ids.b);
+		const noteId = await t.run((ctx) =>
+			ctx.db.insert("briefingNotes", {
+				...noteArgs,
+				createdBy: SEAT,
+				createdById: ids.b,
+				createdAt: NOW,
+				orgId: "bind-a",
+				clerkOrgId: A_ID,
+			}),
+		);
 		expect(
 			await dataOf(
 				asMaster(t).mutation(api.briefingNotes.update, {
 					noteId,
 					callerOrchestrator: SEAT,
 					verifiedActor: actor(ids.b, "bind-b"),
+					verifiedOrg: { orgSlug: "bind-a" },
 					title: "changed",
 				}),
 			),
@@ -274,20 +270,18 @@ describe("briefingNotes:update binds the forwarded agent to the written org", ()
 describe("diary:write binds the forwarded agent to the written org", () => {
 	const args = { date: "2026-10-01", orchestrator: SEAT, content: "c" };
 
-	test("REFUSED: B's agent, with A's verified org or none; nothing written", async () => {
+	test("REFUSED: B's agent in a write made for A; nothing written", async () => {
 		const { t, ids } = await world();
-		for (const extra of [{}, { verifiedOrg: { orgSlug: "bind-a" } }]) {
-			expect(
-				await dataOf(
-					asMaster(t).mutation(api.diary.write, {
-						...args,
-						...extra,
-						createdBy: SEAT,
-						verifiedActor: actor(ids.b, "bind-b"),
-					}),
-				),
-			).toBe(otherOrg("diary:write"));
-		}
+		expect(
+			await dataOf(
+				asMaster(t).mutation(api.diary.write, {
+					...args,
+					createdBy: SEAT,
+					verifiedActor: actor(ids.b, "bind-b"),
+					verifiedOrg: { orgSlug: "bind-a" },
+				}),
+			),
+		).toBe(otherOrg("diary:write"));
 		expect(await count(t, "diary")).toBe(0);
 	});
 

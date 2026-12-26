@@ -290,17 +290,15 @@ export const write = mutation({
 			);
 		}
 		const createdBy = ownAuthor ?? args.createdBy;
-		// A forwarded agent is bound to the organisation this entry is written in
-		// (the operator org for a fleet write), before anything is written.
+		// A forwarded agent is bound to the verified organisation this entry is
+		// written in, before anything is written.
 		const agent =
 			args.verifiedActor === undefined
 				? undefined
 				: await requireForwardedAgentOfOrg(
 						ctx,
 						args.verifiedActor,
-						tenantScope.isMaster
-							? await fleetWriteClerkOrgId(ctx.db, true)
-							: tenantScope.orgClerkId,
+						tenantScope.orgClerkId,
 						"diary:write",
 					);
 		// The author BY ID: that agent, or the verified person; a label alone is not
