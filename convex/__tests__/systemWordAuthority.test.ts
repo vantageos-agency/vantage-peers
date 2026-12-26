@@ -223,9 +223,14 @@ describe("briefingNotes.deleteBriefingNote — the word 'system' is not authorit
 	test("MASTER: the service account carrying the author's claim still deletes", async () => {
 		const t = createT();
 		const noteId = await seedNote(t, "seat-b");
+		await seedAgents(t, [["org-a", "seat-b"]]);
+		const verifiedActor = {
+			agentId: (await findAgentId(t, "org-a", "seat-b")) as Id<"agents">,
+			orgSlug: "org-a",
+		};
 		const result = await asMaster(t).mutation(
 			api.briefingNotes.deleteBriefingNote,
-			{ noteId, callerOrchestrator: "seat-b" },
+			{ noteId, callerOrchestrator: "seat-b", verifiedActor },
 		);
 		expect(result.deleted).toBe(true);
 	});
@@ -366,12 +371,12 @@ describe("diary.deleteDiary — the word 'system' is not authority", () => {
 		expect(await t.run((ctx) => ctx.db.get(diaryId))).toBeNull();
 	});
 
-	test("MASTER: the verified master typing 'system' still deletes", async () => {
+	test("MASTER: the service account carrying an agent claim still deletes", async () => {
 		const t = createT();
 		const diaryId = await seedDiary(t, "seat-b");
 		const result = await asMaster(t).mutation(api.diary.deleteDiary, {
 			diaryId,
-			callerOrchestrator: "system",
+			callerOrchestrator: "sigma",
 		});
 		expect(result.deleted).toBe(true);
 	});

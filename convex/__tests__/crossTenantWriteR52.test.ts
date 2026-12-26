@@ -313,7 +313,7 @@ describe("diary:deleteDiary — R-52", () => {
 		);
 		await asOrg(t, "org-a").mutation(api.diary.deleteDiary, { diaryId: own, callerOrchestrator: SEAT });
 		expect(await t.run((ctx) => ctx.db.get(own))).toBeNull();
-		await asMaster(t).mutation(api.diary.deleteDiary, { diaryId: other, callerOrchestrator: "system" });
+		await asMaster(t).mutation(api.diary.deleteDiary, { diaryId: other, callerOrchestrator: "sigma" });
 		expect(await t.run((ctx) => ctx.db.get(other))).toBeNull();
 	});
 });

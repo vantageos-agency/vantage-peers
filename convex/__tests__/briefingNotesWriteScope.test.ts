@@ -23,6 +23,7 @@
  * narrowing check intact.
  */
 
+import { findAgentId, seedAgents } from "../../tests/lib/agentIdOf";
 import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
@@ -548,9 +549,15 @@ describe("briefingNotes.deleteBriefingNote — write-scope enforcement", () => {
 		const noteId = await seedNote(t, "org-b", "seat-b");
 		const tMaster = asMaster(t);
 
+		await seedAgents(t, [["org-b", "seat-b"]]);
+		const verifiedActor = {
+			agentId: (await findAgentId(t, "org-b", "seat-b")) as Id<"agents">,
+			orgSlug: "org-b",
+		};
 		const result = await tMaster.mutation(api.briefingNotes.deleteBriefingNote, {
 			noteId,
 			callerOrchestrator: "seat-b",
+			verifiedActor,
 		});
 		expect(result.deleted).toBe(true);
 	});

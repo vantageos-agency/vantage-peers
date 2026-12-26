@@ -58,10 +58,10 @@ async function seed(t: T) {
 	});
 }
 
-// A machine token (no organisation role) is sent with a fleet claim, as the
-// MCP transport would; a human session is untouched.
+// The service account's subject is sent with a fleet claim, as the MCP
+// transport would; every other subject is untouched.
 const as = (t: T, identity: Record<string, unknown>) =>
-	identity.org_role === undefined && identity.subject === SA
+	identity.subject === SERVICE_ACCOUNT_USER_ID
 		? withActorClaim(t.withIdentity(identity as Identity))
 		: t.withIdentity(identity as Identity);
 

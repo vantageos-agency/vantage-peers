@@ -564,7 +564,7 @@ describe("operator human: master for READS, member for WRITES", () => {
 		expect(await t.run((ctx) => ctx.db.query("diary").collect())).toHaveLength(1);
 	});
 
-	test("service account may still delete as system", async () => {
+	test("service account may still delete a message as system, and a diary entry under its agent claim", async () => {
 		vi.stubEnv("CLERK_SERVICE_ACCOUNT_USER_ID", SA);
 		const t = createT();
 		const ids = await seedFleet(t);
@@ -575,7 +575,7 @@ describe("operator human: master for READS, member for WRITES", () => {
 		} as never);
 		await sa.mutation(api.diary.deleteDiary, {
 			diaryId: ids.diary,
-			callerOrchestrator: "system",
+			callerOrchestrator: "sigma",
 		} as never);
 		expect(await t.run((ctx) => ctx.db.query("diary").collect())).toHaveLength(0);
 	});
