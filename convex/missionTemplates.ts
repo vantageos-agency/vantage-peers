@@ -11,6 +11,7 @@ import { creatorValidator } from "./schema";
 import {
 	isOrchestratorOnOrgRoster,
 	requireResolvedCaller,
+	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
 import {
@@ -28,6 +29,7 @@ import { requireLabelOnScopeRoster } from "./lib/rosterLabels";
 import { requireMemberWriterRole } from "./memberWriterRoles";
 import { RETIREMENT, liveOrNull } from "./lib/retired";
 import { syncEdgesOfChild } from "./lib/dependencyEdges";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fail-closed multi-tenant fix (defect class: authority attached to an
@@ -202,9 +204,11 @@ export const getByName = query({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const listNames = query({
-	args: {},
+	args: {
+		verifiedActor: v.optional(verifiedActorValidator),
+	},
 	returns: v.array(v.string()),
-	handler: async (ctx) => {
+	handler: async (ctx, args) => {
 		// Fail-closed READ counterpart of this file's own master-only WRITE gate
 		// (`upsert`/`softDelete` below: "the mission-template catalog is shared
 		// fleet-wide, never per-org"). Measured against LIVE production at commit
@@ -234,6 +238,14 @@ export const listNames = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated absence either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"missionTemplates:listNames",
+		);
 		const fleet = await requireFleetDoor(
 			ctx,
 			scope,
