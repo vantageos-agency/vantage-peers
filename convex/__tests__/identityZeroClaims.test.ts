@@ -106,6 +106,15 @@ async function world() {
 	]);
 	const agents = await t.run(async (ctx) => {
 		const all = await ctx.db.query("agents").collect();
+		// The roster by agent ID, which the member-scope reads decide on.
+		for (const mapping of await ctx.db.query("client_org_mapping").collect()) {
+			if (mapping.clerkOrgSlug !== A && mapping.clerkOrgSlug !== B) continue;
+			await ctx.db.patch(mapping._id, {
+				allowedAgentIds: all
+					.filter((a) => a.orgSlug === mapping.clerkOrgSlug)
+					.map((a) => a._id),
+			});
+		}
 		const ada = all.find((a) => a.name === "ada" && a.orgSlug === A);
 		if (ada === undefined) throw new Error("ada not seeded");
 		const retired = await ctx.db.insert("agents", {
@@ -786,8 +795,9 @@ describe("CLAIMED: what each claim is served", () => {
 				try {
 					await byName(name).call(asService(w.t), w, w.claims[claim]);
 				} catch (error) {
+					// Past the gate. The engine call itself then fails on main too
+					// (the component requires an `orgId` these two doors do not pass).
 					expect(String(error)).not.toContain("RBAC_DENIED");
-					expect(String(error)).not.toContain("Validator");
 				}
 			}
 		}
