@@ -54,11 +54,11 @@
 			"modules": {}
 		},
 		"R-53": {
-			"count": 308,
-			"measured_tree_sha": "13418be2a3651c63e40e1d04a8c92d01a93d5d62",
+			"count": 307,
+			"measured_tree_sha": "ecaef465d714068066860e3f394103cb4c72215f",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @9fed0e64 (tree 13418be2) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
-			"output_line": "R-53: 308 site(s) VIOLATE (the principal is the package resolver's output, every write admits by comparing stored IDs with the resolved IDs, the unresolved branch refuses, and no local function decides identity). [conform=21 non-conforming=308 could-not-judge=0] Violations: convex/diary.ts:84 (orchestratorListed: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(agent.name) === claimed`, line 93)); convex/lib/agentIdentity.ts:319 (resolveAgentRef: (d) local identity ; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 308, R-54 105, R-55 2, R-60 11, R-61 4",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @018456fd (tree ecaef465) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"output_line": "R-53: 307 site(s) VIOLATE (the principal is the package resolver's output, every write admits by comparing stored IDs with the resolved IDs, the unresolved branch refuses, and no local function decides identity). [conform=21 non-conforming=307 could-not-judge=0] Violations: convex/diary.ts:87 (orchestratorListed: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(agent.name) === claimed`, line 96)); convex/lib/agentIdentity.ts:319 (resolveAgentRef: (; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 307, R-54 78, R-55 2, R-60 11, R-61 4",
 			"modules": {}
 		},
 		"R-5": {
@@ -78,11 +78,11 @@
 			"modules": {}
 		},
 		"R-54": {
-			"count": 105,
-			"measured_tree_sha": "7b1faa60c6a1bae6cace5f30424f77aba27e3188",
+			"count": 78,
+			"measured_tree_sha": "ecaef465d714068066860e3f394103cb4c72215f",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean full checkout @2bd2d453 (tree 7b1faa60) on Boat (task k1745cqgsj04bnbn51651pvgmn8mnx34), deps installed> --json-evidence <dir>/",
-			"output_line": "R-54: 105 site(s) VIOLATE (a door resolving its caller through the organisation-scope resolver declares a verified-claim argument and refuses the call that is the service account and carries no claim, or is service-account-only, session-only, or declared fleet-wide). [conform=115 non-conforming=105 could-not-judge=8] Violations: convex/briefingNotes.ts:306 (create: (B) the claim is optional: accepts verifiedActor, verifiedOrg, verifiedPerson but no branch refuses the claimless service-account call, so the absence of a claim leaves the call master); convex/briefingNotes.ts:511 (get: (B) the claim is optional: accepts verifiedOrg but no branch refuses the claimless service-account call, so the absence of a claim leaves the call master); convex/briefingNotes.ts:691 (list: (B) the claim is optional: accepts verifiedOrg but no branch refuses the claimless service-account call, so the absence of a claim leaves the call master); +102 more, every one under NAMED SITES. Conform site(s): convex/agentCredentials.ts:90 (mintAgentCredential: exit (b): callers resolve only through a verified session; the door never reaches the organisation-scope resolver); convex/agentCredentials.ts:186 (revokeAgentCredential: exit (b): callers resolve only through a verified session; the door never reaches the organisation-scope resolver); convex/agentCredentials.ts:270 (resolveAgentCredential: exit (a): service-account-only by purpose (requireServiceAccount / requireResolvedCaller masterOnly+mcpBoundOnly)); +112 more, every one under NAMED SITES. could-not-judge sites (not decided; each names why): convex/kb.ts:256 (storeDocumentChunked: caller scope arrives through a run call (ctx.runQuery / ctx.runMutation); its resolution is not read here); convex/kb.ts:407 (softDeleteDocument: caller scope arrives through a run call (ctx.runQuery / ctx.runMutation); its resolution is not read here); convex/okfBundleNode.ts:313 (exportOkfBundle: caller scope arrives through a run call (ctx.runQuery / ctx.runMutation); its resolution is not read here); +5 more, every one under NAMED SITES.; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 31, R-5 61, R-53 309, R-54 105, R-55 20, R-60 11, R-61 4",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @018456fd (tree ecaef465) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"output_line": "R-54: 78 site(s) VIOLATE (a door resolving its caller through the organisation-scope resolver declares a verified-claim argument and refuses the call that is the service account and carries no claim, or is service-account-only, session-only, or declared fleet-wide). [conform=148 non-conforming=78 could-not-judge=8] Violations: convex/briefingNotes.ts:311 (create: (B) the claim is optional: accepts verifiedActor, verifiedOrg, verifiedPerson but no branch refuses the claimless; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 307, R-54 78, R-55 2, R-60 11, R-61 4",
 			"modules": {}
 		},
 		"R-55": {
