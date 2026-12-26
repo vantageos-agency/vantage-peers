@@ -75,7 +75,6 @@ import type { Id } from "./_generated/dataModel";
 import {
 	internalMutation,
 	type MutationCtx,
-	type QueryCtx,
 } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
 import { BUNDLE_PAGE_SIZE } from "./okfBundle";

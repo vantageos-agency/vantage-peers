@@ -17,13 +17,13 @@ import { mutation, query } from "./lib/functions";
 import { requireId } from "./lib/ids";
 import { rbacDenied } from "./lib/inboxReader";
 import { verifiedPersonValidator } from "./lib/personPrincipal";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import {
 	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
 import { creatorValidator, severityValidator } from "./schema";
-import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // requireFleetMaster — fixPatterns.ts's own single authority gate.

@@ -32,12 +32,12 @@ import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
 import { mutation, query } from "./lib/functions";
 import { requireId } from "./lib/ids";
 import { closeTrailingSegmentOnExit } from "./lib/taskClosureGate";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import {
 	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
-import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth — fleet-internal surface, no per-org owner field

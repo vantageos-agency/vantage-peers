@@ -69,9 +69,11 @@ async function seedOrg(t: T, slug: string) {
 
 function asMaster(t: T) {
 	// CLERK_SERVICE_ACCOUNT_USER_ID in vitest.config.ts
-	return withActorClaim(t.withIdentity({
-		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]));
+	return withActorClaim(
+		t.withIdentity({
+			subject: "test-service-account-user-id",
+		} as Parameters<typeof t.withIdentity>[0]),
+	);
 }
 
 function asNoOrg(t: T) {

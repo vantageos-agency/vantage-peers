@@ -15,11 +15,11 @@
 //   REFUSED    a non-service caller presenting the claim -> RBAC_DENIED
 //   INACTIVE   a claim naming an inactive organisation -> RBAC_DENIED
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -60,7 +60,9 @@ const claimB = { orgSlug: B, orgId: B_ID };
 const claimDead = { orgSlug: D, orgId: D_ID };
 
 const asService = (t: T) =>
-	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Identity));
+	withActorClaim(
+		t.withIdentity({ subject: "test-service-account-user-id" } as Identity),
+	);
 const memberOf = (t: T, slug: string) =>
 	t.withIdentity({
 		subject: `member-of-${slug}`,

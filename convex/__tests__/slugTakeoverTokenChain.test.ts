@@ -15,7 +15,6 @@
  *   A-5 orgRoster:getForAccessToken  keyed on token.clerkOrgId
  */
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { createHash } from "node:crypto";
 import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
@@ -23,6 +22,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedAgents } from "../../tests/lib/agentIdOf";
 import { insertTaskRow } from "../../tests/lib/seedFleetAgents";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { assertRowInVerifiedOrg } from "../lib/verifiedOrg";

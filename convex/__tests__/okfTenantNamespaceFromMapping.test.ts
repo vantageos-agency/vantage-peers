@@ -67,9 +67,11 @@ async function seedOrg(t: T, slug: string, isActive = true) {
 }
 
 function asMaster(t: T) {
-	return withActorClaim(t.withIdentity({
-		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]));
+	return withActorClaim(
+		t.withIdentity({
+			subject: "test-service-account-user-id",
+		} as Parameters<typeof t.withIdentity>[0]),
+	);
 }
 
 function asOrg(t: T, slug: string) {

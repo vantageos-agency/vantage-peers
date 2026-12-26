@@ -21,11 +21,12 @@
  *   ABSENT      - a template the catalog does not hold is "not found"; a member
  *                 reads the name catalog as an empty success.
  */
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
+
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 

@@ -11,10 +11,11 @@
 // PRESENT  the token answers before the listing.
 // REFUSED  the same token is refused after it, at each reader.
 // ABSENT   a token of a client that was never listed is untouched.
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
+
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
@@ -31,9 +32,11 @@ const createT = () => convexTest(schema, modules);
 type T = ReturnType<typeof createT>;
 type Identity = Parameters<T["withIdentity"]>[0];
 const service = (t: T) =>
-	withActorClaim(t.withIdentity({
-		subject: process.env.CLERK_SERVICE_ACCOUNT_USER_ID,
-	} as Identity));
+	withActorClaim(
+		t.withIdentity({
+			subject: process.env.CLERK_SERVICE_ACCOUNT_USER_ID,
+		} as Identity),
+	);
 
 const LISTED = "https://app.example.com/oauth/client-metadata.json";
 const OTHER = "https://other.example.com/oauth/client-metadata.json";

@@ -24,11 +24,11 @@
 //             (vantage-peers-dashboard components/orchestrators/orchestrators-grid.tsx:55
 //             calls listProfiles with this session and no actor)
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { holdsFleetReader } from "../lib/fleetVisibility";

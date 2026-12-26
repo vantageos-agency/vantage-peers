@@ -63,9 +63,11 @@ function asOrgB(t: ReturnType<typeof createT>) {
 }
 
 function asMaster(t: ReturnType<typeof createT>) {
-	return withActorClaim(t.withIdentity({
-		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]));
+	return withActorClaim(
+		t.withIdentity({
+			subject: "test-service-account-user-id",
+		} as Parameters<typeof t.withIdentity>[0]),
+	);
 }
 
 // Tenant namespace ownership comes from an ACTIVE client_org_mapping row, not

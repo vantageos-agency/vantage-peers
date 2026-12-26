@@ -151,9 +151,9 @@ describe("orgRoster:getForAccessToken — no organisation argument", () => {
 			clerkOrgSlug: "plan-org-alpha",
 			allowedOrchestrators: ["orch-a", "orch-b"],
 		});
-		const roster = await withActorClaim(t
-			.withIdentity({ subject: SERVICE_ACCOUNT }))
-			.query(api.orgRoster.getForAccessToken, { tokenHash: "hash-a" });
+		const roster = await withActorClaim(
+			t.withIdentity({ subject: SERVICE_ACCOUNT }),
+		).query(api.orgRoster.getForAccessToken, { tokenHash: "hash-a" });
 		expect(roster).toEqual(["orch-a", "orch-b"]);
 		expect(roster).not.toContain("*");
 	});
@@ -165,20 +165,22 @@ describe("orgRoster:getForAccessToken — no organisation argument", () => {
 			allowedOrchestrators: ["should-not-matter"],
 		});
 		await expect(
-			withActorClaim(t
-				.withIdentity({ subject: SERVICE_ACCOUNT }))
-				.query(api.orgRoster.getForAccessToken, {
+			withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT })).query(
+				api.orgRoster.getForAccessToken,
+				{
 					tokenHash: "hash-unattached",
-				}),
+				},
+			),
 		).rejects.toThrow(/no organisation claim/);
 	});
 
 	test("unknown tokenHash → RBAC_DENIED", async () => {
 		const t = createTestConvex();
 		await expect(
-			withActorClaim(t
-				.withIdentity({ subject: SERVICE_ACCOUNT }))
-				.query(api.orgRoster.getForAccessToken, { tokenHash: "no-such" }),
+			withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT })).query(
+				api.orgRoster.getForAccessToken,
+				{ tokenHash: "no-such" },
+			),
 		).rejects.toThrow(/RBAC_DENIED/);
 	});
 
@@ -191,9 +193,10 @@ describe("orgRoster:getForAccessToken — no organisation argument", () => {
 			isActive: false,
 		});
 		await expect(
-			withActorClaim(t
-				.withIdentity({ subject: SERVICE_ACCOUNT }))
-				.query(api.orgRoster.getForAccessToken, { tokenHash: "hash-dead" }),
+			withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT })).query(
+				api.orgRoster.getForAccessToken,
+				{ tokenHash: "hash-dead" },
+			),
 		).rejects.toThrow(/inactive|RBAC_DENIED/);
 	});
 

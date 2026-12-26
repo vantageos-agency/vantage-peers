@@ -56,7 +56,10 @@ import {
 	severityValidator,
 } from "./schema";
 import { requireClaimedCaller } from "./lib/taskDoorClaim";
-import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
+import {
+	resolveVerifiedOrgScope,
+	verifiedOrgValidator,
+} from "./lib/verifiedOrg";
 import { requireAuthenticatedCaller } from "./tasks";
 
 // ─────────────────────────────────────────────────────────────────────────────

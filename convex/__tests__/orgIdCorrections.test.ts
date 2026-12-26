@@ -5,11 +5,12 @@
  * stores, an empty stored ID is no ID, and a fleet memory write into an
  * organisation's team namespace never takes the operator's ID.
  */
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
+
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
 
@@ -365,12 +366,15 @@ describe("a fleet memory write into a team namespace", () => {
 				createdBy: "sigma",
 			}),
 		storeMemoryScoped: (t: T, namespace: string) =>
-			withActorClaim(asService(t)).mutation(api.memoriesScoped.storeMemoryScoped, {
-				namespace,
-				type: "project",
-				content: "x",
-				createdBy: "sigma",
-			}),
+			withActorClaim(asService(t)).mutation(
+				api.memoriesScoped.storeMemoryScoped,
+				{
+					namespace,
+					type: "project",
+					content: "x",
+					createdBy: "sigma",
+				},
+			),
 		storeEpisode: (t: T, namespace: string) =>
 			asService(t).mutation(api.episodes.storeEpisode, {
 				namespace,

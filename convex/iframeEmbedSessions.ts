@@ -11,7 +11,10 @@ import {
 import { orgRefOfScope } from "./lib/authOrgMapping";
 import { hasFleetStanding } from "./lib/fleetStanding";
 import { requireClaimedCaller } from "./lib/taskDoorClaim";
-import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
+import {
+	resolveVerifiedOrgScope,
+	verifiedOrgValidator,
+} from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // iframeEmbedSessions — session registry for VP Gen UI iframe embeds.

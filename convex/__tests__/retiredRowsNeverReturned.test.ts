@@ -14,11 +14,11 @@
 // pole is "refused, and the retired row is not in what the refusal says", and the
 // fleet pole (internal twin / master) is "live names only".
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { storeClaimed } from "../../tests/fixtures/storeClaimed";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
 import { __setQueryEmbedderForTests, __setRagSearcherForTests } from "../search";

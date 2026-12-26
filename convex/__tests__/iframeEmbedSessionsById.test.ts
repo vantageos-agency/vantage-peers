@@ -18,10 +18,11 @@
  *                 the typed null.
  *   ABSENT      - a revoked or unknown session reads null.
  */
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
+
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 

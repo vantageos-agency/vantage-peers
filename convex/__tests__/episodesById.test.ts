@@ -14,10 +14,10 @@
  *   (d) ABSENT     a scoped member with no episodes gets an empty SUCCESS.
  */
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 

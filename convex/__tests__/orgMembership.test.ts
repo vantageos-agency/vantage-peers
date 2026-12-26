@@ -24,10 +24,10 @@
  * convex/orgMembership.ts's module comment.
  */
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import { MEMBERSHIP_QUERY_LIMIT } from "../orgMembership";
 import schema from "../schema";

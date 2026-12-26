@@ -17,7 +17,10 @@ import agentEngineSchema from "../../node_modules/@vantageos/agent-engine/dist/c
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedAgents } from "../../tests/lib/agentIdOf";
-import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import {
+	insertTaskRow,
+	seedFleetAgents,
+} from "../../tests/lib/seedFleetAgents";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
@@ -458,10 +461,15 @@ const DOORS: Door[] = [
 		missionId: w.ids.missionA,
 		progress: 40,
 	})),
-	door("okfBundleDurable:startOkfBundleExportDurable", m, ["actor", "org"], () => ({
-		namespace: `team/${A_ID}`,
-		totalSteps: 3,
-	})),
+	door(
+		"okfBundleDurable:startOkfBundleExportDurable",
+		m,
+		["actor", "org"],
+		() => ({
+			namespace: `team/${A_ID}`,
+			totalSteps: 3,
+		}),
+	),
 	door(
 		"okfBundleDurable:getOkfBundleExportDurableStatus",
 		q,
@@ -814,7 +822,10 @@ describe("CLAIMED: what each claim is served", () => {
 				"okfBundleDurable:startOkfBundleExportDurable",
 				{ namespace: `team/${B_ID}` },
 			],
-			["okfBundleDurable:getOkfBundleExportDurableStatus", { jobId: `job-${B}` }],
+			[
+				"okfBundleDurable:getOkfBundleExportDurableStatus",
+				{ jobId: `job-${B}` },
+			],
 			["okfBundleDurable:cancelOkfBundleExportDurable", { jobId: `job-${B}` }],
 		] as const) {
 			const said = await refusalOf(
@@ -849,7 +860,10 @@ describe("SESSION: ordinary sessions are served as before", () => {
 	test("a member reads and writes its own organisation", async () => {
 		const w = await world();
 		await w.t.run((ctx) =>
-			ctx.db.insert("memberWriterRoles", { roles: ["org:admin"], updatedAt: NOW }),
+			ctx.db.insert("memberWriterRoles", {
+				roles: ["org:admin"],
+				updatedAt: NOW,
+			}),
 		);
 		const me = asMember(w.t, A);
 		const run = (name: string) => byName(name).call(me, w, {});
