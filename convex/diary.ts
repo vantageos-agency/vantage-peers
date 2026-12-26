@@ -12,13 +12,15 @@ import type { QueryCtx } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
 import { creatorValidator } from "./schema";
 import { requireResolvedCaller, verifiedActorValidator, withOrgScope, type OrgScope } from "./lib/auth";
-import { seatAgentIdOf } from "./lib/seatNamespace";
+import { requireForwardedAgentOfOrg } from "./lib/actingPrincipal";
 import { memoryAuthorIdOf } from "./lib/memoryTenant";
 import { isFleetSystemCaller } from "./lib/systemCaller";
 import { fleetOperatorRef, fleetWriteClerkOrgId } from "./lib/operatorOrg";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { memberActorOf, resolveHumanActor } from "./lib/humanActor";
-import { requireMemberWriterRole } from "./memberWriterRoles";
+import { loadMemberWriterRoles } from "./memberWriterRoles";
+import { relayIdentityRefusal } from "./lib/identityRefusalWire";
+import { requireWriterRole } from "@vantageos/cloud-identity";
 import { listedAgentsOfOrg } from "./lib/rosterIds";
 import { normalizeOrchestratorId } from "./_helpers/normalizeOrchestratorId";
 import {
@@ -267,7 +269,12 @@ export const write = mutation({
 		}
 		// A person writes only with a writer role (data: convex/memberWriterRoles.ts);
 		// the master is the transport-verified MCP server and carries no member role.
-		if (!scope.isMaster) await requireMemberWriterRole(ctx, scope, "diary:write");
+		if (!scope.isMaster && scope.serviceTransport !== true) {
+			const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+			relayIdentityRefusal(() =>
+				requireWriterRole({ role: scope.orgRole, writerRoles, door: "diary:write", orgSlug: scope.orgSlug }),
+			);
+		}
 		// The author is the verified caller (below); a member's stamp needs
 		// the org's permanent ID, or the row it wrote could never be read back.
 		// The master is the transport-verified MCP server and passes the author of
@@ -283,16 +290,25 @@ export const write = mutation({
 			);
 		}
 		const createdBy = ownAuthor ?? args.createdBy;
-		// The author BY ID: the verified agent (judged by the one agent-proof check), or the
-		// verified person; a label alone is not an identity.
+		// A forwarded agent is bound to the organisation this entry is written in
+		// (the operator org for a fleet write), before anything is written.
+		const agent =
+			args.verifiedActor === undefined
+				? undefined
+				: await requireForwardedAgentOfOrg(
+						ctx,
+						args.verifiedActor,
+						tenantScope.isMaster
+							? await fleetWriteClerkOrgId(ctx.db, true)
+							: tenantScope.orgClerkId,
+						"diary:write",
+					);
+		// The author BY ID: that agent, or the verified person; a label alone is not
+		// an identity.
 		const createdById =
 			createdBy === undefined
 				? undefined
-				: memoryAuthorIdOf(
-						createdBy,
-						await seatAgentIdOf(ctx, scope, args.verifiedActor),
-						ownAuthor === undefined,
-					);
+				: memoryAuthorIdOf(createdBy, agent?.principalId, ownAuthor === undefined);
 		if (!tenantScope.isMaster && tenantScope.orgClerkId === undefined) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller's organisation has no permanent org ID to stamp a diary entry with — ${JSON.stringify({ reason: "org-id-missing", door: "diary:write", orgSlug: tenantScope.orgSlug })}`,
@@ -753,7 +769,12 @@ export const deleteDiary = mutation({
 
 		// A session typing an owner's name is still a person: it needs a writer role
 		// (a viewer cannot delete by typing a name). The fleet is not a member.
-		if (!scope.isMaster) await requireMemberWriterRole(ctx, scope, "diary:deleteDiary");
+		if (!scope.isMaster && scope.serviceTransport !== true) {
+			const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+			relayIdentityRefusal(() =>
+				requireWriterRole({ role: scope.orgRole, writerRoles, door: "diary:deleteDiary", orgSlug: scope.orgSlug }),
+			);
+		}
 		if (args.callerOrchestrator === undefined) {
 			throw new ConvexError(
 				`RBAC_DENIED: callerOrchestrator is required to delete a diary entry — omitting it is refused, not exempted — ${JSON.stringify({ registration: "diary:deleteDiary", orgSlug: scope.orgSlug, reason: "caller-orchestrator-required" })}`,

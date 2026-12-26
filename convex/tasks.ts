@@ -103,9 +103,8 @@ import {
 } from "./lib/verifiedOrg";
 import type { VerifiedOrg } from "./lib/verifiedOrg";
 import {
-	ADMIN_ROLE,
-	assertMemberIsAdmin,
 	assertTaskVisibleToCaller,
+	humanStandingOf,
 	resolveHumanActor,
 } from "./lib/humanActor";
 import {
@@ -3098,7 +3097,10 @@ export const update = mutation({
 			}
 			if (memberActor !== undefined) {
 				// HUMAN path: cancelling is terminal like delete — org:admin only.
-				assertMemberIsAdmin(callerScope, "tasks:update");
+				await resolveHumanActor(ctx, callerScope, {
+					door: "tasks:update",
+					adminOnly: true,
+				});
 			} else if (
 				!automationCancelGranted &&
 				!isFleetSystemCaller(callerScope, actingName) &&
@@ -4656,17 +4658,11 @@ export const failTask = mutation({
 		// rights over a dependent are never borrowed from the failer's right to fail
 		// THIS task: creator of the dependent, fleet system, or an org admin (human).
 		const failActingName = actingNameOf(callerScope, args.callerOrchestrator);
-		const failerIsAdmin = (): boolean => {
-			if (memberActor === undefined) return false;
-			try {
-				assertMemberIsAdmin(callerScope, "tasks:failTask");
-				return true;
-			} catch {
-				return false;
-			}
-		};
+		const failerIsAdmin =
+			memberActor !== undefined &&
+			(await humanStandingOf(ctx, callerScope, "tasks:failTask")).standing === "admin";
 		const mayRetireOnFail = (dep: Doc<"tasks">): boolean =>
-			failerIsAdmin() ||
+			failerIsAdmin ||
 			isFleetSystemCaller(callerScope, failActingName) ||
 			(callerScope.callerActorId !== undefined &&
 				dep.createdById === callerScope.callerActorId);
@@ -4850,7 +4846,7 @@ async function assertStartRespectsQueue(
 	}
 	let coordinator = false;
 	if (memberActor !== undefined) {
-		coordinator = callerScope.orgRole === ADMIN_ROLE;
+		coordinator = (await humanStandingOf(ctx, callerScope, door)).standing === "admin";
 	} else if (callerScope.callerActorId !== undefined && task.clerkOrgId !== undefined) {
 		const callerAgentId = callerScope.callerActorId as Id<"agents">;
 		const taskOrgId = task.clerkOrgId;

@@ -31,6 +31,7 @@ import { sameOrg } from "@vantageos/cloud-identity";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { isFleetSystemCaller } from "./lib/systemCaller";
 import { requireId } from "./lib/ids";
+import { requireForwardedAgentOfOrg } from "./lib/actingPrincipal";
 import { isHumanActorName, resolveHumanActor } from "./lib/humanActor";
 import { resolveVerifiedPerson, verifiedPersonValidator } from "./lib/personPrincipal";
 import { actorIdResolver, type ActorIdResolver } from "./lib/actorIds";
@@ -444,6 +445,16 @@ export const create = mutation({
 		// as "laurent" names no agent; pinned by briefingNotesById.test.ts).
 		if (claimedCreator !== undefined) {
 			requireParticipantsOnRoster(stampScope, args.participants, "briefingNotes:create");
+		}
+		if (verifiedActor !== undefined) {
+			await requireForwardedAgentOfOrg(
+				ctx,
+				verifiedActor,
+				stampScope.isMaster
+					? await fleetWriteClerkOrgId(ctx.db, true)
+					: stampScope.orgClerkId,
+				"briefingNotes:create",
+			);
 		}
 		const noteId = await ctx.db.insert("briefingNotes", {
 			...rest,
@@ -1233,6 +1244,16 @@ export const update = mutation({
 		if (!isAuthorized) {
 			throw new ConvexError(
 				`RBAC_DENIED: ${callerOrchestrator} is not creator of this briefing note — ${JSON.stringify({ registration: "briefingNotes:update", orgSlug: scope.orgSlug, reason: "not-creator" })}`,
+			);
+		}
+		if (verifiedActor !== undefined) {
+			await requireForwardedAgentOfOrg(
+				ctx,
+				verifiedActor,
+				scope.isMaster
+					? await fleetWriteClerkOrgId(ctx.db, true)
+					: scope.orgClerkId,
+				"briefingNotes:update",
 			);
 		}
 		if (fields.participants !== undefined && callerOrchestrator !== undefined) {

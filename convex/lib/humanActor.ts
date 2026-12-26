@@ -1,19 +1,24 @@
 import {
+	assertOrgAdmin,
+	type CallerStanding,
+	IdentityRefusalError,
 	isPersonActorName,
 	PERSON_ACTOR_PREFIX,
 	personActorName,
+	requireWriterRole,
 	resolveCallerStanding,
 	resolvePersonTenantAccess,
 } from "@vantageos/cloud-identity";
 import { ConvexError } from "convex/values";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import {
-	assertMemberMayWrite,
-	loadMemberWriterRoles,
-} from "../memberWriterRoles";
+import { loadMemberWriterRoles } from "../memberWriterRoles";
 import { personPrincipalLookups } from "./actingPrincipal";
 import type { OrgScope } from "./auth";
 import { isRowVisibleToScope } from "./auth";
+import {
+	relayIdentityRefusal,
+	wireIdentityRefusal,
+} from "./identityRefusalWire";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // resolveHumanActor — the ONE decision "may this human act on this door, and
@@ -34,14 +39,16 @@ import { isRowVisibleToScope } from "./auth";
 //     required" (the human path admits only a resolved NON-master org member);
 //   - `task` given and not visible to the member's org (other org, or unstamped)
 //     -> tenant-boundary RBAC_DENIED;
-//   - verified org_role not on the writer list -> reason "role-not-writer";
-//   - `adminOnly` and role !== "org:admin" -> reason "role-not-admin".
+//   - verified org_role not on the writer list -> the package's
+//     "role-not-writer" refusal, unchanged;
+//   - `adminOnly` and not an admin (package `assertOrgAdmin`) -> the package's
+//     "role-not-admin" refusal, unchanged.
 // Order: eligibility, tenant, writer role, admin role (as the original gate).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // The spelling and the reservation belong to @vantageos/cloud-identity.
 export const MEMBER_ACTOR_PREFIX = PERSON_ACTOR_PREFIX;
-export const ADMIN_ROLE = "org:admin";
+const ADMIN_ROLE = "org:admin";
 
 /**
  * True when `name` is spelled like a human actor ("user:<subject>", after
@@ -106,22 +113,28 @@ export function assertRowVisibleToCaller(
 	}
 }
 
-/** Refuse a member whose verified role is not org:admin (delete / cancel). */
-export function assertMemberIsAdmin(
-	scope: Pick<OrgScope, "orgRole" | "orgSlug">,
+/**
+ * The package's standing of the VERIFIED human session behind `scope`: subject,
+ * permanent org ID and role claim go in; `resolveCallerStanding` answers. This
+ * function only builds the credential from the resolved scope.
+ */
+export function humanStandingOf(
+	ctx: QueryCtx | MutationCtx,
+	scope: OrgScope,
 	door: string,
-): void {
-	const role = scope.orgRole ?? null;
-	if (role !== ADMIN_ROLE) {
-		throw new ConvexError(
-			`RBAC_DENIED: member role is not an admin role — ${JSON.stringify({
-				reason: "role-not-admin",
-				door,
-				role,
-				orgSlug: scope.orgSlug,
-			})}`,
-		);
-	}
+): Promise<CallerStanding> {
+	return resolveCallerStanding(
+		scope.orgClerkId === undefined
+			? null
+			: {
+					kind: "person",
+					personId: scope.userId,
+					verifiedOrgId: scope.orgClerkId,
+					verifiedOrgRole: scope.orgRole,
+				},
+		personPrincipalLookups(ctx, scope.userId),
+		{ adminRoles: [ADMIN_ROLE], door },
+	);
 }
 
 export async function resolveHumanActor(
@@ -147,18 +160,7 @@ export async function resolveHumanActor(
 	// The fleet service account, an anonymous session, a session with no
 	// organisation and a session whose org ID resolves no active organisation
 	// are not members, so they are refused.
-	const standing = await resolveCallerStanding(
-		scope.orgClerkId === undefined
-			? null
-			: {
-					kind: "person",
-					personId: scope.userId,
-					verifiedOrgId: scope.orgClerkId,
-					verifiedOrgRole: scope.orgRole,
-				},
-		personPrincipalLookups(ctx, scope.userId),
-		{ adminRoles: [ADMIN_ROLE], door: opts.door },
-	);
+	const standing = await humanStandingOf(ctx, scope, opts.door);
 	if (
 		scope.orgSlug === null ||
 		(standing.standing !== "member" && standing.standing !== "admin")
@@ -179,8 +181,28 @@ export async function resolveHumanActor(
 			opts.tenantOnly === true,
 		);
 	}
-	const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
-	assertMemberMayWrite(scope, writerRoles, opts.door);
-	if (opts.adminOnly === true) assertMemberIsAdmin(scope, opts.door);
+	// The fleet service account acting for an org (`__actingOrg`) carries no human
+	// role to judge: the writer role of a person token is judged at the MCP bearer
+	// (memberWriterRoles:assertPersonMayWrite) and a seat token has none.
+	if (scope.serviceTransport !== true) {
+		const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+		relayIdentityRefusal(() =>
+			requireWriterRole({
+				role: scope.orgRole,
+				writerRoles,
+				door: opts.door,
+				orgSlug: scope.orgSlug,
+			}),
+		);
+	}
+	if (opts.adminOnly === true) {
+		const admin = assertOrgAdmin(standing.principal, scope.orgClerkId, {
+			adminRoles: [ADMIN_ROLE],
+			door: opts.door,
+		});
+		if (!admin.ok) {
+			throw wireIdentityRefusal(new IdentityRefusalError(admin.refusal));
+		}
+	}
 	return memberActorOf(scope);
 }

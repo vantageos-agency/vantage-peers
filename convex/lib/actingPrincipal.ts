@@ -10,6 +10,7 @@ import {
 	type RecipientLookups,
 	requireServiceAccountStanding,
 	resolveActingPrincipal,
+	resolveAgentWriterFromIdentity,
 } from "@vantageos/cloud-identity";
 import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
@@ -20,6 +21,12 @@ import {
 	type VerifiedActor,
 } from "./auth";
 import { orgMappingLookups } from "./authOrgMapping";
+import { wireIdentityRefusal } from "./identityRefusalWire";
+import {
+	orgByIdLookups,
+	orgByIdPrincipalLookups,
+	serviceAccountIdentityLookups,
+} from "./orgIdLookups";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // actingPrincipal — the vantage-peers ADAPTER onto @vantageos/cloud-identity's
@@ -582,4 +589,42 @@ export function isActiveOperatorMapping(
 	mapping: { isActive: boolean; orgKind?: string } | null,
 ): boolean {
 	return orgKindOfMapping(mapping) === "operator";
+}
+
+/**
+ * Binds a forwarded `verifiedActor` to the organisation a write is made in. The
+ * decision is the package's (`resolveAgentWriterFromIdentity`, the form of
+ * `resolveAgentWriter` that reads the service account from the transport, so it
+ * holds when that account also acts for an org): the caller is the fleet service
+ * account, the agent is active and of the claimed organisation, and that
+ * organisation is `targetOrgId`. This adapter converts the wire's org label to
+ * the permanent ID the mapping row stores and relays the refusal unchanged.
+ */
+export async function requireForwardedAgentOfOrg(
+	ctx: QueryCtx | MutationCtx,
+	verifiedActor: VerifiedActor,
+	targetOrgId: string | undefined,
+	door: string,
+): Promise<ActingPrincipal> {
+	const orgId = await permanentOrgIdOfSlug(ctx, verifiedActor.orgSlug);
+	const writer = await resolveAgentWriterFromIdentity(
+		ctx.auth,
+		{
+			verifiedActor:
+				orgId === undefined ? null : { agentId: verifiedActor.agentId, orgId },
+			// A write with no organisation ID to bind to matches no agent (the
+			// package skips the compare for an absent target, so never pass one).
+			targetOrgId: targetOrgId ?? "",
+		},
+		{
+			principalLookups: orgByIdPrincipalLookups(ctx),
+			orgLookups: orgByIdLookups(ctx),
+			serviceAccountLookups: serviceAccountIdentityLookups(ctx),
+		},
+		{ door },
+	);
+	if (!writer.ok) {
+		throw wireIdentityRefusal(new IdentityRefusalError(writer.refusal));
+	}
+	return writer.principal;
 }

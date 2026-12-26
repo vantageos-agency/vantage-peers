@@ -31,7 +31,9 @@ import {
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
 import { resolveHumanActor } from "./lib/humanActor";
-import { requireMemberWriterRole } from "./memberWriterRoles";
+import { loadMemberWriterRoles } from "./memberWriterRoles";
+import { relayIdentityRefusal } from "./lib/identityRefusalWire";
+import { requireWriterRole } from "@vantageos/cloud-identity";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Business units decide on AGENT IDs and ORG IDs, never on names (module M10f).
@@ -223,7 +225,12 @@ export const create = mutation({
 				door,
 			);
 		} else {
-			if (!acting) await requireMemberWriterRole(ctx, scope, door);
+			if (!acting && scope.serviceTransport !== true) {
+				const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+				relayIdentityRefusal(() =>
+					requireWriterRole({ role: scope.orgRole, writerRoles, door, orgSlug: scope.orgSlug }),
+				);
+			}
 			ownerId = await requireLabelOnScopeRoster(
 				ctx,
 				scope,
@@ -374,7 +381,12 @@ export const update = mutation({
 		if (!fleet) {
 			// A member writes only with a writer role (a bearer acting for its verified
 			// org carries its writer tier in the MCP guard).
-			if (!acting) await requireMemberWriterRole(ctx, scope, door);
+			if (!acting && scope.serviceTransport !== true) {
+				const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+				relayIdentityRefusal(() =>
+					requireWriterRole({ role: scope.orgRole, writerRoles, door, orgSlug: scope.orgSlug }),
+				);
+			}
 			// The TARGET ROW's stored owner must be on the caller's roster by agent
 			// ID -- authorization is derived from the row, never from the caller's
 			// claim.
