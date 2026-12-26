@@ -549,6 +549,7 @@ describe("briefingNotes.deleteBriefingNote — write-scope enforcement", () => {
 		const noteId = await seedNote(t, "org-b", "seat-b");
 		const tMaster = asMaster(t);
 
+		await seedOrgBMapping(t);
 		await seedAgents(t, [["org-b", "seat-b"]]);
 		const verifiedActor = {
 			agentId: (await findAgentId(t, "org-b", "seat-b")) as Id<"agents">,
