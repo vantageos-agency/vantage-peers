@@ -374,9 +374,15 @@ describe("diary.deleteDiary — the word 'system' is not authority", () => {
 	test("MASTER: the service account carrying an agent claim still deletes", async () => {
 		const t = createT();
 		const diaryId = await seedDiary(t, "seat-b");
+		await seedAgents(t, [["org-a", "seat-b"]]);
+		const verifiedActor = {
+			agentId: (await findAgentId(t, "org-a", "seat-b")) as Id<"agents">,
+			orgSlug: "org-a",
+		};
 		const result = await asMaster(t).mutation(api.diary.deleteDiary, {
 			diaryId,
-			callerOrchestrator: "sigma",
+			callerOrchestrator: "seat-b",
+			verifiedActor,
 		});
 		expect(result.deleted).toBe(true);
 	});

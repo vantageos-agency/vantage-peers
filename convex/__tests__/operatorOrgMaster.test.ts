@@ -88,7 +88,7 @@ async function sigmaCredential(t: T): Promise<string> {
 // A machine token (no organisation role) is sent with a fleet claim, as the
 // MCP transport would; a human session is untouched.
 const as = (t: T, identity: Record<string, unknown>) =>
-	identity.org_role === undefined && identity.subject === SA
+	identity.subject === SA
 		? withActorClaim(t.withIdentity(identity as Identity))
 		: t.withIdentity(identity as Identity);
 const read = (c: ReturnType<typeof as>) =>
@@ -575,7 +575,7 @@ describe("operator human: master for READS, member for WRITES", () => {
 		} as never);
 		await sa.mutation(api.diary.deleteDiary, {
 			diaryId: ids.diary,
-			callerOrchestrator: "sigma",
+			callerOrchestrator: "pi",
 		} as never);
 		expect(await t.run((ctx) => ctx.db.query("diary").collect())).toHaveLength(0);
 	});
