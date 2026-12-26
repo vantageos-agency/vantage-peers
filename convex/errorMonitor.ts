@@ -991,16 +991,19 @@ export const listErrors = query({
 		// The cursor anchor is a bound of the index range: the page is the next
 		// `limit` rows older than it.
 		const before = args.createdBefore ?? Number.MAX_VALUE;
-		const source = deployment
-			? ctx.db
+		return deployment
+			? await ctx.db
 					.query("errorLogs")
 					.withIndex("by_deployment", (q) =>
 						q.eq("deployment", deployment).lt("_creationTime", before),
 					)
-			: ctx.db
+					.order("desc")
+					.take(limit)
+			: await ctx.db
 					.query("errorLogs")
-					.withIndex("by_creation_time", (q) => q.lt("_creationTime", before));
-		return await source.order("desc").take(limit);
+					.withIndex("by_creation_time", (q) => q.lt("_creationTime", before))
+					.order("desc")
+					.take(limit);
 	},
 });
 
