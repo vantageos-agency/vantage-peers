@@ -86,6 +86,7 @@ import {
 	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
+import { hasFleetStanding } from "./lib/fleetStanding";
 import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 
@@ -537,21 +538,24 @@ export const cancelOkfBundleExportDurable = mutation({
 			);
 		}
 
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const door = "okfBundleDurable:cancelOkfBundleExportDurable";
+		const claims = {
+			verifiedActor: args.verifiedActor,
+			verifiedOrg: args.verifiedOrg,
+		};
 		// R-54: the service account is admitted on a verified claim only: an
-		// operator-organisation agent, or the organisation it is served as.
-		await requireClaimedCaller(
-			ctx,
-			transportScope,
-			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
-			"okfBundleDurable:cancelOkfBundleExportDurable",
-		);
-		const scope = await resolveVerifiedOrgScope(
-			ctx,
-			transportScope,
-			args.verifiedOrg,
-			"okfBundleDurable:cancelOkfBundleExportDurable",
-		);
+		// operator-organisation agent, or the organisation it is served as. It is
+		// judged before the row is read; a session is resolved after, as before (an
+		// unknown job stays OKF_DURABLE_JOB_NOT_FOUND).
+		const judgedFirst =
+			claims.verifiedActor !== undefined ||
+			claims.verifiedOrg !== undefined ||
+			(await hasFleetStanding(ctx, door))
+				? await withOrgScope(ctx, { refuseWithoutThrow: true })
+				: undefined;
+		if (judgedFirst !== undefined) {
+			await requireClaimedCaller(ctx, judgedFirst, claims, door);
+		}
 
 		const progress = await ctx.db
 			.query("okfDurableExportProgress")
@@ -562,6 +566,16 @@ export const cancelOkfBundleExportDurable = mutation({
 				`OKF_DURABLE_JOB_NOT_FOUND: no progress row for jobId="${args.jobId}".`,
 			);
 		}
+
+		const transportScope =
+			judgedFirst ?? (await withOrgScope(ctx, { refuseWithoutThrow: true }));
+		await requireClaimedCaller(ctx, transportScope, claims, door);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			door,
+		);
 
 		// progress.namespace is the stored export namespace — reuse the exact
 		// tenant-membership check startOkfBundleExportDurable already

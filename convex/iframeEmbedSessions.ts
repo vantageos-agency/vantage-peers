@@ -108,20 +108,22 @@ export const getSession = query({
 	),
 	handler: async (ctx, args) => {
 		const door = "iframeEmbedSessions:getSession";
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		// R-54: refused before the row is read, so a session id is no oracle.
-		await requireClaimedCaller(
-			ctx,
-			transportScope,
-			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
-			door,
-		);
-		const scope = await resolveVerifiedOrgScope(
-			ctx,
-			transportScope,
-			args.verifiedOrg,
-			door,
-		);
+		const claims = {
+			verifiedActor: args.verifiedActor,
+			verifiedOrg: args.verifiedOrg,
+		};
+		// R-54: a caller presenting a claim, or holding fleet standing, is judged
+		// before the row is read, so a session id is no oracle. A session is
+		// resolved after the row, as before (an unknown id stays a typed null).
+		const judgedFirst =
+			claims.verifiedActor !== undefined ||
+			claims.verifiedOrg !== undefined ||
+			(await hasFleetStanding(ctx, door))
+				? await withOrgScope(ctx, { refuseWithoutThrow: true })
+				: undefined;
+		if (judgedFirst !== undefined) {
+			await requireClaimedCaller(ctx, judgedFirst, claims, door);
+		}
 
 		const session = await ctx.db
 			.query("iframeEmbedSessions")
@@ -146,6 +148,16 @@ export const getSession = query({
 		// signed-in caller with no organisation yet receives the same typed null as
 		// a denied one rather than a throw that crashes the subscriber's render
 		// (R-50/R-51). The two WRITES keep throwing.
+		const transportScope =
+			judgedFirst ?? (await withOrgScope(ctx, { refuseWithoutThrow: true }));
+		await requireClaimedCaller(ctx, transportScope, claims, door);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			door,
+		);
+
 		// A claimed organisation is served as its member: its own sessions only.
 		const allowed =
 			args.verifiedOrg === undefined
