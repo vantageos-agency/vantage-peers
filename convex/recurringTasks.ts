@@ -1,7 +1,9 @@
+import type { OrderedQuery } from "convex/server";
+import { filter } from "convex-helpers/server/filter";
+import { withinScanCap } from "./lib/scanCap";
 import { isFleetStamp } from "@vantageos/cloud-identity";
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
-import type { FilterBuilder, NamedTableInfo } from "convex/server";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
@@ -10,7 +12,7 @@ import { internal, api } from "./_generated/api";
 import { creatorValidator } from "./schema";
 import { requireId } from "./lib/ids";
 import {
-	filterByOrgScope,
+	isRowVisibleToScope,
 	isRowVisibleToScope,
 	isServiceTransport,
 	type VerifiedActor,
@@ -377,13 +379,6 @@ export const create = mutation({
 // list — list recurring tasks with optional filters
 // ─────────────────────────────────────────────────────────────────────────────
 
-// PR #635 wide-scan-cap pattern (see convex/tasks.ts TASK_LIST_SCAN_CAP,
-// convex/profiles.ts PROFILES_LIST_SCAN_CAP, lot 1 mission k574p02m). When
-// paginating via `createdBefore`, the post-take filter only finds rows
-// older than the cursor if the FETCH is wide enough to include them —
-// mission k574p02m DEFECT 2, lot 2.
-export const RECURRING_TASKS_LIST_SCAN_CAP = 2000;
-
 export const list = query({
 	args: {
 	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
@@ -448,94 +443,92 @@ export const list = query({
 		});
 
 		const limit = args.limit ?? 50;
-		const needsWideScan = args.createdBefore !== undefined;
-		const fetchCap = needsWideScan
-			? RECURRING_TASKS_LIST_SCAN_CAP + 1
-			: limit;
+		// M10h / R-11: the caller's tenant (its permanent org ID) is the leading
+		// equality of the index it reads. The roster and, where the index does not
+		// end in creation time, the cursor anchor are applied by the read, ahead of
+		// the take. A member whose mapping carries no org ID owns no row.
+		const memberOrg = scope.isMaster ? undefined : (scope.orgClerkId ?? null);
+		const before = args.createdBefore;
+		const anchor = before ?? Number.MAX_VALUE;
+		const active = args.active;
+		const narrowed = <Q extends OrderedQuery<DataModel["recurringTasks"]>>(
+			source: Q,
+			keep?: (row: Doc<"recurringTasks">) => boolean,
+		): Q =>
+			memberOrg === undefined && keep === undefined
+				? source
+				: filter(
+						source,
+						withinScanCap(
+							"recurringTasks:list",
+							(row: Doc<"recurringTasks">) =>
+								isRowVisibleToScope(scope, row) &&
+								(keep === undefined || keep(row)),
+						),
+					);
 
-		// M10h / R-11: the caller's tenant is the leading equality of the index it
-		// reads, never a filter after an unscoped take. A member's page therefore
-		// holds only its own org's schedules, however many newer foreign rows exist.
 		// The assignee filter is BY ID: the label names an agent of the caller's own
 		// org (the operator org for the fleet master); assigneeIdForRead proves, for a
 		// member, that the ID is an agents row of its org (RBAC_DENIED otherwise). A
 		// label naming no agent there is an absence (empty success).
-		const memberOrg = scope.isMaster ? null : scope.orgSlug;
-		let rows: Doc<"recurringTasks">[];
 		if (args.assignedTo !== undefined) {
 			const assigneeId = await assigneeIdForRead(ctx, scope, args.assignedTo);
-			if (assigneeId === undefined) {
-				rows = [];
-			} else {
-				// The cursor anchor is an index bound (`_creationTime` is the last field
-				// of both indexes): the range opened is the assignee's templates below
-				// the anchor. `active`, when also given, narrows that range by a filter
-				// BEFORE the take, so the page is `limit` matching templates (fewer only
-				// when fewer exist) and a full page keeps its cursor. It used to be
-				// applied to the rows the take had already cut: a page whose newest
-				// templates were all paused came back short.
-				const before = args.createdBefore;
-				const active = args.active;
-				const activeFilter = (
-					q: FilterBuilder<NamedTableInfo<DataModel, "recurringTasks">>,
-				) => (active !== undefined ? q.eq(q.field("active"), active) : true);
-				rows =
-					memberOrg !== null
-						? await ctx.db
-								.query("recurringTasks")
-								.withIndex("by_orgId_assigneeId", (q) => {
-									const base = q.eq("orgId", memberOrg).eq("assignedToId", assigneeId);
-									return before !== undefined ? base.lt("_creationTime", before) : base;
-								})
-								.order("desc")
-								.filter(activeFilter)
-								.take(limit)
-						: await ctx.db
-								.query("recurringTasks")
-								.withIndex("by_assigneeId", (q) => {
-									const base = q.eq("assignedToId", assigneeId);
-									return before !== undefined ? base.lt("_creationTime", before) : base;
-								})
-								.order("desc")
-								.filter(activeFilter)
-								.take(limit);
-			}
-		} else if (args.active !== undefined) {
-			rows =
-				memberOrg !== null
-					? await ctx.db
+			if (assigneeId === undefined || memberOrg === null) return [];
+			const source =
+				memberOrg !== undefined
+					? ctx.db
 							.query("recurringTasks")
-							.withIndex("by_orgId_active", (q) =>
-								q.eq("orgId", memberOrg).eq("active", args.active!),
+							.withIndex("by_clerkOrgId_assigneeId", (q) =>
+								q
+									.eq("clerkOrgId", memberOrg)
+									.eq("assignedToId", assigneeId)
+									.lt("_creationTime", anchor),
 							)
-							.order("desc")
-							.take(fetchCap)
-					: await ctx.db
+					: ctx.db
 							.query("recurringTasks")
-							.withIndex("by_active", (q) => q.eq("active", args.active!))
-							.order("desc")
-							.take(fetchCap);
-		} else {
-			rows =
-				memberOrg !== null
-					? await ctx.db
+							.withIndex("by_assigneeId", (q) =>
+								q.eq("assignedToId", assigneeId).lt("_creationTime", anchor),
+							);
+			return await narrowed(
+				source.order("desc"),
+				active === undefined ? undefined : (row) => row.active === active,
+			).take(limit);
+		}
+		if (memberOrg === null) return [];
+		if (memberOrg !== undefined) {
+			const source =
+				active !== undefined
+					? ctx.db
 							.query("recurringTasks")
-							.withIndex("by_orgId", (q) => q.eq("orgId", memberOrg))
-							.order("desc")
-							.take(fetchCap)
-					: await ctx.db.query("recurringTasks").order("desc").take(fetchCap);
+							.withIndex("by_clerkOrgId_active", (q) =>
+								q
+									.eq("clerkOrgId", memberOrg)
+									.eq("active", active)
+									.lt("_creationTime", anchor),
+							)
+					: ctx.db
+							.query("recurringTasks")
+							.withIndex("by_clerkOrgId", (q) =>
+								q.eq("clerkOrgId", memberOrg).lt("_creationTime", anchor),
+							);
+			return await narrowed(source.order("desc")).take(limit);
 		}
-
-		// The roster control. Applied BEFORE the cursor filter so a row the caller
-		// may not see can never occupy a slot in its page.
-		rows = filterByOrgScope(rows, scope);
-
-		// S3.3 B8 follow-up batch 1 — cursor paging anchor: drop rows newer-or-equal to before.
-		if (args.createdBefore !== undefined) {
-			const before = args.createdBefore;
-			rows = rows.filter((r) => r._creationTime < before);
+		if (active !== undefined) {
+			// `by_active` orders by next run, so the anchor cannot be a range of it.
+			return await narrowed(
+				ctx.db
+					.query("recurringTasks")
+					.withIndex("by_active", (q) => q.eq("active", active))
+					.order("desc"),
+				before === undefined ? undefined : (row) => row._creationTime < before,
+			).take(limit);
 		}
-		return rows.slice(0, limit);
+		return await narrowed(
+			ctx.db
+				.query("recurringTasks")
+				.withIndex("by_creation_time", (q) => q.lt("_creationTime", anchor))
+				.order("desc"),
+		).take(limit);
 	},
 });
 
