@@ -3,9 +3,15 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { query } from "./lib/functions";
-import { type OrgScope, withOrgScope } from "./lib/auth";
+import {
+	type OrgScope,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
 import { orgRefOfScope } from "./lib/authOrgMapping";
 import { hasFleetStanding } from "./lib/fleetStanding";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
+import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // iframeEmbedSessions — session registry for VP Gen UI iframe embeds.
@@ -81,6 +87,8 @@ async function callerMayUseSession(
 export const getSession = query({
 	args: {
 		sessionId: v.string(),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: v.union(
 		v.object({
@@ -99,6 +107,22 @@ export const getSession = query({
 		v.null(),
 	),
 	handler: async (ctx, args) => {
+		const door = "iframeEmbedSessions:getSession";
+		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: refused before the row is read, so a session id is no oracle.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			door,
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			door,
+		);
+
 		const session = await ctx.db
 			.query("iframeEmbedSessions")
 			.withIndex("by_session_id", (q) => q.eq("sessionId", args.sessionId))
@@ -122,9 +146,12 @@ export const getSession = query({
 		// signed-in caller with no organisation yet receives the same typed null as
 		// a denied one rather than a throw that crashes the subscriber's render
 		// (R-50/R-51). The two WRITES keep throwing.
-		const door = "iframeEmbedSessions:getSession";
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		if (!(await callerMayUseSession(ctx, scope, session, door, true))) {
+		// A claimed organisation is served as its member: its own sessions only.
+		const allowed =
+			args.verifiedOrg === undefined
+				? await callerMayUseSession(ctx, scope, session, door, true)
+				: sameOrg(tenantRefOfSession(session), orgRefOfScope(scope));
+		if (!allowed) {
 			return null;
 		}
 
