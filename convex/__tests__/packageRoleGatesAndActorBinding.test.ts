@@ -116,7 +116,10 @@ async function dataOf(p: Promise<unknown>): Promise<string> {
 	try {
 		await p;
 	} catch (e) {
-		return String((e as { data?: unknown }).data ?? e);
+		const data = (e as { data?: unknown }).data;
+		return typeof data === "string" && data.startsWith('"')
+			? String(JSON.parse(data))
+			: String(data ?? e);
 	}
 	return "";
 }
@@ -208,11 +211,11 @@ describe("briefingNotes:create binds the forwarded agent to the written org", ()
 					verifiedOrg: { orgSlug: "bind-a" },
 				}),
 			),
-		).toContain("ORG_MISMATCH");
+		).toBe(otherOrg("briefingNotes:create"));
 		expect(await count(t, "briefingNotes")).toBe(0);
 	});
 
-	test("ADMITTED: A's seat, A's operator-less write, and the operator's agent", async () => {
+	test("ADMITTED: A's seat, with and without an acting org, and the operator's agent", async () => {
 		const { t, ids } = await world();
 		await asMaster(t).mutation(api.briefingNotes.create, {
 			...noteArgs,
@@ -225,7 +228,8 @@ describe("briefingNotes:create binds the forwarded agent to the written org", ()
 			createdBy: SEAT,
 			verifiedActor: actor(ids.a, "bind-a"),
 			verifiedOrg: { orgSlug: "bind-a" },
-			__actingOrg: A_ID,
+			// The reserved argument the public builders strip (lib/actingOrg.ts).
+			...({ __actingOrg: A_ID } as object),
 		});
 		await asMaster(t).mutation(api.briefingNotes.create, {
 			...noteArgs,

@@ -181,20 +181,15 @@ export async function resolveHumanActor(
 			opts.tenantOnly === true,
 		);
 	}
-	// The fleet service account acting for an org (`__actingOrg`) carries no human
-	// role to judge: the writer role of a person token is judged at the MCP bearer
-	// (memberWriterRoles:assertPersonMayWrite) and a seat token has none.
-	if (scope.serviceTransport !== true) {
-		const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
-		relayIdentityRefusal(() =>
-			requireWriterRole({
-				role: scope.orgRole,
-				writerRoles,
-				door: opts.door,
-				orgSlug: scope.orgSlug,
-			}),
-		);
-	}
+	const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+	relayIdentityRefusal(() =>
+		requireWriterRole({
+			role: scope.orgRole,
+			writerRoles,
+			door: opts.door,
+			orgSlug: scope.orgSlug,
+		}),
+	);
 	if (opts.adminOnly === true) {
 		const admin = assertOrgAdmin(standing.principal, scope.orgClerkId, {
 			adminRoles: [ADMIN_ROLE],
