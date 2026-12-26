@@ -36,6 +36,7 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { refuseClaimlessServiceAccount } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // participant-visibility helpers (Day 165 fix — task
@@ -1093,6 +1094,13 @@ export const deleteBriefingNote = mutation({
 		// order lets noteId existence act as an unauthenticated existence
 		// oracle.
 		const scope = await withOrgScope(ctx);
+		// R-54: no claim, no fleet. The actor itself is judged by ID below
+		// (requireAuthenticatedCaller), and must be the note's author.
+		refuseClaimlessServiceAccount(
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"briefingNotes:deleteBriefingNote",
+		);
 		if (!scope.isMaster && scope.orgSlug === null) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller may not delete briefing note ${args.noteId} — ${JSON.stringify({ orgSlug: null })}`,
