@@ -14,7 +14,7 @@
  * agent path unchanged.
  */
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
+import { fleetActorClaim, withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
@@ -459,9 +459,27 @@ describe("human CRUD — diary and businessUnits", () => {
 			expect(await del(inOrg(t, "org-a", "user_m", "org:editor"), id, "sigma")).toEqual({ deleted: true });
 		});
 
-		test("the fleet service account naming the owner is still served", async () => {
+		test("the fleet service account naming a client seat's name is refused its entry", async () => {
 			const t = await setup();
 			const id = await seedDiary(t, "own");
+			await expect(del(master(t), id, "sigma")).rejects.toThrow(
+				/RBAC_DENIED.*diary:deleteDiary.*entry-not-fleet/,
+			);
+			expect(await readRow("diary")(t, id)).not.toBeNull();
+		});
+
+		test("the fleet service account naming the owner is still served on the fleet entry it wrote", async () => {
+			const t = await setup();
+			const author = await fleetActorClaim(t, "sigma");
+			const id = await t.run((ctx) =>
+				ctx.db.insert("diary", {
+					date: "2026-10-01",
+					orchestrator: "sigma",
+					content: "seed",
+					createdAt: Date.now(),
+					createdById: author.verifiedActor.agentId,
+				}),
+			);
 			await del(master(t), id, "sigma");
 			expect(await readRow("diary")(t, id)).toBeNull();
 		});

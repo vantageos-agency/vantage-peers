@@ -23,7 +23,7 @@
  *   - org_role claim that is not a string     -> no role, no TypeError
  */
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
+import { fleetActorClaim, withActorClaim } from "../../tests/lib/withFleetClaim";
 import { ConvexError } from "convex/values";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -573,6 +573,10 @@ describe("operator human: master for READS, member for WRITES", () => {
 			messageId: ids.fleetMsg,
 			callerOrchestrator: "system",
 		} as never);
+		const author = await fleetActorClaim(t, "pi");
+		await t.run((ctx) =>
+			ctx.db.patch(ids.diary, { createdById: author.verifiedActor.agentId }),
+		);
 		await sa.mutation(api.diary.deleteDiary, {
 			diaryId: ids.diary,
 			callerOrchestrator: "pi",

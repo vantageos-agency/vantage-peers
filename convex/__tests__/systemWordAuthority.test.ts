@@ -372,14 +372,16 @@ describe("diary.deleteDiary — the word 'system' is not authority", () => {
 		expect(await t.run((ctx) => ctx.db.get(diaryId))).toBeNull();
 	});
 
-	test("MASTER: the service account carrying an agent claim still deletes", async () => {
+	test("MASTER: the service account carrying an agent claim is refused a client's entry", async () => {
 		const t = createT();
 		const diaryId = await seedDiary(t, "seat-b");
-		const result = await asMaster(t).mutation(api.diary.deleteDiary, {
-			diaryId,
-			callerOrchestrator: "seat-b",
-		});
-		expect(result.deleted).toBe(true);
+		await expect(
+			asMaster(t).mutation(api.diary.deleteDiary, {
+				diaryId,
+				callerOrchestrator: "seat-b",
+			}),
+		).rejects.toThrow(/RBAC_DENIED.*diary:deleteDiary.*entry-not-fleet/);
+		expect(await t.run((ctx) => ctx.db.get(diaryId))).not.toBeNull();
 	});
 });
 

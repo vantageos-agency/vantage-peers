@@ -29,7 +29,7 @@
  * Fictitious identifiers only — org-a/org-b, seat-a/seat-b.
  */
 
-import { withActorClaim } from "../../tests/lib/withFleetClaim";
+import { fleetActorClaim, withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -200,6 +200,10 @@ describe("diary.deleteDiary — write-scope enforcement", () => {
 			orchestrator: "seat-b",
 			content: "org-b's entry, to be deleted first",
 		});
+		const author = await fleetActorClaim(t, "seat-b");
+		await t.run((ctx) =>
+			ctx.db.patch(diaryId, { createdById: author.verifiedActor.agentId }),
+		);
 		await asMaster(t).mutation(api.diary.deleteDiary, {
 			diaryId,
 			callerOrchestrator: "seat-b",
@@ -259,6 +263,10 @@ describe("diary.deleteDiary — write-scope enforcement", () => {
 			content: "org-b's entry",
 		});
 
+		const author = await fleetActorClaim(t, "seat-b");
+		await t.run((ctx) =>
+			ctx.db.patch(diaryId, { createdById: author.verifiedActor.agentId }),
+		);
 		const result = await tMaster.mutation(api.diary.deleteDiary, {
 			diaryId,
 			callerOrchestrator: "seat-b",
