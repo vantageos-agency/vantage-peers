@@ -26,6 +26,7 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { rbacDenied } from "./lib/inboxReader";
 import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import { requireAuthenticatedCaller } from "./tasks";
 
@@ -706,22 +707,20 @@ export const deleteDiary = mutation({
 		// With a verified agent, ownership is judged by ID, never by name: the entry
 		// is the fleet's (the operator's stamp, or none) and this agent wrote it. A
 		// row with no author ID names nobody.
-		if (args.verifiedActor !== undefined) {
-			const refuse = (reason: string): never => {
-				throw new ConvexError(
-					`RBAC_DENIED: caller may not delete diary entry ${args.diaryId} — ${JSON.stringify({ registration: "diary:deleteDiary", orgSlug: scope.orgSlug, reason })}`,
-				);
-			};
-			if (args.callerOrchestrator === undefined) {
-				throw new ConvexError(
-					`RBAC_DENIED: callerOrchestrator is required to delete a diary entry — omitting it is refused, not exempted — ${JSON.stringify({ registration: "diary:deleteDiary", orgSlug: scope.orgSlug, reason: "caller-orchestrator-required" })}`,
-				);
-			}
+		if (
+			args.verifiedActor !== undefined &&
+			args.callerOrchestrator !== undefined
+		) {
+			const detail = `diary:deleteDiary: caller may not delete diary entry ${args.diaryId}`;
 			if (!isFleetStamp(orgRefOfRow(entry), await fleetOperatorRef(ctx.db))) {
-				refuse("entry-not-fleet");
+				throw rbacDenied("diary:deleteDiary", "entry-not-fleet", detail);
 			}
-			if (entry.createdById === undefined) refuse("no-author-id");
-			if (entry.createdById !== args.verifiedActor.agentId) refuse("not-author");
+			if (entry.createdById === undefined) {
+				throw rbacDenied("diary:deleteDiary", "no-author-id", detail);
+			}
+			if (entry.createdById !== args.verifiedActor.agentId) {
+				throw rbacDenied("diary:deleteDiary", "not-author", detail);
+			}
 			await ctx.db.delete(args.diaryId);
 			return { deleted: true };
 		}
@@ -729,7 +728,11 @@ export const deleteDiary = mutation({
 		// HUMAN path (task k17d5k5bw741p3681bc0pq76ah8fk4sn): a dashboard org:admin
 		// deletes an entry of its OWN organisation in its own name, whichever agent
 		// wrote it. Destructive: admin only (same decision as messages:deleteMessage).
-		if (args.callerOrchestrator === undefined && !scope.isMaster) {
+		if (
+			args.verifiedActor === undefined &&
+			args.callerOrchestrator === undefined &&
+			!scope.isMaster
+		) {
 			await resolveHumanActor(ctx, scope, {
 				door: "diary:deleteDiary",
 				row: { orgId: entry.orgId },

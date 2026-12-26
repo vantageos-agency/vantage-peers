@@ -39,6 +39,7 @@ import {
 	requireTenantNamespace,
 	withOrgScope,
 } from "./lib/auth";
+import { rbacDenied } from "./lib/inboxReader";
 import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
 import { lookupOrgMapping } from "./lib/authOrgMapping";
 import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
@@ -604,8 +605,10 @@ export const generateUploadUrlWithTicket = mutation({
 		const createdAt = Date.now();
 		const expiresAt = createdAt + UPLOAD_TICKET_TTL_MS;
 		if (typeof scope.orgSlug !== "string") {
-			throw new ConvexError(
-				`RBAC_DENIED: an upload ticket is bound to a verified organisation and this call resolves none — ${JSON.stringify({ reason: "org-missing", door: "kbMutations:generateUploadUrlWithTicket" })}`,
+			throw rbacDenied(
+				"kbMutations:generateUploadUrlWithTicket",
+				"org-missing",
+				"an upload ticket is bound to a verified organisation and this call resolves none",
 			);
 		}
 		// Bound to the VERIFIED org, name and permanent ID: every caller this door
