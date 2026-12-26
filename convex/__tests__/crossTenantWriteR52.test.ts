@@ -22,7 +22,6 @@
 // rosters on purpose: the roster check alone cannot tell the two tenants
 // apart, which is exactly the gap the row stamp closes.
 
-import { findAgentId } from "../../tests/lib/agentIdOf";
 import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { seedBillableProjects } from "../../tests/lib/seedBillableProjects";
 import { isFleetStamp, sameTenantStamp } from "@vantageos/cloud-identity";
@@ -314,14 +313,9 @@ describe("diary:deleteDiary — R-52", () => {
 		);
 		await asOrg(t, "org-a").mutation(api.diary.deleteDiary, { diaryId: own, callerOrchestrator: SEAT });
 		expect(await t.run((ctx) => ctx.db.get(own))).toBeNull();
-		const verifiedActor = {
-			agentId: (await findAgentId(t, "org-b", SEAT)) as Id<"agents">,
-			orgSlug: "org-b",
-		};
 		await asMaster(t).mutation(api.diary.deleteDiary, {
 			diaryId: other,
 			callerOrchestrator: SEAT,
-			verifiedActor,
 		});
 		expect(await t.run((ctx) => ctx.db.get(other))).toBeNull();
 	});
