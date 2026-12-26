@@ -310,7 +310,7 @@ describe("createdBefore is a bound of the read (fleet-only doors)", () => {
 			stack: [],
 			sourceProject: "p",
 			createdBy: "ada",
-			severity: "low",
+			severity: "minor",
 			createdAt: 1,
 			updatedAt: 1,
 		});
