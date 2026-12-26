@@ -69,6 +69,8 @@ import { requireId } from "./lib/ids";
 import { DEFAULT_MEMBER_SCOPES } from "./lib/memberScopes";
 import { upsertAdminMembership } from "./orgMembership";
 import { clerkOrgIdForSlug, CLERK_ORG_ID_PATTERN, CLERK_SLUG_COLUMNS, type OrgStamp, orgStampOrNull, requireOrgStamp } from "./lib/orgClerkId";
+import { refuseClaimlessServiceAccount } from "./lib/taskDoorClaim";
+import { hasFleetStanding } from "./lib/fleetStanding";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared auth helper — service-account identity gate for the OAuth admin and
@@ -726,6 +728,12 @@ export const canCreateOrganization = query({
 	args: {},
 	returns: v.object({ allowed: v.boolean() }),
 	handler: async (ctx) => {
+		// R-54: the answer is about a verified human session; no claim the service
+		// account could carry changes it, so the service account is refused. Only
+		// it reaches withOrgScope here: a session is judged below, as before.
+		if (await hasFleetStanding(ctx, "oauth:canCreateOrganization")) {
+			refuseClaimlessServiceAccount(await withOrgScope(ctx), {}, "oauth:canCreateOrganization");
+		}
 		if (!(await ctx.auth.getUserIdentity())) {
 			requireResolvedCaller(
 				await withOrgScope(ctx),
