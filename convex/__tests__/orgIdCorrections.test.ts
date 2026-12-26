@@ -398,8 +398,12 @@ describe("a fleet memory write into a team namespace", () => {
 		])(`${door} into %s is refused, never stamped with the operator's ID`, async (namespace) => {
 			const t = createT();
 			await memoryWorld(t, namespace.slice("team/".length));
+			// The agent claim is judged first on storeMemoryScoped: a mapping whose
+			// ID is "" leaves no operator organisation to judge the agent against.
 			await expect(write(t, namespace)).rejects.toThrow(
-				/ORG_MAPPING_NOT_FOUND/,
+				door === "storeMemoryScoped" && namespace === "team/org-emptyid"
+					? /^RBAC_DENIED.*"reason":"target-unstamped","door":"memoriesScoped:storeMemoryScoped"/
+					: /ORG_MAPPING_NOT_FOUND/,
 			);
 			expect(await stamps(t)).toEqual([]);
 		});

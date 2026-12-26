@@ -545,15 +545,6 @@ export const generateUploadUrl = mutation({
 // vantage-peers-dashboard {app,components,hooks,lib,contexts,providers}.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * The org an upload ticket is bound to: the VERIFIED scope's org; only the fleet
- * master, which resolves none of its own, takes the org it names (and the gate
- * above has already admitted that name for it).
- */
-function ticketOrgOf(scope: OrgScope, namedOrgId: string): string {
-	return scope.orgSlug ?? namedOrgId;
-}
-
 export const UPLOAD_TICKET_TTL_MS = 15 * 60 * 1000;
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -613,16 +604,13 @@ export const generateUploadUrlWithTicket = mutation({
 		).join("");
 		const createdAt = Date.now();
 		const expiresAt = createdAt + UPLOAD_TICKET_TTL_MS;
-		// Bound to the VERIFIED org: a member's scope resolves its own org (the gate
-		// above admits no other); the fleet master resolves none (`orgSlug` null)
-		// and acts on the org it names, as in assertScopeAuthorizesOrg.
-		// A member's own ID; the fleet master, the ID of the organisation it names.
+		// Bound to the VERIFIED org, name and permanent ID: every caller this door
+		// admits resolves one (a member's own, or the claimed organisation the
+		// service account is narrowed to). None, or no ID, is refused.
 		const ownerStamp = requireOrgStamp(
 			ORG_ID_COLUMNS,
-			ticketOrgOf(scope, args.orgId),
-			(scope.orgSlug === null
-				? await stampOfNamespace(ctx, `team/${args.orgId}`)
-				: scope.orgClerkId) || undefined,
+			scope.orgSlug,
+			scope.orgClerkId || undefined,
 			"kbMutations:generateUploadUrlWithTicket",
 		);
 		await ctx.db.insert("uploadTickets", {
