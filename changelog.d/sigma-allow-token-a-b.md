@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **VantagePeers Cloud ops: the prod guard admits the pending migrations by name.** `.claude/scripts/convex-prod.allow` gains 14 internal functions. Read-only: `migrations/deadDependencies:inventory`, `migrations/oauthOrphanTokens:inventory`, `migrations/dependencyEdges:inventory`, `migrations/migrationRuns:status` and `:latest`. Dry run unless `{"dryRun": false}`: `migrations/backfill_org_stamp:run`, `:start` and `:stampOne`, `migrations/offloadNoteBody:offloadOne`, `migrations/backfill_mission_actor_ids:run`. `migrations/agentIdentityRows:backfillCredentialAgentIds` requires `dryRun` on every call. No dry run: `migrations/dependencyEdges:backfill` and `:markComplete` (inserts only), `migrations/migrationRuns:fail` (ends a stuck run). Task k171ex8rbnrf7wqmf2y5ep0q2d8mbmrd.

@@ -62,3 +62,17 @@ run githubOwnerBinding:bindOperatorOwner
 run githubOwnerBinding:unbindOperatorOwner
 run migrations/taskMissionTenantLinks:count
 run errorMonitor:updateCursor
+run migrations/deadDependencies:inventory
+run migrations/oauthOrphanTokens:inventory
+run migrations/dependencyEdges:inventory
+run migrations/dependencyEdges:backfill
+run migrations/dependencyEdges:markComplete
+run migrations/agentIdentityRows:backfillCredentialAgentIds
+run migrations/backfill_mission_actor_ids:run
+run migrations/offloadNoteBody:offloadOne
+run migrations/backfill_org_stamp:run
+run migrations/backfill_org_stamp:start
+run migrations/backfill_org_stamp:stampOne
+run migrations/migrationRuns:status
+run migrations/migrationRuns:latest
+run migrations/migrationRuns:fail
