@@ -39,6 +39,7 @@ import {
 	requireTenantNamespace,
 	withOrgScope,
 } from "./lib/auth";
+import { rbacDenied } from "./lib/inboxReader";
 import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
 import { lookupOrgMapping } from "./lib/authOrgMapping";
 import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
@@ -603,6 +604,13 @@ export const generateUploadUrlWithTicket = mutation({
 		).join("");
 		const createdAt = Date.now();
 		const expiresAt = createdAt + UPLOAD_TICKET_TTL_MS;
+		if (typeof scope.orgSlug !== "string") {
+			throw rbacDenied(
+				"kbMutations:generateUploadUrlWithTicket",
+				"org-missing",
+				"an upload ticket is bound to a verified organisation and this call resolves none",
+			);
+		}
 		// Bound to the VERIFIED org, name and permanent ID: every caller this door
 		// admits resolves one (a member's own, or the claimed organisation the
 		// service account is narrowed to). None, or no ID, is refused.
