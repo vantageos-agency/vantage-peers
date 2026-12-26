@@ -13,7 +13,6 @@ import { creatorValidator } from "./schema";
 import { requireId } from "./lib/ids";
 import {
 	isRowVisibleToScope,
-	isRowVisibleToScope,
 	isServiceTransport,
 	type VerifiedActor,
 	requireResolvedCaller,
