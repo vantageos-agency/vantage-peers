@@ -23,6 +23,7 @@ import {
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
 import { creatorValidator, severityValidator } from "./schema";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // requireFleetMaster — fixPatterns.ts's own single authority gate.
@@ -600,6 +601,7 @@ export const listByStack = query({
 	args: {
 		stack: v.string(),
 		limit: v.optional(v.number()),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.array(
 		v.object({
@@ -631,6 +633,14 @@ export const listByStack = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"fixPatterns:listByStack",
+		);
 		await requireFleetDoor(ctx, scope, "fixPatterns:listByStack", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,
