@@ -148,6 +148,14 @@ export default defineSchema({
 		.index("by_type", ["type", "isLatest"])
 		.index("by_creator", ["createdBy", "isLatest"])
 		.index("by_namespace_type", ["namespace", "type", "isLatest"])
+		// memories:listMemories for a member: the permanent org ID leads.
+		.index("by_clerkOrgId_namespace", ["clerkOrgId", "namespace", "isLatest"])
+		.index("by_clerkOrgId_namespace_type", [
+			"clerkOrgId",
+			"namespace",
+			"type",
+			"isLatest",
+		])
 		// R-18 import idempotency lookup — (namespace, isLatest, contentHash) findOrCreate,
 		// scoped to the LIVE row so a re-import over a superseded memory inserts fresh (Eta #1253).
 		.index("by_namespace_contentHash", [
@@ -1451,7 +1459,11 @@ export default defineSchema({
 		.index("by_assigneeId", ["assignedToId"])
 		.index("by_orgId", ["orgId"])
 		.index("by_orgId_active", ["orgId", "active"])
-		.index("by_orgId_assigneeId", ["orgId", "assignedToId"]),
+		.index("by_orgId_assigneeId", ["orgId", "assignedToId"])
+		// recurringTasks:list for a member: the permanent org ID leads.
+		.index("by_clerkOrgId", ["clerkOrgId"])
+		.index("by_clerkOrgId_active", ["clerkOrgId", "active"])
+		.index("by_clerkOrgId_assigneeId", ["clerkOrgId", "assignedToId"]),
 
 	// ── fixPatterns ──────────────────────────────────────────────────────────────
 	// Knowledge base of fix patterns. Documents bugs, root causes, fix attempts
