@@ -667,7 +667,9 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "97ccc873697c18217eab7dfc31f05b93b43c0827",
             # re-baselined on 0.15.0: every count identical to 0.14.1 (task k1745cqgsj04bnbn51651pvgmn8mnx34)
             "7b1faa60c6a1bae6cace5f30424f77aba27e3188",
-            # R-4 31 -> 16, R-53 309 -> 307, R-54 105 -> 78, R-55 20 -> 2, bounded reads and the 28 claim doors, measured with 0.15.0 at tree ecaef465 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
+            # R-4 31 -> 16, R-55 20 -> 2, bounded and indexed reads, measured with 0.15.0 at 9fed0e64, tree 13418be2 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
+            "13418be2a3651c63e40e1d04a8c92d01a93d5d62",
+            # R-53 309 -> 307, R-54 105 -> 78, the 28 claim doors, measured with 0.15.0 at 018456fd, tree ecaef465 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
             "ecaef465d714068066860e3f394103cb4c72215f",
         }
         line = entry["output_line"]
