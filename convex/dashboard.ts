@@ -1,12 +1,20 @@
+import { filter } from "convex-helpers/server/filter";
+import { withinScanCap } from "./lib/scanCap";
+import type { Doc } from "./_generated/dataModel";
+import schema from "./schema";
 import { v } from "convex/values";
 import { query } from "./lib/functions";
 import {
 	withOrgScope,
-	filterByOrgScope,
+	isRowVisibleToScope,
 	requireScope,
 } from "./lib/auth";
 import { requireFleetDoor } from "./lib/fleetStanding";
 import { visibleProfiles } from "./lib/profileActors";
+
+const TASK_STATUSES = schema.tables.tasks.validator.fields.status.members.map(
+	(m) => m.value,
+);
 
 // In-progress tasks and mandates are both small, bounded tables today; 500 rows
 // is a comfortable ceiling well above observed volume for either.
@@ -98,22 +106,32 @@ export const getDashboardSummary = query({
 		}
 		const orgSlug = scope.orgSlug;
 
+		// A member's rows are selected by its org's permanent ID in the index range,
+		// and its roster is applied by the read, ahead of the bound. The fleet reads
+		// the fleet. A member whose mapping carries no ID owns no row.
+		const orgId = scope.orgClerkId;
+		const onRoster = () =>
+			withinScanCap("dashboard:getDashboardSummary", (t: Doc<"tasks">) =>
+				isRowVisibleToScope(scope, t),
+			);
+
 		// Tasks in progress — uses index, bounded
-		// Member: the tenant index is bound BEFORE the cap (a fleet-wide index
-		// capped first and dropped foreign rows after, undercounting the member).
-		const inProgressTasksAll =
+		const inProgressTasks =
 			fleet || orgSlug === null
 				? await ctx.db
 						.query("tasks")
 						.withIndex("by_status", (q) => q.eq("status", "in_progress"))
 						.take(DASHBOARD_SCAN_CAP)
-				: await ctx.db
-						.query("tasks")
-						.withIndex("by_orgId_status", (q) =>
-							q.eq("orgId", orgSlug).eq("status", "in_progress"),
-						)
-						.take(DASHBOARD_SCAN_CAP);
-		const inProgressTasks = filterByOrgScope(inProgressTasksAll, scope);
+				: orgId === undefined
+					? []
+					: await filter(
+							ctx.db
+								.query("tasks")
+								.withIndex("by_orgId_status_clerk_id", (q) =>
+									q.eq("clerkOrgId", orgId).eq("status", "in_progress"),
+								),
+							onRoster(),
+						).take(DASHBOARD_SCAN_CAP);
 
 		// Open mandates — fleet-internal, no tenant column: master only. A member
 		// has no mandates of its own, so 0 is the count of ITS data, not a refusal.
@@ -142,7 +160,6 @@ export const getDashboardSummary = query({
 		// A-18: a member's receipts are selected by its org's permanent ID
 		// (`tenantOrgId`), never by the slug label; a member whose mapping carries no
 		// ID is served none.
-		const orgId = scope.orgClerkId;
 		const allReceipts =
 			fleet || orgSlug === null
 				? await ctx.db.query("messageReceipts").take(DASHBOARD_WIDE_SCAN_CAP)
@@ -155,16 +172,29 @@ export const getDashboardSummary = query({
 		const unreadMessages = allReceipts.filter((r) => r.readAt === undefined).length;
 
 		// Recent activity — fetch bounded slices of each entity
-		// Fetch more tasks before filtering so client-orgs still get 20 items.
-		const recentTasksAll =
-			fleet || orgSlug === null
-				? await ctx.db.query("tasks").order("desc").take(100)
-				: await ctx.db
-						.query("tasks")
-						.withIndex("by_orgId", (q) => q.eq("orgId", orgSlug))
-						.order("desc")
-						.take(100);
-		const recentTasks = filterByOrgScope(recentTasksAll, scope).slice(0, 20);
+		let recentTasks: Doc<"tasks">[] = [];
+		if (fleet || orgSlug === null) {
+			recentTasks = await ctx.db.query("tasks").order("desc").take(20);
+		} else if (orgId !== undefined) {
+			// One range per status (the org-ID index closes on status), merged
+			// newest-first.
+			for (const status of TASK_STATUSES) {
+				recentTasks.push(
+					...(await filter(
+						ctx.db
+							.query("tasks")
+							.withIndex("by_orgId_status_clerk_id", (q) =>
+								q.eq("clerkOrgId", orgId).eq("status", status),
+							)
+							.order("desc"),
+						onRoster(),
+					).take(20)),
+				);
+			}
+			recentTasks = recentTasks
+				.sort((a, b) => b._creationTime - a._creationTime)
+				.slice(0, 20);
+		}
 		const recentMessages =
 			fleet || orgSlug === null
 				? await ctx.db.query("messages").order("desc").take(20)
@@ -297,24 +327,43 @@ export const getProjectSummary = query({
 			requireScope(scope, "view-stats-aggregated");
 		}
 
-		// Member: tenant index bound BEFORE the cap, for tasks and missions alike.
-		const memberOrg = fleet ? null : scope.orgSlug;
-		const allTasks =
-			memberOrg !== null
-				? await ctx.db
-						.query("tasks")
-						.withIndex("by_orgId", (q) => q.eq("orgId", memberOrg))
-						.take(DASHBOARD_WIDE_SCAN_CAP)
-				: await ctx.db.query("tasks").take(DASHBOARD_WIDE_SCAN_CAP);
-		const allMissions =
-			memberOrg !== null
-				? await ctx.db
-						.query("missions")
-						.withIndex("by_orgId", (q) => q.eq("orgId", memberOrg))
-						.take(DASHBOARD_WIDE_SCAN_CAP)
-				: await ctx.db.query("missions").take(DASHBOARD_WIDE_SCAN_CAP);
-		const tasks = filterByOrgScope(allTasks, scope);
-		const missions = filterByOrgScope(allMissions, scope);
+		// Member: the org's permanent ID leads the index range and the roster is
+		// applied by the read, ahead of the bound, for tasks and missions alike.
+		const orgId = scope.orgClerkId;
+		let tasks: Doc<"tasks">[] = [];
+		let missions: Doc<"missions">[] = [];
+		if (fleet || scope.orgSlug === null) {
+			tasks = await ctx.db.query("tasks").take(DASHBOARD_WIDE_SCAN_CAP);
+			missions = await ctx.db.query("missions").take(DASHBOARD_WIDE_SCAN_CAP);
+		} else if (orgId !== undefined) {
+			// One range per status (the org-ID index closes on status), merged back
+			// into creation order.
+			for (const status of TASK_STATUSES) {
+				tasks.push(
+					...(await filter(
+						ctx.db
+							.query("tasks")
+							.withIndex("by_orgId_status_clerk_id", (q) =>
+								q.eq("clerkOrgId", orgId).eq("status", status),
+							),
+						withinScanCap("dashboard:getProjectSummary", (t: Doc<"tasks">) =>
+							isRowVisibleToScope(scope, t),
+						),
+					).take(DASHBOARD_WIDE_SCAN_CAP)),
+				);
+			}
+			tasks = tasks
+				.sort((a, b) => a._creationTime - b._creationTime)
+				.slice(0, DASHBOARD_WIDE_SCAN_CAP);
+			missions = await filter(
+				ctx.db
+					.query("missions")
+					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", orgId)),
+				withinScanCap("dashboard:getProjectSummary", (m: Doc<"missions">) =>
+					isRowVisibleToScope(scope, m),
+				),
+			).take(DASHBOARD_WIDE_SCAN_CAP);
+		}
 
 		const projectNames = new Set<string>();
 		for (const t of tasks) {
