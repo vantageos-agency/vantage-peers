@@ -7385,16 +7385,13 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			try {
 				const orgDenied = unresolvedOrgDenial("update_task");
 				if (orgDenied) return orgDenied;
-				// The delegation guard below reads the assignee NAME, so an ID cannot
-				// stand alone here: it would skip the guard.
+				// An agent ID is taken beside the assignee name, never alone.
+				// Membership of the new assignee is the tasks:update door's decision
+				// (requireOrchestratorOnRoster, RBAC_DENIED assignee-not-on-roster).
 				if (assignedToAgentId !== undefined && !assignedTo) {
 					return mcpError(
-						"INVALID_ASSIGNEE: assignedToAgentId needs assignedTo beside it — pass the assignee's name with its agent ID (the delegation guard reads the name).",
+						"INVALID_ASSIGNEE: assignedToAgentId needs assignedTo beside it — pass the assignee's name with its agent ID.",
 					);
-				}
-				if (assignedTo) {
-					const assigneeDenied = await guardDelegation(assignedTo);
-					if (assigneeDenied) return assigneeDenied;
 				}
 
 				await convex.mutation("tasks:update", {
