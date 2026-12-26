@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { withActorClaim } from "../tests/lib/withFleetClaim";
 import { convexTest } from "../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
@@ -651,7 +652,7 @@ describe("getPendingAliasReleases / setPendingAliasReleases (Convex layer)", () 
 
 	test("returns [] when no config row exists", async () => {
 		const t = convexTest(schema, modules);
-		const aliases = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.getPendingAliasReleases);
+		const aliases = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.getPendingAliasReleases);
 		expect(aliases).toEqual([]);
 	});
 
@@ -660,7 +661,7 @@ describe("getPendingAliasReleases / setPendingAliasReleases (Convex layer)", () 
 		await t.mutation(internal.errorMonitorFilters.setPendingAliasReleases, {
 			aliases: ["open", "active"],
 		});
-		const aliases = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.getPendingAliasReleases);
+		const aliases = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.getPendingAliasReleases);
 		expect(aliases).toEqual(["open", "active"]);
 	});
 
@@ -672,7 +673,7 @@ describe("getPendingAliasReleases / setPendingAliasReleases (Convex layer)", () 
 		await t.mutation(internal.errorMonitorFilters.setPendingAliasReleases, {
 			aliases: ["active"],
 		});
-		const aliases = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.getPendingAliasReleases);
+		const aliases = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.getPendingAliasReleases);
 		expect(aliases).toEqual(["active"]);
 	});
 
@@ -684,7 +685,7 @@ describe("getPendingAliasReleases / setPendingAliasReleases (Convex layer)", () 
 		await t.mutation(internal.errorMonitorFilters.setPendingAliasReleases, {
 			aliases: [],
 		});
-		const aliases = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.getPendingAliasReleases);
+		const aliases = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.getPendingAliasReleases);
 		expect(aliases).toEqual([]);
 	});
 });
@@ -712,7 +713,7 @@ describe("addFilterRule — idempotency", () => {
 		const id2 = await t.mutation(internal.errorMonitorFilters.addFilterRule, dupArgs);
 		expect(id2).toBe(id1);
 
-		const rows = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.listFilterRules, {});
+		const rows = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.listFilterRules, {});
 		const matching = rows.filter(
 			(r) =>
 				r.active &&
@@ -732,7 +733,7 @@ describe("addFilterRule — idempotency", () => {
 		});
 		expect(id2).not.toBe(id1);
 
-		const rows = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.listFilterRules, {});
+		const rows = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.listFilterRules, {});
 		expect(rows.filter((r) => r.active)).toHaveLength(2);
 	});
 
@@ -785,7 +786,7 @@ describe("dedupeFilterRules", () => {
 		);
 		expect(disabledCount).toBe(10);
 
-		const rows = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.listFilterRules, {});
+		const rows = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.listFilterRules, {});
 		const active = rows.filter((r) => r.active);
 		expect(active).toHaveLength(1);
 		// Oldest row (createdAt: 1000, seed index 0) must be the survivor.
@@ -825,7 +826,7 @@ describe("dedupeFilterRules", () => {
 		);
 		expect(disabledCount).toBe(0);
 
-		const rows = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.errorMonitorFilters.listFilterRules, {});
+		const rows = await withActorClaim(t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0])).query(api.errorMonitorFilters.listFilterRules, {});
 		expect(rows.filter((r) => r.active)).toHaveLength(2);
 	});
 });

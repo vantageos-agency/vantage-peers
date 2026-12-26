@@ -18,6 +18,7 @@
  *                 the typed null.
  *   ABSENT      - a revoked or unknown session reads null.
  */
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -38,7 +39,7 @@ const B = "org-b";
 const NOW = 1_700_000_000_000;
 
 const asService = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Identity));
 const asMember = (t: T, slug: string, orgId = testClerkOrgId(slug)) =>
 	t.withIdentity({
 		subject: `user-of-${orgId}`,

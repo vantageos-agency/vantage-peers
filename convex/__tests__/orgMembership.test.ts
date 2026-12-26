@@ -24,6 +24,7 @@
  * convex/orgMembership.ts's module comment.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -112,7 +113,7 @@ describe("orgMembership — provisioning writes an idempotent audit row", () => 
 		process.env.BEARER_SECRET_MASTER = "test-master-secret-membership";
 		try {
 			const t = createT();
-			await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
+			await withActorClaim(t.withIdentity(FLEET_MASTER)).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-membership-master",
 				clerkOrgId: testClerkOrgId("org-membership-master"),
 				displayName: "Master Path Org",

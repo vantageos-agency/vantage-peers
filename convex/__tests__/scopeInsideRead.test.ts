@@ -36,7 +36,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
-import { withFleetClaim } from "../../tests/lib/withFleetClaim";
+import { withActorClaim, withFleetClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
@@ -58,7 +58,7 @@ const FOREIGN = "org-b";
 const OWN_ROSTER = "alice";
 const FOREIGN_ROSTER = "mallory";
 
-const asService = (t: T) => t.withIdentity({ subject: SERVICE_ACCOUNT });
+const asService = (t: T) => withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT }));
 const asMember = (t: T, org: string) =>
 	t.withIdentity({
 		subject: `member-of-${org}`,

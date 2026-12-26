@@ -8,6 +8,7 @@
  *
  * Master identity is used ONLY as an ALLOW pole, never to prove a denial.
  */
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -45,7 +46,7 @@ const asMemberB = (t: T) =>
 const asPreOrg = (t: T) =>
 	t.withIdentity({ subject: "signed-in-no-org" } as Ident);
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Ident);
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Ident));
 
 const seedMappings = (t: T) =>
 	t.run(async (ctx) => {

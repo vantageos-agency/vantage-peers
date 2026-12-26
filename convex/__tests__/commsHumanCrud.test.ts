@@ -14,6 +14,7 @@
  * agent path unchanged.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
@@ -351,7 +352,7 @@ describe.each(rowDoors)("human CRUD — $name", (door) => {
 
 describe("human CRUD — diary and businessUnits", () => {
 	const master = (t: T) =>
-		t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0]);
+		withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0]));
 	const inOrg = (t: T, orgSlug: string, subject: string, role?: string) =>
 		t.withIdentity({
 			subject,
@@ -791,8 +792,8 @@ describe("agent and master paths unchanged", () => {
 	test("businessUnits:update — the fleet naming the owning orchestrator updates", async () => {
 		const t = await setup();
 		const id = await seedBu(t, "own");
-		await t
-			.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0])
+		await withActorClaim(t
+			.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0]))
 			.mutation(api.businessUnits.update, { buId: id, callerOrchestrator: "sigma", name: "By the agent" });
 		expect((await readRow("businessUnits")(t, id))?.name).toBe("By the agent");
 	});

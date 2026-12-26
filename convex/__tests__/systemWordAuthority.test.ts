@@ -25,6 +25,7 @@
  * pre-fix tree too — there is nothing to turn RED at the member level).
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
@@ -75,9 +76,9 @@ function asMemberOfOrgA(t: T) {
 }
 
 function asMaster(t: T) {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 // ── seeds ───────────────────────────────────────────────────────────────────

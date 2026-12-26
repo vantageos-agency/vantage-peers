@@ -15,6 +15,7 @@
  *   A-5 orgRoster:getForAccessToken  keyed on token.clerkOrgId
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { createHash } from "node:crypto";
 import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
@@ -41,7 +42,7 @@ const createT = () => convexTest(schema, modules);
 type T = ReturnType<typeof createT>;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const asService = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" });
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" }));
 
 const SLUG = "shared-slug";
 const RENAMED = "renamed-a";

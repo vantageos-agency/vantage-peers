@@ -29,6 +29,7 @@
  * Fictitious identifiers only — org-a/org-b, seat-a/seat-b.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -85,9 +86,9 @@ function asOrgA(t: ReturnType<typeof createT>) {
 }
 
 function asMaster(t: ReturnType<typeof createT>) {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 describe("diary.write — write-scope enforcement", () => {

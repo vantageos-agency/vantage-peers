@@ -22,6 +22,7 @@
 // rosters on purpose: the roster check alone cannot tell the two tenants
 // apart, which is exactly the gap the row stamp closes.
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { seedBillableProjects } from "../../tests/lib/seedBillableProjects";
 import { isFleetStamp, sameTenantStamp } from "@vantageos/cloud-identity";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
@@ -61,9 +62,9 @@ const asOrg = (t: T, slug: string) =>
 		T["withIdentity"]
 	>[0]);
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<
 		T["withIdentity"]
-	>[0]);
+	>[0]));
 
 // org -> the credential of that org's SEAT agent, written by seedOrgs. A task is
 // created and closed by an AGENT (M7: the doors decide on agent IDs), so the

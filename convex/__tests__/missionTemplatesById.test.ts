@@ -21,6 +21,7 @@
  *   ABSENT      - a template the catalog does not hold is "not found"; a member
  *                 reads the name catalog as an empty success.
  */
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
@@ -42,7 +43,7 @@ const B = "org-b";
 const NOW = 1_700_000_000_000;
 
 const asService = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Identity));
 const asMember = (t: T, org: string, role = "org:editor") =>
 	t.withIdentity({
 		subject: `user-${org}`,

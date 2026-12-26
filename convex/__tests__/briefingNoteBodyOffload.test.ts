@@ -7,6 +7,7 @@
 // read; file storage blobs cannot be read by a query); the row keeps `bodyRef` and
 // the org stamp, and every read door returns the body byte-identical.
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { createHash } from "node:crypto";
 import { ConvexError } from "convex/values";
 import { describe, expect, test, vi } from "vitest";
@@ -470,9 +471,9 @@ describe("writes on an offloaded note", () => {
 			stamped: "fleet-org",
 		});
 		await offload(t, id);
-		const master = t.withIdentity({
+		const master = withActorClaim(t.withIdentity({
 			subject: "test-service-account-user-id",
-		} as Parameters<typeof t.withIdentity>[0]);
+		} as Parameters<typeof t.withIdentity>[0]));
 		await master.mutation(api.briefingNotes.deleteBriefingNote, {
 			noteId: id,
 			callerOrchestrator: "system",

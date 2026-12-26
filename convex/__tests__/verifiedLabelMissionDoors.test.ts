@@ -16,6 +16,7 @@
  * AUTHORITY (the word "system" asserted by a non-fleet verified row).
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { ConvexError } from "convex/values";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
@@ -37,7 +38,7 @@ const modules = Object.fromEntries(
 type T = ReturnType<typeof convexTest>;
 const createT = (): T =>
 	convexTest(schema, modules) as unknown as ReturnType<typeof convexTest>;
-const svc = (t: T) => t.withIdentity({ subject: "test-service-account-user-id" });
+const svc = (t: T) => withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" }));
 
 type World = {
 	t: T;

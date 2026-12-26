@@ -24,6 +24,7 @@
  * member unchanged) / and the writes a refusal must NOT have made.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -68,9 +69,9 @@ async function seedOrg(t: T, slug: string) {
 
 function asMaster(t: T) {
 	// CLERK_SERVICE_ACCOUNT_USER_ID in vitest.config.ts
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 function asNoOrg(t: T) {

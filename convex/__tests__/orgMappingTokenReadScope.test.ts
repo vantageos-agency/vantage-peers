@@ -56,6 +56,7 @@
  * positive poles and the token-hash-possession poles.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../_generated/api";
@@ -88,7 +89,7 @@ const createT = () => convexTest(schema, modules);
 // (vitest.config.ts sets CLERK_SERVICE_ACCOUNT_USER_ID to this exact
 // subject).
 function asServiceAccount(t: ReturnType<typeof createT>) {
-	return t.withIdentity({ subject: "test-service-account-user-id" });
+	return withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" }));
 }
 
 // A real, non-master Clerk org identity — models a stray/unrelated caller

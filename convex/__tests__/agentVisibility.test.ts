@@ -24,6 +24,7 @@
 //             (vantage-peers-dashboard components/orchestrators/orchestrators-grid.tsx:55
 //             calls listProfiles with this session and no actor)
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -61,7 +62,7 @@ const B = "av-b";
 const claim = (slug: string) => ({ orgSlug: slug, orgId: testClerkOrgId(slug) });
 
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Identity));
 const memberOf = (t: T, slug: string) =>
 	t.withIdentity({
 		subject: `member-of-${slug}`,

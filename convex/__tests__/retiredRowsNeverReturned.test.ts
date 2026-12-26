@@ -14,6 +14,7 @@
 // pole is "refused, and the retired row is not in what the refusal says", and the
 // fleet pole (internal twin / master) is "live names only".
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { storeClaimed } from "../../tests/fixtures/storeClaimed";
@@ -203,8 +204,8 @@ describe("missionTemplates (deletedAt): a soft-deleted template is not served", 
 	test("master listNames: the retired name is absent", async () => {
 		const t = createT();
 		await seed(t);
-		const names = await t
-			.withIdentity({ subject: "test-service-account-user-id" } as Identity)
+		const names = await withActorClaim(t
+			.withIdentity({ subject: "test-service-account-user-id" } as Identity))
 			.query(api.missionTemplates.listNames, {});
 		expect(names).toContain("tpl-live");
 		expect(names).not.toContain("tpl-dead");
