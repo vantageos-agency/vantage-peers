@@ -713,7 +713,9 @@ export const deleteDiary = mutation({
 				);
 			};
 			if (args.callerOrchestrator === undefined) {
-				refuse("caller-orchestrator-required");
+				throw new ConvexError(
+					`RBAC_DENIED: callerOrchestrator is required to delete a diary entry — omitting it is refused, not exempted — ${JSON.stringify({ registration: "diary:deleteDiary", orgSlug: scope.orgSlug, reason: "caller-orchestrator-required" })}`,
+				);
 			}
 			if (!isFleetStamp(orgRefOfRow(entry), await fleetOperatorRef(ctx.db))) {
 				refuse("entry-not-fleet");
