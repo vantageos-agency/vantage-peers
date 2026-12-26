@@ -33,7 +33,6 @@ import { hasFleetRead, sameOrg, sha256Hex } from "@vantageos/cloud-identity";
 import {
 	actionOrgScopeValidator,
 	isNamespaceAllowedForScope,
-	type OrgScope,
 	projectActionOrgScope,
 	refuseStorageOwnership,
 	requireResolvedCaller,
