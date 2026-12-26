@@ -103,12 +103,15 @@ async function seed(
 
 const stamp = (slug: string) => ({ orgId: slug, clerkOrgId: testClerkOrgId(slug) });
 
-/** The `_creationTime` of the newest row of a table: the cursor anchor. */
-async function anchorAfter(t: T, table: TableNames): Promise<number> {
+/**
+ * The cursor anchor between the two oldest rows (to be kept) and the rest: the
+ * `_creationTime` of the third row ever written, which the read excludes.
+ */
+async function anchorAtThird(t: T, table: TableNames): Promise<number> {
 	return await t.run(async (ctx) => {
-		const row = await ctx.db.query(table).order("desc").first();
-		if (!row) throw new Error("seed");
-		return row._creationTime + 0.0001;
+		const [, , third] = await ctx.db.query(table).take(3);
+		if (!third) throw new Error("seed");
+		return third._creationTime;
 	});
 }
 
@@ -289,8 +292,8 @@ describe("createdBefore is a bound of the read (fleet-only doors)", () => {
 			count: 1,
 		});
 		await seed(t, "errorLogs", 2, (i) => log(`old-${i}`));
-		const createdBefore = await anchorAfter(t, "errorLogs");
 		await seed(t, "errorLogs", BEYOND, (i) => log(`new-${i}`));
+		const createdBefore = await anchorAtThird(t, "errorLogs");
 		for (const args of [{}, { deployment: "d" }]) {
 			const rows = await operator(t).query(api.errorMonitor.listErrors, {
 				...args,
@@ -315,8 +318,8 @@ describe("createdBefore is a bound of the read (fleet-only doors)", () => {
 			updatedAt: 1,
 		});
 		await seed(t, "fixPatterns", 2, (i) => pattern(`old-${i}`));
-		const createdBefore = await anchorAfter(t, "fixPatterns");
 		await seed(t, "fixPatterns", BEYOND, (i) => pattern(`new-${i}`));
+		const createdBefore = await anchorAtThird(t, "fixPatterns");
 		const byProject = await operator(t).query(api.fixPatterns.listByProject, {
 			sourceProject: "p",
 			createdBefore,
@@ -343,8 +346,8 @@ describe("createdBefore is a bound of the read (fleet-only doors)", () => {
 			githubUpdatedAt: 1,
 		});
 		await seed(t, "issues", 2, (i) => issue(`old-${i}`, i));
-		const createdBefore = await anchorAfter(t, "issues");
 		await seed(t, "issues", BEYOND, (i) => issue(`new-${i}`, i + 10));
+		const createdBefore = await anchorAtThird(t, "issues");
 		const titles = (rows: unknown[]) => (rows as Array<{ title: string }>).map((r) => r.title);
 		const q = operator(t);
 		for (const rows of [
@@ -374,8 +377,8 @@ describe("createdBefore is a bound of the read (fleet-only doors)", () => {
 			updatedAt: 1,
 		});
 		await seed(t, "mandates", 2, (i) => mandate(`old-${i}`));
-		const createdBefore = await anchorAfter(t, "mandates");
 		await seed(t, "mandates", BEYOND, (i) => mandate(`new-${i}`));
+		const createdBefore = await anchorAtThird(t, "mandates");
 		for (const args of [
 			{},
 			{ status: "requested" as const },
@@ -400,8 +403,8 @@ describe("createdBefore is a bound of the read (fleet-only doors)", () => {
 			dynamic: { lastSeen: 1, sessionCount: 1 },
 		});
 		await seed(t, "profiles", 2, (i) => profile(`old-${i}`));
-		const createdBefore = await anchorAfter(t, "profiles");
 		await seed(t, "profiles", BEYOND, (i) => profile(`new-${i}`));
+		const createdBefore = await anchorAtThird(t, "profiles");
 		for (const args of [{}, { orchestratorId: "ada" }]) {
 			const rows = (await operator(t).query(api.profiles.listProfiles, {
 				...args,
@@ -439,8 +442,8 @@ describe("messages", () => {
 	test("listMessages createdBefore: the member's older messages", async () => {
 		const { t } = await world();
 		await seed(t, "messages", 2, (i) => message(MINE, `old-${i}`));
-		const createdBefore = await anchorAfter(t, "messages");
 		await seed(t, "messages", BEYOND, (i) => message(MINE, `new-${i}`));
+		const createdBefore = await anchorAtThird(t, "messages");
 		await seed(t, "messages", 2, (i) => message(OTHER, `other-${i}`));
 		for (const args of [{}, { from: "ada" }]) {
 			const rows = await member(t).query(api.messages.listMessages, {
@@ -510,8 +513,8 @@ describe("recurringTasks.list", () => {
 	test("createdBefore is a bound of the read", async () => {
 		const { t } = await world();
 		await seed(t, "recurringTasks", 2, (i) => recurring(MINE, `old-${i}`));
-		const createdBefore = await anchorAfter(t, "recurringTasks");
 		await seed(t, "recurringTasks", BEYOND, (i) => recurring(MINE, `new-${i}`));
+		const createdBefore = await anchorAtThird(t, "recurringTasks");
 		for (const args of [{}, { active: true }]) {
 			const rows = (await member(t).query(api.recurringTasks.list, {
 				...args,
