@@ -1,5 +1,8 @@
+import { filter } from "convex-helpers/server/filter";
+import { withinScanCap } from "./lib/scanCap";
 import {
 	type FilterBuilder,
+	type OrderedQuery,
 	type NamedTableInfo,
 	type PaginationResult,
 	paginationOptsValidator,
@@ -2421,13 +2424,6 @@ export const deleteMessage = mutation({
 // listMessages — get messages for a day or from a sender (history/replay)
 // ─────────────────────────────────────────────────────────────────────────────
 
-// PR #635 wide-scan-cap pattern (see convex/tasks.ts TASK_LIST_SCAN_CAP,
-// convex/profiles.ts PROFILES_LIST_SCAN_CAP, lot 1 mission k574p02m). When
-// paginating via `createdBefore`, the post-take filter only finds rows
-// older than the cursor if the FETCH is wide enough to include them —
-// mission k574p02m DEFECT 2, lot 2.
-export const MESSAGES_LIST_SCAN_CAP = 2000;
-
 /**
  * The sender narrowing of a `listMessages` read, applied as a query filter on an
  * index range BEFORE the take. One site for the master and the organisation
@@ -2504,8 +2500,20 @@ export const listMessages = query({
 
 		const limit = args.limit ?? 100;
 		const before = args.createdBefore;
-		const needsWideScan = before !== undefined;
-		const fetchCap = needsWideScan ? MESSAGES_LIST_SCAN_CAP + 1 : limit;
+		// Indexes ending in `createdAt` cannot carry a range on creation time: the
+		// cursor anchor is applied by the read, ahead of the take.
+		const olderThanAnchor = <Q extends OrderedQuery<DataModel["messages"]>>(
+			source: Q,
+		): Q =>
+			before === undefined
+				? source
+				: filter(
+						source,
+						withinScanCap(
+							"messages:listMessages",
+							(r: Doc<"messages">) => r._creationTime < before,
+						),
+					);
 
 		let rows: Doc<"messages">[];
 
@@ -2545,22 +2553,17 @@ export const listMessages = query({
 						),
 					)
 					.take(limit);
-
-				// Belt-and-suspenders: ensure no cross-tenant row leaks through.
-				rows = rows.filter((r) => r.tenantOrgId === callerOrgClerkId);
 			} else {
-				rows = await ctx.db
-					.query("messages")
-					.withIndex("by_tenant_created_clerk_id", (q) =>
-						q.eq("tenantOrgId", callerOrgClerkId),
-					)
-					.order("desc")
-					// The sender narrows the organisation's range BEFORE the take.
-					.filter((q) => senderFilter(q, args.from))
-					.take(fetchCap);
-
-				// Belt-and-suspenders: ensure no cross-tenant row leaks through.
-				rows = rows.filter((r) => r.tenantOrgId === callerOrgClerkId);
+				rows = await olderThanAnchor(
+					ctx.db
+						.query("messages")
+						.withIndex("by_tenant_created_clerk_id", (q) =>
+							q.eq("tenantOrgId", callerOrgClerkId),
+						)
+						.order("desc")
+						// The sender narrows the organisation's range BEFORE the take.
+						.filter((q) => senderFilter(q, args.from)),
+				).take(limit);
 			}
 		} else {
 			// ── Master path ────────────────────────────────────────────────────────
@@ -2589,19 +2592,21 @@ export const listMessages = query({
 					.take(limit);
 			} else if (args.from !== undefined) {
 				const from = args.from;
+				rows = await olderThanAnchor(
+					ctx.db
+						.query("messages")
+						.withIndex("by_from", (q) => q.eq("from", from))
+						.order("desc"),
+				).take(limit);
+			} else {
 				rows = await ctx.db
 					.query("messages")
-					.withIndex("by_from", (q) => q.eq("from", from))
+					.withIndex("by_creation_time", (q) =>
+						q.lt("_creationTime", before ?? Number.MAX_VALUE),
+					)
 					.order("desc")
-					.take(fetchCap);
-			} else {
-				rows = await ctx.db.query("messages").order("desc").take(fetchCap);
+					.take(limit);
 			}
-		}
-
-		// S3.3 B8 follow-up batch 2 — drop rows newer-or-equal to anchor.
-		if (before !== undefined) {
-			rows = rows.filter((r) => r._creationTime < before);
 		}
 
 		return rows.slice(0, limit);
@@ -2989,12 +2994,16 @@ export const listByChannel = query({
 				.take(take);
 		}
 
-		const rows = await ctx.db
-			.query("messages")
-			.withIndex("by_tenant_created_clerk_id", (q) => q.eq("tenantOrgId", orgId))
-			.order("desc")
-			.take(take);
-		return rows.filter((r) => isChannelOnScope(scope, r.channel));
+		// The channel roster is applied by the read, ahead of the take.
+		return await filter(
+			ctx.db
+				.query("messages")
+				.withIndex("by_tenant_created_clerk_id", (q) => q.eq("tenantOrgId", orgId))
+				.order("desc"),
+			withinScanCap("messages:listByChannel", (r: Doc<"messages">) =>
+				isChannelOnScope(scope, r.channel),
+			),
+		).take(take);
 	},
 });
 
@@ -3065,11 +3074,19 @@ export const listByChannelPaginated = query({
 
 		const { channel, from, since, until, paginationOpts } = args;
 
+		// `from` is applied by the read, ahead of the page, wherever the index does
+		// not carry it.
+		const bySender = <Q extends OrderedQuery<DataModel["messages"]>>(source: Q): Q =>
+			from === undefined
+				? source
+				: (source.filter((q) => senderFilter(q, from)) as Q);
+
 		let result: PaginationResult<Doc<"messages">>;
 		if (scope.isMaster) {
 			if (channel !== undefined) {
-				result = await ctx.db
-					.query("messages")
+				result = await bySender(
+					ctx.db
+						.query("messages")
 					.withIndex("by_channel", (q) => {
 						const base = q.eq("channel", channel);
 						if (since !== undefined && until !== undefined)
@@ -3078,8 +3095,8 @@ export const listByChannelPaginated = query({
 						if (until !== undefined) return base.lt("createdAt", until);
 						return base;
 					})
-					.order("desc")
-					.paginate(paginationOpts);
+					.order("desc"),
+				).paginate(paginationOpts);
 			} else if (from !== undefined) {
 				result = await ctx.db
 					.query("messages")
@@ -3106,14 +3123,7 @@ export const listByChannelPaginated = query({
 					.order("desc")
 					.paginate(paginationOpts);
 			}
-			// Master + a channel + a sender: the channel index bounded the page;
-			// narrow by sender in memory.
-			return toHistoryPage(
-				result,
-				channel !== undefined && from !== undefined
-					? result.page.filter((r) => r.from === from)
-					: result.page,
-			);
+			return toHistoryPage(result, result.page);
 		}
 
 		if (scope.orgSlug === null) {
@@ -3138,8 +3148,9 @@ export const listByChannelPaginated = query({
 
 		result =
 			channel !== undefined
-				? await ctx.db
-						.query("messages")
+				? await bySender(
+						ctx.db
+							.query("messages")
 						.withIndex("by_tenant_channel_clerk_id", (q) => {
 							const base = q.eq("tenantOrgId", orgId).eq("channel", channel);
 							if (since !== undefined && until !== undefined)
@@ -3148,10 +3159,11 @@ export const listByChannelPaginated = query({
 							if (until !== undefined) return base.lt("createdAt", until);
 							return base;
 						})
-						.order("desc")
-						.paginate(paginationOpts)
-				: await ctx.db
-						.query("messages")
+						.order("desc"),
+					).paginate(paginationOpts)
+				: await bySender(
+						ctx.db
+							.query("messages")
 						.withIndex("by_tenant_created_clerk_id", (q) => {
 							const base = q.eq("tenantOrgId", orgId);
 							if (since !== undefined && until !== undefined)
@@ -3160,15 +3172,16 @@ export const listByChannelPaginated = query({
 							if (until !== undefined) return base.lt("createdAt", until);
 							return base;
 						})
-						.order("desc")
-						.paginate(paginationOpts);
+						.order("desc"),
+					).paginate(paginationOpts);
+		// A named channel was admitted above. With none, the roster's labels are
+		// compared normalised, which no index or filter expression can say: a page
+		// may hold fewer rows, and `continueCursor` still reaches every one.
 		return toHistoryPage(
 			result,
-			result.page.filter(
-				(r) =>
-					isChannelOnScope(scope, r.channel) &&
-					(from === undefined || r.from === from),
-			),
+			channel !== undefined
+				? result.page
+				: result.page.filter((r) => isChannelOnScope(scope, r.channel)),
 		);
 	},
 });
@@ -3324,16 +3337,8 @@ export const searchMessagesByKeyword = query({
 			})
 			.take(limit);
 
-		// Defense-in-depth: messages have no pilot/assignedTo so filterByOrgScope()
-		// does not fit. Enforce tenantId match inline for non-master scopes — the
-		// index .eq("tenantId", scope.orgSlug) above is the primary isolation; this
-		// is the belt-and-suspenders pass (mirrors briefingNotes pattern).
-		const filtered = !scope.isMaster
-			? results.filter((r) => rowInOrg(r, scope.orgClerkId))
-			: results;
-
-		if (!lite) return filtered;
-		return filtered.map((m) => ({
+		if (!lite) return results;
+		return results.map((m) => ({
 			_id: m._id,
 			from: m.from,
 			channel: m.channel,

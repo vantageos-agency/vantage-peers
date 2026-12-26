@@ -619,8 +619,6 @@ function decodeCursor(cursor: string | undefined): CursorPayload | undefined {
 	}
 }
 
-export const BUSINESS_UNITS_LIST_SCAN_CAP = 2000;
-
 // returns-projection: fields="lite" returns a list-view card summary (liteValidator), not the full BU document
 export const list = query({
 	args: {
@@ -680,43 +678,42 @@ export const list = query({
 		const requested = args.limit ?? DEFAULT_LIMIT;
 		const limit = Math.max(1, Math.min(requested, CAP));
 
-		// Decode cursor payload; fall back to createdBefore legacy anchor
+		// The anchor is a bound of every index range read below (`_creationTime`
+		// closes each one once the prefix is pinned), so the page is the newest
+		// `limit` rows older than it. The cursor wins over the legacy
+		// `createdBefore` when both are passed.
 		const cursorPayload = decodeCursor(args.cursor);
-
-		// PR #635 wide-scan-cap pattern (see convex/tasks.ts TASK_LIST_SCAN_CAP,
-		// convex/profiles.ts PROFILES_LIST_SCAN_CAP, lot 1 mission k574p02m).
-		// mission k574p02m DEFECT 2, lot 2 — the previous `limit * 4 + 10` fixed
-		// multiplier is a FALLIBLE buffer: `.take(fetchLimit)` always re-reads
-		// only the TOP `fetchLimit` rows of the WHOLE ordering (not an offset
-		// continuation), so once the cursor anchor's true position exceeds this
-		// fixed window the anchor is never found, every row is filtered out,
-		// and the page comes back empty before the true end. Widen the fetch to
-		// the same scan cap the other carriers use instead of a multiplier that
-		// degrades with page depth.
-		// mission k574p02m lot 2 — Eta REVISE: widen on EITHER cursor source.
-		// The legacy `createdBefore` back-compat path also filters after
-		// `.take(fetchLimit)`, so it must widen too or it undershoots deep
-		// pages the same way the cursor path used to.
-		const wide = cursorPayload !== undefined || args.createdBefore !== undefined;
-		const fetchLimit = wide ? BUSINESS_UNITS_LIST_SCAN_CAP + 1 : limit + 1;
+		const before =
+			cursorPayload?.time ?? args.createdBefore ?? Number.MAX_VALUE;
+		const fetchLimit = limit + 1;
 
 		// R-11: the caller's scope is applied INSIDE the read. The fleet reads the
 		// fleet (by status, or all; by owner ID when an orchestrator is asked for,
-		// resolved in the operator org). An org member reads one index range per
-		// agent on its roster by ID, under its own org ID, and merges the ranges
-		// newest-first.
+		// resolved in the operator org). An org member reads index ranges per agent
+		// on its roster by ID, under its own org ID, and merges them newest-first.
 		const status = args.status;
+		// A range on creation time needs the status pinned, so an owner read with no
+		// status asked for is one range per status.
+		const statuses =
+			status !== undefined
+				? [status]
+				: buStatusValidator.members.map((m) => m.value);
 		let rows: Doc<"businessUnits">[] = [];
 		if (fleet && args.orchestratorId === undefined) {
 			rows =
 				status !== undefined
 					? await ctx.db
 							.query("businessUnits")
-							.withIndex("by_status", (q) => q.eq("status", status))
+							.withIndex("by_status", (q) =>
+								q.eq("status", status).lt("_creationTime", before),
+							)
 							.order("desc")
 							.take(fetchLimit)
 					: await ctx.db
 							.query("businessUnits")
+							.withIndex("by_creation_time", (q) =>
+								q.lt("_creationTime", before),
+							)
 							.order("desc")
 							.take(fetchLimit);
 		} else {
@@ -744,81 +741,41 @@ export const list = query({
 			}
 			const orgClerkId = scope.orgClerkId;
 			for (const ownerId of owners) {
-				if (fleet) {
-					rows.push(
-						...(status !== undefined
-							? await ctx.db
-									.query("businessUnits")
-									.withIndex("by_ownerId_status", (q) =>
-										q.eq("ownerId", ownerId).eq("status", status),
-									)
-									.order("desc")
-									.take(fetchLimit)
-							: await ctx.db
-									.query("businessUnits")
-									.withIndex("by_ownerId_status", (q) => q.eq("ownerId", ownerId))
-									.order("desc")
-									.take(fetchLimit)),
-					);
-				} else if (orgClerkId !== undefined) {
-					rows.push(
-						...(status !== undefined
-							? await ctx.db
-									.query("businessUnits")
-									.withIndex("by_clerkOrgId_ownerId_status", (q) =>
-										q
-											.eq("clerkOrgId", orgClerkId)
-											.eq("ownerId", ownerId)
-											.eq("status", status),
-									)
-									.order("desc")
-									.take(fetchLimit)
-							: await ctx.db
-									.query("businessUnits")
-									.withIndex("by_clerkOrgId_ownerId_status", (q) =>
-										q.eq("clerkOrgId", orgClerkId).eq("ownerId", ownerId),
-									)
-									.order("desc")
-									.take(fetchLimit)),
-					);
+				for (const one of statuses) {
+					if (fleet) {
+						rows.push(
+							...(await ctx.db
+								.query("businessUnits")
+								.withIndex("by_ownerId_status", (q) =>
+									q
+										.eq("ownerId", ownerId)
+										.eq("status", one)
+										.lt("_creationTime", before),
+								)
+								.order("desc")
+								.take(fetchLimit)),
+						);
+					} else if (orgClerkId !== undefined) {
+						rows.push(
+							...(await ctx.db
+								.query("businessUnits")
+								.withIndex("by_clerkOrgId_ownerId_status", (q) =>
+									q
+										.eq("clerkOrgId", orgClerkId)
+										.eq("ownerId", ownerId)
+										.eq("status", one)
+										.lt("_creationTime", before),
+								)
+								.order("desc")
+								.take(fetchLimit)),
+						);
+					}
 				}
 			}
 			// Merge the ranges newest-first and keep the fetch window.
 			rows = rows
 				.sort((x, y) => y._creationTime - x._creationTime)
 				.slice(0, fetchLimit);
-		}
-
-		// Defence in depth for a member: every row read is stamped with the
-		// caller's org ID (the package's `sameOrg`), whatever the index returned.
-		if (!fleet) {
-			rows = rows.filter((r) =>
-				sameOrg(orgRefOfRow(r), orgRefOfScope(scope)),
-			);
-		}
-
-		// Apply cursor filter: exclude rows at or before the cursor anchor.
-		// Cursor encodes { time, id } — exclude rows strictly "before" in desc order:
-		//   time > cursor.time → already seen (newer, came before in desc order)
-		//   time === cursor.time AND id === cursor.id → the exact last-seen row
-		//   time === cursor.time AND id !== cursor.id → same-ms peers, keep them
-		// We order desc, so "already seen" = _creationTime >= cursor.time (for the anchor row).
-		// Precise rule: skip if (_creationTime > cursor.time) OR (_creationTime === cursor.time AND _id === cursor.id) or older same-ms seen peers.
-		// Simplest correct rule for desc ordering: skip all rows up to and including cursor.id.
-		if (cursorPayload !== undefined) {
-			let pastAnchor = false;
-			rows = rows.filter((r) => {
-				if (pastAnchor) return true;
-				if (r._id === cursorPayload.id) {
-					pastAnchor = true;
-					return false; // skip the anchor row itself
-				}
-				return false; // skip rows before anchor (newer in desc order)
-			});
-		} else if (args.createdBefore !== undefined) {
-			// Legacy back-compat: filter by createdBefore timestamp
-			const before = args.createdBefore;
-			rows = rows.filter((r) => r._creationTime < before);
 		}
 
 		// Detect next page

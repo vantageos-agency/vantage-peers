@@ -1,3 +1,7 @@
+import type { OrderedQuery } from "convex/server";
+import { filter } from "convex-helpers/server/filter";
+import type { DataModel } from "./_generated/dataModel";
+import { withinScanCap } from "./lib/scanCap";
 import { v, ConvexError } from "convex/values";
 import type { QueryCtx } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
@@ -519,13 +523,6 @@ export const getProfileWithMemories = query({
 // listProfiles — list all profiles (all instances)
 // ─────────────────────────────────────────────────────────────────────────────
 
-// PR #635 wide-scan-cap pattern (see convex/tasks.ts TASK_LIST_SCAN_CAP,
-// convex/missions.ts MISSION_LIST_SCAN_CAP, convex/briefingNotes.ts
-// BRIEFING_NOTES_LIST_SCAN_CAP). When paginating via `createdBefore`, the
-// post-take filter only finds rows older than the cursor if the FETCH is
-// wide enough to include them — mission k574p02m DEFECT 2 fix.
-export const PROFILES_LIST_SCAN_CAP = 2000;
-
 export const listProfiles = query({
   args: {
 	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
@@ -609,37 +606,51 @@ export const listProfiles = query({
     await requireActorFromMcpMaster(ctx, scope, actor, "profiles:listProfiles");
 
     const take = args.limit ?? 50;
-    // Widen the fetch whenever a cursor is present, so the post-take
-    // `createdBefore` filter has candidate rows older than the anchor to
-    // find (mirrors tasks.ts `needsWideScan` / `fetchCap`). An acting agent's
-    // list is filtered by stored ID AFTER the read, so it is wide too.
-    const needsWideScan = args.createdBefore !== undefined || actor !== undefined;
-    const fetchCap = needsWideScan ? PROFILES_LIST_SCAN_CAP + 1 : take;
+    // The cursor anchor (`_creationTime`) is a bound of the index range. An
+    // acting agent's own organisation is judged by stored ID, row by row, inside
+    // the read and ahead of the take.
+    const before = args.createdBefore ?? Number.MAX_VALUE;
+    const narrowed = <Q extends OrderedQuery<DataModel["profiles"]>>(
+      source: Q,
+    ): Q =>
+      actor === undefined || holdsFleetReader(actor)
+        ? source
+        : filter(
+            source,
+            withinScanCap("profiles:listProfiles", async (row: Doc<"profiles">) => {
+              const served = await visibleProfiles(
+                ctx,
+                scope,
+                actor,
+                [row],
+                "profiles:listProfiles",
+              );
+              return served.length === 1;
+            }),
+          );
     let rows: Doc<"profiles">[];
     if (args.orchestratorId !== undefined) {
       rows = [];
       for (const key of await profileIdKeys(ctx.db, args.orchestratorId)) {
         rows.push(
-          ...(await ctx.db
-            .query("profiles")
-            .withIndex("by_orchestrator", (q) => q.eq("orchestratorId", key))
-            .order("desc")
-            .take(fetchCap)),
+          ...(await narrowed(
+            ctx.db
+              .query("profiles")
+              .withIndex("by_orchestrator", (q) =>
+                q.eq("orchestratorId", key).lt("_creationTime", before),
+              )
+              .order("desc"),
+          ).take(take)),
         );
       }
       rows.sort((a, b) => b._creationTime - a._creationTime);
     } else {
-      rows = await ctx.db.query("profiles").order("desc").take(fetchCap);
-    }
-    // S3.3 B8 follow-up — post-take createdBefore filter mirrors briefingNotes
-    // pattern (convex/briefingNotes.ts:96-134, GREEN of PR #635). Profiles use
-    // `_creationTime` as the cursor anchor.
-    if (actor !== undefined && !holdsFleetReader(actor)) {
-      rows = await visibleProfiles(ctx, scope, actor, rows, "profiles:listProfiles");
-    }
-    if (args.createdBefore !== undefined) {
-      const before = args.createdBefore;
-      rows = rows.filter((r) => r._creationTime < before);
+      rows = await narrowed(
+        ctx.db
+          .query("profiles")
+          .withIndex("by_creation_time", (q) => q.lt("_creationTime", before))
+          .order("desc"),
+      ).take(take);
     }
     return rows.slice(0, take);
   },

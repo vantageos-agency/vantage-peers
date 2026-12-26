@@ -1,3 +1,5 @@
+import type { OrderedQuery } from "convex/server";
+import type { DataModel } from "./_generated/dataModel";
 import { hasFleetRead } from "@vantageos/cloud-identity";
 import { v, ConvexError } from "convex/values";
 import { internalMutation, type MutationCtx, type QueryCtx } from "./_generated/server";
@@ -9,7 +11,7 @@ import { isMcpBoundMaster, requireResolvedCaller, verifiedActorValidator, withOr
 import { requireFleetDoor } from "./lib/fleetStanding";
 import { ERASE_COVERED, assertMayErase, collectMemoryChain, memoryChainMayErase, resolveEraseCaller } from "./lib/eraseRow";
 import { resolveVerifiedPerson, verifiedPersonValidator } from "./lib/personPrincipal";
-import { liveOnly, liveOrNull } from "./lib/retired";
+import { liveOrNull } from "./lib/retired";
 import {
   memoryAuthorIdOf,
   memoryAuthorOf,
@@ -433,20 +435,15 @@ export const listMemories = query({
     const numItems = args.paginationOpts?.numItems ?? args.limit ?? 50;
     const cursor = args.paginationOpts?.cursor ?? null;
     const createdByFilter = args.createdBy;
-    // Post-take filter helper — keeps the rows the caller's org owns (by ID),
-    // then applies createdBy when set. Mirrors list_tasks createdBy semantics
-    // (Day 88 cross-tool consistency). Post-filter (not index-pushdown) is
-    // acceptable because the namespace index bounds the working set and
-    // createdBy is a rare diagnostic filter.
-    const filterCreatedBy = <T extends { createdBy?: string; clerkOrgId?: string; isLatest: boolean }>(
-      rows: T[],
-    ): T[] => {
-      const visible = rows.filter((r) => memoryVisibleToScope(scope, r));
-      const owned = includeRetired ? visible : liveOnly("memories", visible);
-      return createdByFilter === undefined
-        ? owned
-        : owned.filter((r) => r.createdBy === createdByFilter);
-    };
+    // A member's rows are selected by its org's permanent ID as the leading index
+    // equality (the fleet reads every stamp); `createdBy` is applied by the read,
+    // ahead of the take or the page. Retired rows: `isLatest` is pinned in the
+    // range unless the fleet asked for history.
+    const memberOrg = hasFleetRead(scope) ? undefined : (scope.orgClerkId ?? "");
+    const byCreator = <Q extends OrderedQuery<DataModel["memories"]>>(source: Q): Q =>
+      createdByFilter === undefined
+        ? source
+        : (source.filter((q) => q.eq(q.field("createdBy"), createdByFilter)) as Q);
 
     // Namespace omitted (list_episodes documents it): the fleet master reads that
     // `type` across every namespace through `by_type`, newest first. Any other
@@ -480,114 +477,143 @@ export const listMemories = query({
           `INVALID_ARGUMENT: memories:listMemories without a namespace reads every namespace and needs a type — ${JSON.stringify({ registration: "memories:listMemories", missing: "type" })}`,
         );
       }
-      const crossBase = ctx.db
-        .query("memories")
-        .withIndex("by_type", (q) =>
-          isLatest === undefined
-            ? q.eq("type", crossType)
-            : q.eq("type", crossType).eq("isLatest", true),
-        )
-        .order("desc");
+      const crossBase = byCreator(
+        ctx.db
+          .query("memories")
+          .withIndex("by_type", (q) =>
+            isLatest === undefined
+              ? q.eq("type", crossType)
+              : q.eq("type", crossType).eq("isLatest", true),
+          )
+          .order("desc"),
+      );
       if (args.paginationOpts !== undefined) {
         const r = await crossBase.paginate({ numItems, cursor });
-        return { value: filterCreatedBy(r.page), continueCursor: r.isDone ? null : r.continueCursor, isDone: r.isDone };
+        return { value: r.page, continueCursor: r.isDone ? null : r.continueCursor, isDone: r.isDone };
       }
       const crossPage = await crossBase.take(numItems);
-      return { value: filterCreatedBy(crossPage), continueCursor: null, isDone: true };
+      return { value: crossPage, continueCursor: null, isDone: true };
     }
     const namespace: string = args.namespace;
 
-    // ── Paginated path (paginationOpts provided) ──────────────────────────────
-    if (args.paginationOpts !== undefined) {
-      const opts = { numItems, cursor };
-      const type = args.type;
-
-      if (type !== undefined && isLatest !== undefined) {
-        const r = await ctx.db
-          .query("memories")
-          .withIndex("by_namespace_type", (q) =>
-            q.eq("namespace", namespace).eq("type", type).eq("isLatest", true),
-          )
-          .order("desc")
-          .paginate(opts);
-        return { value: filterCreatedBy(r.page), continueCursor: r.isDone ? null : r.continueCursor, isDone: r.isDone };
-      }
-
-      if (type !== undefined) {
-        const r = await ctx.db
-          .query("memories")
-          .withIndex("by_namespace_type", (q) =>
-            q.eq("namespace", namespace).eq("type", type),
-          )
-          .order("desc")
-          .paginate(opts);
-        return { value: filterCreatedBy(r.page), continueCursor: r.isDone ? null : r.continueCursor, isDone: r.isDone };
-      }
-
-      if (isLatest !== undefined) {
-        const r = await ctx.db
-          .query("memories")
-          .withIndex("by_namespace", (q) =>
-            q.eq("namespace", namespace).eq("isLatest", true),
-          )
-          .order("desc")
-          .paginate(opts);
-        return { value: filterCreatedBy(r.page), continueCursor: r.isDone ? null : r.continueCursor, isDone: r.isDone };
-      }
-
-      const r = await ctx.db
-        .query("memories")
-        .withIndex("by_namespace", (q) => q.eq("namespace", namespace))
-        .order("desc")
-        .paginate(opts);
-      return { value: filterCreatedBy(r.page), continueCursor: r.isDone ? null : r.continueCursor, isDone: r.isDone };
-    }
-
-    // ── Bounded default path (no paginationOpts) — compat with existing callers ──
-    // Returns value + continueCursor=null + isDone=true so new callers don't crash.
-    const limit = numItems;
     const type = args.type;
+    // The paginated shape when `paginationOpts` is passed; otherwise the bounded
+    // shape (continueCursor=null, isDone=true) existing callers read.
+    const pageOf = (r: { page: Doc<"memories">[]; isDone: boolean; continueCursor: string }) => ({
+      value: r.page,
+      continueCursor: r.isDone ? null : r.continueCursor,
+      isDone: r.isDone,
+    });
+    const allOf = (value: Doc<"memories">[]) => ({ value, continueCursor: null, isDone: true });
 
-    if (type !== undefined && isLatest !== undefined) {
-      const page = await ctx.db
-        .query("memories")
-        .withIndex("by_namespace_type", (q) =>
-          q.eq("namespace", namespace).eq("type", type).eq("isLatest", true),
-        )
-        .order("desc")
-        .take(limit);
-      return { value: filterCreatedBy(page), continueCursor: null, isDone: true };
+    // A member's `includeSuperseded` is ignored: live rows only.
+    if (memberOrg !== undefined && type !== undefined) {
+      if (args.paginationOpts !== undefined) {
+        return pageOf(
+          await byCreator(
+            ctx.db
+              .query("memories")
+              .withIndex("by_clerkOrgId_namespace_type", (q) =>
+                q
+                  .eq("clerkOrgId", memberOrg)
+                  .eq("namespace", namespace)
+                  .eq("type", type)
+                  .eq("isLatest", true),
+              )
+              .order("desc"),
+          ).paginate({ numItems, cursor }),
+        );
+      }
+      return allOf(
+        await byCreator(
+          ctx.db
+            .query("memories")
+            .withIndex("by_clerkOrgId_namespace_type", (q) =>
+              q
+                .eq("clerkOrgId", memberOrg)
+                .eq("namespace", namespace)
+                .eq("type", type)
+                .eq("isLatest", true),
+            )
+            .order("desc"),
+        ).take(numItems),
+      );
     }
-
+    if (memberOrg !== undefined) {
+      if (args.paginationOpts !== undefined) {
+        return pageOf(
+          await byCreator(
+            ctx.db
+              .query("memories")
+              .withIndex("by_clerkOrgId_namespace", (q) =>
+                q.eq("clerkOrgId", memberOrg).eq("namespace", namespace).eq("isLatest", true),
+              )
+              .order("desc"),
+          ).paginate({ numItems, cursor }),
+        );
+      }
+      return allOf(
+        await byCreator(
+          ctx.db
+            .query("memories")
+            .withIndex("by_clerkOrgId_namespace", (q) =>
+              q.eq("clerkOrgId", memberOrg).eq("namespace", namespace).eq("isLatest", true),
+            )
+            .order("desc"),
+        ).take(numItems),
+      );
+    }
     if (type !== undefined) {
-      const page = await ctx.db
-        .query("memories")
-        .withIndex("by_namespace_type", (q) =>
-          q.eq("namespace", namespace).eq("type", type),
-        )
-        .order("desc")
-        .take(limit);
-      return { value: filterCreatedBy(page), continueCursor: null, isDone: true };
+      if (args.paginationOpts !== undefined) {
+        return pageOf(
+          await byCreator(
+            ctx.db
+              .query("memories")
+              .withIndex("by_namespace_type", (q) => {
+                const r = q.eq("namespace", namespace).eq("type", type);
+                return isLatest === undefined ? r : r.eq("isLatest", true);
+              })
+              .order("desc"),
+          ).paginate({ numItems, cursor }),
+        );
+      }
+      return allOf(
+        await byCreator(
+          ctx.db
+            .query("memories")
+            .withIndex("by_namespace_type", (q) => {
+              const r = q.eq("namespace", namespace).eq("type", type);
+              return isLatest === undefined ? r : r.eq("isLatest", true);
+            })
+            .order("desc"),
+        ).take(numItems),
+      );
     }
-
-    if (isLatest !== undefined) {
-      const page = await ctx.db
-        .query("memories")
-        .withIndex("by_namespace", (q) =>
-          q.eq("namespace", namespace).eq("isLatest", true),
-        )
-        .order("desc")
-        .take(limit);
-      return { value: filterCreatedBy(page), continueCursor: null, isDone: true };
+    // retirement-read: history only when the fleet asked for it (includeRetired)
+    if (args.paginationOpts !== undefined) {
+      return pageOf(
+        await byCreator(
+          ctx.db
+            .query("memories")
+            .withIndex("by_namespace", (q) => {
+              const r = q.eq("namespace", namespace);
+              return isLatest === undefined ? r : r.eq("isLatest", true);
+            })
+            .order("desc"),
+        ).paginate({ numItems, cursor }),
+      );
     }
-
-    // retirement-read: only reachable with includeRetired (fleet), otherwise isLatest is true and the branch above returns; filterCreatedBy applies liveOnly
-    const page = await ctx.db
-      .query("memories")
-      .withIndex("by_namespace", (q) => q.eq("namespace", namespace))
-      .order("desc")
-      .take(limit);
-    return { value: filterCreatedBy(page), continueCursor: null, isDone: true };
+    return allOf(
+      await byCreator(
+        ctx.db
+          .query("memories")
+          .withIndex("by_namespace", (q) => {
+            const r = q.eq("namespace", namespace);
+            return isLatest === undefined ? r : r.eq("isLatest", true);
+          })
+          .order("desc"),
+      ).take(numItems),
+    );
   },
 });
 

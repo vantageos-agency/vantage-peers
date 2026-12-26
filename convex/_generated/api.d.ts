@@ -123,6 +123,7 @@ import type * as lib_reviewRouting from "../lib/reviewRouting.js";
 import type * as lib_rosterAppend from "../lib/rosterAppend.js";
 import type * as lib_rosterIds from "../lib/rosterIds.js";
 import type * as lib_rosterLabels from "../lib/rosterLabels.js";
+import type * as lib_scanCap from "../lib/scanCap.js";
 import type * as lib_seatAgent from "../lib/seatAgent.js";
 import type * as lib_seatNamespace from "../lib/seatNamespace.js";
 import type * as lib_serviceAccount from "../lib/serviceAccount.js";
@@ -355,6 +356,7 @@ declare const fullApi: ApiFromModules<{
   "lib/rosterAppend": typeof lib_rosterAppend;
   "lib/rosterIds": typeof lib_rosterIds;
   "lib/rosterLabels": typeof lib_rosterLabels;
+  "lib/scanCap": typeof lib_scanCap;
   "lib/seatAgent": typeof lib_seatAgent;
   "lib/seatNamespace": typeof lib_seatNamespace;
   "lib/serviceAccount": typeof lib_serviceAccount;
