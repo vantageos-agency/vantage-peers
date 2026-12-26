@@ -173,7 +173,10 @@ async function world() {
 				createdAt: NOW,
 				...extra,
 			});
-		const diaryFleet = await diary("sigma", operatorStamp);
+		const diaryFleet = await diary("sigma", {
+			...operatorStamp,
+			createdById: fleet.sigma,
+		});
 		const diaryA = await diary("ada", orgStamp(A));
 		await diary("bob", orgStamp(B));
 
@@ -911,5 +914,102 @@ describe("SESSION: ordinary sessions are served as before", () => {
 		const said = await refusalOf(w.t.query(api.messages.listByChannel, {}));
 		expect(said).toContain("RBAC_DENIED");
 		expect(said).not.toContain("claimless-service-account");
+	});
+});
+
+// With a verified agent, a diary entry is owned by ID, never by name: the entry
+// is the fleet's and the agent wrote it.
+describe("diary:deleteDiary ownership by agent ID", () => {
+	const entry = (w: World, extra: Record<string, unknown>) =>
+		w.t.run((ctx) =>
+			ctx.db.insert("diary", {
+				date: "2026-01-03",
+				orchestrator: "sigma",
+				content: "d",
+				createdAt: NOW,
+				...extra,
+			}),
+		);
+	const operatorStampOf = (w: World) =>
+		w.t.run(async (ctx) => {
+			const row = await ctx.db.get(w.ids.diaryFleet);
+			return { orgId: row?.orgId, clerkOrgId: row?.clerkOrgId };
+		});
+	const clientStamp = { orgId: B, clerkOrgId: B_ID };
+
+	const refusedAndKept = async (
+		w: World,
+		diaryId: Awaited<ReturnType<typeof entry>>,
+		reason: string,
+	) => {
+		const said = await refusalOf(
+			asService(w.t).mutation(api.diary.deleteDiary, {
+				diaryId,
+				callerOrchestrator: "sigma",
+				...w.claims.actor,
+			} as never),
+		);
+		expect(said).toContain("RBAC_DENIED");
+		expect(said).toContain("diary:deleteDiary");
+		expect(said).toContain(reason);
+		expect(await w.t.run((ctx) => ctx.db.get(diaryId))).not.toBeNull();
+	};
+
+	test("PRESENT: the operator agent deletes the entry it wrote", async () => {
+		const w = await world();
+		const diaryId = await entry(w, {
+			...(await operatorStampOf(w)),
+			createdById: w.fleet.sigma,
+		});
+		expect(
+			await asService(w.t).mutation(api.diary.deleteDiary, {
+				diaryId,
+				callerOrchestrator: "sigma",
+				...w.claims.actor,
+			} as never),
+		).toEqual({ deleted: true });
+		expect(await w.t.run((ctx) => ctx.db.get(diaryId))).toBeNull();
+	});
+
+	test("REFUSED: a client seat of the same name wrote it", async () => {
+		const w = await world();
+		const diaryId = await entry(w, {
+			...clientStamp,
+			createdById: "another-organisation-agent",
+		});
+		await refusedAndKept(w, diaryId, "entry-not-fleet");
+	});
+
+	test("REFUSED: a client organisation's entry, even carrying the agent's ID", async () => {
+		const w = await world();
+		const diaryId = await entry(w, {
+			...clientStamp,
+			createdById: w.fleet.sigma,
+		});
+		await refusedAndKept(w, diaryId, "entry-not-fleet");
+	});
+
+	test("REFUSED: another operator agent wrote it", async () => {
+		const w = await world();
+		const diaryId = await entry(w, {
+			...(await operatorStampOf(w)),
+			createdById: w.fleet.eta,
+		});
+		await refusedAndKept(w, diaryId, "not-author");
+	});
+
+	test("REFUSED: a legacy row with no author ID", async () => {
+		const w = await world();
+		const diaryId = await entry(w, await operatorStampOf(w));
+		await refusedAndKept(w, diaryId, "no-author-id");
+	});
+
+	test("UNCHANGED: an organisation admin deletes its own organisation's entry, author ID or not", async () => {
+		const w = await world();
+		expect(
+			await asMember(w.t, A).mutation(api.diary.deleteDiary, {
+				diaryId: w.ids.diaryA,
+			}),
+		).toEqual({ deleted: true });
 	});
 });
