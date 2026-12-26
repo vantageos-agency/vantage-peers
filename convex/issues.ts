@@ -9,7 +9,11 @@ import {
 	type QueryCtx,
 } from "./_generated/server";
 import { mappingIsProven } from "./githubOwnerBinding";
-import { requireResolvedCaller, withOrgScope } from "./lib/auth";
+import {
+	requireResolvedCaller,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
 import { appendCommit, normaliseCommitSha } from "./lib/commitSha";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
 import { mutation, query } from "./lib/functions";
@@ -18,6 +22,7 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth — fleet-internal surface, no per-org owner field
@@ -976,7 +981,10 @@ export const listExternalOpenForMonitor = internalQuery({
 });
 
 export const listExternalOpen = query({
-	args: externalOpenArgs,
+	args: {
+		...externalOpenArgs,
+		verifiedActor: v.optional(verifiedActorValidator),
+	},
 	// returns-projection: external-PR tracking dashboard summary row — full issue fetched via issues.get when a row is opened
 	returns: externalOpenReturns,
 	handler: async (ctx, args) => {
@@ -1008,6 +1016,14 @@ export const listExternalOpen = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated absence either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"issues:listExternalOpen",
+		);
 		const fleet = await requireFleetDoor(
 			ctx,
 			scope,
