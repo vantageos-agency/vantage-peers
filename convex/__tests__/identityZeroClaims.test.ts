@@ -1006,6 +1006,12 @@ describe("diary:deleteDiary ownership by agent ID", () => {
 
 	test("UNCHANGED: an organisation admin deletes its own organisation's entry, author ID or not", async () => {
 		const w = await world();
+		await w.t.run((ctx) =>
+			ctx.db.insert("memberWriterRoles", {
+				roles: ["org:admin"],
+				updatedAt: NOW,
+			}),
+		);
 		expect(
 			await asMember(w.t, A).mutation(api.diary.deleteDiary, {
 				diaryId: w.ids.diaryA,
