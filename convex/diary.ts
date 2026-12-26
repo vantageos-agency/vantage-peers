@@ -26,6 +26,8 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
+import { requireAuthenticatedCaller } from "./tasks";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The diary is read and written by ID scope (module M10b; see
@@ -635,6 +637,7 @@ export const deleteDiary = mutation({
 	args: {
 		diaryId: v.id("diary"),
 		callerOrchestrator: v.optional(creatorValidator),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.object({ deleted: v.boolean() }),
 	handler: async (ctx, args) => {
@@ -654,6 +657,22 @@ export const deleteDiary = mutation({
 		// get-then-scope order lets diaryId existence act as an
 		// unauthenticated existence oracle.
 		const scope = await withOrgScope(ctx);
+		// R-54: the service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"diary:deleteDiary",
+		);
+		// The name the call acts under is the verified agent's, never a typed one.
+		if (args.verifiedActor !== undefined) {
+			await requireAuthenticatedCaller(
+				ctx,
+				args.callerOrchestrator,
+				args.verifiedActor,
+			);
+		}
 
 		// Anonymous/no-identity, non-master (isMaster===false, orgSlug===null)
 		// can never pass orchestratorListed for ANY orchestrator —
@@ -737,6 +756,8 @@ export const listByDateRange = query({
 		from: v.string(),
 		to: v.string(),
 		orchestrator: v.optional(creatorValidator),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: v.array(
 		v.object({
@@ -762,7 +783,21 @@ export const listByDateRange = query({
 		// `orchestrator` is given, else per row), never another org's.
 		// isolation-contract: no reactive subscriber (0 hits for
 		// `api\.diary\.` in vantage-peers-dashboard app/components/hooks/lib).
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"diary:listByDateRange",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"diary:listByDateRange",
+		);
 		requireResolvedCaller(scope, "diary:listByDateRange", {
 			alsoRefusePreOrg: true,
 		});
