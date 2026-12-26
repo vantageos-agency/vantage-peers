@@ -488,9 +488,12 @@ export const list = query({
 							.withIndex("by_assigneeId", (q) =>
 								q.eq("assignedToId", assigneeId).lt("_creationTime", anchor),
 							);
+			// `active` is a filter of the range, ahead of the take like the roster.
+			const ordered = source.order("desc");
 			return await narrowed(
-				source.order("desc"),
-				active === undefined ? undefined : (row) => row.active === active,
+				active === undefined
+					? ordered
+					: ordered.filter((q) => q.eq(q.field("active"), active)),
 			).take(limit);
 		}
 		if (memberOrg === null) return [];
