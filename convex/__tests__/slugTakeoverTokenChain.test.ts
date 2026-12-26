@@ -22,6 +22,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedAgents } from "../../tests/lib/agentIdOf";
 import { insertTaskRow } from "../../tests/lib/seedFleetAgents";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { assertRowInVerifiedOrg } from "../lib/verifiedOrg";
@@ -41,7 +42,7 @@ const createT = () => convexTest(schema, modules);
 type T = ReturnType<typeof createT>;
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const asService = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" });
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" }));
 
 const SLUG = "shared-slug";
 const RENAMED = "renamed-a";
@@ -409,7 +410,11 @@ describe("A-4 verifiedOrg doors resolve and gate by permanent ID", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 describe("A-5 orgRoster:getForAccessToken is keyed on token.clerkOrgId", () => {
 	const roster = (t: T, tokenHash: string) =>
-		outcome(asService(t).query(api.orgRoster.getForAccessToken, { tokenHash }));
+		outcome(
+			withActorClaim(asService(t)).query(api.orgRoster.getForAccessToken, {
+				tokenHash,
+			}),
+		);
 
 	test("REFUSE-OR-A: a token minted for A never returns B's roster", async () => {
 		const { t } = await takeover();

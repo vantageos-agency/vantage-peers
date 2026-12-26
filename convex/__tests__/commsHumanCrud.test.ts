@@ -14,6 +14,7 @@
  * agent path unchanged.
  */
 
+import { fleetActorClaim, withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
@@ -351,7 +352,7 @@ describe.each(rowDoors)("human CRUD — $name", (door) => {
 
 describe("human CRUD — diary and businessUnits", () => {
 	const master = (t: T) =>
-		t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0]);
+		withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0]));
 	const inOrg = (t: T, orgSlug: string, subject: string, role?: string) =>
 		t.withIdentity({
 			subject,
@@ -458,9 +459,27 @@ describe("human CRUD — diary and businessUnits", () => {
 			expect(await del(inOrg(t, "org-a", "user_m", "org:editor"), id, "sigma")).toEqual({ deleted: true });
 		});
 
-		test("the fleet service account naming the owner is still served", async () => {
+		test("the fleet service account naming a client seat's name is refused its entry", async () => {
 			const t = await setup();
 			const id = await seedDiary(t, "own");
+			await expect(del(master(t), id, "sigma")).rejects.toThrow(
+				/RBAC_DENIED.*diary:deleteDiary.*entry-not-fleet/,
+			);
+			expect(await readRow("diary")(t, id)).not.toBeNull();
+		});
+
+		test("the fleet service account naming the owner is still served on the fleet entry it wrote", async () => {
+			const t = await setup();
+			const author = await fleetActorClaim(t, "sigma");
+			const id = await t.run((ctx) =>
+				ctx.db.insert("diary", {
+					date: "2026-10-01",
+					orchestrator: "sigma",
+					content: "seed",
+					createdAt: Date.now(),
+					createdById: author.verifiedActor.agentId,
+				}),
+			);
 			await del(master(t), id, "sigma");
 			expect(await readRow("diary")(t, id)).toBeNull();
 		});
@@ -791,8 +810,8 @@ describe("agent and master paths unchanged", () => {
 	test("businessUnits:update — the fleet naming the owning orchestrator updates", async () => {
 		const t = await setup();
 		const id = await seedBu(t, "own");
-		await t
-			.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0])
+		await withActorClaim(t
+			.withIdentity({ subject: "test-service-account-user-id" } as Parameters<T["withIdentity"]>[0]))
 			.mutation(api.businessUnits.update, { buId: id, callerOrchestrator: "sigma", name: "By the agent" });
 		expect((await readRow("businessUnits")(t, id))?.name).toBe("By the agent");
 	});

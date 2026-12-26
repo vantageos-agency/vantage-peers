@@ -17,6 +17,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
@@ -45,7 +46,7 @@ const member = (t: T, label: string, id: string, subject: string) =>
 	} as Parameters<typeof t.withIdentity>[0]);
 
 const asService = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" });
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" }));
 
 const ID_A = testClerkOrgId("org-a");
 const ID_IMPOSTOR = testClerkOrgId("impostor-org");

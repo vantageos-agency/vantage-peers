@@ -14,6 +14,7 @@
  * Every DENY pole is an ORDINARY caller; `asMaster` appears only in ALLOW poles.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { ConvexError } from "convex/values";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
@@ -56,7 +57,7 @@ const asMember = (t: T, orgSlug: string, subject: string) =>
 	} as Identity);
 const asNoOrg = (t: T) => t.withIdentity({ subject: NO_ORG } as Identity);
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Identity);
+	withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Identity));
 
 async function expectRefusal(
 	read: () => Promise<unknown>,

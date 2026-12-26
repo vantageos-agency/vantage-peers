@@ -17,6 +17,7 @@ import { mutation, query } from "./lib/functions";
 import { requireId } from "./lib/ids";
 import { rbacDenied } from "./lib/inboxReader";
 import { verifiedPersonValidator } from "./lib/personPrincipal";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import {
 	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgScope,
@@ -583,6 +584,7 @@ export const listByStack = query({
 	args: {
 		stack: v.string(),
 		limit: v.optional(v.number()),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.array(
 		v.object({
@@ -614,6 +616,14 @@ export const listByStack = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"fixPatterns:listByStack",
+		);
 		await requireFleetDoor(ctx, scope, "fixPatterns:listByStack", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,

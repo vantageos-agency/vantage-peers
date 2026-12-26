@@ -56,6 +56,7 @@
  * positive poles and the token-hash-possession poles.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "../_generated/api";
@@ -88,7 +89,9 @@ const createT = () => convexTest(schema, modules);
 // (vitest.config.ts sets CLERK_SERVICE_ACCOUNT_USER_ID to this exact
 // subject).
 function asServiceAccount(t: ReturnType<typeof createT>) {
-	return t.withIdentity({ subject: "test-service-account-user-id" });
+	return withActorClaim(
+		t.withIdentity({ subject: "test-service-account-user-id" }),
+	);
 }
 
 // A real, non-master Clerk org identity — models a stray/unrelated caller
@@ -272,9 +275,12 @@ describe("orgRoster.getForAccessToken requires master or service-account scope",
 	test("service-account caller with an unknown token hash still gets RBAC_DENIED (token not found)", async () => {
 		const t = createT();
 		await expect(
-			asServiceAccount(t).query(api.orgRoster.getForAccessToken, {
-				tokenHash: "no-such-hash",
-			}),
+			withActorClaim(asServiceAccount(t)).query(
+				api.orgRoster.getForAccessToken,
+				{
+					tokenHash: "no-such-hash",
+				},
+			),
 		).rejects.toThrow(/RBAC_DENIED/);
 	});
 });

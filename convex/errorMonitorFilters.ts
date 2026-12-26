@@ -36,7 +36,12 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { query } from "./lib/functions";
-import { requireResolvedCaller, withOrgScope } from "./lib/auth";
+import {
+	requireResolvedCaller,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // Admin-config table (filter rules), not tenant data — 500 active rows is a
 // generous bound for the idempotency dedup scan below; the authoritative
@@ -628,7 +633,9 @@ export const disableFilterRule = internalMutation({
 });
 
 export const listFilterRules = query({
-	args: {},
+	args: {
+		verifiedActor: v.optional(verifiedActorValidator),
+	},
 	returns: v.array(
 		v.object({
 			_id: v.id("errorMonitorFilterRules"),
@@ -645,7 +652,7 @@ export const listFilterRules = query({
 			priority: v.optional(v.number()),
 		}),
 	),
-	handler: async (ctx) => {
+	handler: async (ctx, args) => {
 		// Fail-closed READ. Measured against LIVE production at commit bd8c60e9:
 		// 15 rows served to a caller presenting NO CREDENTIAL AT ALL — no identity
 		// was consulted. Every WRITE on this table is already an
@@ -678,6 +685,14 @@ export const listFilterRules = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated absence either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"errorMonitorFilters:listFilterRules",
+		);
 		// An ORDINARY member of an active organisation is resolved and is still not
 		// the fleet master: there is nothing to serve it, and `[]` would be the
 		// bytes of "no rules exist". `masterOnly` refuses it with RBAC_DENIED, so
@@ -706,9 +721,11 @@ export const listFilterRules = query({
  * Doctrine: add aliases BEFORE pre-deploy smoke; remove (set []) once deployed.
  */
 export const getPendingAliasReleases = query({
-	args: {},
+	args: {
+		verifiedActor: v.optional(verifiedActorValidator),
+	},
 	returns: v.array(v.string()),
-	handler: async (ctx) => {
+	handler: async (ctx, args) => {
 		// GATE — fleet master only, resolved BEFORE any row is read. `errorMonitorConfig`
 		// carries no orgId/tenant column (fleet-internal), so there is no per-org
 		// slice to scope a member to: serving any member would serve every
@@ -720,6 +737,14 @@ export const getPendingAliasReleases = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"errorMonitorFilters:getPendingAliasReleases",
+		);
 		requireResolvedCaller(scope, "errorMonitorFilters:getPendingAliasReleases", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,

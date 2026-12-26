@@ -5,10 +5,12 @@
  * stores, an empty stored ID is no ID, and a fleet memory write into an
  * organisation's team namespace never takes the operator's ID.
  */
+
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
 
@@ -364,12 +366,15 @@ describe("a fleet memory write into a team namespace", () => {
 				createdBy: "sigma",
 			}),
 		storeMemoryScoped: (t: T, namespace: string) =>
-			asService(t).mutation(api.memoriesScoped.storeMemoryScoped, {
-				namespace,
-				type: "project",
-				content: "x",
-				createdBy: "sigma",
-			}),
+			withActorClaim(asService(t)).mutation(
+				api.memoriesScoped.storeMemoryScoped,
+				{
+					namespace,
+					type: "project",
+					content: "x",
+					createdBy: "sigma",
+				},
+			),
 		storeEpisode: (t: T, namespace: string) =>
 			asService(t).mutation(api.episodes.storeEpisode, {
 				namespace,
@@ -397,8 +402,12 @@ describe("a fleet memory write into a team namespace", () => {
 		])(`${door} into %s is refused, never stamped with the operator's ID`, async (namespace) => {
 			const t = createT();
 			await memoryWorld(t, namespace.slice("team/".length));
+			// The agent claim is judged first on storeMemoryScoped: a mapping whose
+			// ID is "" leaves no operator organisation to judge the agent against.
 			await expect(write(t, namespace)).rejects.toThrow(
-				/ORG_MAPPING_NOT_FOUND/,
+				door === "storeMemoryScoped" && namespace === "team/org-emptyid"
+					? /^RBAC_DENIED.*"reason":"target-unstamped","door":"memoriesScoped:storeMemoryScoped"/
+					: /ORG_MAPPING_NOT_FOUND/,
 			);
 			expect(await stamps(t)).toEqual([]);
 		});

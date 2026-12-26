@@ -22,6 +22,7 @@
 // rosters on purpose: the roster check alone cannot tell the two tenants
 // apart, which is exactly the gap the row stamp closes.
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { seedBillableProjects } from "../../tests/lib/seedBillableProjects";
 import { isFleetStamp, sameTenantStamp } from "@vantageos/cloud-identity";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
@@ -61,9 +62,9 @@ const asOrg = (t: T, slug: string) =>
 		T["withIdentity"]
 	>[0]);
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Parameters<
 		T["withIdentity"]
-	>[0]);
+	>[0]));
 
 // org -> the credential of that org's SEAT agent, written by seedOrgs. A task is
 // created and closed by an AGENT (M7: the doors decide on agent IDs), so the
@@ -303,7 +304,7 @@ describe("diary:deleteDiary — R-52", () => {
 		expect(await t.run((ctx) => ctx.db.get(id))).not.toBeNull();
 	});
 
-	test("PRESENT: org-a deletes its own entry; master deletes any", async () => {
+	test("PRESENT: org-a deletes its own entry; the service account is refused a client's", async () => {
 		const t = makeT();
 		await seedOrgs(t);
 		const own = await t.run((ctx) => ctx.db.insert("diary", diaryRow("org-a")));
@@ -312,8 +313,13 @@ describe("diary:deleteDiary — R-52", () => {
 		);
 		await asOrg(t, "org-a").mutation(api.diary.deleteDiary, { diaryId: own, callerOrchestrator: SEAT });
 		expect(await t.run((ctx) => ctx.db.get(own))).toBeNull();
-		await asMaster(t).mutation(api.diary.deleteDiary, { diaryId: other, callerOrchestrator: "system" });
-		expect(await t.run((ctx) => ctx.db.get(other))).toBeNull();
+		await expect(
+			asMaster(t).mutation(api.diary.deleteDiary, {
+				diaryId: other,
+				callerOrchestrator: SEAT,
+			}),
+		).rejects.toThrow(/RBAC_DENIED.*diary:deleteDiary.*entry-not-fleet/);
+		expect(await t.run((ctx) => ctx.db.get(other))).not.toBeNull();
 	});
 });
 

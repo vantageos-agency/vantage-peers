@@ -38,6 +38,7 @@ import {
 	resolveVerifiedPerson,
 	verifiedPersonValidator,
 } from "./lib/personPrincipal";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Shared validators
@@ -1117,6 +1118,7 @@ export const updateProgress = mutation({
 	args: {
 		missionId: v.id("missions"),
 		progress: v.number(),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
@@ -1126,6 +1128,14 @@ export const updateProgress = mutation({
 		// caller-identity check of any kind. Resolved BEFORE ctx.db.get for
 		// the same existence-oracle reason documented on `update`.
 		const scope = await withOrgScope(ctx);
+		// R-54: the service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"missions:updateProgress",
+		);
 		if (!scope.isMaster && scope.orgSlug === null) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller may not update mission ${args.missionId} — ${JSON.stringify({ orgSlug: null })}`,

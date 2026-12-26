@@ -11,6 +11,7 @@
  *   REFUSED  a member of org A reading org B; anonymous; a new org on a freed slug
  *   ABSENT   an org with no membership rows is an empty SUCCESS, not a refusal
  */
+import { withActorClaim } from "../../../tests/lib/withFleetClaim";
 import { convexTest } from "../../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../../tests/fixtures/testClerkOrgId";
@@ -97,7 +98,7 @@ describe("getMembership — SERVED", () => {
 		const t = createT();
 		await seedOrg(t, "mem-svc", "org_MemSvc");
 		await seedMember(t, "mem-svc-old-label", "org_MemSvc", "u-admin-svc");
-		const tSvc = t.withIdentity({ subject: SERVICE_ACCOUNT } as Identity);
+		const tSvc = withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT } as Identity));
 		const rows = await tSvc.query(api.orgMembership.getMembership, {
 			clerkOrgSlug: "mem-svc",
 		});
@@ -186,8 +187,8 @@ describe("getMembership — ABSENT", () => {
 
 	test("the service account asking about an unmapped slug gets an empty success", async () => {
 		const t = createT();
-		const rows = await t
-			.withIdentity({ subject: SERVICE_ACCOUNT } as Identity)
+		const rows = await withActorClaim(t
+			.withIdentity({ subject: SERVICE_ACCOUNT } as Identity))
 			.query(api.orgMembership.getMembership, { clerkOrgSlug: "mem-nothing" });
 		expect(rows).toEqual([]);
 	});

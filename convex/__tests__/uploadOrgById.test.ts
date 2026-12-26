@@ -184,26 +184,37 @@ describe("every new upload row carries the organisation's permanent ID", () => {
 		expect(await uploadsOf(t)).toMatchObject([{ orgId: A, clerkOrgId: ID_A }]);
 	});
 
-	test("a master ticket takes the ID of the organisation it names, by name or by ID", async () => {
+	test("a service-account ticket takes the claimed organisation's label and ID, whether it names it by name or by ID", async () => {
 		const t = await world();
 		for (const orgId of [B, ID_B]) {
 			await asMaster(t).mutation(api.kbMutations.generateUploadUrlWithTicket, {
 				orgId,
 				namespace: `team/${orgId}`,
 				sha256: SHA,
+				verifiedOrg: { orgSlug: B },
 			});
 		}
 		expect(await ticketsOf(t)).toMatchObject([
 			{ orgId: B, clerkOrgId: ID_B },
-			{ orgId: ID_B, clerkOrgId: ID_B },
+			{ orgId: B, clerkOrgId: ID_B },
 		]);
 	});
 
 	test.each([
-		["no mapping", "org-none", false],
-		["a mapping with no ID", "org-noid", true],
-		["a mapping with an empty ID", "org-empty", true],
-	])("a master write naming %s is refused", async (_l, orgId, mapped) => {
+		[
+			"no mapping",
+			"org-none",
+			false,
+			/^RBAC_DENIED: verifiedOrg names no active organisation "org-none".*"reason":"org-not-active","door":"kbMutations:generateUploadUrlWithTicket"/,
+		],
+		[
+			"a mapping with no ID",
+			"org-noid",
+			true,
+			/^RBAC_DENIED: "kbMutations:generateUploadUrlWithTicket".*"orgSlug":"org-noid","reason":"not-fleet-master"/,
+		],
+		["a mapping with an empty ID", "org-empty", true, /ORG_MAPPING_NOT_FOUND/],
+	])("a claim naming %s is refused and no ticket is written", async (_l, orgId, mapped, refusal) => {
 		const t = await world();
 		if (mapped)
 			await addMapping(t, orgId, orgId === "org-empty" ? "" : undefined);
@@ -212,8 +223,9 @@ describe("every new upload row carries the organisation's permanent ID", () => {
 				orgId,
 				namespace: `team/${orgId}`,
 				sha256: SHA,
+				verifiedOrg: { orgSlug: orgId },
 			}),
-		).rejects.toThrow(/ORG_MAPPING_NOT_FOUND/);
+		).rejects.toThrow(refusal);
 		expect(await ticketsOf(t)).toHaveLength(0);
 	});
 

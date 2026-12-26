@@ -101,6 +101,10 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import {
+	refuseClaimlessServiceAccount,
+	requireClaimedCaller,
+} from "./lib/taskDoorClaim";
 
 // getUnreadCount only needs the count, not the rows; the receipts table per
 // recipient is small, so this bound exists to guard against unbounded growth
@@ -2027,6 +2031,10 @@ export const listMyInbox = query({
 		const door = "messages:listMyInbox";
 		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
 		requireResolvedCaller(transportScope, door);
+		// R-54: the verified person is this door's only claim.
+		if (args.verifiedPerson === undefined) {
+			refuseClaimlessServiceAccount(transportScope, {}, door);
+		}
 		if (transportScope.refused) return { refused: true as const, items: [] };
 		const scope = await resolveVerifiedPerson(
 			ctx,
@@ -2885,6 +2893,8 @@ export const listByChannel = query({
 	args: {
 		channel: v.optional(v.string()),
 		limit: v.optional(v.number()),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	// A bare array is a served result (rows, or a genuine absence). The
 	// envelope is the refusal, said to a caller whose render is subscribed.
@@ -2892,12 +2902,27 @@ export const listByChannel = query({
 		v.array(listByChannelRow),
 		v.object({ refused: v.literal(true), items: v.array(listByChannelRow) }),
 	),
-	handler: async (ctx, { channel, limit }) => {
+	handler: async (ctx, args) => {
+		const { channel, limit } = args;
 		const take = limit ?? 100;
 		// R-50: reactively-subscribed public query — refuseWithoutThrow narrows
 		// the signed-in-no-org branch to a typed-empty scope (isChannelAllowed
 		// below already renders that scope as "broadcast only", never a throw).
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"messages:listByChannel",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"messages:listByChannel",
+		);
 
 		// THE FAIL-OPEN POLE, CLOSED. This registration is the ONE of the fourteen
 		// measured leaks that was NOT unguarded — it resolves a scope on the line
@@ -3053,6 +3078,8 @@ export const listByChannelPaginated = query({
 		from: v.optional(creatorValidator),
 		since: v.optional(v.number()),
 		until: v.optional(v.number()),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: v.object({
 		page: v.array(listByChannelRow),
@@ -3061,7 +3088,21 @@ export const listByChannelPaginated = query({
 		refused: v.optional(v.literal(true)),
 	}),
 	handler: async (ctx, args) => {
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"messages:listByChannelPaginated",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"messages:listByChannelPaginated",
+		);
 		requireResolvedCaller(scope, "messages:listByChannelPaginated");
 		if (!scope.isMaster && scope.orgSlug === null) {
 			return {

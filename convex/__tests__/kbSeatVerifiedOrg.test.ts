@@ -163,11 +163,12 @@ describe("kbMutations upload doors take the verified org", () => {
 		).rejects.toThrow(/RBAC_DENIED/);
 	});
 
-	test("ABSENT: the master with no verifiedOrg still mints for any org", async () => {
+	test("ABSENT: the service account mints for the org B it verified", async () => {
 		const t = await world();
 		const url = await asMaster(t).mutation(api.kbMutations.generateUploadUrl, {
 			orgId: B,
 			namespace: `team/${B}/placeholder`,
+			verifiedOrg: { orgSlug: B },
 		});
 		expect(url.length).toBeGreaterThan(0);
 	});

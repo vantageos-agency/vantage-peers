@@ -23,6 +23,7 @@ import { ConvexError } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
@@ -90,8 +91,12 @@ async function seed(t: T, opts: SeedOpts = {}) {
 	});
 }
 
+// The service account's subject is sent with a fleet claim, as the MCP
+// transport would; every other subject is untouched.
 const as = (t: T, identity: Record<string, unknown>) =>
-	t.withIdentity(identity as Identity);
+	identity.subject === ENV_SUBJECT || identity.subject === ROW_SUBJECT
+		? withActorClaim(t.withIdentity(identity as Identity))
+		: t.withIdentity(identity as Identity);
 
 // Door 1: master-only read through withOrgScope.
 const readMasterOnly = (c: ReturnType<typeof as>) =>

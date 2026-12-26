@@ -22,6 +22,7 @@
  * / import mirrors export / durable start, cancel, status.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -66,9 +67,11 @@ async function seedOrg(t: T, slug: string, isActive = true) {
 }
 
 function asMaster(t: T) {
-	return t.withIdentity({
-		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	return withActorClaim(
+		t.withIdentity({
+			subject: "test-service-account-user-id",
+		} as Parameters<typeof t.withIdentity>[0]),
+	);
 }
 
 function asOrg(t: T, slug: string) {

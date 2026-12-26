@@ -5,12 +5,15 @@ import schema from "./schema";
 import { v } from "convex/values";
 import { query } from "./lib/functions";
 import {
+	verifiedActorValidator,
 	withOrgScope,
 	isRowVisibleToScope,
 	requireScope,
 } from "./lib/auth";
 import { requireFleetDoor } from "./lib/fleetStanding";
 import { visibleProfiles } from "./lib/profileActors";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
+import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 
 const TASK_STATUSES = schema.tables.tasks.validator.fields.status.members.map(
 	(m) => m.value,
@@ -299,7 +302,10 @@ const projectSummaryObject = v.object({
 });
 
 export const getProjectSummary = query({
-	args: {},
+	args: {
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
+	},
 	// Bare array for a served caller (rows or a genuine absence); the typed
 	// refusal envelope for a signed-in caller with no organisation (the
 	// dashboard reads `.items` via readList — never the bytes of an absence).
@@ -307,19 +313,33 @@ export const getProjectSummary = query({
 		v.array(projectSummaryObject),
 		v.object({ refused: v.literal(true), items: v.array(projectSummaryObject) }),
 	),
-	handler: async (ctx) => {
+	handler: async (ctx, args) => {
 		// ── Beta multi-tenant scope gate ─────────────────────────────────────
 		// R-50: reactively-subscribed public query — see getDashboardSummary
 		// above for the typed-empty-not-throw rationale.
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"dashboard:getProjectSummary",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"dashboard:getProjectSummary",
+		);
 		// Anonymous RAISES (no mounted render). Signed-in-no-org is a mounted,
 		// subscribed render: typed envelope, never a bare [] (an absence's bytes).
-		const fleet = await requireFleetDoor(
-			ctx,
-			scope,
-			"dashboard:getProjectSummary",
-			{ operatorHumanMayRead: true },
-		);
+		// A claimed organisation is served as its member: no fleet standing.
+		const fleet =
+			args.verifiedOrg === undefined &&
+			(await requireFleetDoor(ctx, scope, "dashboard:getProjectSummary", {
+				operatorHumanMayRead: true,
+			}));
 		if (scope.refused) {
 			return { refused: true as const, items: [] };
 		}

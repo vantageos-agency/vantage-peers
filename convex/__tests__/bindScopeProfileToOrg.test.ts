@@ -9,6 +9,7 @@
  * the assertions cannot pass with the control removed. Fixture orgs are
  * fictitious.
  */
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "../_generated/api";
@@ -89,8 +90,8 @@ async function mintTokenFromProfile(t: T, profileId: string, tokenHash: string) 
 }
 
 const roster = (t: T, tokenHash: string) =>
-	t
-		.withIdentity({ subject: SERVICE_ACCOUNT })
+	withActorClaim(t
+		.withIdentity({ subject: SERVICE_ACCOUNT }))
 		.query(api.orgRoster.getForAccessToken, { tokenHash });
 
 describe("bindScopeProfileToOrg — three distinct refusals", () => {

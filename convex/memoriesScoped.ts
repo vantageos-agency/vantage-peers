@@ -35,7 +35,12 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
-import { isMcpBoundMaster, type OrgScope, withOrgScope } from "./lib/auth";
+import {
+	isMcpBoundMaster,
+	type OrgScope,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
 import {
 	memoryAuthorIdOf,
 	memoryAuthorOf,
@@ -50,6 +55,12 @@ import {
 	relationTypeValidator,
 	severityValidator,
 } from "./schema";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
+import {
+	resolveVerifiedOrgScope,
+	verifiedOrgValidator,
+} from "./lib/verifiedOrg";
+import { requireAuthenticatedCaller } from "./tasks";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -170,6 +181,7 @@ export const storeMemoryScoped = mutation({
 				severity: severityValidator,
 			}),
 		),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.id("memories"),
 	handler: async (ctx, args) => {
@@ -187,6 +199,17 @@ export const storeMemoryScoped = mutation({
 					"is never promoted to master.",
 			);
 		}
+		// R-54: the service account writes only as a verified operator agent, and
+		// the author it names is that agent.
+		await requireClaimedCaller(
+			ctx,
+			caller.scope,
+			{ verifiedActor: args.verifiedActor },
+			"memoriesScoped:storeMemoryScoped",
+		);
+		if (args.verifiedActor !== undefined) {
+			await requireAuthenticatedCaller(ctx, args.createdBy, args.verifiedActor);
+		}
 		assertNamespaceAllowed(caller.scope, args.namespace);
 
 		// AUTHOR + TENANT STAMP: shared with the other memory-table doors
@@ -201,8 +224,12 @@ export const storeMemoryScoped = mutation({
 			"memoriesScoped:storeMemoryScoped",
 			masterSupplies,
 		);
-		// The author BY ID (no seat proof on this door: only a person has one).
-		const createdById = memoryAuthorIdOf(createdBy, undefined, masterSupplies);
+		// The author BY ID: the verified agent, else a person's own subject.
+		const createdById = memoryAuthorIdOf(
+			createdBy,
+			args.verifiedActor?.agentId,
+			masterSupplies,
+		);
 		const clerkOrgId = await memoryStampForWrite(
 			ctx,
 			caller.scope,
@@ -282,6 +309,8 @@ export const listMemoriesScoped = query({
 		namespace: v.string(),
 		type: v.optional(memoryTypeValidator),
 		limit: v.optional(v.number()),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: v.array(memoryRowValidator),
 	handler: async (ctx, args) => {
@@ -298,15 +327,29 @@ export const listMemoriesScoped = query({
 		// is an active boundary violation, not an ordinary unauthenticated state,
 		// and its contract is pinned by auth-namespace-deny.test.ts.
 		const caller = await resolveCallerOrgId(ctx);
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			caller.scope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"memoriesScoped:listMemoriesScoped",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			caller.scope,
+			args.verifiedOrg,
+			"memoriesScoped:listMemoriesScoped",
+		);
 		if (caller.refused) return [];
-		assertNamespaceAllowed(caller.scope, args.namespace);
+		assertNamespaceAllowed(scope, args.namespace);
 
 		const limit = args.limit ?? 50;
 		const { namespace, type } = args;
 
 		// Rows are served by their org ID, never by the namespace label alone.
 		const owned = (rows: Doc<"memories">[]) =>
-			rows.filter((row) => memoryVisibleToScope(caller.scope, row));
+			rows.filter((row) => memoryVisibleToScope(scope, row));
 
 		if (type !== undefined) {
 			return owned(

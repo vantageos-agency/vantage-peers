@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { withActorClaim } from "../tests/lib/withFleetClaim";
 import { convexTest } from "../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
@@ -39,9 +40,9 @@ function createT() {
 // class), so an anonymous read returns null and a `toBeNull()` case would pass
 // for the WRONG reason.
 function asMaster(t: ReturnType<typeof createT>) {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 const NOW = 1_748_390_400_000; // 2026-05-28T00:00:00.000Z (deterministic)

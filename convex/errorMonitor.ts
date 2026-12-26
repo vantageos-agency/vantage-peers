@@ -23,11 +23,16 @@ import {
 	isOpenTask,
 } from "./errorMonitorTask";
 import { ownerOfRepo } from "./githubOwnerBinding";
-import { requireResolvedCaller, withOrgScope } from "./lib/auth";
+import {
+	requireResolvedCaller,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
 import { mutation, query } from "./lib/functions";
 import { requireId } from "./lib/ids";
 import { closeTrailingSegmentOnExit } from "./lib/taskClosureGate";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import {
 	FLEET_ONLY_REFUSAL,
 	resolveVerifiedOrgScope,
@@ -836,7 +841,9 @@ export const removeDeployment = mutation({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const listDeployments = query({
-	args: {},
+	args: {
+		verifiedActor: v.optional(verifiedActorValidator),
+	},
 	returns: v.array(
 		v.object({
 			_id: v.id("monitoredDeployments"),
@@ -851,7 +858,7 @@ export const listDeployments = query({
 			createdAt: v.number(),
 		}),
 	),
-	handler: async (ctx) => {
+	handler: async (ctx, args) => {
 		// GATE — fleet master only, resolved BEFORE any row is read. `monitoredDeployments`
 		// carries no orgId/tenant column (fleet-internal), so there is no per-org
 		// slice to scope a member to: serving any member would serve every
@@ -863,6 +870,14 @@ export const listDeployments = query({
 		// The only reader is the MCP tool (one-shot query, service account).
 		// See .claude/rules/refusal-is-distinguishable-from-absence.md.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"errorMonitor:listDeployments",
+		);
 		await requireFleetDoor(ctx, scope, "errorMonitor:listDeployments", {
 			alsoRefusePreOrg: true,
 			masterOnly: true,

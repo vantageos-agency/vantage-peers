@@ -33,6 +33,7 @@
  * kept alongside each guard's negative pole.
  */
 
+import { withActorClaim } from "../tests/lib/withFleetClaim";
 import { convexTest } from "../tests/fixtures/convexTestWithServiceAccount";
 import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
@@ -69,9 +70,9 @@ async function refusalText(call: Promise<unknown>): Promise<string> {
 }
 
 function asMaster(t: ReturnType<typeof createT>) {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 async function seedOrgAMapping(t: ReturnType<typeof createT>) {

@@ -23,6 +23,8 @@
  * narrowing check intact.
  */
 
+import { findAgentId, seedAgents } from "../../tests/lib/agentIdOf";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -102,9 +104,9 @@ function asOrgB(t: ReturnType<typeof createT>) {
 }
 
 function asMaster(t: ReturnType<typeof createT>) {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 async function seedNote(
@@ -547,9 +549,16 @@ describe("briefingNotes.deleteBriefingNote — write-scope enforcement", () => {
 		const noteId = await seedNote(t, "org-b", "seat-b");
 		const tMaster = asMaster(t);
 
+		await seedOrgBMapping(t);
+		await seedAgents(t, [["org-b", "seat-b"]]);
+		const verifiedActor = {
+			agentId: (await findAgentId(t, "org-b", "seat-b")) as Id<"agents">,
+			orgSlug: "org-b",
+		};
 		const result = await tMaster.mutation(api.briefingNotes.deleteBriefingNote, {
 			noteId,
-			callerOrchestrator: "system",
+			callerOrchestrator: "seat-b",
+			verifiedActor,
 		});
 		expect(result.deleted).toBe(true);
 	});

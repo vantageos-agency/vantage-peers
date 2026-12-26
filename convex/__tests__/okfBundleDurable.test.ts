@@ -42,6 +42,7 @@
 // a step function, not a shortcut around it.
 // ─────────────────────────────────────────────────────────────────────────────
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import agentEngineSchema from "../../node_modules/@vantageos/agent-engine/dist/component/schema.js";
@@ -103,7 +104,7 @@ describe("agent-engine 0.1.0-alpha.4 — the auth gate no longer blocks the call
 	test("startOkfBundleExportDurable no longer throws Unauthenticated; it now hits the convex-test component-boundary limitation instead", async () => {
 		const base = withAgentEngine(convexTest(schema, modules));
 		// Service account: the master namespace is reserved to the fleet master.
-		const t = base.withIdentity({ subject: "test-service-account-user-id" });
+		const t = withActorClaim(base.withIdentity({ subject: "test-service-account-user-id" }));
 
 		// This proves the orgId-as-argument fix (alpha.2 -> alpha.4) reached the
 		// engine: auth is no longer the failure mode for this call. The
@@ -453,7 +454,7 @@ describe("okfBundleDurable — auth (V8-safe assertCanExportNamespaceV8, mirrors
 	test("rejects totalSteps <= 0", async () => {
 		const base = withAgentEngine(convexTest(schema, modules));
 		// Service account: the master namespace is reserved to the fleet master.
-		const t = base.withIdentity({ subject: "test-service-account-user-id" });
+		const t = withActorClaim(base.withIdentity({ subject: "test-service-account-user-id" }));
 		await expect(
 			t.mutation(apiAny.okfBundleDurable.startOkfBundleExportDurable, {
 				namespace: "project/elpi-corp",

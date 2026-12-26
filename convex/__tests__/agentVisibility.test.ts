@@ -28,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { holdsFleetReader } from "../lib/fleetVisibility";
@@ -61,7 +62,7 @@ const B = "av-b";
 const claim = (slug: string) => ({ orgSlug: slug, orgId: testClerkOrgId(slug) });
 
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Identity));
 const memberOf = (t: T, slug: string) =>
 	t.withIdentity({
 		subject: `member-of-${slug}`,
@@ -475,7 +476,7 @@ describe("orgRoster:getForAccessToken and getMyOrgRoster — proved to stay insi
 		expect(out).toContain("token-outside-verified-org");
 	});
 
-	test("getMyOrgRoster lists no agent of any org for a master: the claimless answer is the wildcard sentinel, a claim answers that org's names", async () => {
+	test("getMyOrgRoster lists no agent of any org for a master: an operator-agent claim answers the wildcard sentinel, an org claim answers that org's names", async () => {
 		const w = await world();
 		expect(await q(asMaster(w.t), api.orgRoster.getMyOrgRoster, {})).toEqual(["*"]);
 		expect(
