@@ -603,6 +603,11 @@ export const generateUploadUrlWithTicket = mutation({
 		).join("");
 		const createdAt = Date.now();
 		const expiresAt = createdAt + UPLOAD_TICKET_TTL_MS;
+		if (typeof scope.orgSlug !== "string") {
+			throw new ConvexError(
+				`RBAC_DENIED: an upload ticket is bound to a verified organisation and this call resolves none — ${JSON.stringify({ reason: "org-missing", door: "kbMutations:generateUploadUrlWithTicket" })}`,
+			);
+		}
 		// Bound to the VERIFIED org, name and permanent ID: every caller this door
 		// admits resolves one (a member's own, or the claimed organisation the
 		// service account is narrowed to). None, or no ID, is refused.
