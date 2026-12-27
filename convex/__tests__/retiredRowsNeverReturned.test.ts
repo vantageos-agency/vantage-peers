@@ -160,6 +160,7 @@ describe("memories (isLatest): a retired memory is not served to an org member",
 		await seedOrg(t);
 		const { live } = await seed(t);
 		const page = await t.query(internal.okfBundle._fetchMemoriesForBundle, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: `team/${X_ID}/notes`,
 			paginationOpts: { numItems: 50, cursor: null },
 		});
@@ -494,6 +495,7 @@ describe("KB document (memories rows, marker memories.isLatest): a soft-deleted 
 
 		// OKF export fetch (internal; the export action calls it after its own gate).
 		const deadPage = await t.query(internal.okfBundle._fetchMemoriesForBundle, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: dead,
 			paginationOpts: { numItems: 50, cursor: null },
 		});
@@ -505,6 +507,7 @@ describe("KB document (memories rows, marker memories.isLatest): a soft-deleted 
 		await applyScheduledRagJobs(t);
 		const legacyNs = `team/${X_ID}/${legacyDoc}`;
 		await t.mutation(internal.kbMutations.markDocSoftDeleted, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: legacyNs,
 		});
 		// (retire jobs deliberately NOT applied: the RAG entries stay isLatest="true")

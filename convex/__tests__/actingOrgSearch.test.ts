@@ -61,6 +61,7 @@ async function seed(t: T): Promise<string> {
 		}
 		return (await ctx.db.insert("memories", {
 			namespace: A_NS,
+			clerkOrgId: testClerkOrgId(A),
 			type: "project",
 			content: "row",
 			createdBy: "sigma",

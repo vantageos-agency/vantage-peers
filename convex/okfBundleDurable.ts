@@ -67,6 +67,7 @@
  * tarball exists without that action.
  */
 
+import type { RowReader } from "./lib/memoryTenant";
 import { hasFleetRead } from "@vantageos/cloud-identity";
 import { createFunctionHandle } from "convex/server";
 import { v } from "convex/values";
@@ -136,6 +137,17 @@ async function assertCanExportNamespaceV8(
 // organisation, and the engine treats `orgId` as an opaque tenant-scope string.
 const FLEET_EXPORT_TENANT = "fleet";
 
+// A member whose organisation has no permanent ID yet: no mapping holds this
+// marker, so its export reads no row.
+const NO_ORG_ID_TENANT = "no-org-id";
+
+/** Who a job reads rows as: the tenant resolved from the verified caller at start. */
+function readerOfTenant(tenant: string): RowReader {
+	return tenant === FLEET_EXPORT_TENANT
+		? { isMaster: true, fleetWide: true, masterSource: "service-account" }
+		: { isMaster: false, fleetWide: false, orgClerkId: tenant };
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Public mutation — start the durable export.
 // ─────────────────────────────────────────────────────────────────────────
@@ -160,7 +172,9 @@ export const startOkfBundleExportDurable = mutation({
 		// master. Never from a caller argument; the namespace being exported is
 		// its own field.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		const tenantOrgId = scope.orgClerkId ?? FLEET_EXPORT_TENANT;
+		const tenantOrgId = hasFleetRead(scope)
+			? FLEET_EXPORT_TENANT
+			: (scope.orgClerkId ?? NO_ORG_ID_TENANT);
 
 		if (args.totalSteps <= 0) {
 			throw new Error(
@@ -261,6 +275,7 @@ export const _exportOkfBundleStepInternal = internalMutation({
 				internal.okfBundle._fetchMemoriesForBundle,
 				{
 					namespace: progress.namespace,
+					reader: readerOfTenant(progress.orgId),
 					sinceMs: progress.sinceMs,
 					paginationOpts: {
 						numItems: BUNDLE_PAGE_SIZE,
@@ -294,6 +309,7 @@ export const _exportOkfBundleStepInternal = internalMutation({
 				internal.okfBundle._fetchBriefingNotesForBundle,
 				{
 					namespace: progress.namespace,
+					reader: readerOfTenant(progress.orgId),
 					sinceMs: progress.sinceMs,
 					paginationOpts: {
 						numItems: BUNDLE_PAGE_SIZE,
@@ -337,6 +353,7 @@ export const _exportOkfBundleStepInternal = internalMutation({
 		if (!progress.tasksDone) {
 			const page = await ctx.runQuery(internal.okfBundle._fetchTasksForBundle, {
 				namespace: progress.namespace,
+				reader: readerOfTenant(progress.orgId),
 				sinceMs: progress.sinceMs,
 				paginationOpts: {
 					numItems: BUNDLE_PAGE_SIZE,

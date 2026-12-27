@@ -1106,3 +1106,283 @@ describe("tenantOrgIdInvariant:count", () => {
 		).rejects.toThrow(/BAD_ARGS: .*out of expected range/);
 	});
 });
+
+// ── proof by ID (task k17bcdzxhf7v013dyb3y62x3t98mm0gn) ──────────────────────
+// "A label is not a proof": the unstamped rows of the four content tables are split
+// into the ones an ID proves and the ones no ID proves, with the verdict function of
+// migrations/clientRowOrgStamp (the same one `run` writes from).
+const GONE = { slug: "gone-co", id: "org_GONE1" };
+const PROOF_TABLES = [
+	"memories",
+	"messages",
+	"messageReceipts",
+	"diary",
+] as const;
+type ProofTable = (typeof PROOF_TABLES)[number];
+
+// With the schema (unlike the rest of this file): the verdict reads the diary by
+// index, and `clientRowOrgStamp:run` reads the operator org by index.
+const createProofT = () => convexTest(schema, modules) as unknown as T;
+
+async function seedProofWorld(t: T): Promise<World> {
+	const w = await seedWorld(t);
+	await insertInto(t, "client_org_mapping", [
+		{
+			clerkOrgSlug: GONE.slug,
+			clerkOrgId: GONE.id,
+			displayName: GONE.slug,
+			allowedOrchestrators: [],
+			scopes: [],
+			isActive: false,
+			createdAt: 1,
+		},
+	]);
+	const memory = (row: Record<string, unknown>) => ({
+		namespace: "global",
+		type: "project",
+		content: "CONTENTMARK",
+		createdBy: "someone",
+		relations: [],
+		isLatest: true,
+		createdAt: 1,
+		updatedAt: 1,
+		...row,
+	});
+	await insertInto(t, "memories", [
+		memory({ createdById: w.seatAgent }),
+		memory({ createdById: w.fleetAgent }),
+		memory({ namespace: `team/${GONE.id}` }),
+		memory({
+			createdById: w.seatAgent,
+			namespace: `orchestrator/${w.fleetAgent}`,
+		}),
+		memory({ namespace: `team/${ACME.slug}`, createdBy: "nadia" }),
+		memory({ createdBy: "Pi" }),
+		memory({ namespace: "orchestrator/nadia" }),
+		memory({ createdBy: "user_abc" }),
+		memory({ createdBy: "twin" }),
+		memory({ clerkOrgId: ACME.id, createdById: w.seatAgent }),
+	]);
+	const [byId, fleetParent, namedParent] = await insertInto(t, "messages", [
+		{
+			fromId: w.seatAgent,
+			from: "nadia",
+			content: "CONTENTMARK",
+			channel: "broadcast",
+			createdAt: 1,
+		},
+		{ from: "Pi", content: "CONTENTMARK", channel: "broadcast", createdAt: 1 },
+		{
+			from: "Pi",
+			content: "CONTENTMARK",
+			channel: "broadcast",
+			createdAt: 1,
+			tenantId: "some-name",
+		},
+	]);
+	await insertInto(t, "messages", [
+		{
+			from: "nadia",
+			content: "CONTENTMARK",
+			channel: "broadcast",
+			createdAt: 1,
+		},
+	]);
+	await insertInto(t, "messageReceipts", [
+		{ messageId: byId, recipient: "someone" },
+		{ messageId: fleetParent, recipient: "nadia" },
+		{ messageId: fleetParent, recipient: "someone" },
+		{ messageId: namedParent, recipient: "someone" },
+	]);
+	const day = (date: string, row: Record<string, unknown>) => ({
+		date,
+		orchestrator: "someone",
+		content: "CONTENTMARK",
+		createdAt: 1,
+		...row,
+	});
+	await insertInto(t, "diary", [
+		day("d1", { createdById: w.seatAgent }),
+		day("d2", { clerkOrgId: ACME.id, orgId: ACME.slug }),
+		day("d2", { createdById: w.seatAgent }),
+		day("d3", { createdBy: "nadia" }),
+		day("d4", { orchestrator: "nadia" }),
+		day("d5", { orchestrator: "pi", createdBy: "pi" }),
+	]);
+	return w;
+}
+
+type Proof = NonNullable<CountResult["tables"][number]["proof"]>;
+const proofShape = (
+	provable: Partial<Proof["provable"]>,
+	unproven: Partial<Proof["unproven"]>,
+	perOrg: Proof["perOrg"],
+): Proof => ({
+	provable: {
+		client: 0,
+		fleet: 0,
+		orgInactive: 0,
+		diaryClash: 0,
+		...provable,
+	},
+	unproven: {
+		total: 0,
+		conflict: 0,
+		parentNameOnly: 0,
+		personOnly: 0,
+		noEvidence: 0,
+		withClientAgentLabel: 0,
+		...unproven,
+	},
+	perOrg,
+});
+
+const acmeRows = (rows: number) => [{ orgId: ACME.id, rows }];
+const EXPECTED_PROOF: Record<ProofTable, Proof> = {
+	memories: proofShape(
+		{ client: 1, fleet: 1, orgInactive: 1 },
+		{
+			total: 6,
+			conflict: 1,
+			personOnly: 1,
+			noEvidence: 4,
+			// team/acme-hr by "nadia", orchestrator/nadia, "twin" (a client agent carries it)
+			withClientAgentLabel: 3,
+		},
+		acmeRows(1),
+	),
+	// byId (provable) + "nadia" by label; "Pi" by label. The name-only row is not unstamped.
+	messages: proofShape(
+		{ client: 1 },
+		{ total: 2, noEvidence: 2, withClientAgentLabel: 1 },
+		acmeRows(1),
+	),
+	messageReceipts: proofShape(
+		{ client: 1 },
+		{
+			total: 3,
+			parentNameOnly: 1,
+			noEvidence: 2,
+			// addressed to "nadia"
+			withClientAgentLabel: 1,
+		},
+		acmeRows(1),
+	),
+	diary: proofShape(
+		{ client: 1, diaryClash: 1 },
+		{ total: 3, noEvidence: 3, withClientAgentLabel: 2 },
+		acmeRows(1),
+	),
+};
+
+async function proofOfTable(
+	t: T,
+	table: ProofTable,
+	limit?: number,
+): Promise<{ proof: Proof; unstamped: number }> {
+	const sum = proofShape({}, {}, []);
+	const perOrg = new Map<string, number>();
+	let unstamped = 0;
+	let cursor: string | null = null;
+	for (let pages = 0; pages < 50; pages++) {
+		const r: CountResult = await t.query(count, { table, cursor, limit });
+		const e = r.tables[0];
+		const proof = e.proof as Proof;
+		for (const [k, n] of Object.entries(proof.provable)) {
+			sum.provable[k as keyof Proof["provable"]] += n;
+		}
+		for (const [k, n] of Object.entries(proof.unproven)) {
+			sum.unproven[k as keyof Proof["unproven"]] += n;
+		}
+		for (const o of proof.perOrg) {
+			perOrg.set(o.orgId, (perOrg.get(o.orgId) ?? 0) + o.rows);
+		}
+		unstamped += e.unstamped.fleet + e.unstamped.client + e.unstamped.unknown;
+		if (e.done) {
+			sum.perOrg = [...perOrg].map(([orgId, rows]) => ({ orgId, rows }));
+			return { proof: sum, unstamped };
+		}
+		cursor = e.cursor;
+	}
+	throw new Error("walk did not terminate");
+}
+
+describe("tenantOrgIdInvariant:count — proof by ID on the unstamped rows", () => {
+	for (const table of PROOF_TABLES) {
+		test(`${table}: provable and unproven rows, client agent labels counted apart`, async () => {
+			const t = createProofT();
+			await seedProofWorld(t);
+			const { proof, unstamped } = await proofOfTable(t, table);
+			expect(proof).toEqual(EXPECTED_PROOF[table]);
+			// every unstamped row is in exactly one bucket
+			const provable = Object.values(proof.provable).reduce((a, b) => a + b, 0);
+			expect(provable + proof.unproven.total).toBe(unstamped);
+		});
+
+		test(`${table}: the verdicts are those of clientRowOrgStamp:run on the same rows`, async () => {
+			const t = createProofT();
+			await seedProofWorld(t);
+			const { proof } = await proofOfTable(t, table);
+			const run = await t.mutation(internal.migrations.clientRowOrgStamp.run, {
+				table,
+			});
+			expect(run.written).toBe(0);
+			const { buckets } = run;
+			expect({ ...proof.provable }).toEqual({
+				client: buckets.stamp,
+				fleet: buckets.fleet,
+				orgInactive: buckets.orgInactive,
+				diaryClash: buckets.diaryClash,
+			});
+			const {
+				total: _t,
+				withClientAgentLabel: _l,
+				...verdicts
+			} = proof.unproven;
+			expect(verdicts).toEqual({
+				conflict: buckets.conflict,
+				parentNameOnly: buckets.parentNameOnly,
+				personOnly: buckets.personOnly,
+				noEvidence: buckets.noEvidence,
+			});
+		});
+
+		test(`${table}: the recount writes nothing and emits no content, label or row id`, async () => {
+			const t = createProofT();
+			const w = await seedProofWorld(t);
+			const before = await snapshot(t);
+			const r = await t.query(count, { table });
+			expect(await snapshot(t)).toBe(before);
+			const { cursor: _c, authorFields: _a, ...rest } = r.tables[0];
+			const json = JSON.stringify(rest);
+			for (const secret of [
+				"CONTENTMARK",
+				"nadia",
+				"twin",
+				"someone",
+				ACME.slug,
+				w.seatAgent,
+				w.fleetAgent,
+			]) {
+				expect(json).not.toContain(secret);
+			}
+			expect(json).not.toMatch(/\b[a-z0-9]{32}\b/);
+		});
+	}
+
+	test("PAGING: limit 2 sums to the same proof", async () => {
+		const t = createProofT();
+		await seedProofWorld(t);
+		for (const table of PROOF_TABLES) {
+			const { proof } = await proofOfTable(t, table, 2);
+			expect(proof).toEqual(EXPECTED_PROOF[table]);
+		}
+	});
+
+	test("a table outside the four reports no proof", async () => {
+		const t = createProofT();
+		await seedProofWorld(t);
+		const r = await t.query(count, { table: "tasks" });
+		expect(r.tables[0].proof).toBeNull();
+	});
+});

@@ -1,0 +1,4 @@
+---
+section: Fixed
+---
+- **Cloud: a row that carries no organisation ID is not treated as a client organisation's own (task k17bcdzxhf7v013dyb3y62x3t98mm0gn).** Search, knowledge-bundle export and import, the profile's memory list, the knowledge-base document delete and re-ingest judge each row by its organisation ID. A client organisation is served, matches as an import duplicate and retires the rows that carry its own ID. The operator organisation also keeps its read of rows with no organisation ID at search, export, import and profile; the fleet's own callers are unchanged. No public argument or return shape changes. Also: `migrations/tenantOrgIdInvariant:count` adds `proof` for memories, messages, messageReceipts and diary (null elsewhere), saying which unstamped rows an ID proves, with the verdict function of `clientRowOrgStamp`; it is read only.

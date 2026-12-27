@@ -129,6 +129,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 		await seedMemories(t, rowCount);
 
 		const page = await t.query(internal.okfBundle._findMemoryByContent, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: "project/elpi-corp",
 			content: "no-match-content",
 			paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor: null },
@@ -163,6 +164,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 		let found: string | null = null;
 		for (let hop = 0; hop < 100; hop++) {
 			const page: DedupPage = await t.query(internal.okfBundle._findMemoryByContent, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "project/elpi-corp",
 				content: "THE TARGET CONTENT",
 				paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
@@ -187,6 +189,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 		let sawDone = false;
 		for (let hop = 0; hop < 100; hop++) {
 			const page: DedupPage = await t.query(internal.okfBundle._findMemoryByContent, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "project/elpi-corp",
 				content: "does-not-exist",
 				paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
@@ -222,6 +225,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 		});
 
 		const page = await t.query(internal.okfBundle._findMemoryByContent, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: "project/elpi-corp",
 			content: "SHARED CONTENT STRING",
 			paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor: null },
@@ -250,6 +254,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 		const firstPage = await t.query(
 			internal.okfBundle._findBriefingByTitleAndContent,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "project/elpi-corp",
 				title: "Target Briefing",
 				content: "Target briefing body.",
@@ -264,6 +269,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 			const page: DedupPage = await t.query(
 				internal.okfBundle._findBriefingByTitleAndContent,
 				{
+					reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 					namespace: "project/elpi-corp",
 					title: "Target Briefing",
 					content: "Target briefing body.",
@@ -300,6 +306,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 		const firstPage = await t.query(
 			internal.okfBundle._findTaskByTitleAndDescription,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "project/elpi-corp",
 				title: "Target Task",
 				description: "Target task description.",
@@ -314,6 +321,7 @@ describe("Bug #1134 — dedup helpers bounded page reads", () => {
 			const page: DedupPage = await t.query(
 				internal.okfBundle._findTaskByTitleAndDescription,
 				{
+					reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 					namespace: "project/elpi-corp",
 					title: "Target Task",
 					description: "Target task description.",
@@ -373,6 +381,7 @@ describe("FIXED — cross-tenant dedup side-channel closed (bipolar: cross-tenan
 		const crossTenantPage = await t.query(
 			internal.okfBundle._findBriefingByTitleAndContent,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "team/tenant-a",
 				title: "Cross-Tenant Briefing",
 				content: "Shared briefing content across tenants.",
@@ -387,6 +396,7 @@ describe("FIXED — cross-tenant dedup side-channel closed (bipolar: cross-tenan
 		const sameTenantPage = await t.query(
 			internal.okfBundle._findBriefingByTitleAndContent,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "team/tenant-b",
 				title: "Cross-Tenant Briefing",
 				content: "Shared briefing content across tenants.",
@@ -415,6 +425,7 @@ describe("FIXED — cross-tenant dedup side-channel closed (bipolar: cross-tenan
 		const crossTenantPage = await t.query(
 			internal.okfBundle._findTaskByTitleAndDescription,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "team/tenant-a",
 				title: "Cross-Tenant Task",
 				description: "Shared task description across tenants.",
@@ -427,6 +438,7 @@ describe("FIXED — cross-tenant dedup side-channel closed (bipolar: cross-tenan
 		const sameTenantPage = await t.query(
 			internal.okfBundle._findTaskByTitleAndDescription,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "team/tenant-b",
 				title: "Cross-Tenant Task",
 				description: "Shared task description across tenants.",
@@ -453,6 +465,7 @@ describe("FIXED — cross-tenant dedup side-channel closed (bipolar: cross-tenan
 		const masterPage = await t.query(
 			internal.okfBundle._findBriefingByTitleAndContent,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "project/elpi-corp",
 				title: "Master vs Org Briefing",
 				content: "Same title and content, different scope.",

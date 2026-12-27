@@ -95,6 +95,11 @@ async function drain(
 			isDone: boolean;
 			continueCursor: string;
 		} = await t.query(internal.okfBundle[fn], {
+			reader: {
+				isMaster: true,
+				fleetWide: true,
+				masterSource: "service-account",
+			},
 			namespace: PHASE1_NAMESPACE,
 			paginationOpts: { ...PAGE, cursor },
 		});
@@ -143,6 +148,7 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 		const noteId = await t.mutation(
 			internal.okfBundle._insertImportedBriefing,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: PHASE1_NAMESPACE,
 				title: "stamped-note",
 				topic: "t",
@@ -154,6 +160,7 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 			},
 		);
 		const taskId = await t.mutation(internal.okfBundle._insertImportedTask, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			project: "p",
 			namespace: PHASE1_NAMESPACE,
 			title: "stamped-task",
@@ -170,6 +177,7 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 		const found = await t.query(
 			internal.okfBundle._findBriefingByTitleAndContent,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: PHASE1_NAMESPACE,
 				title: "stamped-note",
 				content: "body stamped-note",
@@ -181,6 +189,7 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 		for (let i = 0; i < 5 && id === null && cursor !== null; i++) {
 			const r: { id: string | null; isDone: boolean; continueCursor: string } =
 				await t.query(internal.okfBundle._findBriefingByTitleAndContent, {
+					reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 					namespace: PHASE1_NAMESPACE,
 					title: "stamped-note",
 					content: "body stamped-note",
@@ -193,6 +202,7 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 		const task = await t.query(
 			internal.okfBundle._findTaskByTitleAndDescription,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: PHASE1_NAMESPACE,
 				title: "stamped-task",
 				description: "desc stamped-task",
@@ -204,6 +214,7 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 		for (let i = 0; i < 5 && tid === null && tc !== null; i++) {
 			const r: { id: string | null; isDone: boolean; continueCursor: string } =
 				await t.query(internal.okfBundle._findTaskByTitleAndDescription, {
+					reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 					namespace: PHASE1_NAMESPACE,
 					title: "stamped-task",
 					description: "desc stamped-task",
@@ -276,6 +287,11 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 				isDone: boolean;
 				continueCursor: string;
 			} = await t.query(internal.okfBundle._fetchTasksForBundle, {
+				reader: {
+					isMaster: true,
+					fleetWide: true,
+					masterSource: "service-account",
+				},
 				namespace: PHASE1_NAMESPACE,
 				paginationOpts: { numItems: 2, cursor },
 			});

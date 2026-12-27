@@ -64,6 +64,7 @@ type T = Awaited<ReturnType<typeof seed>>;
 const write = (t: T, table: Table, namespace: string) =>
 	table === "tasks"
 		? t.mutation(internal.okfBundle._insertImportedTask, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace,
 				title: "t",
 				project: "p",
@@ -75,6 +76,7 @@ const write = (t: T, table: Table, namespace: string) =>
 				now: 1,
 			})
 		: t.mutation(internal.okfBundle._insertImportedBriefing, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace,
 				title: "t",
 				topic: "x",

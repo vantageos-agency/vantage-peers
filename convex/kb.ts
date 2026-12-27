@@ -38,6 +38,7 @@
  * Orchestrator: Sigma — VantagePeers | 2026-06-27
  */
 
+import { rowReaderOf } from "./lib/memoryTenant";
 import { actionScopeArgs } from "./lib/actingOrg";
 import { randomUUID } from "node:crypto";
 import { v } from "convex/values";
@@ -358,7 +359,7 @@ export const storeDocumentChunked = action({
 		// 7. Idempotent re-ingest: supersede prior chunks isLatest=false
 		const priorChunkIds = (await ctx.runQuery(
 			internal.kbMutations.listChunkIdsForDoc,
-			{ namespace },
+			{ namespace, reader: rowReaderOf(scope) },
 		)) as Id<"memories">[];
 
 		if (priorChunkIds.length > 0) {
@@ -449,7 +450,7 @@ export const softDeleteDocument = action({
 
 		const markedCount = (await ctx.runMutation(
 			internal.kbMutations.markDocSoftDeleted,
-			{ namespace },
+			{ namespace, reader: rowReaderOf(scope) },
 		)) as number;
 
 		return {

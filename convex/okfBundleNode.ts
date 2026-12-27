@@ -25,6 +25,7 @@
  * Orchestrator: Sigma — VantagePeers | 2026-06-19
  */
 
+import { rowReaderOf, type RowReader } from "./lib/memoryTenant";
 import { taskProjectRefusal, trimmedProjectOrNull } from "./lib/taskProject";
 import { actionScopeArgs } from "./lib/actingOrg";
 import { hasFleetRead } from "@vantageos/cloud-identity";
@@ -260,7 +261,8 @@ async function resolveOkfCallerScope(
 }
 
 /**
- * Namespace authorization for OKF export/import.
+ * Namespace authorization for OKF export/import. Answers WHO the call reads rows
+ * as: the verified principal, never an argument.
  *
  * Rules:
  *   - The namespace must be a non-empty string with no path-traversal segment.
@@ -279,7 +281,7 @@ export async function assertCanExportNamespace(
 	namespace: string,
 	door: string,
 	verifiedOrg?: { orgSlug: string; orgId?: string },
-): Promise<void> {
+): Promise<RowReader> {
 	if (typeof namespace !== "string" || namespace.length === 0) {
 		throw new Error(
 			`OKF_NAMESPACE_INVALID: namespace must be a non-empty string, got "${namespace}".`,
@@ -304,6 +306,7 @@ export async function assertCanExportNamespace(
 	// namespace `project/elpi-corp`, is refused `RBAC_DENIED` naming the door.
 	const scope = await resolveOkfCallerScope(ctx, verifiedOrg, door);
 	requireTenantNamespace(scope, namespace, door);
+	return rowReaderOf(scope);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -320,7 +323,7 @@ export const exportOkfBundle = action({
 	},
 	handler: async (ctx, args): Promise<ExportOkfBundleResult> => {
 		// 1. Auth.
-		await assertCanExportNamespace(
+		const reader = await assertCanExportNamespace(
 			ctx,
 			args.namespace,
 			"okfBundleNode:exportOkfBundle",
@@ -363,6 +366,7 @@ export const exportOkfBundle = action({
 					async (cursor) =>
 						(await ctx.runQuery(internal.okfBundle._fetchMemoriesForBundle, {
 							namespace: args.namespace,
+							reader,
 							sinceMs,
 							paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
 						})) as PaginatedResult<MemoryDoc>,
@@ -377,6 +381,7 @@ export const exportOkfBundle = action({
 							internal.okfBundle._fetchBriefingNotesForBundle,
 							{
 								namespace: args.namespace,
+								reader,
 								sinceMs,
 								paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
 							},
@@ -390,6 +395,7 @@ export const exportOkfBundle = action({
 					async (cursor) =>
 						(await ctx.runQuery(internal.okfBundle._fetchTasksForBundle, {
 							namespace: args.namespace,
+							reader,
 							sinceMs,
 							paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
 						})) as PaginatedResult<TaskDoc>,
@@ -912,10 +918,10 @@ async function assertCanImport(
 	ctx: Pick<ActionCtx, "auth" | "runQuery">,
 	namespace: string,
 	verifiedOrg?: { orgSlug: string; orgId?: string },
-): Promise<void> {
+): Promise<RowReader> {
 	// Reuse the export-side guard semantics 1:1 — import has identical
 	// cross-tenant write risk (Eta REVISE iter-2 on #888 fail-closed pattern).
-	await assertCanExportNamespace(
+	return await assertCanExportNamespace(
 		ctx,
 		namespace,
 		"okfBundleNode:importOkfBundle",
@@ -1040,7 +1046,11 @@ export const importOkfBundle = action({
 	},
 	handler: async (ctx, args): Promise<ImportOkfBundleResult> => {
 		// 1. Auth — fail-closed cross-tenant guard.
-		await assertCanImport(ctx, args.targetNamespace, args.verifiedOrg);
+		const reader = await assertCanImport(
+			ctx,
+			args.targetNamespace,
+			args.verifiedOrg,
+		);
 
 		// 2. Source resolution.
 		if (
@@ -1161,6 +1171,7 @@ export const importOkfBundle = action({
 				const existing = await findExistingIdByPaginating((cursor) =>
 					ctx.runQuery(internal.okfBundle._findMemoryByContent, {
 						namespace: args.targetNamespace,
+						reader,
 						content: parsed.content,
 						paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
 					}),
@@ -1184,6 +1195,7 @@ export const importOkfBundle = action({
 				const existing = await findExistingIdByPaginating((cursor) =>
 					ctx.runQuery(internal.okfBundle._findBriefingByTitleAndContent, {
 						namespace: args.targetNamespace,
+						reader,
 						title: parsed.title,
 						content: parsed.content,
 						paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
@@ -1196,6 +1208,7 @@ export const importOkfBundle = action({
 				if (args.mode !== "dry-run") {
 					await ctx.runMutation(internal.okfBundle._insertImportedBriefing, {
 						namespace: args.targetNamespace,
+						reader,
 						title: parsed.title,
 						topic: parsed.topic,
 						participants: parsed.participants,
@@ -1227,6 +1240,7 @@ export const importOkfBundle = action({
 				const existing = await findExistingIdByPaginating((cursor) =>
 					ctx.runQuery(internal.okfBundle._findTaskByTitleAndDescription, {
 						namespace: args.targetNamespace,
+						reader,
 						title: parsed.title,
 						description: parsed.description,
 						paginationOpts: { numItems: BUNDLE_PAGE_SIZE, cursor },
@@ -1239,6 +1253,7 @@ export const importOkfBundle = action({
 				if (args.mode !== "dry-run") {
 					await ctx.runMutation(internal.okfBundle._insertImportedTask, {
 						namespace: args.targetNamespace,
+						reader,
 						title: parsed.title,
 						description: parsed.description,
 						assignedTo: parsed.assignedTo,
