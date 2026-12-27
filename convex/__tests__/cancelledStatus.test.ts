@@ -9,10 +9,13 @@
  *   Tasks
  *     T1  creator can cancel a task with a reason → status="cancelled",
  *         cancelledBy + cancelReason stored
- *     T2  non-creator (assignee or other) is REFUSED (RBAC_DENIED)
+ *     T2  the assignee, by agent ID, can cancel with a reason; an agent that is
+ *         neither creator nor assignee is REFUSED (RBAC_DENIED)
  *     T3  empty/whitespace reason REFUSED (CANCEL_REASON_REQUIRED)
  *     T4  a cancelled task is excluded from list status="open"/"active",
  *         included with status="all"
+ *     A*  the assignee rule under SCOPED agents of a client organisation, never
+ *         the fleet bypass (task k17b9qxfpr10ne6v84k03qwab18mwhfv)
  *   Missions
  *     T5  creator can cancel a mission with a reason → status="cancelled",
  *         cancelledBy + cancelReason stored
@@ -27,7 +30,14 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
-import { seedFleetAgents } from "../../tests/lib/seedFleetAgents";
+import type { Id } from "../_generated/dataModel";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import {
+	actingWith,
+	insertTaskRow,
+	seedFleetAgents,
+	seedOrgAgents,
+} from "../../tests/lib/seedFleetAgents";
 
 const FILE_LABELS = ["eta", "sigma"];
 import { seedOperatorOrg } from "../../tests/lib/seedRosterAgents";
@@ -81,9 +91,9 @@ describe("tasks.update — cancelled status", () => {
 		expect(task?.cancelReason).toBe("duplicate of task X, superseded");
 	});
 
-	test("T2: non-creator (assignee) is REFUSED", async () => {
+	test("T2: the assignee can cancel with a reason; a third agent is REFUSED", async () => {
 		const t = createT();
-		await seedFleetAgents(t, FILE_LABELS);
+		await seedFleetAgents(t, [...FILE_LABELS, "pi"]);
 		const taskId = await t.mutation(api.tasks.create, { project: "test-project",
 			title: "Task owned by sigma",
 			assignedTo: "eta",
@@ -91,30 +101,26 @@ describe("tasks.update — cancelled status", () => {
 			status: "todo",
 			createdBy: "sigma",
 		});
-
-		await expect(
+		const cancelAs = (caller: string) =>
 			t.mutation(api.tasks.update, {
 				taskId,
-				callerOrchestrator: "eta", // assignee, not creator
-				status: "cancelled" as any,
-				cancelReason: "not needed anymore",
-			}),
-		).rejects.toThrow();
-
-		try {
-			await t.mutation(api.tasks.update, {
-				taskId,
-				callerOrchestrator: "eta",
+				callerOrchestrator: caller,
 				status: "cancelled" as any,
 				cancelReason: "not needed anymore",
 			});
+
+		try {
+			await cancelAs("pi"); // neither creator nor assignee
 			expect.fail("expected RBAC_DENIED");
 		} catch (error) {
 			expect(getConvexErrorMessage(error)).toContain("RBAC_DENIED");
 		}
+		expect((await t.run(async (ctx) => await ctx.db.get(taskId)))?.status).toBe("todo");
 
+		await cancelAs("eta"); // the assignee
 		const task = await t.run(async (ctx) => await ctx.db.get(taskId));
-		expect(task?.status).toBe("todo");
+		expect(task?.status).toBe("cancelled");
+		expect(task?.cancelledBy).toBe("eta");
 	});
 
 	test("T3: empty/whitespace reason is REFUSED", async () => {
@@ -182,6 +188,200 @@ describe("tasks.update — cancelled status", () => {
 		expect(openIds).not.toContain(taskId);
 		expect(activeIds).not.toContain(taskId);
 		expect(allIds).toContain(taskId);
+	});
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Tasks — the assignee cancels, judged by agent ID
+// Every caller here is a SCOPED agent of a client organisation carrying its own
+// verified ID, never the fleet system word.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const ORG = "org-b";
+const OTHER_ORG = "org-c";
+
+async function assigneeWorld() {
+	const t = convexTest(schema, modules);
+	await t.run(async (ctx) => {
+		for (const [slug, names] of [
+			[ORG, ["bob", "bea", "cy"]],
+			[OTHER_ORG, ["bob"]],
+		] as const) {
+			await ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: slug,
+				clerkOrgId: testClerkOrgId(slug),
+				allowedOrchestrators: [...names],
+				scopes: ["view-own-tasks", "view-own-missions"],
+				displayName: slug,
+				isActive: true,
+				createdAt: 1,
+			});
+		}
+	});
+	const secrets = await seedOrgAgents(t, [
+		[ORG, "bob"],
+		[ORG, "bea"],
+		[ORG, "cy"],
+		[OTHER_ORG, "bob"],
+	]);
+	const ids = await t.run(async (ctx) =>
+		Object.fromEntries(
+			(await ctx.db.query("agents").collect()).map((a) => [`${a.orgSlug}/${a.name}`, a._id as string]),
+		),
+	);
+	const agentOf = (org: string) =>
+		actingWith(
+			t.withIdentity({
+				subject: `member-of-${org}`,
+				organizationId: org,
+				org_id: testClerkOrgId(org),
+				org_role: "org:editor",
+			} as never),
+			(name) => secrets.get(`${org}/${name}`),
+		);
+	return { t, ids, agent: agentOf(ORG), foreigner: agentOf(OTHER_ORG) };
+}
+type World = Awaited<ReturnType<typeof assigneeWorld>>;
+
+// Created by bea, assigned to bob, unless the case says otherwise.
+const seedTask = (w: World, extra: Record<string, unknown> = {}) =>
+	w.t.run((ctx) =>
+		insertTaskRow(ctx, {
+			title: "a dead row",
+			createdBy: "bea",
+			assignedTo: "bob",
+			priority: "medium",
+			status: "todo",
+			project: "vantage-peers",
+			createdAt: 1,
+			updatedAt: 1,
+			orgId: ORG,
+			clerkOrgId: testClerkOrgId(ORG),
+			...extra,
+		}),
+	);
+const readTask = (w: World, id: Id<"tasks">) => w.t.run((ctx) => ctx.db.get(id));
+const cancelAs = (
+	who: World["agent"],
+	taskId: Id<"tasks">,
+	caller: string | undefined,
+	extra: Record<string, unknown> = {},
+) =>
+	who.mutation(api.tasks.update, {
+		taskId,
+		...(caller !== undefined ? { callerOrchestrator: caller } : {}),
+		status: "cancelled",
+		cancelReason: "its creator stopped months ago",
+		...extra,
+	});
+async function refusalOf(call: Promise<unknown>): Promise<string> {
+	try {
+		await call;
+	} catch (error) {
+		return getConvexErrorMessage(error);
+	}
+	throw new Error("expected a refusal, got a success");
+}
+async function expectUntouched(w: World, id: Id<"tasks">, call: () => Promise<unknown>) {
+	const before = await readTask(w, id);
+	const text = await refusalOf(call());
+	expect(await readTask(w, id)).toEqual(before);
+	return text;
+}
+
+describe("tasks.update — the assignee cancels its own task (by agent ID)", () => {
+	test.each(["todo", "in_progress", "review", "blocked", "parked", "failed"])(
+		"A1: from %s — served; cancelledBy, cancelledById and cancelReason record the assignee",
+		async (status) => {
+			const w = await assigneeWorld();
+			const id = await seedTask(w, {
+				status,
+				...(status === "in_progress" ? { startedAt: 1, workSegments: [{ start: 1 }] } : {}),
+			});
+			await cancelAs(w.agent, id, "bob");
+			const row = await readTask(w, id);
+			expect(row?.status).toBe("cancelled");
+			expect(row?.cancelledBy).toBe("bob");
+			expect(row?.cancelledById).toBe(w.ids[`${ORG}/bob`]);
+			expect(row?.cancelReason).toBe("its creator stopped months ago");
+		},
+	);
+
+	test("A2: the creator still cancels", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w);
+		await cancelAs(w.agent, id, "bea");
+		expect((await readTask(w, id))?.cancelledById).toBe(w.ids[`${ORG}/bea`]);
+	});
+
+	test("A3: neither creator nor assignee -> RBAC_DENIED naming both roles", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w);
+		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy"));
+		expect(text).toContain("RBAC_DENIED");
+		expect(text).toContain("creator or assignee");
+	});
+
+	test("A4: the PRIOR assignee of a review task may reclaim it, not cancel it -> RBAC_DENIED naming both", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w, { title: "[REVIEW] a pull request", lastAssignedTo: "cy" });
+		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy"));
+		expect(text).toContain("RBAC_DENIED");
+		expect(text).toContain("bea (creator)");
+		expect(text).toContain("bob (assignee)");
+	});
+
+	test("A5: the prior assignee cannot take the task and cancel it in ONE call", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w, { title: "[REVIEW] a pull request", lastAssignedTo: "cy" });
+		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy", { assignedTo: "cy" }));
+		expect(text).toContain("RBAC_DENIED");
+	});
+
+	test("A6: a claimless call -> RBAC_DENIED", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w);
+		const claimless = w.t.withIdentity({ subject: "test-service-account-user-id" }) as unknown as World["agent"];
+		const text = await expectUntouched(w, id, () => cancelAs(claimless, id, undefined));
+		expect(text).toContain("RBAC_DENIED");
+	});
+
+	test("A7: an assignee matched only by NAME (assignedToId unset) -> RBAC_DENIED", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w);
+		await w.t.run((ctx) => ctx.db.patch(id, { assignedToId: undefined }));
+		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "bob"));
+		expect(text).toContain("RBAC_DENIED");
+	});
+
+	test("A8: an agent of ANOTHER organisation carrying the assignee's name -> RBAC_DENIED", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w);
+		const text = await expectUntouched(w, id, () => cancelAs(w.foreigner, id, "bob"));
+		expect(text).toContain("RBAC_DENIED");
+	});
+
+	test.each([undefined, "", "   "])("A9: the assignee with reason %j -> CANCEL_REASON_REQUIRED", async (cancelReason) => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w);
+		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "bob", { cancelReason }));
+		expect(text).toContain("CANCEL_REASON_REQUIRED");
+	});
+
+	test("A10: the assignee on a done task -> CANNOT_CANCEL_DONE", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w, { status: "done", completedAt: 2 });
+		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "bob"));
+		expect(text).toContain("CANNOT_CANCEL_DONE");
+	});
+
+	test("A11: the assignee still cannot DELETE the task -> RBAC_DENIED", async () => {
+		const w = await assigneeWorld();
+		const id = await seedTask(w);
+		const text = await expectUntouched(w, id, () =>
+			w.agent.mutation(api.tasks.deleteTask, { taskId: id, callerOrchestrator: "bob" }),
+		);
+		expect(text).toContain("RBAC_DENIED");
 	});
 });
 

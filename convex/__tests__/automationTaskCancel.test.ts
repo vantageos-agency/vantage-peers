@@ -113,14 +113,24 @@ describe("automation task cancel grant", () => {
 		expect((await row(t, id)).status).toBe("todo");
 	});
 
-	test("sigma (not listed) -> RBAC_DENIED", async () => {
+	test("omega (not listed, not the assignee) -> RBAC_DENIED", async () => {
 		const t = makeT();
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedCancellers(t, ["pi"]);
 		const id = (await chainTask(t)) as never;
-		// sigma is the assignee: the ordinary path still refuses a non-creator cancel.
-		expectDenied(await cancel(t, id, "sigma"));
+		expectDenied(await cancel(t, id, "omega"));
 		expect((await row(t, id)).status).toBe("todo");
+	});
+
+	test("sigma (not listed) cancels the chain task ASSIGNED to it: the assignee rule, not the grant", async () => {
+		const t = makeT();
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedCancellers(t, ["pi"]);
+		const id = (await chainTask(t)) as never;
+		expect(await cancel(t, id, "sigma")).toBeNull();
+		const r = await row(t, id);
+		expect(r.status).toBe("cancelled");
+		expect(r.cancelledBy).toBe("sigma");
 	});
 
 	test("key absent -> RBAC_DENIED", async () => {
