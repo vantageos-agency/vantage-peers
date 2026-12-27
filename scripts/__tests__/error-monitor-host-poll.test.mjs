@@ -389,6 +389,70 @@ describe("the log fetch and its handling", () => {
 		expect(cursors.at(-1)).toBe(321);
 	});
 
+	it("execution metadata travels with a failure that has no log lines; its arguments never do", async () => {
+		const h = harness({
+			logs: {
+				entries: [
+					{
+						kind: "Completion",
+						identifier: "recurringTasks:processDueTasks",
+						error: "Your request couldn't be completed. Try again later.",
+						logLines: [],
+						timestamp: 1796891400,
+						requestId: "req-abc",
+						executionId: "exec-123",
+						executionTime: 0.42,
+						caller: "Cron",
+						udfArgs: { secret: LOG_VALUE },
+					},
+				],
+				newCursor: 11,
+			},
+		});
+		expect(await h.run()).toBe(0);
+		const [call] = fnCalls(h, "errorMonitorIngest:ingestPolled");
+		expect(JSON.parse(call.args[3]).entries).toEqual([
+			{
+				kind: "Completion",
+				identifier: "recurringTasks:processDueTasks",
+				error: "Your request couldn't be completed. Try again later.",
+				logLines: [],
+				timestamp: 1796891400,
+				requestId: "req-abc",
+				executionId: "exec-123",
+				executionTime: 0.42,
+				caller: "Cron",
+			},
+		]);
+	});
+
+	it("a structured log line is sent as text, a line of no known shape is dropped", async () => {
+		const h = harness({
+			logs: {
+				entries: [
+					{
+						kind: "Completion",
+						identifier: "a:b",
+						error: "Uncaught Error: x",
+						logLines: [
+							{ level: "ERROR", messages: ["boom", "at line 3"], timestamp: 1, isTruncated: false },
+							"plain",
+							{ other: 1 },
+							null,
+						],
+					},
+				],
+				newCursor: 11,
+			},
+		});
+		expect(await h.run()).toBe(0);
+		const [call] = fnCalls(h, "errorMonitorIngest:ingestPolled");
+		expect(JSON.parse(call.args[3]).entries[0].logLines).toEqual([
+			"[ERROR] boom at line 3",
+			"plain",
+		]);
+	});
+
 	it("newCursor missing -> CURSOR_MISSING recorded, exit 1", async () => {
 		const h = harness({ logs: { entries: LOG_ENTRIES } });
 		expect(await h.run()).toBe(1);
