@@ -2926,10 +2926,13 @@ export const update = mutation({
 				? await cancelCoordinatorOrg(ctx, callerScope.callerActorId)
 				: null;
 		const coordinatorCancelGranted =
-			nonCancelFields.length === 0 && coordinatorMayCancel(coordinatorOrgId, task);
+			nonCancelFields.length === 0 &&
+			coordinatorMayCancel(coordinatorOrgId, task);
 		const memberActor = await authorizeTaskActor(ctx, task, actingName, taskId, callerScope, "tasks:update", {
 			reviewReassignGranted:
-				reviewReassignGranted || automationCancelGranted || coordinatorCancelGranted,
+				reviewReassignGranted ||
+				automationCancelGranted ||
+				coordinatorCancelGranted,
 		});
 
 		// An ASSIGNMENT target is not an asserted caller name, so the caller
