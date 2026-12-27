@@ -54,12 +54,14 @@ beforeEach(async () => {
 			org: string,
 			allowedOrchestrators: string[],
 			allowedAgentIds?: Id<"agents">[],
+			fleetWide?: boolean,
 		) =>
 			ctx.db.insert("client_org_mapping", {
 				clerkOrgSlug: org,
 				clerkOrgId: testClerkOrgId(org),
 				allowedOrchestrators,
 				...(allowedAgentIds ? { allowedAgentIds } : {}),
+				...(fleetWide ? { fleetWide } : {}),
 				scopes: [],
 				displayName: org,
 				isActive: true,
@@ -67,7 +69,7 @@ beforeEach(async () => {
 			});
 		await mapping(A, [], [listed, retired]);
 		await mapping(B, [], [foreign]);
-		await mapping(W, ["*"]);
+		await mapping(W, [], undefined, true);
 	});
 });
 
@@ -164,7 +166,7 @@ describe("offRosterActors:inventory", () => {
 		]);
 	});
 
-	test("an open-wildcard org has no off-roster agent, but a foreign agent is still not in it", async () => {
+	test("a fleetWide org has no off-roster agent, but a foreign agent is still not in it", async () => {
 		await mission(W, { pilotId: wild, agentIds: [wild], createdById: wild });
 		const id = await mission(W, { pilotId: foreign, agentIds: [], createdById: wild });
 		const r = await page("missions");

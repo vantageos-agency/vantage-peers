@@ -20,8 +20,8 @@
 //                        actor columns hold.
 //   agent-not-in-org     the ID names no agent row of the row's own organisation.
 //   agent-not-on-roster  an agent of the org absent from the mapping's `allowedAgentIds`
-//                        (no stored roster lists nobody). An open-wildcard mapping
-//                        (`fleetWide`, or the legacy "*" entry) has no off-roster agent.
+//                        (no stored roster lists nobody). A mapping marked
+//                        `fleetWide` has no off-roster agent.
 //                        Membership only: an inactive agent still listed is not reported.
 //   label-without-id     a label whose ID column is unset. An ID array that is set but
 //                        shorter than its labels is not reported: pairing them would mean
@@ -107,7 +107,7 @@ export const inventory = internalQuery({
 
 		const { agentById } = principalLookups(ctx);
 		if (agentById === undefined) {
-			throw new ConvexError("NO_AGENT_READER: offRosterActors:inventory cannot read agents.");
+			throw new ConvexError("COULD_NOT_JUDGE: offRosterActors:inventory cannot read agents.");
 		}
 		const mappings = new Map<string, OrgMappingView | null>();
 		const mappingOf = async (orgId: string) => {
@@ -131,8 +131,7 @@ export const inventory = internalQuery({
 				rows.push({ ...base, column: "clerkOrgId", reason: "org-unmapped" });
 				return;
 			}
-			const open =
-				mapping.fleetWide === true || mapping.allowedOrchestrators.includes("*");
+			const open = mapping.fleetWide === true;
 			const roster = rosterOf(orgId, mapping.allowedAgentIds);
 			for (const { column, ids, labels } of actors) {
 				if (ids === undefined) {
