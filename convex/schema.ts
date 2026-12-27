@@ -552,7 +552,7 @@ export default defineSchema({
 			v.literal("cancelled"),
 			// T1 third state (PRD-evevantage-v1 §7.1) — a task whose work ended
 			// in FAILURE, distinct from "done" (succeeded) and "cancelled"
-			// (retired before/without attempting the work, creator-only,
+			// (retired before/without attempting the work, by creator or assignee,
 			// mandatory cancelReason). See tasks.completionOutcome below and
 			// deriveTerminalStatus (convex/tasks.ts) for the derivation.
 			v.literal("failed"),
@@ -591,7 +591,7 @@ export default defineSchema({
 		// The billing closure gate reads this field, never `createdBy`
 		// (which is a caller-supplied, forgeable string on a public mutation).
 		origin: v.optional(taskOriginValidator),
-		// Terminal cancelled status (Day 157) — creator-only, mandatory reason.
+		// Terminal cancelled status (Day 157) — creator or assignee, mandatory reason.
 		// Never counted as done/complete; excluded from open/active aliases.
 		cancelledBy: v.optional(creatorValidator),
 		cancelReason: v.optional(v.string()),

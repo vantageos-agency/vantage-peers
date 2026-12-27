@@ -7317,7 +7317,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.string()
 				.optional()
 				.describe(
-					"Why the task is cancelled; required when status is cancelled, and only the task's creator (or 'system') may cancel. " +
+					"Why the task is cancelled; required when status is cancelled, and only the task's creator, its assignee (or 'system') may cancel. " +
 						"Omit for any other change.",
 				),
 			completionNote: z
