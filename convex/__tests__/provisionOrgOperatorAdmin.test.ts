@@ -496,20 +496,20 @@ describe("provisionOrganization for an organisation request", () => {
 		[
 			"admin of a client organisation replaying its own",
 			(t) => as(t, "client-a", "org:admin"),
-			"caller-org-not-operator",
+			"standing-not-allowed",
 			{},
 		],
 		[
 			"operator member who is not admin",
 			(t) => as(t, "operator-org", "org:member"),
-			"operator-member-not-admin",
+			"role-not-admin",
 			{},
 		],
-		["anonymous", (t) => t, "anonymous", {}],
+		["anonymous", (t) => t, "no-verified-subject", {}],
 		[
 			"fleet service account on the callerToken path",
 			(t) => t.withIdentity(FLEET_MASTER),
-			"no-organisation",
+			"no-verified-organisation",
 			{ callerToken: "unused" },
 		],
 	];
