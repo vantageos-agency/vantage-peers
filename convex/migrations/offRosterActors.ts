@@ -145,7 +145,7 @@ export const inventory = internalQuery({
 				for (const agentId of new Set(ids)) {
 					if (isHumanActorName(agentId)) continue;
 					const agent = await agentById(agentId);
-					if (agent === null || !sameOrg({ id: agent.orgId ?? undefined }, { id: orgId })) {
+					if (!agent || !sameOrg({ id: agent.orgId ?? undefined }, { id: orgId })) {
 						rows.push({ ...base, column, agentId, reason: "agent-not-in-org" });
 						continue;
 					}
