@@ -461,6 +461,13 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 		expect(text).toContain("RBAC_DENIED");
 	});
 
+	test("D3: the D1 master-scope call without verifiedActor, the listed agent only named -> RBAC_DENIED", async () => {
+		const w = await coordinatorWorld();
+		const id = await seedTask(w);
+		const text = await expectUntouched(w, id, () => cancelAs(service(w), id, "cy"));
+		expect(text).toContain("RBAC_DENIED");
+	});
+
 	test("D3: the listed agent's name typed with no agent proof -> RBAC_DENIED", async () => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w);
