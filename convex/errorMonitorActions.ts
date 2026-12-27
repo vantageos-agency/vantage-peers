@@ -78,8 +78,12 @@ export const pollDeploymentLogs = internalAction({
 					success?: boolean | null;
 					error?: string | null;
 					error_message?: string;
-					logLines?: string[];
+					logLines?: unknown[];
 					timestamp?: number;
+					requestId?: string;
+					executionId?: string;
+					executionTime?: number;
+					caller?: string;
 				}>;
 				newCursor?: number;
 			} | null;
@@ -109,7 +113,7 @@ export const pollDeploymentLogs = internalAction({
 			// (errorMonitorPollPlan.ts); this action only performs the I/O each
 			// plan calls for.
 			for (const plan of planFailureGroups(data.entries ?? [], filterRules)) {
-				const { hash, functionName, errorMessage, logLines, action } = plan;
+				const { hash, functionName, errorMessage, logLines, context, action } = plan;
 
 				// v1.0.1 -- observability bump for filter hits. The pure
 				// `evaluateFilter` (inside `decideGroupAction`) returns the
@@ -185,7 +189,7 @@ export const pollDeploymentLogs = internalAction({
 					deployment: args.deploymentName,
 					functionName,
 					errorMessage: errorMessage.slice(0, 500),
-					stackTrace: storedStackTrace(logLines),
+					stackTrace: storedStackTrace(logLines, context),
 					githubRepo: args.githubRepo,
 					orchestrator: args.orchestrator,
 				});

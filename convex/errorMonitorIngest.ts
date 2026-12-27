@@ -39,6 +39,12 @@ const polledEntryValidator = v.object({
 	error_message: v.optional(v.string()),
 	logLines: v.optional(v.array(v.string())),
 	timestamp: v.optional(v.number()),
+	// Non-secret execution metadata, forwarded by the host poller so a row with
+	// no log lines can still say which execution it was.
+	requestId: v.optional(v.string()),
+	executionId: v.optional(v.string()),
+	executionTime: v.optional(v.number()),
+	caller: v.optional(v.string()),
 });
 
 const countsValidator = v.object({
@@ -118,7 +124,7 @@ async function ingestForDeployment(
 	let deployWindowSuppressed = false;
 
 	for (const plan of planFailureGroups(args.entries, filterRules)) {
-		const { hash, functionName, errorMessage, logLines, action } = plan;
+		const { hash, functionName, errorMessage, logLines, context, action } = plan;
 
 		if (
 			(action.kind === "skip" || action.kind === "log-only") &&
@@ -165,7 +171,7 @@ async function ingestForDeployment(
 			deployment: args.deploymentName,
 			functionName,
 			errorMessage: errorMessage.slice(0, 500),
-			stackTrace: storedStackTrace(logLines),
+			stackTrace: storedStackTrace(logLines, context),
 			githubRepo: args.githubRepo,
 			orchestrator: args.orchestrator,
 		});
