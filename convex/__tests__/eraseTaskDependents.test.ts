@@ -19,6 +19,7 @@ import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { CHAIN_SCAN_CAP } from "../lib/eraseRow";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -232,5 +233,52 @@ describe("erasing a task releases what pointed at it", () => {
 		expect((await row(a))?.dependsOn).toEqual([b]);
 		expect((await row(c))?.status).toBe("blocked");
 		expect((await row(c))?.blockedOnTaskId).toBe(b);
+	});
+
+	// ── an organisation too large to be read whole: refuse, never unlink a subset ──
+	// The scan reads each LIVE status of the caller's organisation, the erased row included.
+	const fill = (count: number, org: string, assignee: string) =>
+		t.run(async (ctx) => {
+			for (let i = 0; i < count; i++) {
+				await ctx.db.insert("tasks", {
+					title: `filler ${i}`,
+					assignedTo: assignee,
+					priority: "medium",
+					status: "todo",
+					createdBy: "someone",
+					createdAt: Date.now(),
+					updatedAt: Date.now(),
+					orgId: org,
+					clerkOrgId: testClerkOrgId(org),
+				});
+			}
+		});
+
+	test("(e) past the scan cap (2001 todo tasks) the erase is refused ERASE_TASK_SCAN_TOO_LARGE, nothing patched", async () => {
+		const b = await seed({ title: "B", org: A, assignee: CAROL });
+		const a = await seed({ title: "A", org: A, assignee: ALICE, dependsOn: [b] });
+		const c = await seed({ title: "C", org: A, assignee: ALICE, status: "blocked", blockedOnTaskId: b });
+		await fill(CHAIN_SCAN_CAP - 1, A, CAROL); // B + A + 1999 = 2001 todo
+		await expect(eraseAs(H_ADMIN_A, b)).rejects.toThrow(/ERASE_TASK_SCAN_TOO_LARGE/);
+		expect((await row(b)) !== null).toBe(true);
+		expect((await row(a))?.dependsOn).toEqual([b]);
+		expect((await row(c))?.status).toBe("blocked");
+		expect((await row(c))?.blockedOnTaskId).toBe(b);
+	});
+
+	test("(f) exactly at the cap (2000 todo tasks) the erase is served", async () => {
+		const b = await seed({ title: "B", org: A, assignee: CAROL });
+		const a = await seed({ title: "A", org: A, assignee: ALICE, dependsOn: [b] });
+		await fill(CHAIN_SCAN_CAP - 2, A, CAROL); // B + A + 1998 = 2000 todo
+		await eraseAs(H_ADMIN_A, b);
+		expect((await row(b)) === null).toBe(true);
+		expect((await row(a))?.dependsOn).toEqual([]);
+	});
+
+	test("(g) 2001 tasks in ANOTHER organisation do not count: the erase is served", async () => {
+		const b = await seed({ title: "B", org: A, assignee: CAROL });
+		await fill(CHAIN_SCAN_CAP + 1, B, BOB);
+		await eraseAs(H_ADMIN_A, b);
+		expect((await row(b)) === null).toBe(true);
 	});
 });
