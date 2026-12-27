@@ -400,7 +400,7 @@ See [Supported Tools](https://vantagepeers.com/docs/getting-started/supported-to
 | `next_task` | Read-only: the one task an agent should take next (rank, then priority, then age, dependencies done), or an explicit `found: false`; `start_task` takes it |
 | `list_tasks_by_mission` | List all tasks belonging to a specific mission |
 | `search_tasks_by_keyword` | BM25 full-text search over task titles |
-| `update_task` | Update any task fields — incl. **cancel** (`status="cancelled"` + `cancelReason`, by the task's creator or its assignee) |
+| `update_task` | Update any task fields — incl. **cancel** (`status="cancelled"` + `cancelReason`, by the task's creator, its assignee or a listed task coordinator) |
 | `complete_task` | Mark a task as done with a mandatory completion note |
 | `start_task` | Claim a task and set status to `in_progress` |
 | `checkout_task` | Atomically claim a task (conflict-safe for multi-instance) |
