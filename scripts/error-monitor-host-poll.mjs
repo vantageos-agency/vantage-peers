@@ -78,12 +78,23 @@ function trustedDeploymentUrl(raw, keyDeployment) {
 	return `https://${u.hostname}`;
 }
 
+// The stream sends a log line as a string or as `{ level, messages }`. Same
+// reading as `logLineText` in convex/errorMonitorPollPlan.ts.
+function logLineText(line) {
+	if (typeof line === "string") return line;
+	if (typeof line !== "object" || line === null) return null;
+	if (!Array.isArray(line.messages)) return null;
+	const text = line.messages.filter((m) => typeof m === "string").join(" ");
+	return typeof line.level === "string" ? `[${line.level}] ${text}` : text;
+}
+
 function compactEntry(e) {
 	const lines = [];
 	let total = 0;
-	for (const line of Array.isArray(e.logLines) ? e.logLines : []) {
+	for (const raw of Array.isArray(e.logLines) ? e.logLines : []) {
 		if (total >= MAX_LOG_CHARS) break;
-		if (typeof line !== "string") continue;
+		const line = logLineText(raw);
+		if (line === null) continue;
 		lines.push(line.slice(0, MAX_LOG_CHARS));
 		total += line.length + 1;
 	}
@@ -92,6 +103,13 @@ function compactEntry(e) {
 		identifier: typeof e.identifier === "string" ? e.identifier : undefined,
 		error: e.error.slice(0, MAX_ERROR_CHARS),
 		logLines: lines,
+		// Non-secret execution metadata only (never args): it lets a row with no
+		// log lines say which execution it was.
+		timestamp: typeof e.timestamp === "number" ? e.timestamp : undefined,
+		requestId: typeof e.requestId === "string" ? e.requestId : undefined,
+		executionId: typeof e.executionId === "string" ? e.executionId : undefined,
+		executionTime: typeof e.executionTime === "number" ? e.executionTime : undefined,
+		caller: typeof e.caller === "string" ? e.caller : undefined,
 	};
 }
 
