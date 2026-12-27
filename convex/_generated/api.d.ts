@@ -184,6 +184,7 @@ import type * as migrations_linkServiceAccountAgent from "../migrations/linkServ
 import type * as migrations_migrationRuns from "../migrations/migrationRuns.js";
 import type * as migrations_moveRepoMappingToOrg from "../migrations/moveRepoMappingToOrg.js";
 import type * as migrations_oauthOrphanTokens from "../migrations/oauthOrphanTokens.js";
+import type * as migrations_offRosterActors from "../migrations/offRosterActors.js";
 import type * as migrations_offloadNoteBody from "../migrations/offloadNoteBody.js";
 import type * as migrations_parkBacklogTodos from "../migrations/parkBacklogTodos.js";
 import type * as migrations_profileIdNormalisation from "../migrations/profileIdNormalisation.js";
@@ -417,6 +418,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/migrationRuns": typeof migrations_migrationRuns;
   "migrations/moveRepoMappingToOrg": typeof migrations_moveRepoMappingToOrg;
   "migrations/oauthOrphanTokens": typeof migrations_oauthOrphanTokens;
+  "migrations/offRosterActors": typeof migrations_offRosterActors;
   "migrations/offloadNoteBody": typeof migrations_offloadNoteBody;
   "migrations/parkBacklogTodos": typeof migrations_parkBacklogTodos;
   "migrations/profileIdNormalisation": typeof migrations_profileIdNormalisation;
