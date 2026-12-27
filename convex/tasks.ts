@@ -541,8 +541,7 @@ function assertTaskCallerAuthorized(
 	const isReviewerReclaim =
 		isReviewTask(task) && isActor(task.lastAssignedToId);
 	const isAuthorized =
-		isActor(task.createdById) ||
-		isActor(task.assignedToId) ||
+		isCreatorOrAssignee(task, callerScope) ||
 		isFleetSystemCaller(callerScope, actingName) ||
 		isReviewerReclaim ||
 		reviewReassignGranted === true;
@@ -579,13 +578,13 @@ function mayEditDependentAsActor(
 	}
 }
 
-// The right to CANCEL a task as an agent: its creator or its assignee, both BY ID.
-// The one rule for the task itself (tasks:update) and for a dependent retired with
-// it (tasks:update, tasks:failTask). Stricter than assertTaskCallerAuthorized: the
-// prior assignee of a review task may reclaim it, never cancel it, and a row whose
-// assignee or creator carries no ID admits nobody by name.
+// The caller is the task's creator or its assignee, both BY ID: a row whose creator
+// or assignee carries no ID admits nobody by name. assertTaskCallerAuthorized adds
+// the reviewer-reclaim branch to it; the right to CANCEL is this rule alone, for the
+// task itself (tasks:update) and for a dependent retired with it (tasks:update,
+// tasks:failTask): a prior assignee may reclaim a review task, never cancel it.
 function isCreatorOrAssignee(
-	task: Pick<Doc<"tasks">, "createdById" | "assignedToId">,
+	task: { createdById?: string; assignedToId?: string },
 	callerScope: CallerScope,
 ): boolean {
 	const callerId = callerScope.callerActorId;
