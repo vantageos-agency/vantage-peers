@@ -132,3 +132,27 @@ describe("ingestPolled -- an entry with no log lines", () => {
 		expect(rows[0].stackTrace).toContain("at=2026-12-10T08:30:00.000Z");
 	});
 });
+
+describe("upsertError -- a row already stored", () => {
+	test("an empty trace takes the next non-empty one, which is then kept", async () => {
+		const t = convexTest(schema, modules);
+		const upsert = (stackTrace: string) =>
+			t.mutation(internal.errorMonitor.upsertError, {
+				hash: "h-empty",
+				deployment: "prod-logs",
+				functionName: "a:b",
+				errorMessage: "boom",
+				stackTrace,
+				githubRepo: "vantageos-agency/vantage-peers",
+				orchestrator: "sigma",
+			});
+		await upsert("");
+		await upsert(storedStackTrace([], { requestId: "r2" }));
+		await upsert("a later trace");
+		const rows = await t.run(async (ctx) =>
+			ctx.db.query("errorLogs").collect(),
+		);
+		expect(rows).toHaveLength(1);
+		expect(rows[0].stackTrace).toContain("requestId=r2");
+	});
+});
