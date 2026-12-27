@@ -519,6 +519,9 @@ describe("provisionOrganization for an organisation request", () => {
 	)("REFUSED %s: the request row is unchanged", async (_who, mk, reason, extra) => {
 		const { t, requestId } = await world();
 		await seedOrg(t, "client-a", "client", ["acme-lead"]);
+		// The fixture writes the service account's rows before its first call;
+		// they are written here so the counts below see the door's writes only.
+		await t.withIdentity(FLEET_MASTER).run(async () => {});
 		const before = await row(t);
 		const counts = await written(t);
 		await denied(
