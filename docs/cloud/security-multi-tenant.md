@@ -563,6 +563,14 @@ A briefing note belongs to an organisation by the org's permanent Clerk ID (`cle
 - **Tests.** `convex/__tests__/episodesById.test.ts`, `convex/__tests__/audit/episodes.twoPoles.test.ts`, `convex/__tests__/memoryAuthorAndTenantAgree.test.ts` (a row written by either door is read by the other, invisible to a foreign org).
 - **Client.** `store_memory` and `store_episode` (`mcp-server/src/memberAuthor.ts`, `memberAuthorDoor` in `defineTool`) drop the author a Clerk-JWT member typed and forward none; Convex stamps `user:<subject>`. A member that also presents an agent credential keeps the agent rules (AGENT_IDENTITY_MISMATCH on another name) and is recorded as its verified subject. Test: `mcp-server/test/store-author-clerk-member.test.ts`.
 
+### §4.25 Clerk session token claims: before switching on Clerk's Convex integration (VantagePeers Cloud)
+
+**EN — Switching on Clerk's own Convex integration has one condition: the session token also carries `org_id`, `org_role` and `org_slug`.** Try it on the Clerk development instance first. Every door reads those long claims. The one exception is `organizationRequests:requestOrganization`, which also reads the ID in Clerk's compact claim `o` (`o.id`): an ID no mapping holds is admitted, an ID a mapping holds is refused. A token that carries `o` alone is a session with no active organisation at every door resolved by `withOrgScope`.
+
+**FR — L'activation de l'intégration Convex de Clerk a une condition : le jeton de session porte aussi `org_id`, `org_role` et `org_slug`.** Essayer d'abord sur l'instance de développement Clerk. Toutes les portes lisent ces revendications longues. Seule exception : `organizationRequests:requestOrganization`, qui lit aussi l'ID de la revendication compacte `o` de Clerk (`o.id`) : un ID qu'aucune correspondance ne porte est admis, un ID qu'une correspondance porte est refusé. Un jeton qui ne porte que `o` est une session sans organisation active à toute porte résolue par `withOrgScope`.
+
+---
+
 ## 5. Cloud vs Self-host — non-negotiable separation
 
 - **Cloud runbooks:** `docs/cloud/` only.
