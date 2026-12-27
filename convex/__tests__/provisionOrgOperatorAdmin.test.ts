@@ -12,11 +12,11 @@
  * "client". An existing slug keeps the requireOrgAdmin path (admin of THAT org).
  */
 
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
 import schema from "../schema";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -277,9 +277,11 @@ describe("pre-existing paths unchanged", () => {
 		process.env.BEARER_SECRET_MASTER = "operator-create-master";
 		try {
 			const t = createT();
-			const r = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
-				...args("client-master"),
-			});
+			const r = await t
+				.withIdentity(FLEET_MASTER)
+				.mutation(api.oauth.provisionOrganizationAsService, {
+					...args("client-master"),
+				});
 			expect(r.replay).toBe(false);
 			const m = await t.run(async (ctx) => ctx.db.get(r.mappingId));
 			expect(m?.orgKind).toBeUndefined();
@@ -379,9 +381,7 @@ describe("provisionOrganization for an organisation request", () => {
 
 	const admin = (t: T) => as(t, "operator-org", "org:admin", "user_op_1");
 	const row = (t: T) =>
-		t.run(async (ctx) =>
-			ctx.db.query("organization_requests").unique(),
-		);
+		t.run(async (ctx) => ctx.db.query("organization_requests").unique());
 	const written = (t: T) =>
 		t.run(async (ctx) => ({
 			mappings: (await ctx.db.query("client_org_mapping").collect()).length,
@@ -412,21 +412,21 @@ describe("provisionOrganization for an organisation request", () => {
 		expect(await row(t)).toEqual(before);
 	});
 
-	test.each(["approved", "refused"] as const)(
-		"REFUSED a %s request: nothing is provisioned",
-		async (status) => {
-			const { t, requestId } = await world(status);
-			const before = await written(t);
-			const call = admin(t).mutation(provision, {
-				...args("client-acme"),
-				organizationRequestId: requestId,
-			});
-			await expect(call).rejects.toThrow(/INVALID_TRANSITION/);
-			await expect(call).rejects.toThrow(/"reason":"already-decided"/);
-			expect(await written(t)).toEqual(before);
-			expect((await row(t))?.clerkOrgId).toBeUndefined();
-		},
-	);
+	test.each([
+		"approved",
+		"refused",
+	] as const)("REFUSED a %s request: nothing is provisioned", async (status) => {
+		const { t, requestId } = await world(status);
+		const before = await written(t);
+		const call = admin(t).mutation(provision, {
+			...args("client-acme"),
+			organizationRequestId: requestId,
+		});
+		await expect(call).rejects.toThrow(/INVALID_TRANSITION/);
+		await expect(call).rejects.toThrow(/"reason":"already-decided"/);
+		expect(await written(t)).toEqual(before);
+		expect((await row(t))?.clerkOrgId).toBeUndefined();
+	});
 
 	test("REFUSED a request that does not exist: nothing is provisioned", async () => {
 		const { t, requestId } = await world();
@@ -509,30 +509,29 @@ describe("provisionOrganization for an organisation request", () => {
 		[
 			"fleet service account on the callerToken path",
 			(t) => t.withIdentity(FLEET_MASTER),
-			"caller-org-not-operator",
+			"no-organisation",
 			{ callerToken: "unused" },
 		],
 	];
 
-	test.each(refused)(
-		"REFUSED %s: the request row is unchanged",
-		async (_who, mk, reason, extra) => {
-			const { t, requestId } = await world();
-			await seedOrg(t, "client-a", "client", ["acme-lead"]);
-			const before = await row(t);
-			const counts = await written(t);
-			await denied(
-				mk(t).mutation(provision, {
-					...args("client-a", ["acme-lead"]),
-					...extra,
-					organizationRequestId: requestId,
-				}),
-				reason,
-			);
-			expect(await row(t)).toEqual(before);
-			expect(await written(t)).toEqual(counts);
-		},
-	);
+	test.each(
+		refused,
+	)("REFUSED %s: the request row is unchanged", async (_who, mk, reason, extra) => {
+		const { t, requestId } = await world();
+		await seedOrg(t, "client-a", "client", ["acme-lead"]);
+		const before = await row(t);
+		const counts = await written(t);
+		await denied(
+			mk(t).mutation(provision, {
+				...args("client-a", ["acme-lead"]),
+				...extra,
+				organizationRequestId: requestId,
+			}),
+			reason,
+		);
+		expect(await row(t)).toEqual(before);
+		expect(await written(t)).toEqual(counts);
+	});
 
 	test("the service account's own door takes no request ID", async () => {
 		const { t, requestId } = await world();
@@ -542,8 +541,7 @@ describe("provisionOrganization for an organisation request", () => {
 				.mutation(api.oauth.provisionOrganizationAsService, {
 					...args("client-acme"),
 					organizationRequestId: requestId,
-					// biome-ignore lint/suspicious/noExplicitAny: probing an undeclared arg
-				} as any),
+				} as unknown as ReturnType<typeof args>),
 		).rejects.toThrow(/organizationRequestId/);
 		expect((await row(t))?.clerkOrgId).toBeUndefined();
 	});

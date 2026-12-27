@@ -841,23 +841,23 @@ describe("organizationRequests: a request whose organisation is set up", () => {
 			else await ctx.db.patch(mapping._id, { isActive: false });
 		});
 
-	test.each(["active", "inactive"])(
-		"REFUSED refusal once the organisation is set up (%s mapping), row unchanged",
-		async (state) => {
-			const { t, requestId } = await setUp();
-			if (state === "inactive") await editAcme(t, "deactivate");
-			const before = await rows(t);
-			await refusedWith(
-				operatorAdmin(t).mutation(decide, {
-					requestId,
-					decision: { status: "refused", reason: "No." },
-				}),
-				"INVALID_TRANSITION",
-				"organisation-already-provisioned",
-			);
-			expect(await rows(t)).toEqual(before);
-		},
-	);
+	test.each([
+		"active",
+		"inactive",
+	])("REFUSED refusal once the organisation is set up (%s mapping), row unchanged", async (state) => {
+		const { t, requestId } = await setUp();
+		if (state === "inactive") await editAcme(t, "deactivate");
+		const before = await rows(t);
+		await refusedWith(
+			operatorAdmin(t).mutation(decide, {
+				requestId,
+				decision: { status: "refused", reason: "No." },
+			}),
+			"INVALID_TRANSITION",
+			"organisation-already-provisioned",
+		);
+		expect(await rows(t)).toEqual(before);
+	});
 
 	test("REFUSED refusal while two mapping rows hold the recorded ID", async () => {
 		const { t, requestId } = await setUp();
