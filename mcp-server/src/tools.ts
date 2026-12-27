@@ -1104,7 +1104,6 @@ export const BILLING_SUMMARY_BY_PROJECT_TOOL_DESCRIPTION =
 	"WHEN: refacturation base or billed-time audit. " +
 	"project optional. from/to clip the segments (omit both for all up to now); a task completed after `to` still bills its segments inside the period. " +
 	"truncated: true means the scan hit its cap: narrow the period. " +
-	"EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149. " +
 	"A closed segment longer than the ceiling is not summed but listed in toCorrect (max 200); segmentCeilingMinutes is null when none is configured (nothing flagged). " +
 	"A done task completed in the period with no closed segment and no actualMinutes bills nothing and is listed in noTimeTasks (max 200), never summed as 0. " +
 	"unattributedTaskCount = noProjectCount + noDurationCount; listNoDuration=true adds noDurationTasks. " +
@@ -1116,7 +1115,7 @@ export const billingSummaryByProjectArgsSchema = z.object({
 		.string()
 		.optional()
 		.describe(
-			"Report only this project, e.g. 'vantage-immo'. Omit to get every project's totals.",
+			"Report only this project, e.g. 'vantage-immo'. Omit to get every project's totals. EXAMPLE: billing_summary_by_project project='vantage-immo' from=1783000000000 to=1783949200149.",
 		),
 	from: z
 		.number()
