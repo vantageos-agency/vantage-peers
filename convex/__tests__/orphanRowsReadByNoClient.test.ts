@@ -1206,6 +1206,79 @@ describe("the import takes as a duplicate only a row the importer may read", () 
 		expect(replay).toBe(own);
 		expect((await importAs(w, "admin", "DEEP")).imported.memories).toBe(0);
 	});
+
+	const clientReader = { isMaster: false, fleetWide: false, orgClerkId: A.id };
+
+	test("a briefing replay is not answered by a row with no organisation", async () => {
+		const w = await world();
+		const hash = "briefing-hash";
+		const stored = await w.t.run(async (ctx) =>
+			ctx.db.insert("briefingNotes", {
+				title: "HELD",
+				topic: "daily",
+				participants: [],
+				content: "HELD",
+				contentHash: hash,
+				createdBy: AGENT,
+				createdAt: Date.now(),
+				updatedAt: Date.now(),
+				orgId: A.slug,
+			}),
+		);
+		const written = await w.t.mutation(
+			internal.okfBundle._insertImportedBriefing,
+			{
+				namespace: teamNs,
+				title: "HELD",
+				topic: "daily",
+				participants: [],
+				content: "HELD",
+				createdBy: AGENT,
+				contentHash: hash,
+				reader: clientReader,
+				now: 1,
+			},
+		);
+		expect(written).not.toBe(stored);
+		const row = await w.t.run(async (ctx) => ctx.db.get(written));
+		expect(row?.clerkOrgId).toBe(A.id);
+	});
+
+	test("a task replay is not answered by a row with no organisation", async () => {
+		const w = await world();
+		const hash = "task-hash";
+		const stored = await w.t.run(async (ctx) =>
+			ctx.db.insert("tasks", {
+				title: "HELD",
+				description: "HELD",
+				project: "p",
+				assignedTo: AGENT,
+				createdBy: AGENT,
+				priority: "low",
+				status: "todo",
+				contentHash: hash,
+				createdAt: Date.now(),
+				updatedAt: Date.now(),
+				orgId: A.slug,
+			}),
+		);
+		const written = await w.t.mutation(internal.okfBundle._insertImportedTask, {
+			namespace: teamNs,
+			title: "HELD",
+			description: "HELD",
+			project: "p",
+			assignedTo: AGENT,
+			priority: "low",
+			status: "todo",
+			createdBy: AGENT,
+			contentHash: hash,
+			reader: clientReader,
+			now: 1,
+		});
+		expect(written).not.toBe(stored);
+		const row = await w.t.run(async (ctx) => ctx.db.get(written));
+		expect(row?.clerkOrgId).toBe(A.id);
+	});
 });
 
 describe("the operator organisation keeps its read of rows with no organisation", () => {
