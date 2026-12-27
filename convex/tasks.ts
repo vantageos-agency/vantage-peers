@@ -579,6 +579,22 @@ function mayEditDependentAsActor(
 	}
 }
 
+// The right to CANCEL a task as an agent: its creator or its assignee, both BY ID.
+// The one rule for the task itself (tasks:update) and for a dependent retired with
+// it (tasks:update, tasks:failTask). Stricter than assertTaskCallerAuthorized: the
+// prior assignee of a review task may reclaim it, never cancel it, and a row whose
+// assignee or creator carries no ID admits nobody by name.
+function isCreatorOrAssignee(
+	task: Pick<Doc<"tasks">, "createdById" | "assignedToId">,
+	callerScope: CallerScope,
+): boolean {
+	const callerId = callerScope.callerActorId;
+	return (
+		callerId !== undefined &&
+		(task.createdById === callerId || task.assignedToId === callerId)
+	);
+}
+
 function expandTaskStatuses(
 	status: string | string[] | undefined,
 ): TaskStatus[] | undefined {
@@ -3076,10 +3092,10 @@ export const update = mutation({
 			);
 		}
 
-		// Day 157 — cancelled is a terminal status, settable only by the task's
-		// CREATOR (stricter than assertTaskCallerAuthorized above, which also
-		// allows the assignee), and requires a non-empty reason. Mirrors the
-		// deleteTask RBAC (convex/tasks.ts deleteTask) but never deletes data.
+		// Day 157 — cancelled is a terminal status, settable by the task's CREATOR
+		// or its ASSIGNEE, by agent ID (isCreatorOrAssignee; operator decision of
+		// 2026-12-27), and requires a non-empty reason. deleteTask stays
+		// creator-only: a cancel never deletes data.
 		if (dependentsAction !== undefined && patch.status !== "cancelled") {
 			throw new ConvexError(
 				`DEPENDENTS_ACTION_NOT_APPLICABLE: dependentsAction was provided but this call does not cancel task ${taskId} — pass status="cancelled" with it, or omit dependentsAction — ${JSON.stringify({ taskId })}`,
@@ -3102,11 +3118,10 @@ export const update = mutation({
 			} else if (
 				!automationCancelGranted &&
 				!isFleetSystemCaller(callerScope, actingName) &&
-				(callerScope.callerActorId === undefined ||
-					task.createdById !== callerScope.callerActorId)
+				!isCreatorOrAssignee(task, callerScope)
 			) {
 				throw new ConvexError(
-					`RBAC_DENIED: Only ${task.createdBy} (creator) or system can cancel task ${taskId} — ${JSON.stringify({ caller: actingName, creator: task.createdBy, taskId })}`,
+					`RBAC_DENIED: Only ${task.createdBy} (creator), ${task.assignedTo} (assignee) or system can cancel task ${taskId} — ${JSON.stringify({ caller: actingName, creator: task.createdBy, assignee: task.assignedTo, taskId })}`,
 				);
 			}
 			if (!cancelReason || cancelReason.trim() === "") {
@@ -3126,8 +3141,7 @@ export const update = mutation({
 			const mayRetire = (dep: Doc<"tasks">): boolean =>
 				memberActor !== undefined ||
 				isFleetSystemCaller(callerScope, actingName) ||
-				(callerScope.callerActorId !== undefined &&
-					dep.createdById === callerScope.callerActorId);
+				isCreatorOrAssignee(dep, callerScope);
 			await settleDependents(ctx, {
 				door: "tasks:update",
 				parent: task,
@@ -4654,7 +4668,8 @@ export const failTask = mutation({
 		// Task k174cre4s9jrzyabadtm7t4nax8k7dhr — a failed task's live dependents
 		// would never become startable; the failer says what happens to them. The
 		// rights over a dependent are never borrowed from the failer's right to fail
-		// THIS task: creator of the dependent, fleet system, or an org admin (human).
+		// THIS task: creator or assignee of the dependent, fleet system, or an org
+		// admin (human).
 		const failActingName = actingNameOf(callerScope, args.callerOrchestrator);
 		const failerIsAdmin = (): boolean => {
 			if (memberActor === undefined) return false;
@@ -4668,8 +4683,7 @@ export const failTask = mutation({
 		const mayRetireOnFail = (dep: Doc<"tasks">): boolean =>
 			failerIsAdmin() ||
 			isFleetSystemCaller(callerScope, failActingName) ||
-			(callerScope.callerActorId !== undefined &&
-				dep.createdById === callerScope.callerActorId);
+			isCreatorOrAssignee(dep, callerScope);
 		await settleDependents(ctx, {
 			door: "tasks:failTask",
 			parent: task,
