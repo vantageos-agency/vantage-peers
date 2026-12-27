@@ -806,3 +806,116 @@ describe("organizationRequests retention", () => {
 		expect(await leftAt(t, T0 + 90 * DAY + 1)).toBe(0);
 	});
 });
+
+// The set-up door records the organisation's permanent ID on the request it
+// serves; the decision door reads it.
+describe("organizationRequests: a request whose organisation is set up", () => {
+	const decide = api.organizationRequests.decideOrganizationRequest;
+	const mine = api.organizationRequests.getMyOrganizationRequest;
+	const ACME_ID = testClerkOrgId("acme");
+
+	async function setUp() {
+		const t = await world();
+		const requestId = await person(t).mutation(
+			api.organizationRequests.requestOrganization,
+			{ name: "Acme" },
+		);
+		await operatorAdmin(t).mutation(api.oauth.provisionOrganization, {
+			clerkOrgSlug: "acme",
+			clerkOrgId: ACME_ID,
+			displayName: "Acme",
+			orchestrators: [{ name: "acme-lead" }],
+			organizationRequestId: requestId,
+		});
+		return { t, requestId };
+	}
+
+	const editAcme = (t: T, change: "deactivate" | "delete") =>
+		t.run(async (ctx) => {
+			const mapping = await ctx.db
+				.query("client_org_mapping")
+				.withIndex("by_clerk_org_id", (q) => q.eq("clerkOrgId", ACME_ID))
+				.unique();
+			if (mapping === null) throw new Error("no mapping to edit");
+			if (change === "delete") await ctx.db.delete(mapping._id);
+			else await ctx.db.patch(mapping._id, { isActive: false });
+		});
+
+	test.each(["active", "inactive"])(
+		"REFUSED refusal once the organisation is set up (%s mapping), row unchanged",
+		async (state) => {
+			const { t, requestId } = await setUp();
+			if (state === "inactive") await editAcme(t, "deactivate");
+			const before = await rows(t);
+			await refusedWith(
+				operatorAdmin(t).mutation(decide, {
+					requestId,
+					decision: { status: "refused", reason: "No." },
+				}),
+				"INVALID_TRANSITION",
+				"organisation-already-provisioned",
+			);
+			expect(await rows(t)).toEqual(before);
+		},
+	);
+
+	test("REFUSED refusal while two mapping rows hold the recorded ID", async () => {
+		const { t, requestId } = await setUp();
+		await seedOrg(t, "acme", "client");
+		await refusedWith(
+			operatorAdmin(t).mutation(decide, {
+				requestId,
+				decision: { status: "refused" },
+			}),
+			"INVALID_TRANSITION",
+			"organisation-already-provisioned",
+		);
+		expect((await rows(t))[0].status).toBe("pending");
+	});
+
+	test("SERVED refusal when no mapping holds the recorded ID", async () => {
+		const { t, requestId } = await setUp();
+		await editAcme(t, "delete");
+		await operatorAdmin(t).mutation(decide, {
+			requestId,
+			decision: { status: "refused" },
+		});
+		expect((await rows(t))[0].status).toBe("refused");
+		expect(await person(t).query(mine, {})).not.toHaveProperty("clerkOrgId");
+	});
+
+	test("REFUSED approval with another organisation than the recorded one; the recorded one is approved", async () => {
+		const { t, requestId } = await setUp();
+		const before = await rows(t);
+		await refusedWith(
+			operatorAdmin(t).mutation(decide, {
+				requestId,
+				decision: { status: "approved", clerkOrgId: testClerkOrgId(CLIENT) },
+			}),
+			"INVALID_TRANSITION",
+			"organisation-id-conflict",
+		);
+		expect(await rows(t)).toEqual(before);
+		await operatorAdmin(t).mutation(decide, {
+			requestId,
+			decision: { status: "approved", clerkOrgId: ACME_ID },
+		});
+		expect(await person(t).query(mine, {})).toMatchObject({
+			status: "approved",
+			clerkOrgId: ACME_ID,
+		});
+	});
+
+	test("the requester sees no ID while pending; the operator's list does", async () => {
+		const { t } = await setUp();
+		const own = await person(t).query(mine, {});
+		expect(own).toMatchObject({ status: "pending" });
+		expect(own).not.toHaveProperty("clerkOrgId");
+		expect(
+			await operatorAdmin(t).query(
+				api.organizationRequests.listOrganizationRequests,
+				{},
+			),
+		).toMatchObject([{ status: "pending", clerkOrgId: ACME_ID }]);
+	});
+});
