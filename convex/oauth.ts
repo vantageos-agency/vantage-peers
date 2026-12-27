@@ -21,8 +21,10 @@
 
 import {
 	IdentityRefusalError,
+	requireOperatorAdminStanding,
 	requireServiceAccountStanding,
 	resolveActingPrincipal,
+	resolveCallerFromClaims,
 	sha256Hex,
 } from "@vantageos/cloud-identity";
 import { ConvexError, type Infer, type ObjectType, v } from "convex/values";
@@ -39,9 +41,15 @@ import {
 	registrableDomainOf,
 } from "./lib/documentClientDenial";
 import { mutation, query } from "./lib/functions";
+import { anonymousRefusal } from "./lib/agentIdentity";
+import {
+	orgByIdLookups,
+	orgByIdPrincipalLookups,
+} from "./lib/orgIdLookups";
 import { normalizeOrchestratorId } from "./_helpers/normalizeOrchestratorId";
 import {
 	lookupOrgMapping,
+	ORG_ADMIN_ROLES,
 	refusalError,
 	requireOperatorAdminToCreateOrg,
 	requireResolvedCaller,
@@ -68,7 +76,10 @@ import { agentChoicesFor, applyAgentChoice } from "./lib/personalAgentChoice";
 import { requireId } from "./lib/ids";
 import { DEFAULT_MEMBER_SCOPES } from "./lib/memberScopes";
 import { upsertAdminMembership } from "./orgMembership";
-import { requireRequestAwaitingSetUp } from "./organizationRequests";
+import {
+	recordRequestOrganisation,
+	requireRequestAwaitingSetUp,
+} from "./organizationRequests";
 import { clerkOrgIdForSlug, CLERK_ORG_ID_PATTERN, CLERK_SLUG_COLUMNS, type OrgStamp, orgStampOrNull, requireOrgStamp } from "./lib/orgClerkId";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1205,12 +1216,23 @@ export const provisionOrganization = mutation({
 		// service account and the admin of the organisation being set up are
 		// not admitted to a request row.
 		if (organizationRequestId !== undefined) {
-			const operator = await resolveOperatorAdmin(ctx);
-			if (!operator.ok) {
-				throw new ConvexError(
-					`RBAC_DENIED: ${operator.detail} -- ${JSON.stringify({ door, reason: operator.reason })}`,
-				);
+			const caller = await resolveCallerFromClaims(
+				await ctx.auth.getUserIdentity(),
+				{
+					orgLookups: orgByIdLookups(ctx),
+					principalLookups: orgByIdPrincipalLookups(ctx),
+				},
+				{ adminRoles: ORG_ADMIN_ROLES, door },
+			);
+			if (!caller.ok) {
+				if (caller.subject === undefined) throw anonymousRefusal(door);
+				throw refusalError(caller.refusal);
 			}
+			requireOperatorAdminStanding(caller, {
+				adminRoles: ORG_ADMIN_ROLES,
+				door,
+				toError: refusalError,
+			});
 		}
 
 		if (args.callerToken !== undefined) {
@@ -1262,7 +1284,7 @@ export const provisionOrganization = mutation({
 		// request can land between them.
 		const { clerkOrgId } = args;
 		if (organizationRequestId !== undefined && clerkOrgId !== undefined) {
-			await ctx.db.patch(organizationRequestId, { clerkOrgId });
+			await recordRequestOrganisation(ctx, organizationRequestId, clerkOrgId);
 		}
 		return result;
 	},

@@ -32,7 +32,11 @@ import {
 import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { internalMutation, type QueryCtx } from "./_generated/server";
+import {
+	internalMutation,
+	type MutationCtx,
+	type QueryCtx,
+} from "./_generated/server";
 import { anonymousRefusal } from "./lib/agentIdentity";
 import {
 	lookupOrgMapping,
@@ -40,7 +44,6 @@ import {
 	refusalError,
 	resolveOperatorAdmin,
 } from "./lib/auth";
-import { orgMappingRows } from "./lib/authOrgMapping";
 import { mutation, query } from "./lib/functions";
 import {
 	decidedRetentionMs,
@@ -158,6 +161,16 @@ export async function requireRequestAwaitingSetUp(
 	if (clerkOrgId !== undefined) {
 		refuseOtherOrganisation(request, clerkOrgId, door);
 	}
+}
+
+// Called by the set-up after its writes, in its transaction, once
+// `requireRequestAwaitingSetUp` has passed. It decides no admission.
+export async function recordRequestOrganisation(
+	ctx: MutationCtx,
+	requestId: Id<"organization_requests">,
+	clerkOrgId: string,
+): Promise<void> {
+	await ctx.db.patch(requestId, { clerkOrgId });
 }
 
 // A signed-in person, in whatever organisation; never a service account.
@@ -359,12 +372,14 @@ export const decideOrganizationRequest = mutation({
 					`the reason is limited to ${REASON_MAX} characters`,
 				);
 			}
-			// Any row holding the ID counts: active, inactive or duplicated.
+			// Anything but `unknown` counts: an active or inactive row, or a read
+			// that fails, as two rows holding one ID do.
 			if (request.clerkOrgId !== undefined) {
-				const held = await orgMappingRows(ctx.db, {
-					clerkOrgId: request.clerkOrgId,
-				});
-				if (held.length > 0) {
+				const held = await readOrganisationById(
+					request.clerkOrgId,
+					orgByIdLookups(ctx),
+				);
+				if (held.kind !== "unknown") {
 					invalid(
 						"INVALID_TRANSITION",
 						door,
