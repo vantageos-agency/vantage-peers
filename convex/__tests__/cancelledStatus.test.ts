@@ -324,7 +324,7 @@ describe("tasks.update — the assignee cancels its own task (by agent ID)", () 
 
 	test("A4: the PRIOR assignee of a review task may reclaim it, not cancel it -> RBAC_DENIED naming both", async () => {
 		const w = await assigneeWorld();
-		const id = await seedTask(w, { title: "[REVIEW] a pull request", lastAssignedTo: "cy" });
+		const id = await seedTask(w, { title: "[REVIEW] a pull request", isReviewTask: true, lastAssignedTo: "cy" });
 		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy"));
 		expect(text).toContain("RBAC_DENIED");
 		expect(text).toContain("bea (creator)");
@@ -333,9 +333,10 @@ describe("tasks.update — the assignee cancels its own task (by agent ID)", () 
 
 	test("A5: the prior assignee cannot take the task and cancel it in ONE call", async () => {
 		const w = await assigneeWorld();
-		const id = await seedTask(w, { title: "[REVIEW] a pull request", lastAssignedTo: "cy" });
+		const id = await seedTask(w, { title: "[REVIEW] a pull request", isReviewTask: true, lastAssignedTo: "cy" });
 		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy", { assignedTo: "cy" }));
 		expect(text).toContain("RBAC_DENIED");
+		expect(text).toContain("bob (assignee)");
 	});
 
 	test("A6: a claimless call -> RBAC_DENIED", async () => {
