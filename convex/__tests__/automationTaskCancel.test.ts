@@ -239,3 +239,88 @@ describe("automation task cancel grant", () => {
 		expect((await row(t, id)).status).toBe("done");
 	});
 });
+
+// Real titles of production rows (task k1706e1b9qegqz0rhqpxw82khx8mx3ny).
+const DEPLOY_REMINDER_TITLES = [
+	"[Deploy?] PR #351 merged — diff touche convex/, deploy PROD a arbitrer",
+	"[Deploy?] PR #1241 merged — diff touche convex/, deploy PROD a arbitrer",
+];
+const OLD_DEPLOY_TITLE =
+	"[Deploy] PR #1068 merged — deploy vantage-memory to prod";
+
+const originlessRow = (t: T, title: string, createdBy = "system") =>
+	t.run(async (ctx) =>
+		insertTaskRow(ctx, {
+			title,
+			assignedTo: "laurent",
+			priority: "high",
+			status: "todo",
+			createdBy,
+			isReviewTask: false,
+			orgId: undefined,
+			createdAt: 1,
+			updatedAt: 1,
+		}),
+	) as Promise<never>;
+
+const backfill = (t: T, args: { dryRun?: boolean } = {}) =>
+	t.mutation(
+		internal.migrations.backfill_webhook_task_origin.backfillOrigin,
+		args,
+	);
+
+describe("backfill knows the [Deploy?] merged-PR reminder title", () => {
+	const seed = async () => {
+		const t = makeT();
+		await seedFleetAgents(t, [...FILE_LABELS, "laurent"]);
+		await seedCancellers(t, ["pi"]);
+		return t;
+	};
+
+	test.each(DEPLOY_REMINDER_TITLES)("D1: %s is stamped", async (title) => {
+		const t = await seed();
+		const id = await originlessRow(t, title);
+		const res = await backfill(t);
+		expect(res.updated).toBe(1);
+		expect((await row(t, id)).origin).toBe("automation-webhook");
+	});
+
+	test.each([
+		["same title, named agent creator", DEPLOY_REMINDER_TITLES[0], "omega"],
+		["words not at the start", `Follow-up: ${DEPLOY_REMINDER_TITLES[0]}`, "system"],
+		["older [Deploy] shape", OLD_DEPLOY_TITLE, "system"],
+	])("D2: unchanged, %s", async (_case, title, createdBy) => {
+		const t = await seed();
+		const id = await originlessRow(t, title, createdBy);
+		const res = await backfill(t);
+		expect(res.updated).toBe(0);
+		expect((await row(t, id)).origin).toBeUndefined();
+	});
+
+	test("D3: refused to listed pi before the repair, cancellable by pi only after it", async () => {
+		const t = await seed();
+		const id = await originlessRow(t, DEPLOY_REMINDER_TITLES[0]);
+		expectDenied(await cancel(t, id, "pi"));
+		await backfill(t);
+		expectDenied(await cancel(t, id, "omega"));
+		expect((await row(t, id)).status).toBe("todo");
+		const reason = "stale deploy reminder";
+		expect(await cancel(t, id, "pi", { cancelReason: reason })).toBeNull();
+		const r = await row(t, id);
+		expect(r.status).toBe("cancelled");
+		expect(r.cancelledBy).toBe("pi");
+		expect(r.cancelReason).toBe(reason);
+	});
+
+	test("D4: dryRun counts without patching, the real run stamps once", async () => {
+		const t = await seed();
+		const id = await originlessRow(t, DEPLOY_REMINDER_TITLES[1]);
+		const dry = await backfill(t, { dryRun: true });
+		expect(dry.updated).toBe(1);
+		expect((await row(t, id)).origin).toBeUndefined();
+		const real = await backfill(t);
+		expect(real.updated).toBe(1);
+		expect((await row(t, id)).origin).toBe("automation-webhook");
+		expect((await backfill(t)).updated).toBe(0);
+	});
+});
