@@ -68,6 +68,7 @@ import { agentChoicesFor, applyAgentChoice } from "./lib/personalAgentChoice";
 import { requireId } from "./lib/ids";
 import { DEFAULT_MEMBER_SCOPES } from "./lib/memberScopes";
 import { upsertAdminMembership } from "./orgMembership";
+import { requireRequestAwaitingSetUp } from "./organizationRequests";
 import { clerkOrgIdForSlug, CLERK_ORG_ID_PATTERN, CLERK_SLUG_COLUMNS, type OrgStamp, orgStampOrNull, requireOrgStamp } from "./lib/orgClerkId";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1189,12 +1190,28 @@ export const provisionOrganization = mutation({
 		// The contract step removes it.
 		callerToken: v.optional(v.string()),
 		...provisionOrganizationFields,
+		// The organisation request this set-up serves. The operator
+		// organisation's admin alone may name one; the organisation's ID is
+		// recorded on it in this transaction.
+		organizationRequestId: v.optional(v.id("organization_requests")),
 	},
 	returns: provisionOrganizationReturns,
 	handler: async (ctx, args) => {
 		// write-contract: imperative at both transports, never a render — issued via the deployed mcp-server's client.mutation("oauth:provisionOrganization", …), and from vantage-peers-dashboard components/organisations/new-organisation.tsx:118 via useMutation(api.oauth.provisionOrganization) (measured: `git grep -nE "api\.oauth\.provisionOrganization\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit). The page sits under /dashboard, behind the server-side gate on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts): a session with no organisation is refused before it renders. A mutation hook is not a subscription, and the no-org throw is a refusal at an imperative call, never at a render.
 		const slug = requiredSlug(args.clerkOrgSlug);
 		const door = "oauth:provisionOrganization";
+		const { organizationRequestId } = args;
+		// Judged before any path below, and before the request is read: the
+		// service account and the admin of the organisation being set up are
+		// not admitted to a request row.
+		if (organizationRequestId !== undefined) {
+			const operator = await resolveOperatorAdmin(ctx);
+			if (!operator.ok) {
+				throw new ConvexError(
+					`RBAC_DENIED: ${operator.detail} -- ${JSON.stringify({ door, reason: operator.reason })}`,
+				);
+			}
+		}
 
 		if (args.callerToken !== undefined) {
 			await requireServiceAccount(ctx, door);
@@ -1225,7 +1242,15 @@ export const provisionOrganization = mutation({
 				subject: (await ctx.auth.getUserIdentity())?.subject ?? null,
 			};
 		}
-		return await writeOrganization(
+		if (organizationRequestId !== undefined) {
+			await requireRequestAwaitingSetUp(
+				ctx,
+				organizationRequestId,
+				args.clerkOrgId,
+				door,
+			);
+		}
+		const result = await writeOrganization(
 			ctx,
 			args,
 			args.clerkOrgId,
@@ -1233,6 +1258,14 @@ export const provisionOrganization = mutation({
 			authority,
 			door,
 		);
+		// One transaction with the organisation's rows, so no refusal of the
+		// request can land between them.
+		if (organizationRequestId !== undefined) {
+			await ctx.db.patch(organizationRequestId, {
+				clerkOrgId: args.clerkOrgId,
+			});
+		}
+		return result;
 	},
 });
 

@@ -11,7 +11,10 @@
 //
 // The dashboard chains: create the Clerk organisation,
 // oauth:provisionOrganization, invite the person, then
-// decideOrganizationRequest. getProvisioningState says whether the organisation
+// decideOrganizationRequest. A set-up that names the request records the
+// organisation's ID on it in the same transaction, and a request whose recorded
+// organisation is held by a mapping, active or not, is never refused.
+// getProvisioningState says whether the organisation
 // is already provisioned, to resume a chain that stopped after provisioning.
 //
 // Retention: each row carries `expiresAt`, set from the settings when the
@@ -28,7 +31,7 @@ import {
 } from "@vantageos/cloud-identity";
 import { ConvexError, type Infer, v } from "convex/values";
 import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, type QueryCtx } from "./_generated/server";
 import { anonymousRefusal } from "./lib/agentIdentity";
 import {
@@ -37,6 +40,7 @@ import {
 	refusalError,
 	resolveOperatorAdmin,
 } from "./lib/auth";
+import { orgMappingRows } from "./lib/authOrgMapping";
 import { mutation, query } from "./lib/functions";
 import {
 	decidedRetentionMs,
@@ -79,9 +83,16 @@ const operatorView = v.object({
 });
 
 function toOwnView(row: Doc<"organization_requests">): Infer<typeof ownView> {
-	const { _creationTime, requesterSubject, decidedBy, expiresAt, ...view } =
-		row;
-	return view;
+	const {
+		_creationTime,
+		requesterSubject,
+		decidedBy,
+		expiresAt,
+		clerkOrgId,
+		...view
+	} = row;
+	// The requester learns the organisation's ID from an approval only.
+	return row.status === "approved" ? { ...view, clerkOrgId } : view;
 }
 
 function invalid(
@@ -93,6 +104,60 @@ function invalid(
 	throw new ConvexError(
 		`${code}: ${detail} -- ${JSON.stringify({ door, reason })}`,
 	);
+}
+
+function requirePending(
+	request: Doc<"organization_requests"> | null,
+	door: string,
+): asserts request is Doc<"organization_requests"> {
+	if (request === null) {
+		invalid(
+			"INVALID_TARGET",
+			door,
+			"request-not-found",
+			"no such organisation request",
+		);
+	}
+	if (request.status !== "pending") {
+		invalid(
+			"INVALID_TRANSITION",
+			door,
+			"already-decided",
+			`this request is already ${request.status}`,
+		);
+	}
+}
+
+// A request carries at most one organisation.
+function refuseOtherOrganisation(
+	request: Doc<"organization_requests">,
+	clerkOrgId: string,
+	door: string,
+): void {
+	if (request.clerkOrgId !== undefined && request.clerkOrgId !== clerkOrgId) {
+		invalid(
+			"INVALID_TRANSITION",
+			door,
+			"organisation-id-conflict",
+			"another organisation is recorded on this request",
+		);
+	}
+}
+
+// For a set-up serving a request: the request is pending and carries no other
+// organisation. It decides no admission; the calling door does. An absent
+// `clerkOrgId` is left to the set-up, which refuses it.
+export async function requireRequestAwaitingSetUp(
+	ctx: QueryCtx,
+	requestId: Id<"organization_requests">,
+	clerkOrgId: string | undefined,
+	door: string,
+): Promise<void> {
+	const request = await ctx.db.get(requestId);
+	requirePending(request, door);
+	if (clerkOrgId !== undefined) {
+		refuseOtherOrganisation(request, clerkOrgId, door);
+	}
 }
 
 // A signed-in person, in whatever organisation; never a service account.
@@ -276,22 +341,7 @@ export const decideOrganizationRequest = mutation({
 		});
 		const { subject } = caller;
 		const request = await ctx.db.get(args.requestId);
-		if (request === null) {
-			invalid(
-				"INVALID_TARGET",
-				door,
-				"request-not-found",
-				"no such organisation request",
-			);
-		}
-		if (request.status !== "pending") {
-			invalid(
-				"INVALID_TRANSITION",
-				door,
-				"already-decided",
-				`this request is already ${request.status}`,
-			);
-		}
+		requirePending(request, door);
 		const decidedAt = Date.now();
 		const decided = {
 			decidedAt,
@@ -309,6 +359,20 @@ export const decideOrganizationRequest = mutation({
 					`the reason is limited to ${REASON_MAX} characters`,
 				);
 			}
+			// Any row holding the ID counts: active, inactive or duplicated.
+			if (request.clerkOrgId !== undefined) {
+				const held = await orgMappingRows(ctx.db, {
+					clerkOrgId: request.clerkOrgId,
+				});
+				if (held.length > 0) {
+					invalid(
+						"INVALID_TRANSITION",
+						door,
+						"organisation-already-provisioned",
+						"the organisation recorded on this request exists; approve the request instead",
+					);
+				}
+			}
 			await ctx.db.patch(request._id, {
 				...decided,
 				status: "refused",
@@ -316,6 +380,7 @@ export const decideOrganizationRequest = mutation({
 			});
 			return null;
 		}
+		refuseOtherOrganisation(request, decision.clerkOrgId, door);
 		const target = await readOrganisationById(
 			decision.clerkOrgId,
 			orgByIdLookups(ctx),
