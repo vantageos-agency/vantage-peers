@@ -480,3 +480,52 @@ export async function mayCancelAutomationTask(
 		norm(caller),
 	);
 }
+
+export const TASK_CANCEL_COORDINATORS_KEY = "taskCancelCoordinators";
+
+// "done" is admitted so that CANNOT_CANCEL_DONE answers it; that refusal comes
+// before any write. "cancelled" and "failed" keep the reason they already carry.
+const COORDINATOR_CANCEL_STATUSES: ReadonlySet<string> = new Set([
+	"todo",
+	"in_progress",
+	"review",
+	"blocked",
+	"parked",
+	"done",
+]);
+
+/**
+ * The organisation `callerAgentId` coordinates task cancels in, or null. The
+ * caller must be PROVEN by that ID (the door's duty). Listed means the exact
+ * agent ID under taskClosureConfig TASK_CANCEL_COORDINATORS_KEY (read raw, never
+ * lower-cased, never a name), on an active agents row that carries its org.
+ */
+export async function cancelCoordinatorOrg(
+	ctx: QueryCtx,
+	callerAgentId: string | undefined,
+): Promise<string | null> {
+	const id =
+		callerAgentId === undefined ? null : ctx.db.normalizeId("agents", callerAgentId);
+	if (id === null) return null;
+	const config = await ctx.db
+		.query("taskClosureConfig")
+		.withIndex("by_key", (q) => q.eq("key", TASK_CANCEL_COORDINATORS_KEY))
+		.unique();
+	if (!config?.value.includes(id)) return null;
+	const agent = await ctx.db.get(id);
+	if (agent === null || !agent.isActive) return null;
+	return agent.clerkOrgId ?? null;
+}
+
+/** May that coordinator cancel this task: its own organisation, by ID, and still open. */
+export function coordinatorMayCancel(
+	coordinatorOrgId: string | null,
+	task: { status: string; clerkOrgId?: string },
+): boolean {
+	return (
+		coordinatorOrgId !== null &&
+		COORDINATOR_CANCEL_STATUSES.has(task.status) &&
+		task.clerkOrgId !== undefined &&
+		sameOrg({ id: task.clerkOrgId }, { id: coordinatorOrgId })
+	);
+}

@@ -7309,7 +7309,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 			callerOrchestrator: creatorSchema
 				.optional()
 				.describe(
-					"The agent acting on this task; it must be the task's creator or assignee. " +
+					"The agent acting on this task; it must be the task's creator or assignee (a listed task coordinator may also cancel). " +
 						"Omit it when your credential resolves one agent: the call then acts as that agent. " +
 						"Without a resolved agent, omitting it is refused.",
 				),
@@ -7317,7 +7317,7 @@ EXAMPLE: list_messages sessionDay=92 from='alpha' limit=20.`,
 				.string()
 				.optional()
 				.describe(
-					"Why the task is cancelled; required when status is cancelled, and only the task's creator, its assignee (or 'system') may cancel. " +
+					"Why the task is cancelled; required when status is cancelled, and only the task's creator, its assignee, a task coordinator listed by the operator (or 'system') may cancel. " +
 						"Omit for any other change.",
 				),
 			completionNote: z

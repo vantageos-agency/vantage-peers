@@ -1,0 +1,4 @@
+---
+section: Changed
+---
+- **Cloud and Self-host: a listed task coordinator may cancel an open task of its own organisation, with a written reason (task k17aqj7r1y9vy9tgbgrga422qh8mwt6s).** Before, a task whose creator and assignee were both stopped agents could be closed by nobody. The operator lists agents by ID with `convex run taskCancelCoordinators:set` (reads back with `:get`); `tasks:update` (MCP `update_task`) then admits such an agent, proven by ID, for a `todo`, `in_progress`, `review`, `blocked` or `parked` task whose `clerkOrgId` is its own, changing nothing but the status, and for the dependents it retires or unlinks in that call. Nobody else gains anything: a typed name, a name in the list, a task without `clerkOrgId`, `delete_task`, `complete_task` and `fail_task` are as before. rights-derivation: the list and the agent row are read at request time and nothing is copied to a connection. Tests: `convex/__tests__/cancelledStatus.test.ts`.
