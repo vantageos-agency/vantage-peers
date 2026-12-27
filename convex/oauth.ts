@@ -1260,10 +1260,9 @@ export const provisionOrganization = mutation({
 		);
 		// One transaction with the organisation's rows, so no refusal of the
 		// request can land between them.
-		if (organizationRequestId !== undefined) {
-			await ctx.db.patch(organizationRequestId, {
-				clerkOrgId: args.clerkOrgId,
-			});
+		const { clerkOrgId } = args;
+		if (organizationRequestId !== undefined && clerkOrgId !== undefined) {
+			await ctx.db.patch(organizationRequestId, { clerkOrgId });
 		}
 		return result;
 	},
