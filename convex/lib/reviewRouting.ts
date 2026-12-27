@@ -505,7 +505,9 @@ export async function cancelCoordinatorOrg(
 	callerAgentId: string | undefined,
 ): Promise<string | null> {
 	const id =
-		callerAgentId === undefined ? null : ctx.db.normalizeId("agents", callerAgentId);
+		callerAgentId === undefined
+			? null
+			: ctx.db.normalizeId("agents", callerAgentId);
 	if (id === null) return null;
 	const config = await ctx.db
 		.query("taskClosureConfig")

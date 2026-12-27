@@ -2,7 +2,11 @@
 // by the operator with `convex run`. Internal only: no client reaches it.
 
 import { ConvexError, v } from "convex/values";
-import { internalMutation, internalQuery, type QueryCtx } from "./_generated/server";
+import {
+	internalMutation,
+	internalQuery,
+	type QueryCtx,
+} from "./_generated/server";
 import { TASK_CANCEL_COORDINATORS_KEY } from "./lib/reviewRouting";
 
 const MAX_COORDINATORS = 20;
@@ -17,7 +21,10 @@ async function storedRow(ctx: QueryCtx) {
 /** Replaces the whole list; one bad ID refuses the call and writes nothing. */
 export const set = internalMutation({
 	args: { agentIds: v.array(v.id("agents")) },
-	returns: v.object({ previous: v.array(v.string()), current: v.array(v.string()) }),
+	returns: v.object({
+		previous: v.array(v.string()),
+		current: v.array(v.string()),
+	}),
 	handler: async (ctx, args) => {
 		const refuse = (reason: string, agentId?: string): never => {
 			throw new ConvexError(

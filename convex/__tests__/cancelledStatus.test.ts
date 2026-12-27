@@ -395,7 +395,9 @@ describe("tasks.update — the assignee cancels its own task (by agent ID)", () 
 
 const KEY = "taskCancelCoordinators";
 const listKey = (w: World, value: string[]) =>
-	w.t.run((ctx) => ctx.db.insert("taskClosureConfig", { key: KEY, value, updatedAt: 0 }));
+	w.t.run((ctx) =>
+		ctx.db.insert("taskClosureConfig", { key: KEY, value, updatedAt: 0 }),
+	);
 async function coordinatorWorld(value?: (w: World) => string[]) {
 	const w = await assigneeWorld();
 	await listKey(w, value === undefined ? [w.ids[`${ORG}/cy`]] : value(w));
@@ -404,29 +406,36 @@ async function coordinatorWorld(value?: (w: World) => string[]) {
 // The service transport with no verifiedOrg: only the grant's own organisation
 // compare stands between a proven agent and a foreign row.
 const service = (w: World) =>
-	w.t.withIdentity({ subject: "test-service-account-user-id" }) as unknown as World["agent"];
+	w.t.withIdentity({
+		subject: "test-service-account-user-id",
+	}) as unknown as World["agent"];
 const provenOnService = (w: World, taskId: Id<"tasks">) =>
 	cancelAs(service(w), taskId, "cy", {
 		verifiedActor: { agentId: w.ids[`${ORG}/cy`], orgSlug: ORG },
 	});
 
 describe("tasks.update — a listed task coordinator cancels (by agent ID, own organisation)", () => {
-	test.each(["todo", "in_progress", "review", "blocked", "parked"])(
-		"D1: from %s — served; cancelledBy, cancelledById and cancelReason record the coordinator",
-		async (status) => {
-			const w = await coordinatorWorld();
-			const id = await seedTask(w, {
-				status,
-				...(status === "in_progress" ? { startedAt: 1, workSegments: [{ start: 1 }] } : {}),
-			});
-			await cancelAs(w.agent, id, "cy");
-			const row = await readTask(w, id);
-			expect(row?.status).toBe("cancelled");
-			expect(row?.cancelledBy).toBe("cy");
-			expect(row?.cancelledById).toBe(w.ids[`${ORG}/cy`]);
-			expect(row?.cancelReason).toBe("its creator stopped months ago");
-		},
-	);
+	test.each([
+		"todo",
+		"in_progress",
+		"review",
+		"blocked",
+		"parked",
+	])("D1: from %s — served; cancelledBy, cancelledById and cancelReason record the coordinator", async (status) => {
+		const w = await coordinatorWorld();
+		const id = await seedTask(w, {
+			status,
+			...(status === "in_progress"
+				? { startedAt: 1, workSegments: [{ start: 1 }] }
+				: {}),
+		});
+		await cancelAs(w.agent, id, "cy");
+		const row = await readTask(w, id);
+		expect(row?.status).toBe("cancelled");
+		expect(row?.cancelledBy).toBe("cy");
+		expect(row?.cancelledById).toBe(w.ids[`${ORG}/cy`]);
+		expect(row?.cancelReason).toBe("its creator stopped months ago");
+	});
 
 	test("D1: served on the service transport with the agent proof alone", async () => {
 		const w = await coordinatorWorld();
@@ -436,13 +445,22 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 	});
 
 	test.each([
-		["a task of another organisation", { orgId: OTHER_ORG, clerkOrgId: testClerkOrgId(OTHER_ORG) }],
+		[
+			"a task of another organisation",
+			{ orgId: OTHER_ORG, clerkOrgId: testClerkOrgId(OTHER_ORG) },
+		],
 		["clerkOrgId unset, its own slug in orgId", { clerkOrgId: undefined }],
-		["its own slug in orgId, clerkOrgId of another organisation", { clerkOrgId: testClerkOrgId(OTHER_ORG) }],
+		[
+			"its own slug in orgId, clerkOrgId of another organisation",
+			{ clerkOrgId: testClerkOrgId(OTHER_ORG) },
+		],
 	])("D2: %s -> RBAC_DENIED, row unchanged", async (_label, extra) => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w, extra);
-		for (const call of [() => cancelAs(w.agent, id, "cy"), () => provenOnService(w, id)]) {
+		for (const call of [
+			() => cancelAs(w.agent, id, "cy"),
+			() => provenOnService(w, id),
+		]) {
 			expect(await expectUntouched(w, id, call)).toContain("RBAC_DENIED");
 		}
 	});
@@ -457,14 +475,18 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 		const w = await assigneeWorld();
 		if (value !== null) await listKey(w, value(w));
 		const id = await seedTask(w);
-		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy"));
+		const text = await expectUntouched(w, id, () =>
+			cancelAs(w.agent, id, "cy"),
+		);
 		expect(text).toContain("RBAC_DENIED");
 	});
 
 	test("D3: the D1 master-scope call without verifiedActor, the listed agent only named -> RBAC_DENIED", async () => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w);
-		const text = await expectUntouched(w, id, () => cancelAs(service(w), id, "cy"));
+		const text = await expectUntouched(w, id, () =>
+			cancelAs(service(w), id, "cy"),
+		);
 		expect(text).toContain("RBAC_DENIED");
 	});
 
@@ -481,8 +503,12 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 		const w = await coordinatorWorld();
 		const id = await seedTask(w);
 		const cy = w.ids[`${ORG}/cy`];
-		await w.t.run((ctx) => ctx.db.patch(cy as Id<"agents">, { isActive: false }));
-		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy"));
+		await w.t.run((ctx) =>
+			ctx.db.patch(cy as Id<"agents">, { isActive: false }),
+		);
+		const text = await expectUntouched(w, id, () =>
+			cancelAs(w.agent, id, "cy"),
+		);
 		expect(text).toContain("VERIFIED_ACTOR_INACTIVE");
 		const { cancelCoordinatorOrg } = await import("../lib/reviewRouting");
 		expect(await w.t.run((ctx) => cancelCoordinatorOrg(ctx, cy))).toBeNull();
@@ -496,60 +522,85 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 	])("D4: cancel together with %j -> RBAC_DENIED", async (extra) => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w);
-		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy", extra));
+		const text = await expectUntouched(w, id, () =>
+			cancelAs(w.agent, id, "cy", extra),
+		);
 		expect(text).toContain("RBAC_DENIED");
 	});
 
-	test.each([undefined, "", "   "])("D4: reason %j -> CANCEL_REASON_REQUIRED", async (cancelReason) => {
+	test.each([
+		undefined,
+		"",
+		"   ",
+	])("D4: reason %j -> CANCEL_REASON_REQUIRED", async (cancelReason) => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w);
-		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy", { cancelReason }));
+		const text = await expectUntouched(w, id, () =>
+			cancelAs(w.agent, id, "cy", { cancelReason }),
+		);
 		expect(text).toContain("CANCEL_REASON_REQUIRED");
 	});
 
 	test("D4: a done task stays done (CANNOT_CANCEL_DONE)", async () => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w, { status: "done", completedAt: 2 });
-		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy"));
+		const text = await expectUntouched(w, id, () =>
+			cancelAs(w.agent, id, "cy"),
+		);
 		expect(text).toContain("CANNOT_CANCEL_DONE");
 	});
 
-	test.each(["cancelled", "failed"])("D4: an already %s task is not the coordinator's", async (status) => {
+	test.each([
+		"cancelled",
+		"failed",
+	])("D4: an already %s task is not the coordinator's", async (status) => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w, {
 			status,
-			...(status === "cancelled" ? { cancelReason: "the first reason", cancelledBy: "bea" } : {}),
+			...(status === "cancelled"
+				? { cancelReason: "the first reason", cancelledBy: "bea" }
+				: {}),
 		});
-		const text = await expectUntouched(w, id, () => cancelAs(w.agent, id, "cy"));
+		const text = await expectUntouched(w, id, () =>
+			cancelAs(w.agent, id, "cy"),
+		);
 		expect(text).toContain("RBAC_DENIED");
 	});
 
-	test.each(["todo", "in_progress", "review", "done", "parked"])(
-		"D4: the coordinator sets status %s -> refused",
-		async (status) => {
-			const w = await coordinatorWorld();
-			const id = await seedTask(w, { status: "blocked" });
-			const text = await expectUntouched(w, id, () =>
-				w.agent.mutation(api.tasks.update, {
-					taskId: id,
-					callerOrchestrator: "cy",
-					status: status as "todo",
-				}),
-			);
-			expect(text).toContain("RBAC_DENIED");
-		},
-	);
+	test.each([
+		"todo",
+		"in_progress",
+		"review",
+		"done",
+		"parked",
+	])("D4: the coordinator sets status %s -> refused", async (status) => {
+		const w = await coordinatorWorld();
+		const id = await seedTask(w, { status: "blocked" });
+		const text = await expectUntouched(w, id, () =>
+			w.agent.mutation(api.tasks.update, {
+				taskId: id,
+				callerOrchestrator: "cy",
+				status: status as "todo",
+			}),
+		);
+		expect(text).toContain("RBAC_DENIED");
+	});
 
 	test("D4: the coordinator still cannot delete or complete the task", async () => {
 		const w = await coordinatorWorld();
 		const id = await seedTask(w);
 		for (const call of [
-			() => w.agent.mutation(api.tasks.deleteTask, { taskId: id, callerOrchestrator: "cy" }),
+			() =>
+				w.agent.mutation(api.tasks.deleteTask, {
+					taskId: id,
+					callerOrchestrator: "cy",
+				}),
 			() =>
 				w.agent.mutation(api.tasks.complete, {
 					taskId: id,
 					callerOrchestrator: "cy",
-					completionNote: "closed by the coordinator, commit abc1234 and 3/3 tests",
+					completionNote:
+						"closed by the coordinator, commit abc1234 and 3/3 tests",
 				}),
 		]) {
 			expect(await expectUntouched(w, id, call)).toContain("RBAC_DENIED");
@@ -558,7 +609,10 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 
 	const seedChain = async (w: World, child: Record<string, unknown> = {}) => {
 		const parent = await seedTask(w);
-		return { parent, child: await seedTask(w, { dependsOn: [parent], ...child }) };
+		return {
+			parent,
+			child: await seedTask(w, { dependsOn: [parent], ...child }),
+		};
 	};
 
 	test("D5: unlink removes the parent from the dependent and cancels the parent only", async () => {
@@ -592,24 +646,31 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 	test("D5: no dependentsAction -> DEPENDENTS_REQUIRE_DECISION", async () => {
 		const w = await coordinatorWorld();
 		const { parent } = await seedChain(w);
-		const text = await expectUntouched(w, parent, () => cancelAs(w.agent, parent, "cy"));
+		const text = await expectUntouched(w, parent, () =>
+			cancelAs(w.agent, parent, "cy"),
+		);
 		expect(text).toContain("DEPENDENTS_REQUIRE_DECISION");
 	});
 
-	test.each(["cancel", "unlink"])(
-		"D5: a dependent outside the grant (clerkOrgId unset) refuses the whole %s",
-		async (dependentsAction) => {
-			const w = await coordinatorWorld();
-			const { parent, child } = await seedChain(w);
-			const outside = await seedTask(w, { dependsOn: [parent], clerkOrgId: undefined });
-			const before = [await readTask(w, child), await readTask(w, outside)];
-			const text = await expectUntouched(w, parent, () =>
-				cancelAs(w.agent, parent, "cy", { dependentsAction }),
-			);
-			expect(text).toContain("RBAC_DENIED");
-			expect([await readTask(w, child), await readTask(w, outside)]).toEqual(before);
-		},
-	);
+	test.each([
+		"cancel",
+		"unlink",
+	])("D5: a dependent outside the grant (clerkOrgId unset) refuses the whole %s", async (dependentsAction) => {
+		const w = await coordinatorWorld();
+		const { parent, child } = await seedChain(w);
+		const outside = await seedTask(w, {
+			dependsOn: [parent],
+			clerkOrgId: undefined,
+		});
+		const before = [await readTask(w, child), await readTask(w, outside)];
+		const text = await expectUntouched(w, parent, () =>
+			cancelAs(w.agent, parent, "cy", { dependentsAction }),
+		);
+		expect(text).toContain("RBAC_DENIED");
+		expect([await readTask(w, child), await readTask(w, outside)]).toEqual(
+			before,
+		);
+	});
 
 	test("D6: the former assignee reads who cancelled its task and why", async () => {
 		const w = await coordinatorWorld();
@@ -627,10 +688,14 @@ describe("tasks.update — a listed task coordinator cancels (by agent ID, own o
 
 describe("taskCancelCoordinators set / get (operator, internal)", () => {
 	const set = (w: World, agentIds: string[]) =>
-		w.t.mutation(internal.taskCancelCoordinators.set, { agentIds: agentIds as Id<"agents">[] });
+		w.t.mutation(internal.taskCancelCoordinators.set, {
+			agentIds: agentIds as Id<"agents">[],
+		});
 	const get = (w: World) => w.t.query(internal.taskCancelCoordinators.get, {});
 	const stored = (w: World) =>
-		w.t.run(async (ctx) => (await ctx.db.query("taskClosureConfig").collect()).map((r) => r.value));
+		w.t.run(async (ctx) =>
+			(await ctx.db.query("taskClosureConfig").collect()).map((r) => r.value),
+		);
 
 	test("D8: replaces the whole list, names each agent, and empties it", async () => {
 		const w = await assigneeWorld();
@@ -638,7 +703,12 @@ describe("taskCancelCoordinators set / get (operator, internal)", () => {
 		expect(await set(w, [cy])).toEqual({ previous: [], current: [cy] });
 		expect(await set(w, [bea])).toEqual({ previous: [cy], current: [bea] });
 		expect(await get(w)).toEqual([
-			{ agentId: bea, name: "bea", isActive: true, clerkOrgId: testClerkOrgId(ORG) },
+			{
+				agentId: bea,
+				name: "bea",
+				isActive: true,
+				clerkOrgId: testClerkOrgId(ORG),
+			},
 		]);
 		expect(await set(w, [])).toEqual({ previous: [bea], current: [] });
 		expect(await get(w)).toEqual([]);
@@ -648,46 +718,51 @@ describe("taskCancelCoordinators set / get (operator, internal)", () => {
 	test("D8: get answers null fields for an entry that resolves to nothing", async () => {
 		const w = await assigneeWorld();
 		await listKey(w, ["cy"]);
-		expect(await get(w)).toEqual([{ agentId: "cy", name: null, isActive: null, clerkOrgId: null }]);
+		expect(await get(w)).toEqual([
+			{ agentId: "cy", name: null, isActive: null, clerkOrgId: null },
+		]);
 	});
 
-	test.each(["no row", "inactive", "no clerkOrgId", "duplicate", "more than 20"])(
-		"D8: %s -> refused, nothing written",
-		async (kind) => {
-			const w = await assigneeWorld();
-			const cy = w.ids[`${ORG}/cy`];
-			await set(w, [cy]);
-			const add = (extra: Record<string, unknown>, name: string) =>
-				w.t.run((ctx) =>
-					ctx.db.insert("agents", {
-						orgSlug: ORG,
-						clerkOrgId: testClerkOrgId(ORG),
-						name,
-						normalizedName: name,
-						isActive: true,
-						createdAt: 1,
-						...extra,
-					}),
-				);
-			let ids: string[];
-			if (kind === "no row") {
-				const gone = await add({}, "gone");
-				await w.t.run((ctx) => ctx.db.delete(gone));
-				ids = [gone];
-			} else if (kind === "inactive") {
-				ids = [await add({ isActive: false }, "off")];
-			} else if (kind === "no clerkOrgId") {
-				ids = [await add({ clerkOrgId: undefined }, "loose")];
-			} else if (kind === "duplicate") {
-				ids = [cy, cy];
-			} else {
-				ids = [];
-				for (let i = 0; i < 21; i++) ids.push(await add({}, `agent-${i}`));
-			}
-			await expect(set(w, ids)).rejects.toThrow("INVALID_CANCEL_COORDINATORS");
-			expect(await stored(w)).toEqual([[cy]]);
-		},
-	);
+	test.each([
+		"no row",
+		"inactive",
+		"no clerkOrgId",
+		"duplicate",
+		"more than 20",
+	])("D8: %s -> refused, nothing written", async (kind) => {
+		const w = await assigneeWorld();
+		const cy = w.ids[`${ORG}/cy`];
+		await set(w, [cy]);
+		const add = (extra: Record<string, unknown>, name: string) =>
+			w.t.run((ctx) =>
+				ctx.db.insert("agents", {
+					orgSlug: ORG,
+					clerkOrgId: testClerkOrgId(ORG),
+					name,
+					normalizedName: name,
+					isActive: true,
+					createdAt: 1,
+					...extra,
+				}),
+			);
+		let ids: string[];
+		if (kind === "no row") {
+			const gone = await add({}, "gone");
+			await w.t.run((ctx) => ctx.db.delete(gone));
+			ids = [gone];
+		} else if (kind === "inactive") {
+			ids = [await add({ isActive: false }, "off")];
+		} else if (kind === "no clerkOrgId") {
+			ids = [await add({ clerkOrgId: undefined }, "loose")];
+		} else if (kind === "duplicate") {
+			ids = [cy, cy];
+		} else {
+			ids = [];
+			for (let i = 0; i < 21; i++) ids.push(await add({}, `agent-${i}`));
+		}
+		await expect(set(w, ids)).rejects.toThrow("INVALID_CANCEL_COORDINATORS");
+		expect(await stored(w)).toEqual([[cy]]);
+	});
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
