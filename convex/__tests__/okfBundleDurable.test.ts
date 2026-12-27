@@ -182,7 +182,7 @@ describe("agent-engine 0.1.0-alpha.4 — the auth gate no longer blocks the call
 describe("okfBundleDurable — step function plumbing (real fixed-contract entry point)", () => {
 	async function seedProgress(
 		t: { run: ReturnType<typeof convexTest>["run"] },
-		opts: { orgId: string; jobId: string },
+		opts: { orgId: string; jobId: string; tenant?: string },
 	) {
 		return await t.run(async (ctx) => {
 			const now = NOW;
@@ -192,6 +192,7 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 				namespace,
 				type: "project",
 				content: "memory one",
+				clerkOrgId: testClerkOrgId(opts.orgId),
 				createdBy: "sigma",
 				relations: [],
 				isLatest: true,
@@ -202,6 +203,7 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 				namespace,
 				type: "project",
 				content: "memory two",
+				clerkOrgId: testClerkOrgId(opts.orgId),
 				createdBy: "sigma",
 				relations: [],
 				isLatest: true,
@@ -233,7 +235,8 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 
 			return await ctx.db.insert("okfDurableExportProgress", {
 				jobId: opts.jobId,
-				orgId: opts.orgId,
+				// The job's tenant is what the start door stores: the org ID.
+				orgId: opts.tenant ?? opts.orgId,
 				namespace,
 				memoriesCursor: null,
 				memoriesDone: false,
@@ -255,12 +258,14 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 	test("a long export runs across MULTIPLE steps — the step ran once per index, progress persists between steps", async () => {
 		const t = withAgentEngine(convexTest(schema, modules));
 		const jobId = "job-multi-step-1";
-		await seedProgress(t, { orgId: "acme", jobId });
+		const tenant = testClerkOrgId("acme");
+		await seedOrgMapping(t, "acme");
+		await seedProgress(t, { orgId: "acme", jobId, tenant });
 
 		// Step 0: consumes the memories page (2 rows, well under
 		// BUNDLE_PAGE_SIZE=256, so isDone=true after one page).
 		await t.mutation(internalAny.okfBundleDurable._exportOkfBundleStepInternal, {
-			orgId: "acme",
+			orgId: tenant,
 			jobId,
 			stepIndex: 0,
 		});
@@ -268,7 +273,7 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 			ctx.db
 				.query("okfDurableExportProgress")
 				.withIndex("by_orgId_jobId", (q) =>
-					q.eq("orgId", "acme").eq("jobId", jobId),
+					q.eq("orgId", tenant).eq("jobId", jobId),
 				)
 				.unique(),
 		);
@@ -278,19 +283,19 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 
 		// Step 1: briefing notes page.
 		await t.mutation(internalAny.okfBundleDurable._exportOkfBundleStepInternal, {
-			orgId: "acme",
+			orgId: tenant,
 			jobId,
 			stepIndex: 1,
 		});
 		// Step 2: tasks page.
 		await t.mutation(internalAny.okfBundleDurable._exportOkfBundleStepInternal, {
-			orgId: "acme",
+			orgId: tenant,
 			jobId,
 			stepIndex: 2,
 		});
 		// Step 3: final "assemble" step (all three families now done).
 		await t.mutation(internalAny.okfBundleDurable._exportOkfBundleStepInternal, {
-			orgId: "acme",
+			orgId: tenant,
 			jobId,
 			stepIndex: 3,
 		});
@@ -299,7 +304,7 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 			ctx.db
 				.query("okfDurableExportProgress")
 				.withIndex("by_orgId_jobId", (q) =>
-					q.eq("orgId", "acme").eq("jobId", jobId),
+					q.eq("orgId", tenant).eq("jobId", jobId),
 				)
 				.unique(),
 		);
@@ -313,7 +318,7 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 			ctx.db
 				.query("okfDurableExportEntries")
 				.withIndex("by_org_job", (q) =>
-					q.eq("orgId", "acme").eq("jobId", jobId),
+					q.eq("orgId", tenant).eq("jobId", jobId),
 				)
 				.collect(),
 		);
@@ -367,11 +372,13 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 	test("over-provisioned totalSteps: a step called after the job is already assembled fails deterministically every time — the precondition the engine's maxAttemptsPerStep abandonment relies on", async () => {
 		const t = withAgentEngine(convexTest(schema, modules));
 		const jobId = "job-overprovisioned";
-		await seedProgress(t, { orgId: "acme2", jobId });
+		const tenant = testClerkOrgId("acme2");
+		await seedOrgMapping(t, "acme2");
+		await seedProgress(t, { orgId: "acme2", jobId, tenant });
 
 		for (let i = 0; i < 4; i++) {
 			await t.mutation(internalAny.okfBundleDurable._exportOkfBundleStepInternal, {
-				orgId: "acme2",
+				orgId: tenant,
 				jobId,
 				stepIndex: i,
 			});
@@ -380,7 +387,7 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 			ctx.db
 				.query("okfDurableExportProgress")
 				.withIndex("by_orgId_jobId", (q) =>
-					q.eq("orgId", "acme2").eq("jobId", jobId),
+					q.eq("orgId", tenant).eq("jobId", jobId),
 				)
 				.unique(),
 		);
@@ -393,7 +400,7 @@ describe("okfBundleDurable — step function plumbing (real fixed-contract entry
 		for (let attempt = 0; attempt < 3; attempt++) {
 			await expect(
 				t.mutation(internalAny.okfBundleDurable._exportOkfBundleStepInternal, {
-					orgId: "acme2",
+					orgId: tenant,
 					jobId,
 					stepIndex: 4,
 				}),

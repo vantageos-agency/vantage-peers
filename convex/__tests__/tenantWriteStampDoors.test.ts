@@ -609,6 +609,7 @@ describe("webhook, cron and imports", () => {
 			});
 		const task = (namespace: string, contentHash: string) =>
 			t.mutation(internal.okfBundle._insertImportedTask, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace,
 				title: "t",
 				project: "p",
@@ -621,6 +622,7 @@ describe("webhook, cron and imports", () => {
 			});
 		const briefing = (namespace: string, contentHash: string) =>
 			t.mutation(internal.okfBundle._insertImportedBriefing, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace,
 				title: "t",
 				topic: "x",

@@ -110,6 +110,21 @@
 //   mappingNewerThanRow  the mapping was created after the row (age check).
 // `resolvable + sum(refusals) = slugOnly`.
 //
+// PROOF BY ID (task k17bcdzxhf7v013dyb3y62x3t98mm0gn), `proof`: for memories, messages,
+// messageReceipts and diary (null on every other table), each unstamped row gets the
+// verdict of clientRowOrgStamp (`verdictOfUnstamped`, the function `run` writes from).
+//   provable  an ID names an organisation: `client` (an active client org: the target of
+//             this count is 0), `fleet`, `orgInactive`, `diaryClash` (a client org is
+//             proven and already holds an entry that day);
+//   unproven  no ID does: `conflict`, `parentNameOnly`, `personOnly`, `noEvidence`.
+//             `withClientAgentLabel` is the part of `total` carrying a label that a
+//             client org's agent holds (author label; a receipt's recipient; a diary's
+//             orchestrator; an `orchestrator/<label>` namespace). A label is not a
+//             proof: counted apart, never written.
+//   perOrg    the `provable.client` rows by organisation ID.
+// The provable and unproven buckets sum to the unstamped rows of the page. A diary clash
+// between two unstamped rows that fall on two pages is counted `client` on both.
+//
 // SHAPE. Internal, deployment-admin only (no per-caller check by design), cursor-paginated
 // and bounded: one page of ONE table per call. `table` is REQUIRED: Convex allows one
 // `paginate` per query, so a call over every table cannot run (it failed on prod); a call
@@ -134,6 +149,13 @@ import {
 	type Reason,
 	resolveSlugForRow,
 } from "./backfill_org_clerk_id";
+import {
+	isStampTable,
+	readerOf,
+	type StampTable,
+	type Verdict,
+	verdictOfUnstamped,
+} from "./clientRowOrgStamp";
 
 export const ID_COLUMN_CANDIDATES = ["clerkOrgId", "tenantOrgId"] as const;
 export const SLUG_COLUMN_CANDIDATES = [
@@ -474,6 +496,95 @@ export async function authorKindOf(
 	}
 }
 
+// ── proof by ID on the unstamped rows ────────────────────────────────────────
+
+const proofValidator = v.object({
+	provable: v.object({
+		client: v.number(),
+		fleet: v.number(),
+		orgInactive: v.number(),
+		diaryClash: v.number(),
+	}),
+	unproven: v.object({
+		total: v.number(),
+		conflict: v.number(),
+		parentNameOnly: v.number(),
+		personOnly: v.number(),
+		noEvidence: v.number(),
+		withClientAgentLabel: v.number(),
+	}),
+	perOrg: v.array(v.object({ orgId: v.string(), rows: v.number() })),
+});
+
+/** The label columns that suggest whose an unstamped row is. None of them proves it. */
+async function labelsOf(
+	db: DatabaseReader,
+	table: StampTable,
+	row: Row,
+): Promise<unknown[]> {
+	switch (table) {
+		case "memories": {
+			const [root, segment] =
+				typeof row.namespace === "string" ? row.namespace.split("/") : [];
+			return [row.createdBy, root === "orchestrator" ? segment : undefined];
+		}
+		case "messages":
+			return [row.from];
+		case "messageReceipts": {
+			const parent =
+				typeof row.messageId === "string"
+					? await db.get(row.messageId as Id<"messages">)
+					: null;
+			return [row.recipient, parent?.from];
+		}
+		case "diary":
+			return [row.createdBy, row.orchestrator];
+	}
+}
+
+/** True when some agent of a client organisation carries `value` as its name. */
+const isClientAgentLabel = (c: Classifier, value: string): boolean =>
+	c.labelKinds.get(normalizeOrchestratorId(value))?.has("client") ?? false;
+
+const emptyProof = () => ({
+	provable: { client: 0, fleet: 0, orgInactive: 0, diaryClash: 0 },
+	unproven: {
+		total: 0,
+		conflict: 0,
+		parentNameOnly: 0,
+		personOnly: 0,
+		noEvidence: 0,
+		withClientAgentLabel: 0,
+	},
+	perOrg: [] as { orgId: string; rows: number }[],
+});
+type Proof = ReturnType<typeof emptyProof>;
+
+/** Books one verdict. Returns true when no ID proves the row. */
+function bookVerdict(proof: Proof, verdict: Verdict): boolean {
+	switch (verdict.kind) {
+		case "stamp": {
+			proof.provable.client++;
+			const known = proof.perOrg.find((o) => o.orgId === verdict.orgId);
+			if (known) known.rows++;
+			else proof.perOrg.push({ orgId: verdict.orgId, rows: 1 });
+			return false;
+		}
+		case "fleet":
+		case "orgInactive":
+		case "diaryClash":
+			proof.provable[verdict.kind]++;
+			return false;
+		case "conflict":
+		case "parentNameOnly":
+		case "personOnly":
+		case "noEvidence":
+			proof.unproven[verdict.kind]++;
+			proof.unproven.total++;
+			return true;
+	}
+}
+
 // ── the count ────────────────────────────────────────────────────────────────
 
 const DEFAULT_PAGE_SIZE = 100;
@@ -500,6 +611,7 @@ const entryValidator = v.object({
 		unknown: v.number(),
 	}),
 	resolvable: v.number(),
+	proof: v.union(proofValidator, v.null()),
 	refusals: v.object({
 		orgUnmapped: v.number(),
 		ambiguousMapping: v.number(),
@@ -566,11 +678,24 @@ export const count = internalQuery({
 		const page = await ctx.db
 			.query(table as never)
 			.paginate({ cursor: args.cursor ?? null, numItems: limit });
-		let classifier: Classifier | undefined;
 		let stamped = 0;
 		let slugOnly = 0;
 		let resolvable = 0;
 		const unstamped = { fleet: 0, client: 0, unknown: 0 };
+		const proof = isStampTable(table) ? emptyProof() : null;
+		let classifier: Classifier | undefined;
+		// The operator org is the one the author split decides from (one decision per call).
+		const prover = isStampTable(table)
+			? await readerOf(
+					ctx.db,
+					"migrations/tenantOrgIdInvariant:count",
+					async () => {
+						classifier ??= await buildClassifier(ctx.db, mappingRows);
+						return classifier.operatorId;
+					},
+				)
+			: null;
+		const taken = new Set<string>();
 		// Record<Reason, number>: a new resolver reason is a compile error until counted here.
 		const refusals: Record<Reason, number> = {
 			orgUnmapped: 0,
@@ -589,6 +714,26 @@ export const count = internalQuery({
 			}
 			const slug = slugField === null ? undefined : row[slugField];
 			if (typeof slug !== "string" || slug === "") {
+				if (proof !== null && prover !== null && isStampTable(table)) {
+					const verdict = await verdictOfUnstamped(
+						prover,
+						table,
+						row as never,
+						taken,
+					);
+					if (bookVerdict(proof, verdict)) {
+						const labels = (await labelsOf(ctx.db, table, row)).filter(
+							(l): l is string => typeof l === "string" && l !== "",
+						);
+						if (labels.length > 0) {
+							classifier ??= await buildClassifier(ctx.db, mappingRows);
+							const c = classifier;
+							if (labels.some((l) => isClientAgentLabel(c, l))) {
+								proof.unproven.withClientAgentLabel++;
+							}
+						}
+					}
+				}
 				if (!hasAuthorCandidate(table, row)) {
 					unstamped.unknown++;
 					continue;
@@ -620,6 +765,7 @@ export const count = internalQuery({
 					slugOnly,
 					unstamped,
 					resolvable,
+					proof,
 					refusals,
 					done: page.isDone,
 					cursor: page.isDone ? null : page.continueCursor,

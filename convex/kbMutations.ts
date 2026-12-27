@@ -40,7 +40,13 @@ import {
 	requireTenantNamespace,
 	withOrgScope,
 } from "./lib/auth";
-import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
+import {
+	memoryVisibleToScope,
+	operatorReadsRowWithoutOrg,
+	rowReaderValidator,
+	stampOfNamespace,
+	teamLabelOfNamespace,
+} from "./lib/memoryTenant";
 import { lookupOrgMapping } from "./lib/authOrgMapping";
 import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import {
@@ -248,6 +254,8 @@ export const getStorageOwner = internalQuery({
 export const listChunkIdsForDoc = internalQuery({
 	args: {
 		namespace: v.string(),
+		// Who is re-ingesting: only the chunks it may act on are listed.
+		reader: rowReaderValidator,
 	},
 	returns: v.array(v.id("memories")),
 	handler: async (ctx, args) => {
@@ -257,7 +265,9 @@ export const listChunkIdsForDoc = internalQuery({
 				q.eq("namespace", args.namespace).eq("isLatest", true),
 			)
 			.collect();
-		return rows.map((r) => r._id);
+		return rows
+			.filter((row) => memoryVisibleToScope(args.reader, row))
+			.map((r) => r._id);
 	},
 });
 
@@ -293,19 +303,26 @@ async function scheduleRagRetire(
 // whose row is gone or isLatest=false: the RAG filters are OR'd and cannot do it
 // (see "RETIRED ENTRIES" there). Reads only the rows named, by ID; it is internal
 // and is handed keys of entries already found inside a namespace the caller was
-// authorised for. A key that is not a memories ID is not live.
+// authorised for. A key that is not a memories ID is not live. A row the caller
+// may not read (memoryVisibleToScope) is not returned either.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const latestMemoryIds = internalQuery({
-	args: { ids: v.array(v.string()) },
+	args: { ids: v.array(v.string()), reader: rowReaderValidator },
 	returns: v.array(v.string()),
 	handler: async (ctx, args) => {
 		const live: string[] = [];
+		const operatorRead = await operatorReadsRowWithoutOrg(ctx.db, args.reader);
 		for (const raw of args.ids) {
 			const id = ctx.db.normalizeId("memories", raw);
 			if (id === null) continue;
 			const row = await ctx.db.get(id);
-			if (row !== null && row.isLatest) live.push(raw);
+			if (
+				row?.isLatest &&
+				(memoryVisibleToScope(args.reader, row) || operatorRead(row))
+			) {
+				live.push(raw);
+			}
 		}
 		return live;
 	},
@@ -742,15 +759,19 @@ export const claimUpload = mutation({
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Chunks marked per transaction by `markDocSoftDeleted` (R-31). A marked chunk
- * leaves the `(namespace, isLatest=true)` range, so each batch reads the next
- * unmarked chunks and no cursor is needed.
+ * Chunks examined per transaction by `markDocSoftDeleted` (R-31). A chunk the
+ * caller may not mark stays in the `(namespace, isLatest=true)` range, so each
+ * batch starts after the last row the previous one examined.
  */
 export const MARK_DOC_BATCH_SIZE = 200;
 
 export const markDocSoftDeleted = internalMutation({
 	args: {
 		namespace: v.string(),
+		// Who is deleting: only the rows it may act on are marked.
+		reader: rowReaderValidator,
+		// `_creationTime` of the last row the previous batch examined.
+		after: v.optional(v.number()),
 	},
 	returns: v.number(),
 	handler: async (ctx, args) => {
@@ -758,10 +779,14 @@ export const markDocSoftDeleted = internalMutation({
 		const rows = await ctx.db
 			.query("memories")
 			.withIndex("by_namespace", (q) =>
-				q.eq("namespace", args.namespace).eq("isLatest", true),
+				q
+					.eq("namespace", args.namespace)
+					.eq("isLatest", true)
+					.gt("_creationTime", args.after ?? 0),
 			)
 			.take(MARK_DOC_BATCH_SIZE);
-		for (const row of rows) {
+		const mine = rows.filter((row) => memoryVisibleToScope(args.reader, row));
+		for (const row of mine) {
 			await ctx.db.patch(row._id, { isLatest: false, updatedAt: now });
 			await scheduleRagRetire(ctx, row);
 		}
@@ -771,9 +796,11 @@ export const markDocSoftDeleted = internalMutation({
 		if (rows.length === MARK_DOC_BATCH_SIZE) {
 			await ctx.scheduler.runAfter(0, internal.kbMutations.markDocSoftDeleted, {
 				namespace: args.namespace,
+				reader: args.reader,
+				after: rows[rows.length - 1]._creationTime,
 			});
 		}
-		return rows.length;
+		return mine.length;
 	},
 });
 

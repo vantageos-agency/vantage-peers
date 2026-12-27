@@ -154,6 +154,7 @@ export default defineSchema({
 			"namespace",
 			"isLatest",
 			"contentHash",
+			"clerkOrgId",
 		]),
 
 	// ── profiles ────────────────────────────────────────────────────────────────

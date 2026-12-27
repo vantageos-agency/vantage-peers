@@ -10,8 +10,12 @@
 //   no resolved org       -> nothing.
 
 import { hasFleetRead, sameOrg } from "@vantageos/cloud-identity";
-import { ConvexError } from "convex/values";
-import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { ConvexError, v } from "convex/values";
+import type {
+	DatabaseReader,
+	MutationCtx,
+	QueryCtx,
+} from "../_generated/server";
 import type { OrgScope } from "./auth";
 import { lookupOrgMapping } from "./authOrgMapping";
 import { memberActorOf } from "./humanActor";
@@ -30,6 +34,40 @@ export function teamLabelOfNamespace(namespace: string): string | null {
 }
 
 /**
+ * The part of a resolved scope a per-row rule reads, as an action hands it to an
+ * internal function. Built from the VERIFIED principal only (`rowReaderOf`);
+ * no public door declares it.
+ */
+export const rowReaderValidator = v.object({
+	isMaster: v.boolean(),
+	fleetWide: v.boolean(),
+	masterSource: v.optional(
+		v.union(
+			v.literal("service-account"),
+			v.literal("internal"),
+			v.literal("operator-admin"),
+		),
+	),
+	orgClerkId: v.optional(v.string()),
+});
+
+export type RowReader = Pick<
+	OrgScope,
+	"isMaster" | "fleetWide" | "masterSource" | "orgClerkId"
+>;
+
+export function rowReaderOf(scope: RowReader): RowReader {
+	return {
+		isMaster: scope.isMaster,
+		fleetWide: scope.fleetWide,
+		...(scope.masterSource === undefined
+			? {}
+			: { masterSource: scope.masterSource }),
+		...(scope.orgClerkId === undefined ? {} : { orgClerkId: scope.orgClerkId }),
+	};
+}
+
+/**
  * May this scope see / act on this memory row? The org compare is the package's
  * `sameOrg`, by org ID only: a label match never grants, and a row or scope
  * without an ID never matches.
@@ -45,6 +83,22 @@ export function memoryVisibleToScope(
 ): boolean {
 	if (hasFleetRead(scope)) return true;
 	return sameOrg({ id: row.clerkOrgId }, { id: scope.orgClerkId });
+}
+
+/**
+ * The operator organisation's own callers keep their read of a row with no
+ * organisation ID, at the search, bundle and profile doors (ruling D3). The
+ * operator is decided by ID; a row carrying any ID is left to its table's rule.
+ */
+export async function operatorReadsRowWithoutOrg(
+	db: DatabaseReader,
+	reader: RowReader,
+): Promise<(row: { clerkOrgId?: string }) => boolean> {
+	const isOperator = sameOrg(
+		{ id: reader.orgClerkId },
+		{ id: await operatorClerkOrgId(db) },
+	);
+	return (row) => isOperator && row.clerkOrgId === undefined;
 }
 
 /**
