@@ -287,7 +287,11 @@ describe("backfill knows the [Deploy?] merged-PR reminder title", () => {
 
 	test.each([
 		["same title, named agent creator", DEPLOY_REMINDER_TITLES[0], "omega"],
-		["words not at the start", `Follow-up: ${DEPLOY_REMINDER_TITLES[0]}`, "system"],
+		[
+			"words not at the start",
+			`Follow-up: ${DEPLOY_REMINDER_TITLES[0]}`,
+			"system",
+		],
 		["older [Deploy] shape", OLD_DEPLOY_TITLE, "system"],
 	])("D2: unchanged, %s", async (_case, title, createdBy) => {
 		const t = await seed();
