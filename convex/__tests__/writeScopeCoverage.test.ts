@@ -68,8 +68,14 @@ function coverageProblems(
 			problems.push(`${table}: test file ${entry.file} does not exist`);
 			continue;
 		}
+		const masterOnly = "masterOnly" in entry;
+		if (masterOnly && entry.masterOnly.trim().length < 15) {
+			problems.push(`${table}: masterOnly reason is under 15 characters`);
+		}
 		for (const pole of POLES) {
-			const title = (entry.poles as PoleTitles)[pole];
+			// A master-only door has no scoped writer, so there is no W1 to pin.
+			if (masterOnly && pole === "W1") continue;
+			const title = (entry.poles as Partial<PoleTitles>)[pole];
 			if (typeof title !== "string" || !title.includes(POLE_TAG[pole])) {
 				problems.push(
 					`${table}: ${pole} title must contain the tag "${POLE_TAG[pole]}"`,
@@ -78,13 +84,13 @@ function coverageProblems(
 			}
 			const quoted = [`"${title}"`, `'${title}'`, `\`${title}\``];
 			const declared = new RegExp(
-				`\\b(?:test|it)(?:\\.\\w+)*\\(\\s*(?:${quoted
+				`(?<![\\w.])(?:test|it)\\(\\s*(?:${quoted
 					.map((q) => q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
 					.join("|")})`,
 			);
 			if (!declared.test(text)) {
 				problems.push(
-					`${table}: ${pole} title "${title}" is not a test() title in ${entry.file}`,
+					`${table}: ${pole} title "${title}" is not a running test() title in ${entry.file}`,
 				);
 			}
 		}
@@ -137,14 +143,14 @@ describe("write-scope coverage manifest", () => {
 			W3: "W3 refuse a",
 			W4: "W4 master a",
 		};
-		const file = `test("W1 derives a", () => {}); test("W2 foreign a", () => {}); test("W4 master a", () => {});`;
+		const file = `test("W1 derives a", () => {}); test("W2 foreign a", () => {}); test("W4 master a", () => {}); test.skip("W3 refuse a", () => {});`;
 		const { problems } = coverageProblems(
 			["alpha", "beta"],
 			{ alpha: { file: "x.test.ts", poles: titles }, ghost: { exempt: "x" } },
 			() => file,
 		);
 		expect(problems).toEqual([
-			'alpha: W3 title "W3 refuse a" is not a test() title in x.test.ts',
+			'alpha: W3 title "W3 refuse a" is not a running test() title in x.test.ts',
 			"beta: tenant-scoped table has no write-scope coverage entry",
 			"ghost: manifest entry names a table that is not tenant-scoped in schema.ts (stale)",
 		]);
