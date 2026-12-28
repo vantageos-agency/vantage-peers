@@ -380,6 +380,29 @@ describe("a fleet station's proven agent is stored as the author ID", () => {
 			}
 		});
 
+		test("diary: an entry the station writes for a client is not erasable by it; its own is", async () => {
+			const eraseDiary = (rowId: string) =>
+				service().mutation(api.erase.eraseRow, {
+					table: "diary",
+					rowId,
+					...proof("sigma"),
+				} as never);
+			const client = await writeDiary({
+				...proof("sigma"),
+				orchestrator: ALICE,
+				verifiedOrg: { orgSlug: A },
+			});
+			const before = await rowOf("diary", client);
+			expect(before?.clerkOrgId).toBe(testClerkOrgId(A));
+			expect(before?.createdById).toBe(fleet.sigma);
+			expect(await code(eraseDiary(client))).toBe("RBAC_DENIED");
+			expect(await rowOf("diary", client)).toEqual(before);
+
+			const own = await writeDiary(proof("sigma"));
+			expect(await code(eraseDiary(own))).toBe("SERVED");
+			expect(await rowOf("diary", own)).toBeNull();
+		});
+
 		test("control: the same station erases its own fleet row", async () => {
 			const id = await storeMemory(proof("sigma"));
 			expect(await code(erase(id))).toBe("SERVED");
