@@ -32,8 +32,8 @@ import {
 } from "../../tests/lib/readDoorsOfFourTables";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import schema from "../schema";
 import { packTarball } from "../okfBundleNode";
+import schema from "../schema";
 import { __setRagSearcherForTests } from "../search";
 
 const modules = Object.fromEntries(
@@ -343,16 +343,20 @@ const CASES: Record<string, Case> = {
 		expected: all("READ/own", "READ/own", "absent/own", "absent/-"),
 	},
 	"diary:listByDateRange": {
-		call: q(api.diary.listByDateRange, () => range),
+		call: q(api.diary.listByDateRange, (w, who) => ({
+			...range,
+			...fleetActorOf(w, who),
+		})),
 		expected: all("READ/own", "READ/own", "absent/own", "absent/-"),
 	},
 	"episodes:getCriticalInsights": {
-		call: q(api.episodes.getCriticalInsights, () => ({})),
+		call: q(api.episodes.getCriticalInsights, (w, who) => fleetActorOf(w, who)),
 		expected: all("READ/own", "READ/own", "absent/own", "absent/-"),
 	},
 	"episodes:listEpisodes": {
 		call: q(api.episodes.listEpisodes, (w, who) => ({
 			namespace: teamNs,
+			...fleetActorOf(w, who),
 			...(who === "agent"
 				? { verifiedActor: actorOf(w, who).verifiedActor }
 				: {}),
@@ -383,8 +387,9 @@ const CASES: Record<string, Case> = {
 		expected: all("READ/own", "READ/own", "absent/own", "absent/-"),
 	},
 	"memoriesScoped:listMemoriesScoped": {
-		call: q(api.memoriesScoped.listMemoriesScoped, () => ({
+		call: q(api.memoriesScoped.listMemoriesScoped, (w, who) => ({
 			namespace: teamNs,
+			...fleetActorOf(w, who),
 		})),
 		expected: all("READ/own", "READ/own", "absent/own", "refused/-"),
 	},
@@ -436,11 +441,14 @@ const CASES: Record<string, Case> = {
 		expected: all("READ/own", "READ/own", "refused/own", "refused/-"),
 	},
 	"messages:listByChannel": {
-		call: q(api.messages.listByChannel, () => ({})),
+		call: q(api.messages.listByChannel, (w, who) => fleetActorOf(w, who)),
 		expected: all("READ/own", "READ/own", "absent/own", "absent/-"),
 	},
 	"messages:listByChannelPaginated": {
-		call: q(api.messages.listByChannelPaginated, () => page),
+		call: q(api.messages.listByChannelPaginated, (w, who) => ({
+			...page,
+			...fleetActorOf(w, who),
+		})),
 		expected: all("READ/own", "READ/own", "absent/own", "absent/-"),
 	},
 	"messages:listMessages": {
@@ -654,9 +662,7 @@ describe("rows with no organisation are read by no client organisation", () => {
 					? "refused"
 					: `${orphan ? "READ" : "absent"}/${own === true ? "own" : "-"}`;
 		}
-		expect(got).toEqual(
-			all("READ/own", "refused", "absent/own", "refused"),
-		);
+		expect(got).toEqual(all("READ/own", "refused", "absent/own", "refused"));
 	});
 
 	test("every public door that reaches the four tables has a case or a reason", () => {
@@ -691,6 +697,38 @@ describe("rows with no organisation are read by no client organisation", () => {
 			expect(got).toEqual(door.expected);
 		});
 	}
+
+	// The fleet cases above carry the operator agent proof. Without any agent or
+	// organisation proof the same service account is refused at these doors.
+	test.each([
+		["diary:listByDateRange", api.diary.listByDateRange, range],
+		["episodes:getCriticalInsights", api.episodes.getCriticalInsights, {}],
+		["episodes:listEpisodes", api.episodes.listEpisodes, { namespace: teamNs }],
+		["messages:listByChannel", api.messages.listByChannel, {}],
+		[
+			"messages:listByChannelPaginated",
+			api.messages.listByChannelPaginated,
+			page,
+		],
+		[
+			"memoriesScoped:listMemoriesScoped",
+			api.memoriesScoped.listMemoriesScoped,
+			{ namespace: teamNs },
+		],
+	])("%s refuses the claimless fleet call", async (door, ref, args) => {
+		const w = await world();
+		const error = await clientOf(w, "master")
+			.query(ref as Ref, args)
+			.then(
+				() => null,
+				(e: unknown) => e,
+			);
+		const text = String((error as { data?: unknown } | null)?.data);
+		expect(text).toContain("RBAC_DENIED");
+		expect(text).toContain(
+			`"reason":"claimless-service-account","door":"${door}"`,
+		);
+	});
 
 	test("every door serves A's own row to A, so its silence about the orphan means something", () => {
 		const silent = Object.entries(CASES)
@@ -1011,7 +1049,11 @@ describe("a second ingest of a document retires only the caller's chunks", () =>
 				(c) => rows.find((r) => r.namespace === docNs && r.content === c)?._id,
 			);
 		});
-		await ingest(clientOf(w, who), w, who === "agent" ? { __actingOrg: A.id } : {});
+		await ingest(
+			clientOf(w, who),
+			w,
+			who === "agent" ? { __actingOrg: A.id } : {},
+		);
 		return await w.t.run(async (ctx) => {
 			const live = async (id: Id<"memories"> | undefined) =>
 				id === undefined ? undefined : (await ctx.db.get(id))?.isLatest;
@@ -1195,14 +1237,17 @@ describe("the import takes as a duplicate only a row the importer may read", () 
 			for (let i = 0; i < 300; i++) await add(i % 2 === 0 ? undefined : B.id);
 			return await add(A.id);
 		});
-		const replay = await w.t.mutation(internal.okfBundle._insertImportedMemory, {
-			namespace: teamNs,
-			type: "reference",
-			content: "DEEP",
-			createdBy: AGENT,
-			contentHash: hash,
-			now: 1,
-		});
+		const replay = await w.t.mutation(
+			internal.okfBundle._insertImportedMemory,
+			{
+				namespace: teamNs,
+				type: "reference",
+				content: "DEEP",
+				createdBy: AGENT,
+				contentHash: hash,
+				now: 1,
+			},
+		);
 		expect(replay).toBe(own);
 		expect((await importAs(w, "admin", "DEEP")).imported.memories).toBe(0);
 	});
