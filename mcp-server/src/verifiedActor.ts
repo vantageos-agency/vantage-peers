@@ -152,6 +152,9 @@ export const MASTER_UNNARROWED_DOORS: ReadonlySet<string> = new Set([
  */
 export const MASTER_ACTOR_CLAIM_DOORS: ReadonlySet<string> = new Set([
 	"tasks:nextForAssignee",
+	// Contract 46: the URL-only upload door (generate_upload_url without sha256).
+	// Pinned in test/upload-url-claim.test.ts.
+	"kbMutations:generateUploadUrl",
 	// Contract 30 (PR #1764): both tool-usage reads admit an operator-org verifiedActor.
 	// Pinned in test/tool-usage-claim.test.ts.
 	"toolUsage:getToolUsage",
