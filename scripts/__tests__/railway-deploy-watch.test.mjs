@@ -238,6 +238,16 @@ describe("REFUSE — exit 2, never 0", () => {
 		});
 		expect(r.exitCode).toBe(2);
 	});
+	it("a malformed token refuses without being quoted in the report", async () => {
+		const r = await runWatch({
+			env: { RAILWAY_API_TOKEN: "fake-token-value\nx" },
+			// The real fetch builds the headers first, and its error quotes the value.
+			fetchImpl: async (_url, init) => new Headers(init.headers),
+		});
+		expect(r.exitCode).toBe(2);
+		expect(r.report).toContain("unreachable (TypeError)");
+		expect(r.report).not.toContain("fake-token");
+	});
 });
 
 const lineOf = (report, name) =>
@@ -269,7 +279,7 @@ describe("deployed but not answering", () => {
 		it(`${label} on every try -> RED, named, exit 1`, async () => {
 			const r = await run(withSvc(n, patch));
 			expect(r.exitCode).toBe(1);
-			expect(r.red).toEqual([n]);
+			expect(r.services.filter((s) => s.verdict === "RED").map((s) => s.name)).toEqual([n]);
 			const line = lineOf(r.report, n);
 			expect(line).toMatch(/^RED /);
 			expect(line).toContain(`deployed but not answering (${why})`);

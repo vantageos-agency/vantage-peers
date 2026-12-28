@@ -127,7 +127,7 @@ export function parseServices(body) {
 				throw new Refusal("Railway GraphQL API", "unreadable service");
 			}
 			const instances = edges(svc.serviceInstances, "service.serviceInstances");
-			for (const inst of instances) {
+			for (const [i, inst] of instances.entries()) {
 				if (!isObj(inst))
 					throw new Refusal("Railway GraphQL API", "unreadable instance");
 				const dep = inst.latestDeployment;
@@ -145,6 +145,7 @@ export function parseServices(body) {
 					.map((d) => d?.domain)
 					.filter((d) => typeof d === "string" && d.length > 0);
 				out.push({
+					key: `${svc.id ?? `${project.name}/${svc.name}`}:${inst.environmentId ?? i}`,
 					name: svc.name,
 					project: project.name,
 					id: dep?.id,
@@ -199,6 +200,14 @@ export function buildReport(entries) {
 	return { exitCode: 0, report: lines.join("\n") };
 }
 
+/**
+ * What an error is, never what it says: the text of a rejected header quotes the
+ * header, credential included.
+ */
+export function errorKind(err) {
+	return err?.cause?.code ?? err?.code ?? err?.name ?? "unknown error";
+}
+
 async function callApi(fetchImpl, token) {
 	let res;
 	try {
@@ -211,10 +220,7 @@ async function callApi(fetchImpl, token) {
 			body: JSON.stringify({ query: QUERY }),
 		});
 	} catch (err) {
-		throw new Refusal(
-			"Railway GraphQL API",
-			`unreachable (${err?.message ?? err})`,
-		);
+		throw new Refusal("Railway GraphQL API", `unreachable (${errorKind(err)})`);
 	}
 	if (res.status !== 200) {
 		throw new Refusal(
@@ -306,6 +312,7 @@ const commitsOf = (deployments) =>
 
 async function judge(fetchImpl, svc, sleep) {
 	const base = {
+		key: svc.key,
 		name: svc.name,
 		status: svc.status,
 		createdAt: svc.createdAt,
@@ -339,8 +346,8 @@ async function judge(fetchImpl, svc, sleep) {
 }
 
 /**
- * Whole run without process IO. Returns { exitCode, report, red }: red is the
- * names of the RED services.
+ * Whole run without process IO. Returns { exitCode, report, services }: services
+ * lists { key, name, verdict }, key being unique per service and environment.
  * `notify(body)` is injected; called on exit 1 or 2 when notifyEnabled.
  */
 export async function runWatch({
@@ -352,23 +359,23 @@ export async function runWatch({
 }) {
 	let exitCode;
 	let report;
-	let red = [];
+	let services = [];
 	try {
 		const token = env?.RAILWAY_API_TOKEN;
 		if (!token)
 			throw new Refusal("RAILWAY_API_TOKEN", "missing from the environment");
 		const body = await callApi(fetchImpl, token);
-		const services = parseServices(body);
-		if (services.length === 0) {
+		const parsed = parseServices(body);
+		if (parsed.length === 0) {
 			throw new Refusal(
 				"Railway GraphQL API",
 				"zero services derived (wrong token scope or empty account?)",
 			);
 		}
 		const entries = await Promise.all(
-			services.map((s) => judge(fetchImpl, s, sleep)),
+			parsed.map((s) => judge(fetchImpl, s, sleep)),
 		);
-		red = entries.filter((e) => e.verdict === "RED").map((e) => e.name);
+		services = entries.map(({ key, name, verdict }) => ({ key, name, verdict }));
 		({ exitCode, report } = buildReport(entries));
 	} catch (err) {
 		if (!(err instanceof Refusal)) throw err;
@@ -378,7 +385,7 @@ export async function runWatch({
 	if (notifyEnabled && notify && exitCode !== 0) {
 		await notify(`railway-deploy-watch exit ${exitCode}\n${report}`);
 	}
-	return { exitCode, report, red };
+	return { exitCode, report, services };
 }
 
 function cliNotify(body) {
@@ -406,7 +413,7 @@ async function main() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	main().catch((err) => {
 		console.error(
-			`REFUSING TO JUDGE — instrument failed: script (${err?.message ?? err})`,
+			`REFUSING TO JUDGE — instrument failed: script (${errorKind(err)})`,
 		);
 		process.exit(2);
 	});
