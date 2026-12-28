@@ -185,6 +185,7 @@ import type * as migrations_migrationRuns from "../migrations/migrationRuns.js";
 import type * as migrations_moveRepoMappingToOrg from "../migrations/moveRepoMappingToOrg.js";
 import type * as migrations_oauthOrphanTokens from "../migrations/oauthOrphanTokens.js";
 import type * as migrations_offloadNoteBody from "../migrations/offloadNoteBody.js";
+import type * as migrations_orphanOrgStamp from "../migrations/orphanOrgStamp.js";
 import type * as migrations_parkBacklogTodos from "../migrations/parkBacklogTodos.js";
 import type * as migrations_profileIdNormalisation from "../migrations/profileIdNormalisation.js";
 import type * as migrations_reindexMemoriesByPeriod from "../migrations/reindexMemoriesByPeriod.js";
@@ -418,6 +419,7 @@ declare const fullApi: ApiFromModules<{
   "migrations/moveRepoMappingToOrg": typeof migrations_moveRepoMappingToOrg;
   "migrations/oauthOrphanTokens": typeof migrations_oauthOrphanTokens;
   "migrations/offloadNoteBody": typeof migrations_offloadNoteBody;
+  "migrations/orphanOrgStamp": typeof migrations_orphanOrgStamp;
   "migrations/parkBacklogTodos": typeof migrations_parkBacklogTodos;
   "migrations/profileIdNormalisation": typeof migrations_profileIdNormalisation;
   "migrations/reindexMemoriesByPeriod": typeof migrations_reindexMemoriesByPeriod;
