@@ -236,6 +236,16 @@ async function decide(r: Reader, e: Evidence): Promise<Verdict> {
 		: { kind: "orgInactive" };
 }
 
+/** The verdict of one author ID alone (an agents row ID), on any table. */
+export async function verdictOfAuthorId(
+	r: Reader,
+	authorId: string,
+): Promise<Verdict> {
+	const e = noIds();
+	await addId(r, e, authorId);
+	return await decide(r, e);
+}
+
 async function messageEvidence(
 	r: Reader,
 	message: Doc<"messages">,
@@ -261,15 +271,23 @@ async function receiptVerdict(
 			: await messageEvidence(r, message),
 	);
 	if (verdict.kind !== "stamp") return verdict;
+	return (await isThirdOrgRecipient(r, receipt, verdict.orgId))
+		? { kind: "conflict" }
+		: verdict;
+}
+
+/** Is the receipt's recipient an agent of neither this organisation nor the operator's? */
+export async function isThirdOrgRecipient(
+	r: Reader,
+	receipt: Doc<"messageReceipts">,
+	orgId: string,
+): Promise<boolean> {
 	const recipientOrg = await orgOfAgent(r, receipt.recipientId);
-	if (
+	return (
 		recipientOrg !== undefined &&
-		!sameOrg({ id: recipientOrg }, { id: verdict.orgId }) &&
+		!sameOrg({ id: recipientOrg }, { id: orgId }) &&
 		!sameOrg({ id: recipientOrg }, { id: await r.operatorOrgId() })
-	) {
-		return { kind: "conflict" };
-	}
-	return verdict;
+	);
 }
 
 /** The one decision, on a row taken as unstamped. Shared by `run` and `revert`. */
@@ -329,12 +347,22 @@ export async function verdictOfUnstamped(
 	const verdict = await proofOf(r, table, row);
 	if (verdict.kind !== "stamp" || table !== "diary") return verdict;
 	const { date } = row as Doc<"diary">;
-	const slot = JSON.stringify([verdict.orgId, date]);
-	if (taken.has(slot) || (await diaryDayTaken(r.db, date, verdict.orgId))) {
-		return { kind: "diaryClash" };
-	}
+	return (await claimDiaryDay(r.db, date, verdict.orgId, taken))
+		? verdict
+		: { kind: "diaryClash" };
+}
+
+/** Takes the organisation's day for this page. False: it already has an entry. */
+export async function claimDiaryDay(
+	db: DatabaseReader,
+	date: string,
+	orgId: string,
+	taken: Set<string>,
+): Promise<boolean> {
+	const slot = JSON.stringify([orgId, date]);
+	if (taken.has(slot) || (await diaryDayTaken(db, date, orgId))) return false;
 	taken.add(slot);
-	return verdict;
+	return true;
 }
 
 async function writeStamp(

@@ -177,7 +177,9 @@ def http_get_json(url: str, headers: dict[str, str] | None = None) -> dict | Non
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return None
-        raise
+        # A refused or failing service (403, 429, 5xx) proves nothing either way:
+        # same outcome as unreachable, naming the status.
+        raise ConnectionError(f"HTTP {exc.code} {exc.reason}") from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise ConnectionError(str(exc)) from exc
 

@@ -47,6 +47,9 @@ run migrations/moveRepoMappingToOrg:run
 run migrations/moveRepoMappingToOrg:revert
 run migrations/clientRowOrgStamp:run
 run migrations/clientRowOrgStamp:revert
+run migrations/orphanOrgStamp:inventory
+run migrations/orphanOrgStamp:run
+run migrations/orphanOrgStamp:revert
 run oauth:revokePersonRefreshTokens
 run errorMonitor:listDeployments
 run errorMonitor:listMonitorHealth
