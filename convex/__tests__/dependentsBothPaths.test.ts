@@ -5,7 +5,7 @@
 // named tenant. Task k17bqmh6a4b6nw0rzab50tf98x8fyepa.
 
 import { ConvexError } from "convex/values";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { actingWith, seedOrgAgents } from "../../tests/lib/seedFleetAgents";
@@ -29,6 +29,14 @@ const CLIENT = testClerkOrgId(CLIENT_SLUG);
 const OTHER = testClerkOrgId("other-acme");
 
 type Stamp = { orgId?: string; clerkOrgId?: string };
+
+// unlink schedules the edge reconcile: each run drains it before it returns.
+beforeEach(() => {
+	vi.useFakeTimers();
+});
+afterEach(() => {
+	vi.useRealTimers();
+});
 
 async function seedWorld() {
 	const t = convexTest(schema, modules);
@@ -217,6 +225,7 @@ async function run(
 			.replaceAll(parent, "PARENT")
 			.replaceAll(child, "CHILD");
 	}
+	await w.t.finishAllScheduledFunctions(vi.runAllTimers);
 	const after = await w.t.run(async (ctx) => ({
 		parent: await ctx.db.get(parent),
 		child: await ctx.db.get(child),
