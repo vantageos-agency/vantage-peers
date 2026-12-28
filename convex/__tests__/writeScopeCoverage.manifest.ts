@@ -22,9 +22,7 @@
 //                    so no scoped write exists to derive a key (no W1). W2: a signed-in
 //                    member of an organisation is refused and nothing is written;
 //   { exempt }       a reason of 15+ characters: no public door writes the table, or it is
-//                    fleet-internal only. Never silently absent;
-//   { pending }      "k178wah61pt890dwj10xsesxj98dh9fb - <what is missing>": counted and
-//                    reported by the meta-test, does not fail it.
+//                    fleet-internal only. Never silently absent.
 
 export type PoleTitles = {
 	W1: string;
@@ -36,8 +34,7 @@ export type PoleTitles = {
 export type CoverageEntry =
 	| { file: string; poles: PoleTitles }
 	| { file: string; masterOnly: string; poles: Omit<PoleTitles, "W1"> }
-	| { exempt: string }
-	| { pending: string };
+	| { exempt: string };
 
 export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 	agentLinks: {

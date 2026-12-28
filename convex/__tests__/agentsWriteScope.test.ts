@@ -92,7 +92,11 @@ const rows = <N extends TableNames>(t: T, table: N) =>
 
 const ofOrg = async <N extends TableNames>(t: T, table: N, org: string) =>
 	(await rows(t, table)).filter((r) => {
-		const row = r as { orgSlug?: string; clerkOrgId?: string; toOrgId?: string };
+		const row = r as {
+			orgSlug?: string;
+			clerkOrgId?: string;
+			toOrgId?: string;
+		};
 		return (
 			row.orgSlug === org ||
 			row.clerkOrgId === testClerkOrgId(org) ||
@@ -120,7 +124,9 @@ async function expectNoCallerRefused<N extends TableNames>(
 	const before = await rows(w.t, table);
 	for (const call of calls(preOrg(w.t))) {
 		const msg = await refusal(call());
-		expect(msg).toContain("RBAC_DENIED: The credential carries no verified organisation.");
+		expect(msg).toContain(
+			"RBAC_DENIED: The credential carries no verified organisation.",
+		);
 		expect(msg).toContain("no-verified-organisation");
 	}
 	for (const call of calls(w.t)) {
@@ -135,7 +141,9 @@ async function expectNoCallerRefused<N extends TableNames>(
 describe("agents write scope", () => {
 	test("agents: W1 derives: registerAgent stores the caller's own orgSlug and clerkOrgId with no org argument", async () => {
 		const w = await world();
-		const id = await adminA(w.t).mutation(api.agents.registerAgent, { name: "new-one" });
+		const id = await adminA(w.t).mutation(api.agents.registerAgent, {
+			name: "new-one",
+		});
 		expect(await w.t.run((ctx) => ctx.db.get(id))).toMatchObject({
 			orgSlug: A,
 			clerkOrgId: testClerkOrgId(A),
@@ -155,12 +163,19 @@ describe("agents write scope", () => {
 			clerkOrgId: testClerkOrgId(A),
 		});
 		const calls = [
-			adminA(w.t).mutation(api.agents.setAgentAddress, { agentId: w.b1, address: "https://x" }),
+			adminA(w.t).mutation(api.agents.setAgentAddress, {
+				agentId: w.b1,
+				address: "https://x",
+			}),
 			adminA(w.t).mutation(api.agents.deactivateAgent, { agentId: w.b1 }),
 			adminA(w.t).mutation(api.agents.reactivateAgent, { agentId: w.b1 }),
-			adminA(w.t).mutation(api.agents.renameAgent, { agentId: w.b1, newName: "taken-over" }),
+			adminA(w.t).mutation(api.agents.renameAgent, {
+				agentId: w.b1,
+				newName: "taken-over",
+			}),
 		];
-		for (const call of calls) expect(await refusal(call)).toContain("RBAC_DENIED");
+		for (const call of calls)
+			expect(await refusal(call)).toContain("RBAC_DENIED");
 		// provisioning naming org-b's slug: its admin path is org-b's admin only.
 		expect(
 			await refusal(
@@ -178,11 +193,17 @@ describe("agents write scope", () => {
 	test("agents: W3 refuse: signed in with no organisation, or anonymous, no registry door writes", async () => {
 		const w = await world();
 		await expectNoCallerRefused(w, "agents", (c) => [
-			() => c.mutation(api.agents.registerAgent, { name: "new-one", orgSlug: A }),
-			() => c.mutation(api.agents.setAgentAddress, { agentId: w.a1, address: "https://x" }),
+			() =>
+				c.mutation(api.agents.registerAgent, { name: "new-one", orgSlug: A }),
+			() =>
+				c.mutation(api.agents.setAgentAddress, {
+					agentId: w.a1,
+					address: "https://x",
+				}),
 			() => c.mutation(api.agents.deactivateAgent, { agentId: w.a1 }),
 			() => c.mutation(api.agents.reactivateAgent, { agentId: w.a1 }),
-			() => c.mutation(api.agents.renameAgent, { agentId: w.a1, newName: "other" }),
+			() =>
+				c.mutation(api.agents.renameAgent, { agentId: w.a1, newName: "other" }),
 		]);
 	});
 
@@ -231,9 +252,18 @@ describe("agent_relations write scope", () => {
 		await linkB(w);
 		const before = await ofOrg(w.t, "agent_relations", B);
 		for (const call of [
-			adminA(w.t).mutation(api.agentRelations.linkChild, { parentAgentId: w.b1, childAgentId: w.b2 }),
-			adminA(w.t).mutation(api.agentRelations.linkChild, { parentAgentId: w.a1, childAgentId: w.b2 }),
-			adminA(w.t).mutation(api.agentRelations.unlinkChild, { parentAgentId: w.b1, childAgentId: w.b2 }),
+			adminA(w.t).mutation(api.agentRelations.linkChild, {
+				parentAgentId: w.b1,
+				childAgentId: w.b2,
+			}),
+			adminA(w.t).mutation(api.agentRelations.linkChild, {
+				parentAgentId: w.a1,
+				childAgentId: w.b2,
+			}),
+			adminA(w.t).mutation(api.agentRelations.unlinkChild, {
+				parentAgentId: w.b1,
+				childAgentId: w.b2,
+			}),
 		]) {
 			expect(await refusal(call)).toContain("RBAC_DENIED");
 		}
@@ -253,8 +283,16 @@ describe("agent_relations write scope", () => {
 		const w = await world();
 		await linkB(w);
 		await expectNoCallerRefused(w, "agent_relations", (c) => [
-			() => c.mutation(api.agentRelations.linkChild, { parentAgentId: w.a1, childAgentId: w.a2 }),
-			() => c.mutation(api.agentRelations.unlinkChild, { parentAgentId: w.b1, childAgentId: w.b2 }),
+			() =>
+				c.mutation(api.agentRelations.linkChild, {
+					parentAgentId: w.a1,
+					childAgentId: w.a2,
+				}),
+			() =>
+				c.mutation(api.agentRelations.unlinkChild, {
+					parentAgentId: w.b1,
+					childAgentId: w.b2,
+				}),
 		]);
 	});
 
@@ -263,8 +301,14 @@ describe("agent_relations write scope", () => {
 		await linkB(w);
 		const before = await rows(w.t, "agent_relations");
 		for (const call of [
-			service(w.t).mutation(api.agentRelations.linkChild, { parentAgentId: w.a1, childAgentId: w.a2 }),
-			service(w.t).mutation(api.agentRelations.unlinkChild, { parentAgentId: w.b1, childAgentId: w.b2 }),
+			service(w.t).mutation(api.agentRelations.linkChild, {
+				parentAgentId: w.a1,
+				childAgentId: w.a2,
+			}),
+			service(w.t).mutation(api.agentRelations.unlinkChild, {
+				parentAgentId: w.b1,
+				childAgentId: w.b2,
+			}),
 		]) {
 			expect(await refusal(call)).toContain("RBAC_DENIED");
 		}
@@ -303,8 +347,15 @@ describe("agentLinks write scope", () => {
 		await grantIntoB(w);
 		const before = await rows(w.t, "agentLinks");
 		for (const call of [
-			adminA(w.t).mutation(api.agentLinks.grant, { fromAgentId: w.a2, toAgentId: w.b1, reason: REASON }),
-			adminA(w.t).mutation(api.agentLinks.revoke, { fromAgentId: w.a1, toAgentId: w.b1 }),
+			adminA(w.t).mutation(api.agentLinks.grant, {
+				fromAgentId: w.a2,
+				toAgentId: w.b1,
+				reason: REASON,
+			}),
+			adminA(w.t).mutation(api.agentLinks.revoke, {
+				fromAgentId: w.a1,
+				toAgentId: w.b1,
+			}),
 		]) {
 			expect(await refusal(call)).toContain("RBAC_DENIED");
 		}
@@ -315,8 +366,17 @@ describe("agentLinks write scope", () => {
 		const w = await world();
 		await grantIntoB(w);
 		await expectNoCallerRefused(w, "agentLinks", (c) => [
-			() => c.mutation(api.agentLinks.grant, { fromAgentId: w.b1, toAgentId: w.a1, reason: REASON }),
-			() => c.mutation(api.agentLinks.revoke, { fromAgentId: w.a1, toAgentId: w.b1 }),
+			() =>
+				c.mutation(api.agentLinks.grant, {
+					fromAgentId: w.b1,
+					toAgentId: w.a1,
+					reason: REASON,
+				}),
+			() =>
+				c.mutation(api.agentLinks.revoke, {
+					fromAgentId: w.a1,
+					toAgentId: w.b1,
+				}),
 		]);
 	});
 
@@ -325,8 +385,15 @@ describe("agentLinks write scope", () => {
 		await grantIntoB(w);
 		const before = await rows(w.t, "agentLinks");
 		for (const call of [
-			service(w.t).mutation(api.agentLinks.grant, { fromAgentId: w.b1, toAgentId: w.a1, reason: REASON }),
-			service(w.t).mutation(api.agentLinks.revoke, { fromAgentId: w.a1, toAgentId: w.b1 }),
+			service(w.t).mutation(api.agentLinks.grant, {
+				fromAgentId: w.b1,
+				toAgentId: w.a1,
+				reason: REASON,
+			}),
+			service(w.t).mutation(api.agentLinks.revoke, {
+				fromAgentId: w.a1,
+				toAgentId: w.b1,
+			}),
 		]) {
 			expect(await refusal(call)).toContain("RBAC_DENIED");
 		}
@@ -336,12 +403,16 @@ describe("agentLinks write scope", () => {
 
 // ── agent_credentials ───────────────────────────────────────────────────────
 const mintB = (w: World) =>
-	adminB(w.t).mutation(api.agentCredentials.mintAgentCredential, { agentId: w.b1 });
+	adminB(w.t).mutation(api.agentCredentials.mintAgentCredential, {
+		agentId: w.b1,
+	});
 
 describe("agent_credentials write scope", () => {
 	test("agent_credentials: W1 derives: mintAgentCredential stores the caller's own orgSlug and clerkOrgId with no org argument", async () => {
 		const w = await world();
-		await adminA(w.t).mutation(api.agentCredentials.mintAgentCredential, { agentId: w.a1 });
+		await adminA(w.t).mutation(api.agentCredentials.mintAgentCredential, {
+			agentId: w.a1,
+		});
 		const stored = await rows(w.t, "agent_credentials");
 		expect(stored).toHaveLength(1);
 		expect(stored[0]).toMatchObject({
@@ -357,8 +428,12 @@ describe("agent_credentials write scope", () => {
 		await mintB(w);
 		const before = await ofOrg(w.t, "agent_credentials", B);
 		for (const call of [
-			adminA(w.t).mutation(api.agentCredentials.mintAgentCredential, { agentId: w.b1 }),
-			adminA(w.t).mutation(api.agentCredentials.revokeAgentCredential, { agentId: w.b1 }),
+			adminA(w.t).mutation(api.agentCredentials.mintAgentCredential, {
+				agentId: w.b1,
+			}),
+			adminA(w.t).mutation(api.agentCredentials.revokeAgentCredential, {
+				agentId: w.b1,
+			}),
 			adminA(w.t).mutation(api.agents.deactivateAgent, { agentId: w.b1 }),
 			adminA(w.t).mutation(api.agents.reactivateAgent, { agentId: w.b1 }),
 		]) {
@@ -368,7 +443,9 @@ describe("agent_credentials write scope", () => {
 			agentId: w.a1,
 			orgSlug: B,
 		});
-		const own = (await rows(w.t, "agent_credentials")).filter((r) => r.agentId === w.a1);
+		const own = (await rows(w.t, "agent_credentials")).filter(
+			(r) => r.agentId === w.a1,
+		);
 		expect(own).toHaveLength(1);
 		expect(own[0]).toMatchObject({ orgSlug: A, clerkOrgId: testClerkOrgId(A) });
 		expect(await ofOrg(w.t, "agent_credentials", B)).toEqual(before);
@@ -378,8 +455,12 @@ describe("agent_credentials write scope", () => {
 		const w = await world();
 		await mintB(w);
 		await expectNoCallerRefused(w, "agent_credentials", (c) => [
-			() => c.mutation(api.agentCredentials.mintAgentCredential, { agentId: w.a1 }),
-			() => c.mutation(api.agentCredentials.revokeAgentCredential, { agentId: w.b1 }),
+			() =>
+				c.mutation(api.agentCredentials.mintAgentCredential, { agentId: w.a1 }),
+			() =>
+				c.mutation(api.agentCredentials.revokeAgentCredential, {
+					agentId: w.b1,
+				}),
 			() => c.mutation(api.agents.deactivateAgent, { agentId: w.b1 }),
 		]);
 	});
@@ -389,8 +470,12 @@ describe("agent_credentials write scope", () => {
 		await mintB(w);
 		const before = await rows(w.t, "agent_credentials");
 		for (const call of [
-			service(w.t).mutation(api.agentCredentials.mintAgentCredential, { agentId: w.a1 }),
-			service(w.t).mutation(api.agentCredentials.revokeAgentCredential, { agentId: w.b1 }),
+			service(w.t).mutation(api.agentCredentials.mintAgentCredential, {
+				agentId: w.a1,
+			}),
+			service(w.t).mutation(api.agentCredentials.revokeAgentCredential, {
+				agentId: w.b1,
+			}),
 		]) {
 			expect(await refusal(call)).toContain("RBAC_DENIED");
 		}

@@ -22,8 +22,8 @@ import {
 	member,
 	noKeyCallers,
 	outcome,
-	type T,
 	world as seedWorld,
+	type T,
 } from "../../tests/lib/writeScopeWorld";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -56,7 +56,10 @@ type Table = (typeof TABLES)[number];
 
 /** Every row of the table, for "nothing was written / changed". */
 const rows = (t: T, table: Table) =>
-	t.run(async (ctx) => (await ctx.db.query(table).collect()) as Record<string, unknown>[]);
+	t.run(
+		async (ctx) =>
+			(await ctx.db.query(table).collect()) as Record<string, unknown>[],
+	);
 
 const snapshot = async (t: T) => {
 	const all: Record<string, unknown> = {};
@@ -197,7 +200,11 @@ const episodeArgs = (namespace: string) => ({
 });
 const chunkArgs = async (t: T, ownerKey: string, orgId: string) => ({
 	storageId: await t.run((ctx) =>
-		storeClaimed(ctx as never, ownerKey, new Blob(["kb text"], { type: "text/plain" })),
+		storeClaimed(
+			ctx as never,
+			ownerKey,
+			new Blob(["kb text"], { type: "text/plain" }),
+		),
 	),
 	mimeType: "text/plain",
 	filename: "f.txt",
@@ -207,21 +214,42 @@ const chunkArgs = async (t: T, ownerKey: string, orgId: string) => ({
 });
 
 /** Doors that create a memory row in `namespace`. */
-const MEMORY_CREATORS: [string, (who: Caller, ns: string) => Promise<unknown>][] = [
-	["storeMemory", (who, ns) => who.mutation(api.memories.storeMemory, storeArgs(ns))],
-	["storeMemoryScoped", (who, ns) => who.mutation(api.memoriesScoped.storeMemoryScoped, storeArgs(ns))],
-	["storeEpisode", (who, ns) => who.mutation(api.episodes.storeEpisode, episodeArgs(ns))],
+const MEMORY_CREATORS: [
+	string,
+	(who: Caller, ns: string) => Promise<unknown>,
+][] = [
+	[
+		"storeMemory",
+		(who, ns) => who.mutation(api.memories.storeMemory, storeArgs(ns)),
+	],
+	[
+		"storeMemoryScoped",
+		(who, ns) =>
+			who.mutation(api.memoriesScoped.storeMemoryScoped, storeArgs(ns)),
+	],
+	[
+		"storeEpisode",
+		(who, ns) => who.mutation(api.episodes.storeEpisode, episodeArgs(ns)),
+	],
 ];
 
 /** Doors that change an existing memory row. */
-const MEMORY_ROW_DOORS: [string, (who: Caller, id: Id<"memories">) => Promise<unknown>][] = [
-	["softDeleteMemory", (who, id) => who.mutation(api.memories.softDeleteMemory, { memoryId: id })],
+const MEMORY_ROW_DOORS: [
+	string,
+	(who: Caller, id: Id<"memories">) => Promise<unknown>,
+][] = [
+	[
+		"softDeleteMemory",
+		(who, id) => who.mutation(api.memories.softDeleteMemory, { memoryId: id }),
+	],
 	[
 		"storeMemory updates relation",
 		(who, id) =>
 			who.mutation(
 				api.memories.storeMemory,
-				storeArgs(`team/${A}/notes`, { relations: [{ targetId: id, type: "updates" }] }),
+				storeArgs(`team/${A}/notes`, {
+					relations: [{ targetId: id, type: "updates" }],
+				}),
 			),
 	],
 	[
@@ -232,7 +260,11 @@ const MEMORY_ROW_DOORS: [string, (who: Caller, id: Id<"memories">) => Promise<un
 				redactions: [{ find: "secret", replaceWith: "x" }],
 			}),
 	],
-	["eraseRow", (who, id) => who.mutation(api.erase.eraseRow, { table: "memories", rowId: id })],
+	[
+		"eraseRow",
+		(who, id) =>
+			who.mutation(api.erase.eraseRow, { table: "memories", rowId: id }),
+	],
 ];
 
 describe("memories write scope", () => {
@@ -246,7 +278,10 @@ describe("memories write scope", () => {
 			expect(row.createdBy, name).toBe("user:user-a");
 		}
 		const { t } = await world();
-		await member(t).action(api.kb.storeDocumentChunked, await chunkArgs(t, "org-a", "org-a"));
+		await member(t).action(
+			api.kb.storeDocumentChunked,
+			await chunkArgs(t, "org-a", "org-a"),
+		);
 		const chunks = await rows(t, "memories");
 		expect(chunks.length).toBeGreaterThan(0);
 		for (const chunk of chunks) expect(chunk.clerkOrgId).toBe(A);
@@ -257,20 +292,31 @@ describe("memories write scope", () => {
 			for (const ns of [`team/${B}/notes`, "team/org-b/notes"]) {
 				const { t } = await world();
 				await seedMemory(t, "org-b");
-				await refused(t, () => create(member(t), ns), /RBAC_DENIED|AUTH_NAMESPACE_DENIED/);
+				await refused(
+					t,
+					() => create(member(t), ns),
+					/RBAC_DENIED|AUTH_NAMESPACE_DENIED/,
+				);
 			}
 			const { t } = await world();
 			await refused(
 				t,
 				() =>
-					member(t).mutation(api.memories.storeMemory, storeArgs(`team/${A}/notes`, { createdBy: "seat-b" })),
+					member(t).mutation(
+						api.memories.storeMemory,
+						storeArgs(`team/${A}/notes`, { createdBy: "seat-b" }),
+					),
 				/author-not-caller/,
 			);
 		}
 		for (const [, run] of MEMORY_ROW_DOORS) {
 			const { t } = await world();
 			const id = await seedMemory(t, "org-b");
-			await refused(t, () => run(admin(t), id), /RBAC_DENIED|ERASE_|not-in-caller-org|FORBIDDEN/);
+			await refused(
+				t,
+				() => run(admin(t), id),
+				/RBAC_DENIED|ERASE_|not-in-caller-org|FORBIDDEN/,
+			);
 			// Control: the same call on the caller's own row changes memories.
 			const own = await seedMemory(t, "org-a");
 			const before = await rows(t, "memories");
@@ -279,11 +325,20 @@ describe("memories write scope", () => {
 		}
 		const { t } = await world();
 		const chunk = await chunkArgs(t, "org-b", "org-b");
-		await refused(t, () => member(t).action(api.kb.storeDocumentChunked, chunk), /RBAC_DENIED|AUTH_/);
+		await refused(
+			t,
+			() => member(t).action(api.kb.storeDocumentChunked, chunk),
+			/RBAC_DENIED|AUTH_/,
+		);
 		await seedMemory(t, "org-b", { namespace: "team/org-b/doc1" });
 		await refused(
 			t,
-			() => member(t).action(api.kb.softDeleteDocument, { docId: "doc1", orgId: "org-b", namespace: "team/org-b" }),
+			() =>
+				member(t).action(api.kb.softDeleteDocument, {
+					docId: "doc1",
+					orgId: "org-b",
+					namespace: "team/org-b",
+				}),
 			/RBAC_DENIED|AUTH_/,
 		);
 		// Members are refused this door whatever the namespace (master only).
@@ -311,10 +366,19 @@ describe("memories write scope", () => {
 			for (const [, run] of MEMORY_ROW_DOORS) {
 				await refused(t, () => run(who, id), reason);
 			}
-			await refused(t, () => who.action(api.kb.storeDocumentChunked, chunk), reason);
 			await refused(
 				t,
-				() => who.action(api.kb.softDeleteDocument, { docId: "doc1", orgId: "org-a", namespace: "team/org-a" }),
+				() => who.action(api.kb.storeDocumentChunked, chunk),
+				reason,
+			);
+			await refused(
+				t,
+				() =>
+					who.action(api.kb.softDeleteDocument, {
+						docId: "doc1",
+						orgId: "org-a",
+						namespace: "team/org-a",
+					}),
 				reason,
 			);
 			await refused(
@@ -333,9 +397,21 @@ describe("memories write scope", () => {
 	test("memories W4 master: the service account writes, stamped from the namespace it names", async () => {
 		const ns = `team/${A}/notes`;
 		const asMaster: ((who: Caller) => Promise<unknown>)[] = [
-			(who) => who.mutation(api.memories.storeMemory, storeArgs(ns, { createdBy: "sigma" })),
-			(who) => who.mutation(api.memoriesScoped.storeMemoryScoped, storeArgs(ns, { createdBy: "sigma" })),
-			(who) => who.mutation(api.episodes.storeEpisode, { ...episodeArgs(ns), createdBy: "sigma" }),
+			(who) =>
+				who.mutation(
+					api.memories.storeMemory,
+					storeArgs(ns, { createdBy: "sigma" }),
+				),
+			(who) =>
+				who.mutation(
+					api.memoriesScoped.storeMemoryScoped,
+					storeArgs(ns, { createdBy: "sigma" }),
+				),
+			(who) =>
+				who.mutation(api.episodes.storeEpisode, {
+					...episodeArgs(ns),
+					createdBy: "sigma",
+				}),
 		];
 		for (const create of asMaster) {
 			const { t } = await world();
@@ -354,7 +430,11 @@ describe("memories write scope", () => {
 // ── messages and messageReceipts ────────────────────────────────────────────
 
 const send = (who: Caller, extra: Record<string, unknown> = {}) =>
-	who.mutation(api.messages.sendMessage, { channel: "seat-a", content: "hello", ...extra });
+	who.mutation(api.messages.sendMessage, {
+		channel: "seat-a",
+		content: "hello",
+		...extra,
+	});
 
 async function expectSentToOrgA(t: T, table: "messages" | "messageReceipts") {
 	const written = await rows(t, table);
@@ -397,11 +477,16 @@ async function sendStoresOwnTenant(table: "messages" | "messageReceipts") {
 			}),
 		);
 	const started = Date.now() - 3_600_000;
-	const blocker = await task({ status: "in_progress", startedAt: started, workSegments: [{ start: started }] });
+	const blocker = await task({
+		status: "in_progress",
+		startedAt: started,
+		workSegments: [{ start: started }],
+	});
 	await task({ status: "blocked", blockedOnTaskId: blocker });
 	await admin(notice.t).mutation(api.tasks.complete, {
 		taskId: blocker,
-		completionNote: "closed with proof: 12 tests green, commit 0f1bc0240d37e88678424f2d99241055f6d0cd56",
+		completionNote:
+			"closed with proof: 12 tests green, commit 0f1bc0240d37e88678424f2d99241055f6d0cd56",
 	});
 	await expectSentToOrgA(notice.t, table);
 }
@@ -410,12 +495,32 @@ async function foreignNeverWritten(table: "messages" | "messageReceipts") {
 	const { t } = await world();
 	await send(member(t), { tenantId: "org-b" });
 	await expectSentToOrgA(t, table);
-	await refused(t, () => send(member(t), { channel: "seat-b" }), /recipient-not-on-roster/);
-	await refused(t, () => send(member(t), { from: "seat-b" }), /sender-not-on-roster/);
+	await refused(
+		t,
+		() => send(member(t), { channel: "seat-b" }),
+		/recipient-not-on-roster/,
+	);
+	await refused(
+		t,
+		() => send(member(t), { from: "seat-b" }),
+		/sender-not-on-roster/,
+	);
 	const foreign = await seedMessage(t, "org-b");
-	await refused(t, () => markRead(admin(t), foreign.receiptId), /may not mark receipt/);
-	await refused(t, () => remove(admin(t), foreign.messageId), /tenant boundary/);
-	await refused(t, () => eraseMessage(admin(t), foreign.messageId), /target-other-organisation/);
+	await refused(
+		t,
+		() => markRead(admin(t), foreign.receiptId),
+		/may not mark receipt/,
+	);
+	await refused(
+		t,
+		() => remove(admin(t), foreign.messageId),
+		/tenant boundary/,
+	);
+	await refused(
+		t,
+		() => eraseMessage(admin(t), foreign.messageId),
+		/target-other-organisation/,
+	);
 }
 
 async function noKeyWritesNothing() {
@@ -423,7 +528,11 @@ async function noKeyWritesNothing() {
 	const own = await seedMessage(t, "org-a");
 	for (const [who, reason] of noKeyCallers(t)) {
 		// An anonymous bare send is turned away by the human-actor check.
-		await refused(t, () => send(who), reason === ANON ? /callerOrchestrator is required/ : reason);
+		await refused(
+			t,
+			() => send(who),
+			reason === ANON ? /callerOrchestrator is required/ : reason,
+		);
 		await refused(t, () => markRead(who, own.receiptId), reason);
 		await refused(t, () => remove(who, own.messageId), reason);
 		await refused(t, () => eraseMessage(who, own.messageId), reason);
@@ -432,12 +541,20 @@ async function noKeyWritesNothing() {
 		await refused(t, () => send(who, { from: "seat-a" }), reason);
 		await refused(
 			t,
-			() => who.mutation(api.messages.markAsRead, { receiptIds: [own.receiptId], ...named }),
+			() =>
+				who.mutation(api.messages.markAsRead, {
+					receiptIds: [own.receiptId],
+					...named,
+				}),
 			reason,
 		);
 		await refused(
 			t,
-			() => who.mutation(api.messages.deleteMessage, { messageId: own.messageId, ...named }),
+			() =>
+				who.mutation(api.messages.deleteMessage, {
+					messageId: own.messageId,
+					...named,
+				}),
 			reason,
 		);
 	}
@@ -450,17 +567,25 @@ async function masterSends(table: "messages" | "messageReceipts") {
 }
 
 describe("messages write scope", () => {
-	test("messages W1 derives: a member's send stores its own tenant slug and Clerk org ID", () => sendStoresOwnTenant("messages"));
-	test("messages W2 foreign: an org-b tenant, seat or row is never written by org-a", () => foreignNeverWritten("messages"));
-	test("messages W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing", () => noKeyWritesNothing());
-	test("messages W4 master: the service account sends a fleet message to a named tenant", () => masterSends("messages"));
+	test("messages W1 derives: a member's send stores its own tenant slug and Clerk org ID", () =>
+		sendStoresOwnTenant("messages"));
+	test("messages W2 foreign: an org-b tenant, seat or row is never written by org-a", () =>
+		foreignNeverWritten("messages"));
+	test("messages W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing", () =>
+		noKeyWritesNothing());
+	test("messages W4 master: the service account sends a fleet message to a named tenant", () =>
+		masterSends("messages"));
 });
 
 describe("messageReceipts write scope", () => {
-	test("messageReceipts W1 derives: a member's send stores its own tenant slug and Clerk org ID", () => sendStoresOwnTenant("messageReceipts"));
-	test("messageReceipts W2 foreign: an org-b tenant, seat or row is never written by org-a", () => foreignNeverWritten("messageReceipts"));
-	test("messageReceipts W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing", () => noKeyWritesNothing());
-	test("messageReceipts W4 master: the service account sends a fleet message to a named tenant", () => masterSends("messageReceipts"));
+	test("messageReceipts W1 derives: a member's send stores its own tenant slug and Clerk org ID", () =>
+		sendStoresOwnTenant("messageReceipts"));
+	test("messageReceipts W2 foreign: an org-b tenant, seat or row is never written by org-a", () =>
+		foreignNeverWritten("messageReceipts"));
+	test("messageReceipts W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing", () =>
+		noKeyWritesNothing());
+	test("messageReceipts W4 master: the service account sends a fleet message to a named tenant", () =>
+		masterSends("messageReceipts"));
 });
 
 // ── diary ───────────────────────────────────────────────────────────────────
@@ -490,14 +615,27 @@ describe("diary write scope", () => {
 	test("diary W2 foreign: org-b's seat, entry and org claim are refused and unchanged", async () => {
 		const { t } = await world();
 		const foreign = await seedDiary(t, "org-b");
-		await refused(t, () => writeDiary(member(t), { orchestrator: "seat-b" }), /RBAC_DENIED.*orchestrator-not-listed/);
 		await refused(
 			t,
-			() => writeDiary(member(t), { verifiedOrg: { orgSlug: "org-b", orgId: B } }),
+			() => writeDiary(member(t), { orchestrator: "seat-b" }),
+			/RBAC_DENIED.*orchestrator-not-listed/,
+		);
+		await refused(
+			t,
+			() =>
+				writeDiary(member(t), { verifiedOrg: { orgSlug: "org-b", orgId: B } }),
 			/verified-org-not-trusted/,
 		);
-		await refused(t, () => deleteDiary(admin(t), foreign), /RBAC_DENIED.*row-not-in-caller-org/);
-		await refused(t, () => eraseDiary(admin(t), foreign), /target-other-organisation/);
+		await refused(
+			t,
+			() => deleteDiary(admin(t), foreign),
+			/RBAC_DENIED.*row-not-in-caller-org/,
+		);
+		await refused(
+			t,
+			() => eraseDiary(admin(t), foreign),
+			/target-other-organisation/,
+		);
 		// Same seat name and date stored by org-b: org-a's write gets its own row.
 		await t.run((ctx) => ctx.db.patch(foreign, { orchestrator: "seat-a" }));
 		const before = await t.run((ctx) => ctx.db.get(foreign));
@@ -515,7 +653,11 @@ describe("diary write scope", () => {
 			await refused(t, () => deleteDiary(who, own), reason);
 			await refused(
 				t,
-				() => who.mutation(api.diary.deleteDiary, { diaryId: own, callerOrchestrator: "seat-a" }),
+				() =>
+					who.mutation(api.diary.deleteDiary, {
+						diaryId: own,
+						callerOrchestrator: "seat-a",
+					}),
 				reason,
 			);
 			await refused(t, () => eraseDiary(who, own), reason);
@@ -524,12 +666,18 @@ describe("diary write scope", () => {
 
 	test("diary W4 master: the service account writes a fleet entry and deletes it", async () => {
 		const { t } = await world();
-		const id = await writeDiary(master(t), { orchestrator: "sigma", createdBy: "sigma" });
+		const id = await writeDiary(master(t), {
+			orchestrator: "sigma",
+			createdBy: "sigma",
+		});
 		const [row] = await rows(t, "diary");
 		expect(row.orgId).toBeUndefined();
 		expect(row.clerkOrgId).toBe(testClerkOrgId("operator-fixture-org"));
 		expect(row.createdBy).toBe("sigma");
-		await master(t).mutation(api.diary.deleteDiary, { diaryId: id, callerOrchestrator: "system" });
+		await master(t).mutation(api.diary.deleteDiary, {
+			diaryId: id,
+			callerOrchestrator: "system",
+		});
 		expect(await rows(t, "diary")).toEqual([]);
 	});
 });
@@ -546,12 +694,35 @@ const createSchedule = (who: Caller, extra: Record<string, unknown> = {}) =>
 		...extra,
 	});
 
-const SCHEDULE_DOORS: [string, (who: Caller, id: Id<"recurringTasks">) => Promise<unknown>][] = [
-	["update", (who, id) => who.mutation(api.recurringTasks.update, { recurringTaskId: id, title: "changed" })],
-	["pause", (who, id) => who.mutation(api.recurringTasks.pause, { taskId: id })],
-	["resume", (who, id) => who.mutation(api.recurringTasks.resume, { taskId: id })],
-	["remove", (who, id) => who.mutation(api.recurringTasks.remove, { taskId: id })],
-	["eraseRow", (who, id) => who.mutation(api.erase.eraseRow, { table: "recurringTasks", rowId: id })],
+const SCHEDULE_DOORS: [
+	string,
+	(who: Caller, id: Id<"recurringTasks">) => Promise<unknown>,
+][] = [
+	[
+		"update",
+		(who, id) =>
+			who.mutation(api.recurringTasks.update, {
+				recurringTaskId: id,
+				title: "changed",
+			}),
+	],
+	[
+		"pause",
+		(who, id) => who.mutation(api.recurringTasks.pause, { taskId: id }),
+	],
+	[
+		"resume",
+		(who, id) => who.mutation(api.recurringTasks.resume, { taskId: id }),
+	],
+	[
+		"remove",
+		(who, id) => who.mutation(api.recurringTasks.remove, { taskId: id }),
+	],
+	[
+		"eraseRow",
+		(who, id) =>
+			who.mutation(api.erase.eraseRow, { table: "recurringTasks", rowId: id }),
+	],
 ];
 
 describe("recurringTasks write scope", () => {
@@ -567,10 +738,22 @@ describe("recurringTasks write scope", () => {
 	test("recurringTasks W2 foreign: org-b's seat and schedules are refused and unchanged", async () => {
 		const { t, agents } = await world();
 		const foreign = await seedSchedule(t, agents, "org-b");
-		await refused(t, () => createSchedule(member(t), { assignedTo: "seat-b" }), /assignee-not-on-roster/);
-		await refused(t, () => createSchedule(member(t), { createdBy: "seat-b" }), /CALLER_IDENTITY_MISMATCH/);
+		await refused(
+			t,
+			() => createSchedule(member(t), { assignedTo: "seat-b" }),
+			/assignee-not-on-roster/,
+		);
+		await refused(
+			t,
+			() => createSchedule(member(t), { createdBy: "seat-b" }),
+			/CALLER_IDENTITY_MISMATCH/,
+		);
 		for (const [, run] of SCHEDULE_DOORS) {
-			await refused(t, () => run(admin(t), foreign), /does not belong to the caller's organisation|tenant boundary|target-other-organisation/);
+			await refused(
+				t,
+				() => run(admin(t), foreign),
+				/does not belong to the caller's organisation|tenant boundary|target-other-organisation/,
+			);
 			const own = await seedSchedule(t, agents, "org-a");
 			await t.run((ctx) => ctx.db.patch(own, { active: false }));
 			const before = await rows(t, "recurringTasks");
@@ -585,7 +768,11 @@ describe("recurringTasks write scope", () => {
 		const own = await seedSchedule(t, agents, "org-a");
 		for (const [who, reason] of noKeyCallers(t)) {
 			await refused(t, () => createSchedule(who), reason);
-			await refused(t, () => createSchedule(who, { createdBy: "seat-a" }), reason);
+			await refused(
+				t,
+				() => createSchedule(who, { createdBy: "seat-a" }),
+				reason,
+			);
 			for (const [, run] of SCHEDULE_DOORS) {
 				await refused(t, () => run(who, own), reason);
 			}
@@ -594,8 +781,13 @@ describe("recurringTasks write scope", () => {
 
 	test("recurringTasks W4 master: the service account creates a fleet schedule and pauses it", async () => {
 		const { t } = await world();
-		const id = await createSchedule(master(t), { assignedTo: "sigma", createdBy: "sigma" });
-		await master(t).mutation(api.recurringTasks.pause, { taskId: id as string });
+		const id = await createSchedule(master(t), {
+			assignedTo: "sigma",
+			createdBy: "sigma",
+		});
+		await master(t).mutation(api.recurringTasks.pause, {
+			taskId: id as string,
+		});
 		const [row] = await rows(t, "recurringTasks");
 		expect(row.orgId).toBeUndefined();
 		expect(row.clerkOrgId).toBe(testClerkOrgId("operator-fixture-org"));
@@ -606,12 +798,27 @@ describe("recurringTasks write scope", () => {
 // ── businessUnits ───────────────────────────────────────────────────────────
 
 const createUnit = (who: Caller, extra: Record<string, unknown> = {}) =>
-	who.mutation(api.businessUnits.create, { ...BU, orchestratorId: "seat-a", ...extra });
+	who.mutation(api.businessUnits.create, {
+		...BU,
+		orchestratorId: "seat-a",
+		...extra,
+	});
 
-const UNIT_DOORS: [string, (who: Caller, id: Id<"businessUnits">) => Promise<unknown>][] = [
-	["update", (who, id) => who.mutation(api.businessUnits.update, { buId: id, name: "changed" })],
+const UNIT_DOORS: [
+	string,
+	(who: Caller, id: Id<"businessUnits">) => Promise<unknown>,
+][] = [
+	[
+		"update",
+		(who, id) =>
+			who.mutation(api.businessUnits.update, { buId: id, name: "changed" }),
+	],
 	["remove", (who, id) => who.mutation(api.businessUnits.remove, { buId: id })],
-	["eraseRow", (who, id) => who.mutation(api.erase.eraseRow, { table: "businessUnits", rowId: id })],
+	[
+		"eraseRow",
+		(who, id) =>
+			who.mutation(api.erase.eraseRow, { table: "businessUnits", rowId: id }),
+	],
 ];
 
 describe("businessUnits write scope", () => {
@@ -626,14 +833,23 @@ describe("businessUnits write scope", () => {
 	test("businessUnits W2 foreign: org-b's owner, claim and units are refused and unchanged", async () => {
 		const { t, agents } = await world();
 		const foreign = await seedUnit(t, agents, "org-b");
-		await refused(t, () => createUnit(member(t), { orchestratorId: "seat-b" }), /owner-not-on-roster/);
 		await refused(
 			t,
-			() => createUnit(member(t), { verifiedOrg: { orgSlug: "org-b", orgId: B } }),
+			() => createUnit(member(t), { orchestratorId: "seat-b" }),
+			/owner-not-on-roster/,
+		);
+		await refused(
+			t,
+			() =>
+				createUnit(member(t), { verifiedOrg: { orgSlug: "org-b", orgId: B } }),
 			/verified-org-not-trusted/,
 		);
 		for (const [, run] of UNIT_DOORS) {
-			await refused(t, () => run(admin(t), foreign), /row-not-in-caller-org|target-other-organisation/);
+			await refused(
+				t,
+				() => run(admin(t), foreign),
+				/row-not-in-caller-org|target-other-organisation/,
+			);
 			const own = await seedUnit(t, agents, "org-a");
 			const before = await rows(t, "businessUnits");
 			const got = await outcome(() => run(admin(t), own));
@@ -659,7 +875,9 @@ describe("businessUnits write scope", () => {
 		const [row] = await rows(t, "businessUnits");
 		expect(row.orgId).toBeUndefined();
 		expect(row.clerkOrgId).toBe(testClerkOrgId("operator-fixture-org"));
-		await master(t).mutation(api.businessUnits.remove, { buId: id as Id<"businessUnits"> });
+		await master(t).mutation(api.businessUnits.remove, {
+			buId: id as Id<"businessUnits">,
+		});
 		expect(await rows(t, "businessUnits")).toEqual([]);
 	});
 });

@@ -96,7 +96,9 @@ describe("tool_usage write scope", () => {
 	test("tool_usage W3 refuse: a signed-in caller with no organisation, and an anonymous one, record nothing", async () => {
 		const t = createT();
 		await seed(t);
-		const preOrg = t.withIdentity({ subject: "signed-in-with-no-organisation" });
+		const preOrg = t.withIdentity({
+			subject: "signed-in-with-no-organisation",
+		});
 		expect(
 			await preOrg.mutation(api.toolUsage.record, { toolName: "recall" }),
 		).toEqual({ recorded: false });

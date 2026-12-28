@@ -4,7 +4,7 @@
 // k178wah61pt890dwj10xsesxj98dh9fb). For every table whose read path enforces an
 // isolation key (deriveTenantTables over convex/schema.ts), the write path must be pinned
 // by four poles, W1 derives / W2 foreign / W3 refuse / W4 master, or the table is
-// explicitly exempt or pending. This file reads the manifest and the test files' text; it
+// explicitly exempt. This file reads the manifest and the test files' text; it
 // writes nothing.
 
 import { existsSync, readFileSync } from "node:fs";
@@ -27,7 +27,6 @@ const POLE_TAG: Record<(typeof POLES)[number], string> = {
 	W3: "W3 refuse",
 	W4: "W4 master",
 };
-const TASK = "k178wah61pt890dwj10xsesxj98dh9fb";
 
 type Tables = Parameters<typeof deriveTenantTables>[0];
 
@@ -35,9 +34,8 @@ function coverageProblems(
 	derived: readonly string[],
 	manifest: Record<string, CoverageEntry>,
 	readFile: (path: string) => string | null,
-): { problems: string[]; pending: string[] } {
+): string[] {
 	const problems: string[] = [];
-	const pending: string[] = [];
 	const derivedSet = new Set(derived);
 	for (const table of derived) {
 		const entry = manifest[table];
@@ -50,16 +48,6 @@ function coverageProblems(
 		if ("exempt" in entry) {
 			if (entry.exempt.trim().length < 15) {
 				problems.push(`${table}: exempt reason is under 15 characters`);
-			}
-			continue;
-		}
-		if ("pending" in entry) {
-			if (!entry.pending.startsWith(`${TASK} - `)) {
-				problems.push(
-					`${table}: pending must start with "${TASK} - <what is missing>"`,
-				);
-			} else {
-				pending.push(`${table}: ${entry.pending}`);
 			}
 			continue;
 		}
@@ -102,7 +90,7 @@ function coverageProblems(
 			);
 		}
 	}
-	return { problems, pending };
+	return problems;
 }
 
 const readFromDisk = (file: string): string | null => {
@@ -122,17 +110,12 @@ describe("write-scope coverage manifest", () => {
 		expect(DERIVED.length).toBeGreaterThan(0);
 	});
 
-	test("every derived table is covered, exempt or pending; no stale entry; every pole title exists", () => {
-		const { problems, pending } = coverageProblems(
+	test("every derived table is covered or exempt; no stale entry; every pole title exists", () => {
+		const problems = coverageProblems(
 			DERIVED,
 			WRITE_SCOPE_COVERAGE,
 			readFromDisk,
 		);
-		if (pending.length > 0) {
-			console.warn(
-				`WRITE_SCOPE_PENDING ${pending.length} of ${DERIVED.length} tables:\n${pending.join("\n")}`,
-			);
-		}
 		expect(problems).toEqual([]);
 	});
 
@@ -144,7 +127,7 @@ describe("write-scope coverage manifest", () => {
 			W4: "W4 master a",
 		};
 		const file = `test("W1 derives a", () => {}); test("W2 foreign a", () => {}); test("W4 master a", () => {}); test.skip("W3 refuse a", () => {});`;
-		const { problems } = coverageProblems(
+		const problems = coverageProblems(
 			["alpha", "beta"],
 			{ alpha: { file: "x.test.ts", poles: titles }, ghost: { exempt: "x" } },
 			() => file,
