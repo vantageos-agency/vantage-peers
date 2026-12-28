@@ -26,6 +26,8 @@ const modules = Object.fromEntries(
 
 const ORG = "cap-org";
 const OTHER = "cap-other-org";
+const OPERATOR = "cap-operator-org";
+const WINDOW = 1000;
 const OVER = PAGE_SCAN_CAP + 1;
 const MARK = { truncated: true, code: "SCAN_CAP_EXCEEDED" };
 const SLOW = 120_000;
@@ -35,14 +37,14 @@ type T = ReturnType<typeof createT>;
 
 async function seedOrgs(t: T) {
 	await t.run(async (ctx) => {
-		for (const org of [ORG, OTHER]) {
+		for (const org of [ORG, OTHER, OPERATOR]) {
 			await ctx.db.insert("client_org_mapping", {
 				clerkOrgSlug: org,
 				clerkOrgId: testClerkOrgId(org),
 				allowedOrchestrators: ["sigma"],
 				scopes: ["view-own-tasks", "view-stats-aggregated"],
 				displayName: org,
-				orgKind: "client",
+				orgKind: org === OPERATOR ? "operator" : "client",
 				isActive: true,
 				createdAt: 1,
 			});
@@ -192,57 +194,128 @@ for (const { door, table, read } of LISTS) {
 
 describe("dashboard:getProjectSummary", () => {
 	const read = (t: T) => member(t).query(api.dashboard.getProjectSummary, {});
-	const refusedAndMarked = { refused: true, items: [], ...MARK };
+	const operator = (t: T) =>
+		t
+			.withIdentity({
+				subject: "cap-operator",
+				org_slug: OPERATOR,
+				org_id: testClerkOrgId(OPERATOR),
+				org_role: "org:admin",
+			} as Parameters<T["withIdentity"]>[0])
+			.query(api.dashboard.getProjectSummary, {});
 
-	test(
-		"tasks: the window is spent on rows off the roster -> marked, no figure",
-		async () => {
-			const t = createT();
-			await seedOrgs(t);
-			await seed(t, "tasks", ORG, "ghost", OVER);
-			await seed(t, "tasks", ORG, "sigma", 2);
-			expect(await read(t)).toEqual(refusedAndMarked);
-		},
-		SLOW,
-	);
+	const counts = (todo: number, done = 0) => ({
+		todo,
+		in_progress: 0,
+		review: 0,
+		blocked: 0,
+		done,
+	});
+	const project = (todo: number, done = 0, missionCount = 0) => ({
+		name: `${ORG}-project`,
+		missionCount,
+		tasksByStatus: counts(todo, done),
+		activeOrchestrators: todo > 0 ? ["sigma"] : [],
+	});
+	/** A cut read: the counts of the rows read, marked, never `refused`. */
+	const cut = (items: unknown[]) => ({ items, ...MARK });
 
-	test(
-		"tasks: 1000 rows read in creation order, the rest is not read",
-		async () => {
-			const t = createT();
-			await seedOrgs(t);
-			await seed(t, "tasks", ORG, "ghost", 1000, "done");
-			await seed(t, "tasks", ORG, "sigma", 5);
-			expect(await read(t)).toEqual(refusedAndMarked);
-		},
-		SLOW,
-	);
+	type Seeded = [Table, "sigma" | "ghost", number, ("todo" | "done")?];
+	const cases: Array<[string, Seeded[], unknown]> = [
+		[
+			"tasks, all on roster, exactly the window -> unmarked",
+			[["tasks", "sigma", WINDOW]],
+			[project(WINDOW)],
+		],
+		[
+			"tasks, all on roster, one past the window -> marked",
+			[["tasks", "sigma", WINDOW + 1]],
+			cut([project(WINDOW)]),
+		],
+		[
+			"tasks, mixed, exactly the window -> unmarked",
+			[
+				["tasks", "ghost", 600],
+				["tasks", "sigma", 400],
+			],
+			[project(400)],
+		],
+		[
+			"tasks, mixed, one past the window -> marked",
+			[
+				["tasks", "ghost", 600],
+				["tasks", "sigma", 401],
+			],
+			cut([project(400)]),
+		],
+		[
+			"tasks, the window holds no row the caller sees -> no item, marked",
+			[
+				["tasks", "ghost", WINDOW],
+				["tasks", "sigma", 5],
+			],
+			cut([]),
+		],
+		[
+			"tasks, merged across statuses in creation order",
+			[
+				["tasks", "sigma", 600, "done"],
+				["tasks", "sigma", 600, "todo"],
+			],
+			cut([project(400, 600)]),
+		],
+		[
+			"missions, exactly the window -> unmarked",
+			[["missions", "sigma", WINDOW]],
+			[project(0, 0, WINDOW)],
+		],
+		[
+			"missions, one past the window -> marked",
+			[["missions", "sigma", WINDOW + 1]],
+			cut([project(0, 0, WINDOW)]),
+		],
+		[
+			"missions, mixed, one past the window -> marked",
+			[
+				["missions", "ghost", WINDOW],
+				["missions", "sigma", 1],
+			],
+			cut([]),
+		],
+	];
 
-	test(
-		"tasks: a window filled by own rows is merged across statuses in creation order",
-		async () => {
-			const t = createT();
-			await seedOrgs(t);
-			await seed(t, "tasks", ORG, "sigma", 600, "done");
-			await seed(t, "tasks", ORG, "sigma", 600, "todo");
-			expect(await read(t)).toMatchObject([
-				{ tasksByStatus: { done: 600, todo: 400 } },
-			]);
-		},
-		SLOW,
-	);
+	for (const [title, seeded, expected] of cases) {
+		test(
+			title,
+			async () => {
+				const t = createT();
+				await seedOrgs(t);
+				for (const [table, name, count, status] of seeded) {
+					await seed(t, table, ORG, name, count, status);
+				}
+				expect(await read(t)).toEqual(expected);
+			},
+			SLOW,
+		);
+	}
 
-	test(
-		"missions: the cap is reached -> marked, no figure",
-		async () => {
-			const t = createT();
-			await seedOrgs(t);
-			await seed(t, "missions", ORG, "ghost", OVER);
-			await seed(t, "missions", ORG, "sigma", 2);
-			expect(await read(t)).toEqual(refusedAndMarked);
-		},
-		SLOW,
-	);
+	for (const table of ["tasks", "missions"] as const) {
+		test(
+			`fleet reader, ${table}: exactly the window unmarked, one more marked`,
+			async () => {
+				const t = createT();
+				await seedOrgs(t);
+				await seed(t, table, ORG, "sigma", WINDOW);
+				expect(Array.isArray(await operator(t))).toBe(true);
+				await seed(t, table, ORG, "sigma", 1);
+				const out = await operator(t);
+				expect(out).toMatchObject(MARK);
+				expect(out).not.toHaveProperty("refused");
+				expect(out).toHaveProperty("items.length", 1);
+			},
+			SLOW,
+		);
+	}
 
 	test("below the cap -> the bare array, own rows only", async () => {
 		const t = createT();
