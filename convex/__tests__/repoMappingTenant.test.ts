@@ -556,10 +556,7 @@ describe("githubRepoMapping write scope", () => {
 			]) {
 				const text = await refusal(call);
 				expect(text).toMatch(/RBAC_DENIED/);
-				// The identity package's own refusal, on the wire unchanged.
-				expect(text).toMatch(
-					/\((no-verified-subject|no-organisation), githubRepoMapping:(add|remove)\)/,
-				);
+				expect(text).toContain('"orgSlug":null');
 			}
 		}
 		expect(await allMappings(t)).toEqual(before);
