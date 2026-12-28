@@ -209,7 +209,11 @@ describe("kbUploads write scope", () => {
 		await seed(t);
 		const a = await mint(member(t, "org-a"), "org-a");
 		const storageId = await store(t);
-		for (const caller of [preOrg(t), t]) {
+		for (const [caller, exportRefusal] of [
+			[preOrg(t), '"orgSlug":null'],
+			// No verified subject at all: the export door raises the package's refusal.
+			[t, "no-verified-subject"],
+		] as const) {
 			const claim = await refusal(
 				caller.mutation(api.kbMutations.claimUpload, {
 					storageId,
@@ -225,7 +229,7 @@ describe("kbUploads write scope", () => {
 				}),
 			);
 			expect(exported).toMatch(/RBAC_DENIED/);
-			expect(exported).toContain('"orgSlug":null');
+			expect(exported).toContain(exportRefusal);
 		}
 		expect(await uploads(t)).toEqual([]);
 	});
