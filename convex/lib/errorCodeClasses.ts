@@ -246,6 +246,7 @@ export const INDIRECT_CODE_CLASSES: Readonly<Record<string, ErrorCodeClass>> = {
 	AGENT_ABSENT: "refusal",
 	AGENT_CHOICE_REFUSED: "refusal",
 	AGENT_ID_INVALID: "refusal",
+	AUTHORIZE_REFUSED: "refusal",
 	AUTH_STORAGE_NOT_OWNED: "refusal",
 	AUTH_STORAGE_UNBOUND: "refusal",
 	BACKFILL_ALREADY_RUNNING: "refusal",

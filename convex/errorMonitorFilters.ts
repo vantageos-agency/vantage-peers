@@ -133,7 +133,7 @@ export const DEFAULT_FILTER_RULES: ReadonlyArray<FilterRule> = [
 	{
 		functionName: "*",
 		errorMessageRegex: /Uncaught ConvexError:/,
-		reason: "Deliberate ConvexError refusal, not a bug (faults escalate whatever this row says). Day 98 Cat D k17fzba8.",
+		reason: "Typed ConvexError refusal, not a bug (faults escalate whatever this row says). Day 98 Cat D k17fzba8.",
 		severity: "log-only",
 		priority: 90,
 	},
