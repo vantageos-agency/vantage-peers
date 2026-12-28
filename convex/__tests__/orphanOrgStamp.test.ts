@@ -116,6 +116,8 @@ async function row(t: T, table: Table, author: Author, extra = {}) {
 					project: "p",
 					status: "plan",
 					priority: "low",
+					pilot: "sigma",
+					agents: [],
 					createdAt: 1,
 					updatedAt: 1,
 					...by,
