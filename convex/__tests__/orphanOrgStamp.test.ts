@@ -1,0 +1,408 @@
+/// <reference types="vite/client" />
+//
+// migrations/orphanOrgStamp: rows with no permanent organisation ID are counted per
+// table, the ones an author proves are stamped, the rest are listed and left
+// (task k1750je84hrvezsfesyg4h9xz18mwkzv, line k17bxddj6c03z70ssfxtw093dx8fv1gy).
+
+import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { api, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import schema from "../schema";
+
+const modules = Object.fromEntries(
+	Object.entries(import.meta.glob("../**/*.ts")).filter(
+		([path]) => !path.includes("ragSync") && !path.includes("search"),
+	),
+);
+const createT = () => convexTest(schema, modules);
+type T = ReturnType<typeof createT>;
+
+const door = internal.migrations.orphanOrgStamp;
+
+const OP = "oos-operator";
+const A = "oos-client-a";
+const B = "oos-client-b";
+const OFF = "oos-client-off";
+const OP_ID = testClerkOrgId(OP);
+const A_ID = testClerkOrgId(A);
+const B_ID = testClerkOrgId(B);
+
+const TABLES = [
+	"tasks",
+	"messages",
+	"messageReceipts",
+	"missions",
+	"briefingNotes",
+	"diary",
+] as const;
+type Table = (typeof TABLES)[number];
+
+const CONTENT = "SECRET-BODY";
+
+async function seed(t: T) {
+	return await t.run(async (ctx) => {
+		const agent = (orgSlug: string, name: string) =>
+			ctx.db.insert("agents", {
+				orgSlug,
+				clerkOrgId: testClerkOrgId(orgSlug),
+				name,
+				normalizedName: name,
+				isActive: true,
+				createdAt: 1,
+			});
+		for (const slug of [OP, A, B, OFF]) {
+			await ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: slug,
+				clerkOrgId: testClerkOrgId(slug),
+				allowedOrchestrators: slug === A ? ["alice"] : [],
+				scopes: ["view-own-tasks"],
+				displayName: slug,
+				isActive: slug !== OFF,
+				createdAt: 1,
+				...(slug === OP ? { orgKind: "operator" as const } : {}),
+			});
+		}
+		const dangling = await agent(A, "ghost");
+		await ctx.db.delete(dangling);
+		await agent(A, "twin");
+		await agent(B, "twin");
+		return {
+			sigma: await agent(OP, "sigma"),
+			pi: await agent(OP, "pi"),
+			alice: await agent(A, "alice"),
+			bob: await agent(B, "bob"),
+			ivan: await agent(OFF, "ivan"),
+			dangling,
+		};
+	});
+}
+
+type Author = { label?: string; id?: string; orgId?: string };
+
+/** One row of `table` with no permanent org ID, written by `author`. */
+async function row(t: T, table: Table, author: Author, extra = {}) {
+	const { label, id, orgId } = author;
+	return await t.run(async (ctx): Promise<string> => {
+		const by = {
+			createdBy: label ?? "nobody",
+			...(id !== undefined ? { createdById: id } : {}),
+			...(orgId !== undefined ? { orgId } : {}),
+		};
+		const message = {
+			from: label ?? "nobody",
+			...(id !== undefined ? { fromId: id } : {}),
+			...(orgId !== undefined ? { tenantId: orgId } : {}),
+			channel: "broadcast",
+			content: CONTENT,
+			createdAt: 1,
+		};
+		switch (table) {
+			case "tasks":
+				return await ctx.db.insert("tasks", {
+					title: CONTENT,
+					status: "todo",
+					priority: "low",
+					assignedTo: "sigma",
+					createdAt: 1,
+					updatedAt: 1,
+					...by,
+					...extra,
+				});
+			case "missions":
+				return await ctx.db.insert("missions", {
+					name: CONTENT,
+					project: "p",
+					status: "brief",
+					priority: "low",
+					createdAt: 1,
+					updatedAt: 1,
+					...by,
+					...extra,
+				});
+			case "briefingNotes":
+				return await ctx.db.insert("briefingNotes", {
+					title: CONTENT,
+					topic: "x",
+					participants: [],
+					content: CONTENT,
+					createdAt: 1,
+					...by,
+					...extra,
+				});
+			case "diary":
+				return await ctx.db.insert("diary", {
+					date: "2026-12-01",
+					orchestrator: "sigma",
+					content: CONTENT,
+					createdAt: 1,
+					...by,
+					...extra,
+				});
+			case "messages":
+				return await ctx.db.insert("messages", { ...message, ...extra });
+			case "messageReceipts": {
+				const messageId = await ctx.db.insert("messages", message);
+				return await ctx.db.insert("messageReceipts", {
+					messageId,
+					recipient: "eta",
+					...extra,
+				});
+			}
+		}
+	});
+}
+
+const read = (t: T, id: string) =>
+	t.run(async (ctx) => await ctx.db.get(id as Id<"tasks">)) as Promise<Record<
+		string,
+		unknown
+	> | null>;
+
+const inventory = (t: T, table: Table) =>
+	t.query(door.inventory, { table, pageSize: 100 });
+const run = (t: T, table: Table, dryRun?: boolean) =>
+	t.mutation(door.run, {
+		table,
+		pageSize: 100,
+		...(dryRun === undefined ? {} : { dryRun }),
+	});
+
+const isMessageTable = (table: Table) =>
+	table === "messages" || table === "messageReceipts";
+
+/** The columns `run` adds, per table and owner. */
+const added = (table: Table, orgId: string, slug: string) =>
+	isMessageTable(table)
+		? { tenantOrgId: orgId, tenantId: slug }
+		: orgId === OP_ID
+			? { clerkOrgId: orgId }
+			: { clerkOrgId: orgId, orgId: slug };
+
+describe.each(TABLES)("%s: every verdict", (table) => {
+	test("resolvable by ID and by fleet label; run stamps only those; revert restores", async () => {
+		const t = createT();
+		const a = await seed(t);
+		const date = (d: string) => (table === "diary" ? { date: d } : {});
+		const fleetById = await row(t, table, { id: a.sigma }, date("2026-01-01"));
+		const fleetByLabel = await row(t, table, { label: "Sigma" }, date("2026-01-02"));
+		const clientById = await row(t, table, { id: a.alice }, date("2026-01-03"));
+		const unresolved = [
+			await row(t, table, { id: a.dangling, label: "sigma" }, date("2026-02-01")),
+			await row(t, table, { id: "user_one", label: "sigma" }, date("2026-02-02")),
+			await row(t, table, { label: "user:user_one" }, date("2026-02-03")),
+			await row(t, table, { label: "alice" }, date("2026-02-04")),
+			await row(t, table, { label: "twin" }, date("2026-02-05")),
+			await row(t, table, { label: "unknown-name" }, date("2026-02-06")),
+			await row(t, table, { id: a.ivan }, date("2026-02-07")),
+			await row(t, table, { label: "sigma", orgId: A }, date("2026-02-08")),
+		];
+
+		const before = await inventory(t, table);
+		expect(before.resolvable.fleet).toMatchObject({ byAuthorId: 1, byLabel: 1 });
+		expect(before.resolvable.client).toMatchObject({ byAuthorId: 1, byLabel: 0 });
+		expect(before.unresolved).toMatchObject({
+			danglingId: 1,
+			personOnly: 2,
+			clientLabelOnly: 1,
+			labelSeveralAgents: 1,
+			labelNoAgent: 1,
+			orgInactive: 1,
+		});
+		expect(before.slugOnly).toMatchObject({ backfillable: 1 });
+		expect([...before.unresolvedIds].sort()).toEqual([...unresolved].sort());
+		expect(before.resolvableDates?.oldest).toBeLessThanOrEqual(
+			before.resolvableDates?.newest ?? 0,
+		);
+		expect(before.unresolvedDates).not.toBeNull();
+		expect(JSON.stringify(before)).not.toContain(CONTENT);
+		expect(JSON.stringify(before)).not.toContain("user_one");
+
+		const ids = [fleetById, fleetByLabel, clientById];
+		const original = await Promise.all(ids.map((id) => read(t, id)));
+		const untouched = await Promise.all(unresolved.map((id) => read(t, id)));
+
+		const dry = await run(t, table);
+		expect(dry).toMatchObject({ dryRun: true, written: 0 });
+		expect(await Promise.all(ids.map((id) => read(t, id)))).toEqual(original);
+
+		const real = await run(t, table, false);
+		expect(real.written).toBe(3);
+		expect(real.stamped).toEqual(dry.stamped);
+		expect(real.stamped).toEqual([
+			{ id: fleetById, orgId: OP_ID },
+			{ id: fleetByLabel, orgId: OP_ID },
+			{ id: clientById, orgId: A_ID },
+		]);
+		expect(await read(t, fleetById)).toEqual({ ...original[0], ...added(table, OP_ID, OP) });
+		expect(await read(t, clientById)).toEqual({ ...original[2], ...added(table, A_ID, A) });
+		expect(await Promise.all(unresolved.map((id) => read(t, id)))).toEqual(untouched);
+
+		expect((await run(t, table, false)).written).toBe(0);
+
+		const dryRevert = await t.mutation(door.revert, { table, rows: real.stamped });
+		expect(dryRevert).toMatchObject({ revertible: 3, reverted: 0 });
+		const wrongOrg = await t.mutation(door.revert, {
+			table,
+			rows: real.stamped.map((s) => ({ id: s.id, orgId: B_ID })),
+			dryRun: false,
+		});
+		expect(wrongOrg).toMatchObject({ reverted: 0, changedSince: 3 });
+		const reverted = await t.mutation(door.revert, {
+			table,
+			rows: real.stamped,
+			dryRun: false,
+		});
+		expect(reverted).toMatchObject({ reverted: 3, changedSince: 0, missing: 0 });
+		expect(await Promise.all(ids.map((id) => read(t, id)))).toEqual(original);
+	});
+});
+
+describe("messages and receipts", () => {
+	test("a system message with no author has its own reason", async () => {
+		const t = createT();
+		await seed(t);
+		await row(t, "messages", { label: "system" });
+		await row(t, "messageReceipts", { label: "system" });
+		expect((await inventory(t, "messageReceipts")).unresolved.systemNoAuthor).toBe(1);
+		expect((await inventory(t, "messages")).unresolved.systemNoAuthor).toBe(2);
+	});
+
+	test("a receipt follows its message's stamp, whoever the recipient is", async () => {
+		const t = createT();
+		const a = await seed(t);
+		const fleet = await row(t, "messageReceipts", { id: a.alice }, { recipientId: a.pi });
+		const stamped = await t.run(async (ctx) => {
+			const messageId = await ctx.db.insert("messages", {
+				from: "alice",
+				channel: "broadcast",
+				content: CONTENT,
+				createdAt: 1,
+				tenantId: OP,
+				tenantOrgId: OP_ID,
+			});
+			return await ctx.db.insert("messageReceipts", {
+				messageId,
+				recipient: "alice",
+				recipientId: a.alice,
+			});
+		});
+		const out = await run(t, "messageReceipts", false);
+		expect(out.stamped).toEqual([
+			{ id: fleet, orgId: A_ID },
+			{ id: stamped, orgId: OP_ID },
+		]);
+	});
+
+	test("missing message, slug-only message and third-organisation recipient stay unresolved", async () => {
+		const t = createT();
+		const a = await seed(t);
+		const gone = await row(t, "messageReceipts", { id: a.sigma });
+		await t.run(async (ctx) => {
+			const receipt = await ctx.db.get(gone as Id<"messageReceipts">);
+			if (receipt) await ctx.db.delete(receipt.messageId);
+		});
+		await row(t, "messageReceipts", { id: a.sigma, orgId: A }, { tenantId: undefined });
+		await row(t, "messageReceipts", { id: a.alice }, { recipientId: a.bob });
+		const out = await inventory(t, "messageReceipts");
+		expect(out.unresolved).toMatchObject({
+			missingMessage: 1,
+			messageSlugOnly: 1,
+			conflict: 1,
+		});
+		expect((await run(t, "messageReceipts", false)).written).toBe(0);
+	});
+
+	test("counts the unread client receipts that a name-only fleet inbox holds today", async () => {
+		const t = createT();
+		const a = await seed(t);
+		await row(t, "messageReceipts", { id: a.alice });
+		expect((await inventory(t, "messageReceipts")).unreadNameOnlyClient).toBe(1);
+	});
+});
+
+describe("diary", () => {
+	test("a day the organisation already holds is left, for a client and for the fleet", async () => {
+		const t = createT();
+		const a = await seed(t);
+		for (const id of [a.alice, a.sigma]) {
+			const date = id === a.alice ? "2026-03-01" : "2026-03-02";
+			await row(t, "diary", { id }, { date });
+			await row(t, "diary", { id }, { date });
+		}
+		const out = await inventory(t, "diary");
+		expect(out.unresolved.diaryClash).toBe(2);
+		expect((await run(t, "diary", false)).written).toBe(2);
+		expect((await run(t, "diary", false)).written).toBe(0);
+	});
+});
+
+describe("readers after a fleet stamp", () => {
+	async function mailbox() {
+		const t = createT();
+		const a = await seed(t);
+		const send = (recipient: string, recipientId?: string) =>
+			t.run(async (ctx) => {
+				const messageId = await ctx.db.insert("messages", {
+					from: "sigma",
+					fromId: a.sigma,
+					channel: recipient,
+					content: CONTENT,
+					createdAt: 1,
+				});
+				await ctx.db.insert("messageReceipts", {
+					messageId,
+					recipient,
+					...(recipientId === undefined ? {} : { recipientId }),
+				});
+			});
+		// "eta" has no agents row: the name-keyed fleet reader. "pi" is read by ID.
+		await send("eta");
+		await send("pi", a.pi);
+		const service = t.withIdentity({ subject: "test-service-account-user-id" });
+		const member = t.withIdentity({
+			subject: "user_member",
+			org_slug: A,
+			org_id: A_ID,
+			org_role: "org:member",
+		} as never);
+		const piSeat = { verifiedActor: { agentId: a.pi, orgSlug: OP } };
+		const view = async () => ({
+			byName: (
+				await service.query(api.messages.checkNewMessagesEnvelope, { recipient: "eta" })
+			).messages.map((m) => m.messageId),
+			byId: (
+				await service.query(api.messages.checkNewMessagesEnvelope, piSeat)
+			).messages.map((m) => m.messageId),
+			unreadByName: await service.query(api.messages.getUnreadCount, {
+				orchestratorId: "eta",
+			}),
+			unreadById: await service.query(api.messages.getUnreadCount, piSeat),
+			history: (await service.query(api.messages.listMessages, {})).map((m) => m._id),
+			client: (await member.query(api.messages.listMessages, {})).length,
+		});
+		return { t, service, view };
+	}
+
+	test("the fleet recipient still reads and counts them; a client member never does", async () => {
+		const { t, service, view } = await mailbox();
+		const before = await view();
+		expect(before.byName).toHaveLength(1);
+		expect(before.byId).toHaveLength(1);
+		expect(before).toMatchObject({ unreadByName: 1, unreadById: 1, client: 0 });
+
+		expect((await run(t, "messages", false)).written).toBe(2);
+		expect((await run(t, "messageReceipts", false)).written).toBe(2);
+		expect(await view()).toEqual(before);
+
+		const [mine] = (
+			await service.query(api.messages.checkNewMessagesEnvelope, { recipient: "eta" })
+		).messages;
+		expect(
+			await service.mutation(api.messages.markAsRead, {
+				receiptIds: [mine.receiptId],
+			}),
+		).toBe(1);
+	});
+});
