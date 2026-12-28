@@ -359,7 +359,13 @@ export async function resolveReviewer(
 		fallback !== null &&
 		!stopped.has(fallback);
 	const picked = usedFallback ? fallback : reviewer;
-	if (picked === null || picked === owner) {
+	// Author and reviewer are one agent when the row's agent IDs say so, whatever
+	// their labels; only a row (or a fleet default) holding no ID compares labels.
+	const ownerId = mapping?.orchestratorAgentId;
+	const pickedId = usedFallback ? mapping?.fallbackReviewerAgentId : mapping?.reviewerAgentId;
+	const isAuthor =
+		ownerId !== undefined && pickedId !== undefined ? pickedId === ownerId : picked === owner;
+	if (picked === null || isAuthor) {
 		return { assignee: null, unresolved: true, reviewer, fallback, usedFallback, adopted };
 	}
 	return { assignee: picked, unresolved: false, reviewer, fallback, usedFallback, adopted };

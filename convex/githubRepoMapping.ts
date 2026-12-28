@@ -8,9 +8,18 @@ import {
 	internalQuery,
 } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
-import { hasFleetRead, sameOrg } from "@vantageos/cloud-identity";
+import {
+	type DoorCaller,
+	hasFleetRead,
+	memberScopeFrom,
+	requireCallerKind,
+	resolveDoorCaller,
+	sameOrg,
+} from "@vantageos/cloud-identity";
 import { ownerOfRepo, repoOwnerBoundToOrg } from "./githubOwnerBinding";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
+import { actingOrgOf } from "./lib/actingOrg";
+import { relayIdentityRefusal, wireIdentityRefusal } from "./lib/identityRefusalWire";
 import { rbacDenied } from "./lib/inboxReader";
 import { findOperatorOrg, fleetWriteClerkOrgId } from "./lib/operatorOrg";
 import {
@@ -26,6 +35,12 @@ import {
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
 import {
+	orgByIdLookups,
+	orgByIdPrincipalLookups,
+	serviceAccountIdentityLookups,
+} from "./lib/orgIdLookups";
+import {
+	ORG_ADMIN_ROLES,
 	type OrgScope,
 	requireOrchestratorOnRoster,
 	requireResolvedCaller,
@@ -38,29 +53,46 @@ import {
 //
 // `githubRepoMapping` routes webhook events to an orchestrator. A row is the
 // fleet's (no `orgId`) or a client org's (`orgId` stamped server-side); every
-// door below decides from the verified scope (`withOrgScope`) and never from an
-// argument. There is no master-only write gate any more: `add` / `remove` admit
+// door below decides from the verified caller and never from an argument.
+// getByRepo / list / add / remove take the caller from @vantageos/cloud-identity
+// (`resolveDoorCaller`) and relay its refusal unchanged; getRoute and
+// routedElsewhere still go through `resolveVerifiedOrgScope`.
+// The claimless service account is the package's fleet principal and is served
+// as the fleet at those four doors: they take no claim that could prove a fleet
+// caller other than its absence. There is no master-only write gate any more: `add` / `remove` admit
 // the fleet master for fleet rows and a member holding "manage-repo-mappings"
 // for its own org's rows (`resolveWriteTenant`, `requireRowOwnedBy`).
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Storage adapters the package reads through; they decide nothing.
+function callerLookups(ctx: QueryCtx | MutationCtx) {
+	return {
+		orgLookups: orgByIdLookups(ctx),
+		principalLookups: orgByIdPrincipalLookups(ctx),
+		serviceAccountLookups: serviceAccountIdentityLookups(ctx),
+	};
+}
+
+// The kinds these doors serve. Anonymous and signed-in-without-organisation are
+// refused by the package with the refusal it carries.
+const SERVED_KINDS: Exclude<DoorCaller["kind"], "anonymous">[] = [
+	"member",
+	"org-admin",
+	"operator-admin",
+	"service-for-org",
+	"claimless-service-account",
+];
 
 // WRITE TENANT. The tenant of a mapping row is derived HERE, from the verified
 // scope, and nowhere else — no mutation in this file takes an `orgId` argument.
 //   master / service account  -> undefined (a FLEET row)
 //   org member                -> its own org slug, and only with the
 //                                "manage-repo-mappings" scope on its mapping
-// An unresolved caller or a signed-in caller with no organisation is refused.
-function resolveWriteTenant(scope: OrgScope, door: string): string | undefined {
-	if (hasFleetRead(scope)) return undefined;
-	requireScope(scope, "manage-repo-mappings");
-	if (scope.orgSlug === null) {
-		throw rbacDenied(
-			door,
-			"no-organisation",
-			`${door} needs an organisation to own the mapping`,
-		);
-	}
-	return scope.orgSlug;
+// `member` is null for the fleet.
+function resolveWriteTenant(member: OrgScope | null): string | undefined {
+	if (member === null) return undefined;
+	requireScope(member, "manage-repo-mappings");
+	return member.orgSlug ?? undefined;
 }
 
 // A member may touch only rows its own org owns. Master may touch any row
@@ -69,12 +101,12 @@ function resolveWriteTenant(scope: OrgScope, door: string): string | undefined {
 // typed absence for it (`getRoute`), the one place a refusal would be an oracle
 // that the row exists.
 function requireRowOwnedBy(
-	scope: OrgScope,
+	scope: OrgScope | null,
 	row: Doc<"githubRepoMapping">,
 	door: string,
 	opts?: { refuse: boolean },
 ): boolean {
-	if (hasFleetRead(scope)) return true;
+	if (scope === null || hasFleetRead(scope)) return true;
 	if (!sameOrg(orgRefOfRow(row), orgRefOfScope(scope))) {
 		if (opts?.refuse === false) return false;
 		throw rbacDenied(
@@ -123,40 +155,43 @@ async function lookupByRepo(
 }
 
 // Public door. Tenant-scoped like `list`, `add` and `remove` in this file: the
-// fleet master reads any row; an org member reads ONLY a row its own org owns
+// fleet reads any row; an org member reads ONLY a row its own org owns
 // (`orgId` stamped server-side). A row that exists but is not the caller's (a
 // fleet row or another org's) is REFUSED by raising, never answered with a
 // null that would read as "no such repo"; a repo with no row at all is a null.
-// isolation-contract: no reactive subscriber. Enumerated by command against
-// the only subscribing consumer (vantage-peers-dashboard):
-//   grep -rn "api\.githubRepoMapping\." --include=*.tsx --include=*.ts app components hooks lib → 0 hits.
-// So `alsoRefusePreOrg` is safe: no mounted render exists for the throw to crash.
 // Server-side callers (convex/http.ts webhook, convex/issues.ts) run with NO
 // identity and use `getByRepoInternal` below.
 export const getByRepo = query({
 	args: {
 		repo: v.string(),
-		// S-28 expand: the organisation the MCP transport verified for a
-		// service-account bearer; the read runs under that org's member scope, so a
-		// repo owned by another org (or the fleet) is refused as a member is
-		// (convex/lib/verifiedOrg.ts). Absent = unchanged.
+		// The organisation the MCP transport verified for its bearer; believed from
+		// the service account only, and the read then runs as that org's member.
 		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: repoMappingDocOrNull,
 	handler: async (ctx, args) => {
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		const scope = await resolveVerifiedOrgScope(
-			ctx,
-			transportScope,
-			args.verifiedOrg,
-			"githubRepoMapping:getByRepo",
-		);
-		requireResolvedCaller(scope, "githubRepoMapping:getByRepo", {
-			alsoRefusePreOrg: true,
+		const door = "githubRepoMapping:getByRepo";
+		const resolved = await resolveDoorCaller(ctx.auth, callerLookups(ctx), {
+			door,
+			adminRoles: ORG_ADMIN_ROLES,
+			access: "read",
+			actingOrgId: actingOrgOf(ctx),
+			verifiedOrg: args.verifiedOrg,
+		}).catch((err) => {
+			throw wireIdentityRefusal(err);
 		});
+		const caller = relayIdentityRefusal(() =>
+			requireCallerKind(resolved, door, SERVED_KINDS),
+		);
+		let member: OrgScope | null = null;
+		if (caller.kind !== "claimless-service-account" && caller.kind !== "operator-admin") {
+			const built = memberScopeFrom(caller.org, { userId: caller.subject }, { door });
+			if (!built.ok) throw rbacDenied(door, built.refusal.reason, built.refusal.detail);
+			member = { ...built.scope, allowedOrchestrators: caller.org.allowedOrchestrators ?? [] };
+		}
 		const row = await lookupByRepo(ctx, args.repo);
 		if (row === null) return null;
-		requireRowOwnedBy(scope, row, "githubRepoMapping:getByRepo");
+		requireRowOwnedBy(member, row, door);
 		return row;
 	},
 });
@@ -375,52 +410,25 @@ export const list = query({
 		nextCursor: v.union(v.string(), v.null()),
 	}),
 	handler: async (ctx, args) => {
-		// Fail-closed READ counterpart of this file's WRITE gate
-		// (`resolveWriteTenant`, used by `add`/`remove`). Measured against LIVE
-		// production at commit bd8c60e9: this query served a row to a caller
-		// presenting NO CREDENTIAL AT ALL. `githubRepoMapping` carries no orgId
-		// column — it maps the FLEET's own repositories to orchestrators, and it
-		// discloses the private repository inventory plus each repo's most recent
-		// production-deployed SHA. Master only, exactly as the writes already are.
-		// REFUSAL SHAPE — the typed empty ENVELOPE (`items: []`, `nextCursor:
-		// null`), never a throw: reactively-subscribed public READ, and a throw
-		// crashes the subscriber's render (R-50/R-51). The envelope shape is
-		// returned rather than a bare `[]` so the refusal still satisfies the
-		// declared `returns` validator.
-		//
-		// REFUSAL SHAPE, CORRECTED (task k177hpz3cx9bb842tc9201wf118f94sa). The
-		// paragraph above reasoned correctly about R-50 and then drew the wrong
-		// conclusion for the ANONYMOUS pole. A caller with no credential at all
-		// has no mounted render for a throw to crash: the only subscribing
-		// consumer of this backend is the vantage-peers-dashboard Next.js app,
-		// every route of which sits behind `clerkMiddleware`, so no `useQuery`
-		// subscription is ever established without a Clerk session. Returning an
-		// empty SUCCESS to that caller is the defect — "you may not" and "there is
-		// nothing" come out as identical bytes, and a guard reading this door
-		// cannot tell a refusal from an absence. `missions:list` has raised
-		// RBAC_DENIED at this same pole in production all along while being
-		// reactively subscribed (components/missions/mission-board.tsx:25).
-		// See `.claude/rules/refusal-is-distinguishable-from-absence.md`.
-		// isolation-contract: no reactive subscriber. Enumerated by command against
-		// the only subscribing consumer (vantage-peers-dashboard):
-		//   grep -rn "api\.githubRepoMapping\." --include=*.tsx app components hooks lib → 0 hits.
-		// So `alsoRefusePreOrg` is safe: there is no mounted render for the
-		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
-		// must not be handed a fabricated absence either.
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		requireResolvedCaller(transportScope, "githubRepoMapping:list", {
-			alsoRefusePreOrg: true,
-		});
-		const scope = await resolveVerifiedOrgScope(
-			ctx,
-			transportScope,
-			args.verifiedOrg,
-			"githubRepoMapping:list",
-		);
-		// A master reads the whole corpus. An org member reads ONLY the rows its
+		// The fleet reads the whole corpus. An org member reads ONLY the rows its
 		// own org owns (the server-stamped `orgId`), via the by_org index.
-		const memberOrg = hasFleetRead(scope) ? null : scope.orgSlug;
-		if (!hasFleetRead(scope) && memberOrg === null) return { items: [], nextCursor: null };
+		const door = "githubRepoMapping:list";
+		const resolved = await resolveDoorCaller(ctx.auth, callerLookups(ctx), {
+			door,
+			adminRoles: ORG_ADMIN_ROLES,
+			access: "read",
+			actingOrgId: actingOrgOf(ctx),
+			verifiedOrg: args.verifiedOrg,
+		}).catch((err) => {
+			throw wireIdentityRefusal(err);
+		});
+		const caller = relayIdentityRefusal(() =>
+			requireCallerKind(resolved, door, SERVED_KINDS),
+		);
+		const memberOrg =
+			caller.kind === "claimless-service-account" || caller.kind === "operator-admin"
+				? null
+				: caller.org.label;
 
 		const DEFAULT_LIMIT = 20;
 		const CAP = 200;
@@ -529,22 +537,35 @@ export const add = mutation({
 	},
 	handler: async (ctx, args) => {
 		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("githubRepoMapping:add", …) at mcp-server/src/tools.ts:7892, and from vantage-peers-dashboard components/routing/routing-board.tsx:50 via useMutation(api.githubRepoMapping.add) (measured: `git grep -nE "api\.githubRepoMapping\.add\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
-		const scope = await resolveVerifiedOrgScope(
-			ctx,
-			await withOrgScope(ctx),
-			args.verifiedOrg,
-			"githubRepoMapping:add",
+		const door = "githubRepoMapping:add";
+		const resolved = await resolveDoorCaller(ctx.auth, callerLookups(ctx), {
+			door,
+			adminRoles: ORG_ADMIN_ROLES,
+			access: "write",
+			actingOrgId: actingOrgOf(ctx),
+			verifiedOrg: args.verifiedOrg,
+		}).catch((err) => {
+			throw wireIdentityRefusal(err);
+		});
+		const caller = relayIdentityRefusal(() =>
+			requireCallerKind(resolved, door, SERVED_KINDS),
 		);
-		const tenant = resolveWriteTenant(scope, "githubRepoMapping:add");
-		// A master write (the fleet seat, no organisation claim) is the OPERATOR
-		// organisation's own: the row carries its permanent ID, as every other
-		// master write does (fleetWriteClerkOrgId), so that the route read for the
-		// same seat (getRoute runs it as a member of the operator org) owns it. Only
-		// the ID, never the `orgId` slug: that field makes a row subject to the
-		// owner-binding proof (mappingIsProven), which a fleet row is exempt from.
-		// A member write keeps its own stamp below; nothing here reads an argument.
-		const fleetClerkOrgId =
-			tenant === undefined ? await fleetWriteClerkOrgId(ctx.db, scope.isMaster) : undefined;
+		// null = the fleet; otherwise the member of the caller's organisation.
+		let member: OrgScope | null = null;
+		if (caller.kind !== "claimless-service-account") {
+			const built = memberScopeFrom(caller.org, { userId: caller.subject }, { door });
+			if (!built.ok) throw rbacDenied(door, built.refusal.reason, built.refusal.detail);
+			member = { ...built.scope, allowedOrchestrators: caller.org.allowedOrchestrators ?? [] };
+		}
+		const tenant = resolveWriteTenant(member);
+		// A fleet write (no organisation claim) is the OPERATOR organisation's own:
+		// the row carries its permanent ID, as every other fleet write does
+		// (fleetWriteClerkOrgId), so that the route read for the same seat (getRoute
+		// runs it as a member of the operator org) owns it. Only the ID, never the
+		// `orgId` slug: that field makes a row subject to the owner-binding proof
+		// (mappingIsProven), which a fleet row is exempt from. A member write keeps
+		// its own stamp below; nothing here reads an argument.
+		const fleetClerkOrgId = await fleetWriteClerkOrgId(ctx.db, member === null);
 		const fleetStamp = fleetClerkOrgId !== undefined ? { clerkOrgId: fleetClerkOrgId } : {};
 		// An UPDATE completes the stamp of an UNSTAMPED row only; a row that already
 		// names an organisation (any) is never restamped by this door.
@@ -575,15 +596,14 @@ export const add = mutation({
 				`INVALID_ROUTE: a routed repo needs an orchestrator (or record it as outOfScope with a reason) — ${JSON.stringify({ door: "githubRepoMapping:add", repo: args.repo })}`,
 			);
 		}
-		// A member routes only to orchestrators of its OWN roster.
-		if (args.orchestrator !== undefined) {
-			requireOrchestratorOnRoster(scope, args.orchestrator, "githubRepoMapping:add", "assignee");
-		}
-		if (args.reviewer !== undefined) {
-			requireOrchestratorOnRoster(scope, args.reviewer, "githubRepoMapping:add", "assignee");
-		}
-		if (args.fallbackReviewer !== undefined) {
-			requireOrchestratorOnRoster(scope, args.fallbackReviewer, "githubRepoMapping:add", "assignee");
+		// A member routes only to orchestrators of its OWN roster. These arguments are
+		// labels; the package takes no name, so the roster read stays local.
+		if (member !== null) {
+			for (const label of [args.orchestrator, args.reviewer, args.fallbackReviewer]) {
+				if (label !== undefined) {
+					requireOrchestratorOnRoster(member, label, door, "assignee");
+				}
+			}
 		}
 		// PROOF OF OWNERSHIP. A member may map only a repo whose GitHub OWNER is
 		// bound to its own org through a GitHub-verified step
@@ -596,7 +616,7 @@ export const add = mutation({
 					`INVALID_REPO: repo must be "owner/name" — ${JSON.stringify({ repo: args.repo })}`,
 				);
 			}
-			const tenantId = scope.orgClerkId ?? (await clerkOrgIdForSlug(ctx, tenant));
+			const tenantId = member?.orgClerkId ?? (await clerkOrgIdForSlug(ctx, tenant));
 			if (!(await repoOwnerBoundToOrg(ctx, args.repo, tenantId))) {
 				throw rbacDenied(
 					"githubRepoMapping:add",
@@ -614,10 +634,10 @@ export const add = mutation({
 		// or this call's). The org is the existing row's own, else the writer's
 		// tenant (an unstamped fleet row = the operator org). A NON-adopted org is
 		// unchanged: a reviewer stays optional and the fleet default applies.
-		if (existing) requireRowOwnedBy(scope, existing, "githubRepoMapping:add");
+		if (existing) requireRowOwnedBy(member, existing, door);
 		const writeOrg = existing
 			? await orgKeyOfRepo(ctx, args.repo, existing)
-			: await orgKeyOfTenant(ctx, tenant, scope.orgClerkId);
+			: await orgKeyOfTenant(ctx, tenant, member?.orgClerkId);
 		if (
 			args.outOfScope === undefined &&
 			(await isRoutingAdopted(ctx, writeOrg)) &&
@@ -671,7 +691,7 @@ export const add = mutation({
 				project: args.project,
 				active: args.active ?? true,
 				...(tenant !== undefined
-					? requireOrgStamp(ORG_ID_COLUMNS, tenant, scope.orgClerkId ?? (await clerkOrgIdForSlug(ctx, tenant)), "githubRepoMapping:add")
+					? requireOrgStamp(ORG_ID_COLUMNS, tenant, member?.orgClerkId ?? (await clerkOrgIdForSlug(ctx, tenant)), "githubRepoMapping:add")
 					: fleetStamp),
 			});
 		}
@@ -712,7 +732,7 @@ export const add = mutation({
 				? { fallbackReviewerAgentId: args.fallbackReviewerAgentId }
 				: {}),
 			...(tenant !== undefined
-				? requireOrgStamp(ORG_ID_COLUMNS, tenant, scope.orgClerkId ?? (await clerkOrgIdForSlug(ctx, tenant)), "githubRepoMapping:add")
+				? requireOrgStamp(ORG_ID_COLUMNS, tenant, member?.orgClerkId ?? (await clerkOrgIdForSlug(ctx, tenant)), "githubRepoMapping:add")
 				: fleetStamp),
 			...(args.reviewer !== undefined ? { reviewer: args.reviewer } : {}),
 			...(args.fallbackReviewer !== undefined
@@ -730,19 +750,32 @@ export const remove = mutation({
 	},
 	handler: async (ctx, args) => {
 		// write-contract: MCP-transport-only — issued via mcp-server client.mutation("githubRepoMapping:remove", …) at mcp-server/src/tools.ts:8085 (imperative), 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); never a subscribing pre-org client shell. The no-org throw is a refusal at an imperative MCP call, never at a render.
-		const scope = await resolveVerifiedOrgScope(
-			ctx,
-			await withOrgScope(ctx),
-			args.verifiedOrg,
-			"githubRepoMapping:remove",
+		const door = "githubRepoMapping:remove";
+		const resolved = await resolveDoorCaller(ctx.auth, callerLookups(ctx), {
+			door,
+			adminRoles: ORG_ADMIN_ROLES,
+			access: "write",
+			actingOrgId: actingOrgOf(ctx),
+			verifiedOrg: args.verifiedOrg,
+		}).catch((err) => {
+			throw wireIdentityRefusal(err);
+		});
+		const caller = relayIdentityRefusal(() =>
+			requireCallerKind(resolved, door, SERVED_KINDS),
 		);
-		resolveWriteTenant(scope, "githubRepoMapping:remove");
+		let member: OrgScope | null = null;
+		if (caller.kind !== "claimless-service-account") {
+			const built = memberScopeFrom(caller.org, { userId: caller.subject }, { door });
+			if (!built.ok) throw rbacDenied(door, built.refusal.reason, built.refusal.detail);
+			member = { ...built.scope, allowedOrchestrators: caller.org.allowedOrchestrators ?? [] };
+		}
+		resolveWriteTenant(member);
 		const existing = await ctx.db
 			.query("githubRepoMapping")
 			.withIndex("by_repo", (q) => q.eq("repo", args.repo))
 			.unique();
 		if (existing) {
-			requireRowOwnedBy(scope, existing, "githubRepoMapping:remove");
+			requireRowOwnedBy(member, existing, door);
 			await ctx.db.delete(existing._id);
 			return { deleted: true };
 		}
