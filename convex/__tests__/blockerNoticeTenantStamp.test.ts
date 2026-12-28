@@ -1,17 +1,13 @@
 /// <reference types="vite/client" />
 // allow-missing-refs: new test file created by the specialist
 /**
- * The blocker notice carries its waiter's organisation (task
- * k1783fk8r6p795x9fxrzyt9evd8hcxm7, PR (2b), Pi receipt k9768tz43k6dvy6bgvgz9p4x2x8hcw85).
+ * A system notice takes the organisation of the task it speaks of (task
+ * k1750je84hrvezsfesyg4h9xz18mwkzv; ruling of 2026-12-28, replacing the earlier
+ * one that left a fleet waiter's notice unstamped).
  *
- * `unblockWaitersOn` writes a system message and a receipt to the assignee of every
- * task waiting on a blocker that closes. Before this, both rows were unstamped, so
- * for a waiter that belongs to a client org they were fleet-shaped and invisible to
- * that org's own readers once the reads key on `tenantOrgId`.
- *
- *   tenant waiter  -> notice and receipt stamped tenantId = waiter.orgId,
- *                     tenantOrgId = waiter.clerkOrgId, readable by that org
- *   fleet waiter   -> notice and receipt stay unstamped (the fleet decision)
+ *   waiter with an org ID  -> notice and receipt stamped tenantOrgId = that ID,
+ *                             tenantId = the org's slug, fleet included
+ *   waiter with no org ID  -> notice and receipt stay unstamped
  */
 
 import { describe, expect, test } from "vitest";
@@ -33,6 +29,10 @@ const modules = Object.fromEntries(
 
 const CLIENT = "client-w";
 const CLIENT_ID = testClerkOrgId(CLIENT) as string;
+const OPERATOR = "fleet-operator";
+const OPERATOR_ID = testClerkOrgId(OPERATOR) as string;
+const OTHER = "client-x";
+const OTHER_ID = testClerkOrgId(OTHER) as string;
 const SERVICE = process.env.CLERK_SERVICE_ACCOUNT_USER_ID as string;
 
 type Closing = "complete" | "fail";
@@ -137,6 +137,8 @@ async function scenario(
 	return { t, rows };
 }
 
+type Scenario = Awaited<ReturnType<typeof scenario>>;
+
 describe("unblockWaitersOn stamps the notice with the waiter's organisation", () => {
 	for (const closing of ["complete", "fail"] as const) {
 		test(`TENANT waiter (${closing}): notice and receipt carry the waiter's org and its own org reads them`, async () => {
@@ -159,14 +161,150 @@ describe("unblockWaitersOn stamps the notice with the waiter's organisation", ()
 			expect(seen.map((m) => m.from)).toEqual(["system"]);
 		});
 
-		test.each(["fleet", "operator"] as const)(`FLEET waiter (%s, ${closing}): notice and receipt stay unstamped`, async (shape) => {
-			const { rows } = await scenario(shape, closing);
+		test(`OPERATOR-org waiter (${closing}): notice and receipt carry the operator org's stamp`, async () => {
+			const { rows } = await scenario("operator", closing);
 			expect(rows.notices).toHaveLength(1);
-			expect(rows.notices[0].tenantId).toBeUndefined();
-			expect(rows.notices[0].tenantOrgId).toBeUndefined();
 			expect(rows.receipts).toHaveLength(1);
-			expect(rows.receipts[0].tenantId).toBeUndefined();
-			expect(rows.receipts[0].tenantOrgId).toBeUndefined();
+			for (const row of [rows.notices[0], rows.receipts[0]]) {
+				expect(row.tenantId).toBe(OPERATOR);
+				expect(row.tenantOrgId).toBe(OPERATOR_ID);
+			}
+		});
+
+		test(`waiter WITHOUT an organisation (${closing}): notice unstamped, still received`, async () => {
+			const { t, rows } = await scenario("fleet", closing);
+			expect(rows.notices).toHaveLength(1);
+			expect(rows.receipts).toHaveLength(1);
+			for (const row of [rows.notices[0], rows.receipts[0]]) {
+				expect(row.tenantId).toBeUndefined();
+				expect(row.tenantOrgId).toBeUndefined();
+			}
+			const svc = t.withIdentity({ subject: SERVICE });
+			expect(
+				await svc.query(api.messages.checkNewMessages, { recipient: "sigma" }),
+			).toHaveLength(1);
+			expect(
+				await svc.query(api.messages.getUnreadCount, { orchestratorId: "sigma" }),
+			).toBe(1);
 		});
 	}
+});
+
+const member = (t: Scenario["t"], slug: string, id: string) =>
+	t.withIdentity({
+		subject: `user-of-${slug}`,
+		org_slug: slug,
+		org_id: id,
+		org_role: "org:member",
+	} as Parameters<Scenario["t"]["withIdentity"]>[0]);
+
+/** Another client org with an agent of the SAME name as the waiter's, and a roster naming it. */
+async function seedReaders(t: Scenario["t"], name: string) {
+	return await t.run(async (ctx) => {
+		await ctx.db.insert("client_org_mapping", {
+			clerkOrgSlug: OTHER,
+			clerkOrgId: OTHER_ID,
+			allowedOrchestrators: [name],
+			scopes: ["view-own-tasks"],
+			displayName: OTHER,
+			isActive: true,
+			createdAt: 6,
+		});
+		const operator = (await ctx.db.query("client_org_mapping").collect()).find(
+			(m) => m.clerkOrgSlug === OPERATOR,
+		);
+		if (operator) {
+			await ctx.db.patch(operator._id, {
+				allowedOrchestrators: ["sigma"],
+				scopes: ["view-own-tasks"],
+			});
+		}
+		return await ctx.db.insert("agents", {
+			orgSlug: OTHER,
+			clerkOrgId: OTHER_ID,
+			name,
+			normalizedName: name,
+			isActive: true,
+			createdAt: 1,
+		});
+	});
+}
+
+describe.each([
+	{ shape: "operator" as const, name: "sigma", slug: OPERATOR, id: OPERATOR_ID },
+	{ shape: "client" as const, name: "cw-agent", slug: CLIENT, id: CLIENT_ID },
+])("who reads the notice of a $shape waiter", ({ shape, name, slug, id }) => {
+	test("the addressee receives it (both check forms) and counts it unread", async () => {
+		const { t } = await scenario(shape, "complete");
+		const svc = t.withIdentity({ subject: SERVICE });
+		const agentId = await t.run(
+			async (ctx) =>
+				(await ctx.db.query("agents").collect()).find(
+					(a) => a.name === name && a.orgSlug === slug,
+				)?._id,
+		);
+		if (agentId === undefined) throw new Error("no addressee");
+		const me = { verifiedActor: { agentId, orgSlug: slug } };
+		const bare = await svc.query(api.messages.checkNewMessages, me);
+		expect(bare.map((m) => m.from)).toEqual(["system"]);
+		const envelope = await svc.query(api.messages.checkNewMessagesEnvelope, me);
+		expect(envelope.messages.map((m) => m.from)).toEqual(["system"]);
+		expect(await svc.query(api.messages.getUnreadCount, me)).toBe(1);
+		if (shape === "operator") {
+			const byName = await svc.query(api.messages.checkNewMessages, {
+				recipient: name,
+			});
+			expect(byName).toHaveLength(1);
+		}
+	});
+
+	test("an agent of another organisation reads it by no message read", async () => {
+		const { t, rows } = await scenario(shape, "complete");
+		const otherAgent = await seedReaders(t, name);
+		const notice = rows.notices[0]._id;
+		const svc = t.withIdentity({ subject: SERVICE });
+		const stranger = member(t, OTHER, OTHER_ID);
+		const me = { verifiedActor: { agentId: otherAgent, orgSlug: OTHER } };
+		expect(await svc.query(api.messages.checkNewMessages, me)).toEqual([]);
+		expect(
+			(await svc.query(api.messages.checkNewMessagesEnvelope, me)).messages,
+		).toEqual([]);
+		expect(await svc.query(api.messages.getUnreadCount, me)).toBe(0);
+		expect(await stranger.query(api.messages.listMessages, {})).toEqual([]);
+		expect(
+			await stranger.query(api.messages.listByChannel, { channel: name }),
+		).toEqual([]);
+		expect(await stranger.query(api.messages.listByChannel, {})).toEqual([]);
+		expect(
+			await stranger.query(api.messages.searchMessagesByKeyword, {
+				query: "UNBLOCKED",
+			}),
+		).toEqual([]);
+		await expect(
+			stranger.query(api.messages.getById, { messageId: notice }),
+		).rejects.toThrow("RBAC_DENIED");
+	});
+});
+
+test("a member of the operator organisation reads a fleet notice through its org-scoped reads", async () => {
+	const { t, rows } = await scenario("operator", "complete");
+	await seedReaders(t, "sigma");
+	const notice = rows.notices[0]._id;
+	const reader = member(t, OPERATOR, OPERATOR_ID);
+	const listed = await reader.query(api.messages.listMessages, {});
+	expect(listed.map((m) => m._id)).toEqual([notice]);
+	const byChannel = await reader.query(api.messages.listByChannel, {
+		channel: "sigma",
+	});
+	expect(Array.isArray(byChannel) && byChannel.map((m) => m._id)).toEqual([notice]);
+	const found = await reader.query(api.messages.searchMessagesByKeyword, {
+		query: "UNBLOCKED",
+	});
+	expect(found.map((m) => m._id)).toEqual([notice]);
+	expect((await reader.query(api.messages.getById, { messageId: notice }))?._id).toBe(
+		notice,
+	);
+	expect(
+		await reader.query(api.messages.getUnreadCount, { orchestratorId: "sigma" }),
+	).toBe(1);
 });

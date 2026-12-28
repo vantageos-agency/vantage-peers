@@ -325,6 +325,117 @@ describe("messages and receipts", () => {
 	});
 });
 
+describe("system notices take the organisation of their task", () => {
+	const notice = (content: string) => ({ content });
+	const carried = (taskId: string, prose = "UNBLOCKED: task x is unblocked") =>
+		`${prose} — ${JSON.stringify({ taskId, unblockedBy: "y" })}`;
+
+	async function world() {
+		const t = createT();
+		const a = await seed(t);
+		const task = (org: string | undefined) =>
+			row(t, "tasks", { label: "sigma" }, org === undefined ? {} : { clerkOrgId: org });
+		const tasks = {
+			fleet: await task(OP_ID),
+			client: await task(A_ID),
+			none: await task(undefined),
+			off: await task(testClerkOrgId(OFF)),
+			erased: await task(A_ID),
+		};
+		await t.run(async (ctx) => ctx.db.delete(tasks.erased as Id<"tasks">));
+		const send = (content: string, recipientId?: string) =>
+			t.run(async (ctx) => {
+				const messageId = await ctx.db.insert("messages", {
+					from: "system",
+					channel: "sigma",
+					createdAt: 1,
+					...notice(content),
+				});
+				const receiptId = await ctx.db.insert("messageReceipts", {
+					messageId,
+					recipient: "sigma",
+					...(recipientId === undefined ? {} : { recipientId }),
+				});
+				return { messageId: messageId as string, receiptId: receiptId as string };
+			});
+		return { t, a, tasks, send };
+	}
+
+	async function mailbox() {
+		const w = await world();
+		const { tasks, send, a } = w;
+		const resolved = {
+			fleet: await send(carried(tasks.fleet)),
+			client: await send(carried(tasks.client), a.alice),
+		};
+		const left = [
+			await send(carried(tasks.none)),
+			await send(carried(tasks.off)),
+			await send(carried(tasks.erased)),
+			await send(`${carried(tasks.client).slice(0, -1)}`),
+			await send(`UNBLOCKED — {"taskId":"${tasks.client}",}`),
+			await send(`${carried(tasks.client)} and then some prose`),
+			await send(`see taskId "${tasks.client}" for the context`),
+			await send(carried(a.alice)),
+			await send(`UNBLOCKED — ${JSON.stringify({ reason: "no task" })}`),
+		];
+		return { ...w, resolved, left };
+	}
+
+	test.each(["messages", "messageReceipts"] as const)(
+		"%s: counted on its own line; dry run writes nothing; run then revert restores",
+		async (table) => {
+			const { t, resolved, left } = await mailbox();
+			const key = table === "messages" ? "messageId" : "receiptId";
+			const ids = [resolved.fleet[key], resolved.client[key]];
+			const all = [...ids, ...left.map((m) => m[key])];
+			const original = await Promise.all(all.map((id) => read(t, id)));
+
+			const before = await inventory(t, table);
+			expect(before.resolvable.fleet.bySystemNoticeTask).toBe(1);
+			expect(before.resolvable.client.bySystemNoticeTask).toBe(1);
+			expect(before.unresolved.systemNoAuthor).toBe(left.length);
+			expect([...before.unresolvedIds].sort()).toEqual(
+				left.map((m) => m[key]).sort(),
+			);
+
+			const dry = await run(t, table);
+			expect(dry).toMatchObject({ dryRun: true, written: 0 });
+			expect(await Promise.all(all.map((id) => read(t, id)))).toEqual(original);
+
+			const real = await run(t, table, false);
+			expect(real.stamped).toEqual([
+				{ id: ids[0], orgId: OP_ID },
+				{ id: ids[1], orgId: A_ID },
+			]);
+			expect(await read(t, ids[0])).toEqual({ ...original[0], ...added(table, OP_ID, OP) });
+			expect(await read(t, ids[1])).toEqual({ ...original[1], ...added(table, A_ID, A) });
+
+			const reverted = await t.mutation(door.revert, {
+				table,
+				rows: real.stamped,
+				dryRun: false,
+			});
+			expect(reverted).toMatchObject({ reverted: 2, changedSince: 0 });
+			expect(await Promise.all(all.map((id) => read(t, id)))).toEqual(original);
+		},
+	);
+
+	test("receipts follow a message already stamped", async () => {
+		const { t } = await mailbox();
+		await run(t, "messages", false);
+		const out = await run(t, "messageReceipts", false);
+		expect(out.stamped.map((s) => s.orgId)).toEqual([OP_ID, A_ID]);
+	});
+
+	test("a receipt whose recipient agent is of a third organisation is a conflict", async () => {
+		const { t, a, tasks, send } = await world();
+		await send(carried(tasks.client), a.bob);
+		expect((await inventory(t, "messageReceipts")).unresolved.conflict).toBe(1);
+		expect((await run(t, "messageReceipts", false)).written).toBe(0);
+	});
+});
+
 describe("diary", () => {
 	test("a day the organisation already holds is left, for a client and for the fleet", async () => {
 		const t = createT();
