@@ -28,6 +28,7 @@ import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { seedOperatorOrg } from "../../tests/lib/seedRosterAgents";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -218,6 +219,7 @@ describe("briefingNotes.create — write-scope enforcement", () => {
 			content: "c",
 			createdBy: "seat-a",
 			verifiedActor,
+			verifiedOrg: { orgSlug: "org-a" },
 		});
 		const row = await t.run((ctx) => ctx.db.get(noteId));
 		expect(row?.createdBy).toBe("seat-a");
@@ -243,6 +245,27 @@ describe("briefingNotes.create — write-scope enforcement", () => {
 			}),
 		).rejects.toThrow(/ORG_MISMATCH/);
 		expect((await t.run((ctx) => ctx.db.get(noteId)))?.content).toBe("c");
+	});
+
+	test("a client's agent through the service account with no verifiedOrg is refused and writes no note", async () => {
+		const t = createT();
+		await seedOrgAMapping(t);
+		const verifiedActor = await seatAProof(t);
+		// The fleet write it would be is stamped as the operator organisation's.
+		await seedOperatorOrg(t, ["sigma"], "operator-note-org");
+		await expect(
+			asMaster(t).mutation(api.briefingNotes.create, {
+				title: "agent note",
+				topic: "handoff",
+				participants: ["seat-a"],
+				content: "c",
+				createdBy: "seat-a",
+				verifiedActor,
+			}),
+		).rejects.toThrow(/ORG_MISMATCH.*briefingNotes:create/);
+		expect(
+			await t.run((ctx) => ctx.db.query("briefingNotes").collect()),
+		).toHaveLength(0);
 	});
 
 	test("the master/service-account identity creates a note with no orgId (legacy/internal)", async () => {
