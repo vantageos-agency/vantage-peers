@@ -179,6 +179,29 @@ describe("ADMITTED / REFUSED — a recipient is judged by the ID roster", () => 
 });
 
 describe("DIRECTORY / RENAME — the stored ID is the answer", () => {
+	test("the operator organisation's admin is served its own roster, not refused", async () => {
+		const { t, ids } = await world();
+		const dir = await asMember(t, OP, "org:admin").query(
+			api.orgRoster.getMyAgentDirectory,
+			{},
+		);
+		expect(dir.map((e) => e.agentId).sort()).toEqual(
+			[ids.opPi, ids.opSigma].sort(),
+		);
+	});
+
+	test("a client organisation's admin is not served the operator's roster", async () => {
+		const { t, ids } = await world();
+		const dir = await asMember(t, C, "org:admin").query(
+			api.orgRoster.getMyAgentDirectory,
+			{},
+		);
+		// its own two agents and the stored coordinator, nothing else.
+		expect(dir.map((e) => e.agentId).sort()).toEqual(
+			[ids.cAda, ids.cEve, ids.opPi].sort(),
+		);
+	});
+
 	test("the coordinator ID is returned from the stored roster, with no name lookup", async () => {
 		const { t, ids } = await world();
 		const dir = await asMember(t, C).query(

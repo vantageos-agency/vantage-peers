@@ -257,6 +257,64 @@ describe("segment correction — GREEN", () => {
 		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED/);
 	});
 
+	test.each([
+		["end before start", 100, 50],
+		["end equal to start", 100, 100],
+	])("(REFUSAL) an inverted span (%s) is refused", async (_what, from, to) => {
+		const t = convexTest(schema, modules).withIdentity({
+			subject: "test-service-account-user-id",
+		});
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedMaxSegmentMinutes(t, CAP_MINUTES);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-r7");
+
+		await expect(
+			t.mutation(api.tasks.correctSegment, {
+				taskId,
+				segmentIndex: 0,
+				start: originalStart + from * 60_000,
+				end: originalStart + to * 60_000,
+				reason: "boundaries given in the wrong order",
+				callerOrchestrator: "sigma-r7",
+			}),
+		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED.*start must be before end/s);
+	});
+
+	test("(REFUSAL) an OPEN segment corrected to end in the future is refused", async () => {
+		const t = convexTest(schema, modules).withIdentity({
+			subject: "test-service-account-user-id",
+		});
+		await seedFleetAgents(t, FILE_LABELS);
+		await seedMaxSegmentMinutes(t, CAP_MINUTES);
+		const start = Date.now() - 60 * 60_000;
+		const taskId = await t.run(async (ctx: any) =>
+			insertTaskRow(ctx, {
+				title: "Open segment started an hour ago",
+				project: BILLABLE_PROJECT,
+				assignedTo: "sigma-r7",
+				priority: "high" as const,
+				status: "in_progress" as const,
+				createdBy: "sigma-r7",
+				startedAt: start,
+				workSegments: [{ start }],
+				createdAt: start,
+				updatedAt: start,
+			}),
+		);
+
+		// 120 minutes, under the cap: only the recorded span refuses it.
+		await expect(
+			t.mutation(api.tasks.correctSegment, {
+				taskId,
+				segmentIndex: 0,
+				start,
+				end: start + 120 * 60_000,
+				reason: "an end that has not happened yet",
+				callerOrchestrator: "sigma-r7",
+			}),
+		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED.*must lie inside the recorded span/s);
+	});
+
 	test("(REFUSAL) reason too short is refused", async () => {
 		const t = convexTest(schema, modules).withIdentity({
 			subject: "test-service-account-user-id",
