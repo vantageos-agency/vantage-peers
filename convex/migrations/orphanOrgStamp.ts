@@ -28,6 +28,19 @@
 //     for the fleet as for a client. Two unstamped entries of one day on two pages both
 //     count on a dry run; a real run stamps the first only.
 //
+// LABEL RULINGS (`labelRulings`, optional, on `inventory` and `run`): a decision the
+// caller gives as data, no label is written here. It applies only to a row that would
+// end `labelNoAgent` (no author ID, a label naming no agent at all); it never moves a row
+// with an author ID, a client agent's label, a slug, a person or a system notice. Exact,
+// case-sensitive label. `operator`: the operator organisation takes the row.
+// `orchestratorField` (diary only): the row's `orchestrator` is judged by the same label
+// resolver, and only an operator agent's name takes it; `diaryClash` still applies. An
+// empty label or reason, or a label twice, refuses the call. `byRuling` counts per label.
+// Receipts follow their message, so `messageReceipts` needs the argument too. Example:
+//   {"table":"diary","labelRulings":[
+//     {"label":"relay-hub","judge":"operator","reason":"relay of the operator"},
+//     {"label":"transport-hub","judge":"orchestratorField","reason":"transport label"}]}
+//
 // COLUMNS WRITTEN. messages, messageReceipts: `tenantOrgId` + `tenantId`. tasks,
 // missions, briefingNotes, diary: `clerkOrgId`, plus `orgId` for a client organisation
 // (the fleet's rows carry no slug, as in fleetWriteStamp). Nothing else; `updatedAt`
@@ -45,7 +58,8 @@
 // SHAPE. Internal (deployment admin only; no per-caller check by design), caller-walked,
 // one page of one table per call. DRY RUN BY DEFAULT. briefingNotes and tasks carry
 // large bodies: on a read-limit error, halve `pageSize` and retry from the same cursor.
-// Output: counts, dates, organisation IDs and row IDs. No content, label or person.
+// Output: counts, dates, organisation IDs and row IDs. No content, person or row label;
+// `byRuling` echoes the labels the caller gave.
 //
 //   bash .claude/scripts/convex-prod.sh run migrations/orphanOrgStamp:inventory '{"table":"tasks"}'
 //   bash .claude/scripts/convex-prod.sh run migrations/orphanOrgStamp:run '{"table":"tasks"}'
@@ -129,7 +143,8 @@ type Evidence =
 	| "byAuthorId"
 	| "byLabel"
 	| "byMessageStamp"
-	| "bySystemNoticeTask";
+	| "bySystemNoticeTask"
+	| "byRuling";
 
 type Stamp = {
 	kind: "stamp";
@@ -137,6 +152,7 @@ type Stamp = {
 	evidence: Evidence;
 	orgId: string;
 	orgSlug: string;
+	ruledLabel?: string;
 };
 type Verdict =
 	| Stamp
@@ -148,6 +164,48 @@ const unresolved = (reason: Unresolved): Verdict => ({
 	reason,
 });
 
+const rulingValidator = v.object({
+	label: v.string(),
+	judge: v.union(v.literal("operator"), v.literal("orchestratorField")),
+	reason: v.string(),
+});
+type Ruling = typeof rulingValidator.type;
+
+const byRulingValidator = v.array(
+	v.object({ label: v.string(), count: v.number() }),
+);
+
+/** The caller's rulings by exact label, or a refusal of the whole call. */
+function rulingsOf(
+	door: string,
+	table: Table,
+	rulings: Ruling[] = [],
+): Map<string, Ruling> {
+	const byLabel = new Map<string, Ruling>();
+	const refuse = (why: string): never => {
+		throw new ConvexError(`LABEL_RULING_REFUSED: ${door}: ${why}.`);
+	};
+	for (const ruling of rulings) {
+		if (ruling.label.trim() === "") refuse("a ruling has an empty label");
+		if (ruling.reason.trim() === "") refuse("a ruling has an empty reason");
+		if (byLabel.has(ruling.label)) refuse("a label is ruled twice");
+		if (ruling.judge === "orchestratorField" && table !== "diary") {
+			refuse("orchestratorField applies to the diary only");
+		}
+		byLabel.set(ruling.label, ruling);
+	}
+	return byLabel;
+}
+
+/** How many stamps each ruled label gave. */
+function countRuled(counts: Map<string, number>, verdict: Stamp): void {
+	const label = verdict.ruledLabel;
+	if (label !== undefined) counts.set(label, (counts.get(label) ?? 0) + 1);
+}
+
+const byRulingOf = (counts: Map<string, number>) =>
+	[...counts].map(([label, count]) => ({ label, count }));
+
 type Call = {
 	ctx: QueryCtx;
 	reader: Awaited<ReturnType<typeof readerOf>>;
@@ -155,9 +213,14 @@ type Call = {
 	bySlug: ReturnType<typeof indexBySlug>;
 	/** (organisation, day) pairs this page already fills */
 	taken: Set<string>;
+	rulings: Map<string, Ruling>;
 };
 
-async function callOf(ctx: QueryCtx, door: string): Promise<Call> {
+async function callOf(
+	ctx: QueryCtx,
+	door: string,
+	rulings: Map<string, Ruling> = new Map(),
+): Promise<Call> {
 	const resolver = await loadResolver(ctx.db, door);
 	return {
 		ctx,
@@ -165,6 +228,7 @@ async function callOf(ctx: QueryCtx, door: string): Promise<Call> {
 		reader: await readerOf(ctx.db, door, async () => resolver.operatorOrgId),
 		bySlug: indexBySlug(await loadMappingRows(ctx.db)),
 		taken: new Set(),
+		rulings,
 	};
 }
 
@@ -250,12 +314,31 @@ async function systemNoticeVerdict(
 	};
 }
 
+/** A ruled label that names no agent; anything it cannot prove stays listed. */
+function ruledVerdict(
+	c: Call,
+	label: string,
+	orchestrator: string | undefined,
+): Verdict {
+	const ruling = c.rulings.get(label);
+	const proven =
+		ruling?.judge === "operator" ||
+		(ruling?.judge === "orchestratorField" &&
+			orchestrator !== undefined &&
+			fleetLabelStanding(c.resolver, orchestrator) === "fleet");
+	if (!proven) return unresolved("labelNoAgent");
+	const verdict = fleetStamp(c, "byRuling");
+	return verdict.kind === "stamp" ? { ...verdict, ruledLabel: label } : verdict;
+}
+
 /** The verdict of a row's author: its ID alone when present, else its label. */
 async function authorVerdict(
 	c: Call,
 	authorId: string | undefined,
 	label: string | undefined,
 	message?: Doc<"messages">,
+	/** a diary entry's `orchestrator` field */
+	orchestrator?: string,
 ): Promise<Verdict> {
 	if (authorId) {
 		if (isPersonSubject(authorId)) return unresolved("personOnly");
@@ -282,6 +365,8 @@ async function authorVerdict(
 			return unresolved("clientLabelOnly");
 		case "severalAgents":
 			return unresolved("labelSeveralAgents");
+		case "noAgent":
+			return ruledVerdict(c, label, orchestrator);
 		default:
 			return unresolved("labelNoAgent");
 	}
@@ -349,7 +434,13 @@ async function verdictOf(c: Call, table: Table, row: Row): Promise<Verdict> {
 			return await receiptVerdict(c, row as Doc<"messageReceipts">);
 		default: {
 			const r = row as Doc<"tasks"> | Doc<"diary">;
-			const verdict = await authorVerdict(c, r.createdById, r.createdBy);
+			const verdict = await authorVerdict(
+				c,
+				r.createdById,
+				r.createdBy,
+				undefined,
+				table === "diary" ? (row as Doc<"diary">).orchestrator : undefined,
+			);
 			if (table !== "diary" || verdict.kind !== "stamp") return verdict;
 			const { date } = row as Doc<"diary">;
 			return (await claimDiaryDay(c.ctx.db, date, verdict.orgId, c.taken))
@@ -375,6 +466,7 @@ const pageArgs = {
 	table: tableValidator,
 	cursor: v.optional(v.union(v.string(), v.null())),
 	pageSize: v.optional(v.number()),
+	labelRulings: v.optional(v.array(rulingValidator)),
 };
 
 const byEvidence = v.object({
@@ -382,6 +474,7 @@ const byEvidence = v.object({
 	byLabel: v.number(),
 	byMessageStamp: v.number(),
 	bySystemNoticeTask: v.number(),
+	byRuling: v.number(),
 });
 const datesValidator = v.union(
 	v.object({ oldest: v.number(), newest: v.number() }),
@@ -430,17 +523,22 @@ export const inventory = internalQuery({
 		unresolvedIds: v.array(v.string()),
 		/** receipts only: unread, client, no recipientId (see the header) */
 		unreadNameOnlyClient: v.number(),
+		byRuling: byRulingValidator,
 		isDone: v.boolean(),
 		nextCursor: v.union(v.string(), v.null()),
 	}),
 	handler: async (ctx, args) => {
-		const c = await callOf(ctx, "migrations/orphanOrgStamp:inventory");
+		const door = "migrations/orphanOrgStamp:inventory";
+		const rulings = rulingsOf(door, args.table, args.labelRulings);
+		const c = await callOf(ctx, door, rulings);
+		const ruled = new Map<string, number>();
 		const page = await pageOf(ctx, args.table, args.cursor, args.pageSize);
 		const none = () => ({
 			byAuthorId: 0,
 			byLabel: 0,
 			byMessageStamp: 0,
 			bySystemNoticeTask: 0,
+			byRuling: 0,
 		});
 		const resolvable = { fleet: none(), client: none() };
 		const reasons: Record<Unresolved, number> = {
@@ -479,6 +577,7 @@ export const inventory = internalQuery({
 			const verdict = await verdictOf(c, args.table, row);
 			if (verdict.kind === "stamp") {
 				resolvable[verdict.owner][verdict.evidence] += 1;
+				countRuled(ruled, verdict);
 				resolvableDates = widen(resolvableDates, row._creationTime);
 				if (args.table === "messageReceipts" && verdict.owner === "client") {
 					const receipt = row as Doc<"messageReceipts">;
@@ -507,6 +606,7 @@ export const inventory = internalQuery({
 			unresolvedDates,
 			unresolvedIds,
 			unreadNameOnlyClient,
+			byRuling: byRulingOf(ruled),
 			isDone: page.isDone,
 			nextCursor: page.isDone ? null : page.continueCursor,
 		};
@@ -586,12 +686,16 @@ export const run = internalMutation({
 		written: v.number(),
 		/** the rows stamped (or, on a dry run, that would be): `revert` takes them */
 		stamped: stampedValidator,
+		byRuling: byRulingValidator,
 		isDone: v.boolean(),
 		nextCursor: v.union(v.string(), v.null()),
 	}),
 	handler: async (ctx, args) => {
 		const dryRun = args.dryRun !== false;
-		const c = await callOf(ctx, "migrations/orphanOrgStamp:run");
+		const door = "migrations/orphanOrgStamp:run";
+		const rulings = rulingsOf(door, args.table, args.labelRulings);
+		const c = await callOf(ctx, door, rulings);
+		const ruled = new Map<string, number>();
 		const page = await pageOf(ctx, args.table, args.cursor, args.pageSize);
 		const stamped: { id: string; orgId: string }[] = [];
 		let written = 0;
@@ -600,6 +704,7 @@ export const run = internalMutation({
 			const verdict = await verdictOf(c, args.table, row);
 			if (verdict.kind !== "stamp") continue;
 			stamped.push({ id: row._id, orgId: verdict.orgId });
+			countRuled(ruled, verdict);
 			if (!dryRun) {
 				await writeStamp(ctx, args.table, row._id, verdict);
 				written += 1;
@@ -611,6 +716,7 @@ export const run = internalMutation({
 			examined: page.page.length,
 			written,
 			stamped,
+			byRuling: byRulingOf(ruled),
 			isDone: page.isDone,
 			nextCursor: page.isDone ? null : page.continueCursor,
 		};
