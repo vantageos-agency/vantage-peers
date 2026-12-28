@@ -41,20 +41,40 @@ export type CoverageEntry =
 
 export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 	agentLinks: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - grant/revoke have no write-scope suite",
+		file: "agentsWriteScope.test.ts",
+		poles: {
+			W1: "agentLinks: W1 derives: grant stores the target organisation's orgSlug and org ids from the stored agent rows",
+			W2: "agentLinks: W2 foreign: an org-a admin can neither grant into org-b nor revoke org-b's link",
+			W3: "agentLinks: W3 refuse: signed in with no organisation, or anonymous, no link is granted or revoked",
+			W4: "agentLinks: W4 master: there is no service-account write path, both doors refuse it and nothing changes",
+		},
 	},
 	agent_credentials: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - mintAgentCredential/revokeAgentCredential have no write-scope suite for the stored key",
+		file: "agentsWriteScope.test.ts",
+		poles: {
+			W1: "agent_credentials: W1 derives: mintAgentCredential stores the caller's own orgSlug and clerkOrgId with no org argument",
+			W2: "agent_credentials: W2 foreign: org-b's credential cannot be minted, revoked or swept, an org-b slug is ignored",
+			W3: "agent_credentials: W3 refuse: signed in with no organisation, or anonymous, no credential is written or revoked",
+			W4: "agent_credentials: W4 master: there is no service-account write path, mint and revoke refuse it and nothing changes",
+		},
 	},
 	agent_relations: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - linkChild/unlinkChild have no write-scope suite",
+		file: "agentsWriteScope.test.ts",
+		poles: {
+			W1: "agent_relations: W1 derives: linkChild stores the caller's own orgSlug and clerkOrgId with no org argument",
+			W2: "agent_relations: W2 foreign: org-b agents and edges are out of reach, an org-b slug is ignored",
+			W3: "agent_relations: W3 refuse: signed in with no organisation, or anonymous, no edge is written or removed",
+			W4: "agent_relations: W4 master: there is no service-account write path, both doors refuse it and nothing changes",
+		},
 	},
 	agents: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - registerAgent/setAgentAddress/deactivateAgent/reactivateAgent/renameAgent have no write-scope suite for the stored key",
+		file: "agentsWriteScope.test.ts",
+		poles: {
+			W1: "agents: W1 derives: registerAgent stores the caller's own orgSlug and clerkOrgId with no org argument",
+			W2: "agents: W2 foreign: an org-b slug is ignored on register and org-b's agent cannot be changed",
+			W3: "agents: W3 refuse: signed in with no organisation, or anonymous, no registry door writes",
+			W4: "agents: W4 master: the service account provisions an organisation and its seat agents carry that org's keys",
+		},
 	},
 	briefingNotes: {
 		file: "briefingNotesWriteScope.test.ts",
@@ -94,16 +114,31 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		},
 	},
 	debateRooms: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - debate:createRoom/closeRoom/postTurn have no write-scope suite",
+		file: "debateWriteScope.test.ts",
+		poles: {
+			W1: "debateRooms: W1 derives: a plain member opening a room stores its own tenantId and tenantOrgId with no org argument",
+			W2: "debateRooms: W2 foreign: org-a cannot open a room on org-b's template nor post, close or erase org-b's room",
+			W3: "debateRooms: W3 refuse: signed in with no organisation, or anonymous, no room is opened, changed or erased",
+			W4: "debateRooms: W4 master: the service account posts for the seated agent and the room advances under its own tenant",
+		},
 	},
 	debateSettings: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - debate:upsertSettings has no write-scope suite",
+		file: "debateWriteScope.test.ts",
+		poles: {
+			W1: "debateSettings: W1 derives: upsertSettings stores the caller's own tenantId and tenantOrgId with no org argument",
+			W2: "debateSettings: W2 foreign: an org-a upsert leaves org-b's row unchanged and stores under org-a",
+			W3: "debateSettings: W3 refuse: signed in with no organisation, or anonymous, no row is written",
+			W4: "debateSettings: W4 master: there is no service-account write path, the door refuses it and nothing is stored",
+		},
 	},
 	debateTemplates: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - debate:upsertTemplate has no write-scope suite",
+		file: "debateWriteScope.test.ts",
+		poles: {
+			W1: "debateTemplates: W1 derives: upsertTemplate stores the caller's own tenantId and tenantOrgId with no org argument",
+			W2: "debateTemplates: W2 foreign: the same template key writes org-a's own row and org-b's template cannot be seated, replaced or erased",
+			W3: "debateTemplates: W3 refuse: signed in with no organisation, or anonymous, no template is written or erased",
+			W4: "debateTemplates: W4 master: there is no service-account write path without a proof, upsert and erase refuse it",
+		},
 	},
 	diary: {
 		file: "coreTablesWriteScope.test.ts",
