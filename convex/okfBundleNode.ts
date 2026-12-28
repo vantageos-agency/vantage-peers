@@ -28,7 +28,10 @@
 import { rowReaderOf, type RowReader } from "./lib/memoryTenant";
 import { taskProjectRefusal, trimmedProjectOrNull } from "./lib/taskProject";
 import { actionScopeArgs } from "./lib/actingOrg";
-import { hasFleetRead } from "@vantageos/cloud-identity";
+import {
+	hasFleetRead,
+	requireSubjectFromIdentity,
+} from "@vantageos/cloud-identity";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { ConvexError, v } from "convex/values";
@@ -37,6 +40,7 @@ import { internal as generatedInternal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import { action } from "./lib/functions";
+import { relayIdentityRefusal } from "./lib/identityRefusalWire";
 import {
 	refuseStorageOwnership,
 	requireResolvedCaller,
@@ -322,7 +326,14 @@ export const exportOkfBundle = action({
 		urlTtl: v.optional(v.number()),
 	},
 	handler: async (ctx, args): Promise<ExportOkfBundleResult> => {
-		// 1. Auth.
+		// 1. Auth. An absent principal is refused here by the package; the
+		// namespace gate below then decides what the principal may read.
+		const identity = await ctx.auth.getUserIdentity();
+		relayIdentityRefusal(() =>
+			requireSubjectFromIdentity(identity, {
+				door: "okfBundleNode:exportOkfBundle",
+			}),
+		);
 		const reader = await assertCanExportNamespace(
 			ctx,
 			args.namespace,
@@ -670,49 +681,21 @@ function assertBundleUrlSafe(rawUrl: string): URL {
 /**
  * Authentication gate — read-only validation still leaks bytes from the
  * caller's storage object and emits an outbound fetch on a caller-supplied
- * URL, so an unauthenticated public action is an SSRF + cross-tenant peek
- * vector (Eta BLOCKER1 on PR #887). Mirror exportOkfBundle's posture: the
- * Convex CLI / deploy-key path has no identity, so accept that case; reject
- * everything else that arrives without an identity attached.
+ * URL, so an unidentified public action is an SSRF + cross-tenant peek vector
+ * (Eta BLOCKER1 on PR #887). A right is presented, never inferred from an
+ * absence: the credential must present a subject. The decision and the refusal
+ * (`RBAC_DENIED`, `no-verified-subject`, naming the door) are
+ * @vantageos/cloud-identity's, relayed to the wire unchanged.
  */
 export async function assertCanValidate(ctx: {
-	auth: { getUserIdentity: () => Promise<unknown> };
+	auth: { getUserIdentity: () => Promise<Record<string, unknown> | null> };
 }): Promise<void> {
-	const identity = (await ctx.auth.getUserIdentity()) as Record<
-		string,
-		unknown
-	> | null;
-	if (identity === null || identity === undefined) {
-		// FAIL-OPEN CLOSED. This branch used to `return;` ("CLI / deploy-key —
-		// server-trusted"), which waved through ANY caller presenting no credential
-		// at all — the SSRF + storage-peek vector this gate exists to stop. The
-		// only callers are `validateOkfBundle` below (MCP always attaches a Clerk
-		// JWT: service-account or caller's own) and the unit tests. An absent
-		// identity is REFUSED, by raising, with the code in the payload.
-		throw new ConvexError(
-			`RBAC_DENIED: no credential presented to "okfBundleNode:validateOkfBundle" — an unidentified caller is refused — ${JSON.stringify(
-				{
-					registration: "okfBundleNode:validateOkfBundle",
-					orgSlug: null,
-					reason: "no-credential",
-				},
-			)}`,
-		);
-	}
-	// Identity attached: minimal sanity — must carry at least one usable claim
-	// so a stripped/garbled identity is rejected before we touch storage / network.
-	const hasClaim =
-		typeof identity.tokenIdentifier === "string" ||
-		typeof identity.subject === "string" ||
-		typeof identity.organizationId === "string" ||
-		typeof identity.organizationSlug === "string" ||
-		typeof identity.org_id === "string" ||
-		typeof identity.org_slug === "string";
-	if (!hasClaim) {
-		throw new Error(
-			"OKF_VALIDATE_UNAUTHENTICATED: identity present but carries no recognised claim.",
-		);
-	}
+	const identity = await ctx.auth.getUserIdentity();
+	relayIdentityRefusal(() =>
+		requireSubjectFromIdentity(identity, {
+			door: "okfBundleNode:validateOkfBundle",
+		}),
+	);
 }
 
 function countFamilies(entries: readonly BundleEntry[]): {
@@ -1045,7 +1028,14 @@ export const importOkfBundle = action({
 		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	handler: async (ctx, args): Promise<ImportOkfBundleResult> => {
-		// 1. Auth — fail-closed cross-tenant guard.
+		// 1. Auth — fail-closed cross-tenant guard. An absent principal is
+		// refused here by the package.
+		const identity = await ctx.auth.getUserIdentity();
+		relayIdentityRefusal(() =>
+			requireSubjectFromIdentity(identity, {
+				door: "okfBundleNode:importOkfBundle",
+			}),
+		);
 		const reader = await assertCanImport(
 			ctx,
 			args.targetNamespace,
