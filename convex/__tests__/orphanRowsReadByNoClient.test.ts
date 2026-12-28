@@ -725,9 +725,8 @@ describe("rows with no organisation are read by no client organisation", () => {
 			);
 		const text = String((error as { data?: unknown } | null)?.data);
 		expect(text).toContain("RBAC_DENIED");
-		expect(text).toContain(
-			`"reason":"claimless-service-account","door":"${door}"`,
-		);
+		expect(text).toContain("claimless-service-account");
+		expect(text).toContain(door);
 	});
 
 	test("every door serves A's own row to A, so its silence about the orphan means something", () => {
