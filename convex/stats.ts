@@ -144,7 +144,7 @@ export const orchestratorStats = query({
 		// The by_assignee index would require N separate index scans (one per
 		// orchestrator), which is worse than one linear pass when N > 2.
 		// R-55: every caller-dependent predicate is applied BEFORE the cap.
-		//   - tenant: the member's own org leads the index range (`by_orgId`), so a
+		//   - tenant: the member's own org leads the index range (`by_orgId_clerk_id`), so a
 		//     foreign org's row is never read and cannot occupy a slot;
 		//   - roster: `filterByOrgScope` runs per streamed row, ahead of the count
 		//     that the cap bounds, so a row the roster does not admit never uses a
@@ -152,13 +152,13 @@ export const orchestratorStats = query({
 		//     push a rostered row out of the window and the aggregate silently
 		//     dropped it).
 		// The aggregates below are computed over this narrowed set.
-		// Unstamped rows never match `eq("orgId", slug)`: master-only.
-		const memberOrg = fleet ? null : scope.orgSlug;
+		// Rows with no organisation ID never match: fleet-only.
+		const memberOrg = fleet ? null : (scope.orgClerkId ?? null);
 		const tasks: Doc<"tasks">[] = [];
 		if (memberOrg !== null) {
 			for await (const task of ctx.db
 				.query("tasks")
-				.withIndex("by_orgId", (q) => q.eq("orgId", memberOrg))) {
+				.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", memberOrg))) {
 				if (filterByOrgScope([task], scope).length === 0) continue;
 				tasks.push(task);
 				if (tasks.length >= TASK_CAP) break;

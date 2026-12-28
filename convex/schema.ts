@@ -781,6 +781,9 @@ export default defineSchema({
 		.index("by_mission", ["missionId", "status"])
 		.index("by_instance", ["assignedToInstance", "status"])
 		.index("by_orgId", ["orgId"])
+		// One organisation's rows by permanent ID, newest-created first (the
+		// unfiltered and paginated member reads, stats, bundles).
+		.index("by_orgId_clerk_id", ["clerkOrgId"])
 		// Org-keyed list reads (tasks.list for non-master callers): the tenant
 		// predicate is the LEADING equality of every index, so a member's
 		// `take(limit)` pages its OWN org's rows and the scan cap bounds the
@@ -855,8 +858,16 @@ export default defineSchema({
 		// by_assignee_project, by_orgId_assignee_status[_clerk_id],
 		// by_orgId_assignee_project_status[_clerk_id]) had no reader since the
 		// assignee moved to its agents-row ID (M7) and were dropped to make room.
-		.index("by_orgId_status_updatedAt", ["orgId", "status", "updatedAt"])
-		.index("by_orgId_createdBy_status", ["orgId", "createdBy", "status"])
+		.index("by_orgId_status_updatedAt_clerk_id", [
+			"clerkOrgId",
+			"status",
+			"updatedAt",
+		])
+		.index("by_orgId_createdBy_status_clerk_id", [
+			"clerkOrgId",
+			"createdBy",
+			"status",
+		])
 		.index("by_status_updatedAt", ["status", "updatedAt"])
 		.index("by_createdBy_status", ["createdBy", "status"])
 		// by_status ends in createdAt, not the implicit _creationTime the list cursor
@@ -877,15 +888,12 @@ export default defineSchema({
 		// reviewBacklogSweep started calling closeReviewTasksForPr once per
 		// backlog row (multiplying the unbounded scan N times per sweep run).
 		.index("by_review_pr", ["reviewPrRepoFullName", "reviewPrNumber", "status"])
-		// Tenant-first twin of by_review_pr for the tasks:create duplicate check (R-11:
-		// tenant isolation is an index-range predicate, not a post-query filter).
-		.index("by_org_review_pr", ["orgId", "reviewPrRepoFullName", "reviewPrNumber", "status"])
 		// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r):
 		// Convex native BM25 search on task title, with filterFields for the
 		// common targeting axes (assignedTo, status, project, missionId).
 		.searchIndex("search_title", {
 			searchField: "title",
-			filterFields: ["assignedTo", "status", "project", "missionId", "orgId"],
+			filterFields: ["assignedTo", "status", "project", "missionId", "clerkOrgId"],
 		}),
 
 	// ── diary ──────────────────────────────────────────────────────────────────

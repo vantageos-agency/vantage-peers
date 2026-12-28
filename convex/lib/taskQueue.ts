@@ -100,7 +100,11 @@ export async function firstReadyInQueue<
 			const dep = await ctx.db.get(depId);
 			if (
 				dep === null ||
-				!sameTenantStamp(orgRefOfRow(dep), orgRefOfRow(row), operatorRef) ||
+				!sameTenantStamp(
+					orgRefOfRow({ clerkOrgId: dep.clerkOrgId }),
+					orgRefOfRow({ clerkOrgId: row.clerkOrgId }),
+					operatorRef,
+				) ||
 				dep.status !== "done"
 			) {
 				ready = false;

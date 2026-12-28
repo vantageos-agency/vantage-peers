@@ -48,14 +48,14 @@ export async function mappingOrg(
 
 /**
  * Is this task one of that organisation's? By permanent ID. The operator's own
- * work also includes the rows that name no organisation at all.
+ * work also includes the rows that carry no organisation ID.
  */
 export function isTaskOfOrg(
 	task: Pick<Doc<"tasks">, "orgId" | "clerkOrgId">,
 	org: MappingOrg,
 ): boolean {
 	if (task.clerkOrgId !== undefined) return task.clerkOrgId === org.clerkOrgId;
-	return org.isOperator && task.orgId === undefined;
+	return org.isOperator;
 }
 
 /** The mapping row of a repo, by its exact name. */

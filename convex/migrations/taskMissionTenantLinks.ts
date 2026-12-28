@@ -69,7 +69,11 @@ export const count = internalQuery({
 			if (mission === null) {
 				dangling++;
 				bucket.dangling++;
-			} else if (missionIsOfTenant(mission, orgRefOfRow(task), operatorRef)) {
+			} else if (missionIsOfTenant(
+					mission,
+					orgRefOfRow({ clerkOrgId: task.clerkOrgId }),
+					operatorRef,
+				)) {
 				own++;
 			} else {
 				foreign++;

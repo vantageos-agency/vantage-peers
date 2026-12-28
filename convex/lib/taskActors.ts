@@ -5,7 +5,7 @@
 // to the existing label -> ID lookup (lib/actorIds.ts) for the one org it is
 // legal to look in. It decides nothing about identity.
 
-import { hasFleetRead } from "@vantageos/cloud-identity";
+import { hasFleetRead, sameOrg } from "@vantageos/cloud-identity";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { actorIdResolver, actorOrgFor } from "./actorIds";
 import { assigneeNotInOrgRefusal, requireAssigneeAgentActive } from "./actingPrincipal";
@@ -75,14 +75,22 @@ export async function requireAssigneeId(
 	orgSlug: string | undefined | null,
 	assignee: string,
 	door: string,
+	/** The row's own permanent organisation ID, when it holds one. */
+	orgClerkId?: string,
 ): Promise<string> {
 	if (isHumanActorName(assignee)) return assignee;
 	const org = await actorOrgFor(ctx.db, orgSlug);
-	const id = await actorIdResolver(ctx, orgSlug)(assignee);
+	const id = await actorIdResolver(ctx, orgSlug, orgClerkId)(assignee);
 	if (org === undefined || id === undefined) {
 		throw assigneeNotInOrgRefusal(assignee, org, door);
 	}
-	await requireAssigneeAgentActive(ctx, id, org, door);
+	await requireAssigneeAgentActive(
+		ctx,
+		id,
+		org,
+		door,
+		orgSlug ? orgClerkId : undefined,
+	);
 	return id;
 }
 
@@ -118,7 +126,10 @@ export async function assigneeIdForRead(
 					.query("agents")
 					.withIndex("by_id", (q) => q.eq("_id", agentId))
 					.unique();
-	if (agent === null || agent.orgSlug !== memberOrg) {
+	if (
+		agent === null ||
+		!sameOrg({ id: agent.clerkOrgId }, { id: scope.orgClerkId })
+	) {
 		throw assigneeNotInOrgRefusal(assignee, memberOrg, "lib/taskActors:assigneeIdForRead");
 	}
 	return id;

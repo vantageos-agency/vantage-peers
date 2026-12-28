@@ -1,7 +1,7 @@
 import type { OrderedQuery } from "convex/server";
 import { filter } from "convex-helpers/server/filter";
 import { incompleteList, rowsWithinScanCap } from "./lib/scanCap";
-import { isFleetStamp } from "@vantageos/cloud-identity";
+import { isFleetStamp, sameTenantStamp } from "@vantageos/cloud-identity";
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
 import type { DataModel, Doc, Id } from "./_generated/dataModel";
@@ -11,6 +11,7 @@ import type { MutationCtx } from "./_generated/server";
 import { internal, api } from "./_generated/api";
 import schema, { creatorValidator } from "./schema";
 import { requireId } from "./lib/ids";
+import { orgRefOfRow } from "./lib/authOrgMapping";
 import {
 	isRowVisibleToScope,
 	isServiceTransport,
@@ -637,6 +638,7 @@ export const update = mutation({
 				existing.orgId ?? (scope.isMaster ? scope.callerActorOrg : undefined),
 				args.assignedTo,
 				"recurringTasks:update",
+				existing.clerkOrgId,
 			);
 		}
 		if (args.priority !== undefined) patch.priority = args.priority;
@@ -901,8 +903,8 @@ type BucketCache = { buckets: Map<string, Bucket>; scanned: number };
 /** ID-keyed and org-wide buckets never share a key. */
 const keyOf = (recurring: Doc<"recurringTasks">, status: string) =>
 	recurring.assignedToId !== undefined
-		? `${recurring.orgId ?? ""}\u0000id:${recurring.assignedToId}\u0000${status}`
-		: `${recurring.orgId ?? ""}\u0000org\u0000${status}`;
+		? `${recurring.clerkOrgId ?? recurring.orgId ?? ""}\u0000id:${recurring.assignedToId}\u0000${status}`
+		: `${recurring.clerkOrgId ?? recurring.orgId ?? ""}\u0000org\u0000${status}`;
 
 async function loadBucket(
 	ctx: MutationCtx,
@@ -919,34 +921,59 @@ async function loadBucket(
 		return { rows: [], truncated: true, budgetHit: true };
 	}
 	const limit = Math.min(LEGACY_OPEN_LOOKUP_BOUND, remaining);
+	// The schedule's tenant by PERMANENT ID: the one the generated task is stamped
+	// with. A named organisation with no ID has no instance (the run refuses it).
+	const tenantId =
+		recurring.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, recurring.orgId));
+	if (recurring.orgId !== undefined && tenantId === undefined) {
+		return { rows: [], truncated: false, budgetHit: false };
+	}
+	const operatorRef = await fleetOperatorRef(ctx.db);
+	const tenant = orgRefOfRow({ clerkOrgId: tenantId });
 	const assigneeId = recurring.assignedToId;
-	let rows: Doc<"tasks">[];
+	const rows: Doc<"tasks">[] = [];
+	let reached = false;
 	if (assigneeId !== undefined) {
 		// By agent ID: the ID belongs to exactly one org; the tenant filter below
 		// stays as the in-memory defence it has always been.
-		rows = await ctx.db
+		const found = await ctx.db
 			.query("tasks")
 			.withIndex("by_assigneeId_status_updatedAt", (q) =>
 				q.eq("assignedToId", assigneeId).eq("status", status),
 			)
 			.take(limit);
+		rows.push(...found);
+		reached = found.length >= limit;
 	} else {
 		// No agent ID on the schedule: the whole open bucket of its tenant,
 		// matched on title by the caller. No assignee name is compared, so a
 		// same-title open task of another assignee in the same org also counts
 		// as open (the tick skips with a recorded reason, never a duplicate).
-		rows = await ctx.db
-			.query("tasks")
-			.withIndex("by_orgId_status", (q) =>
-				q.eq("orgId", recurring.orgId).eq("status", status),
-			)
-			.take(limit);
+		// The fleet's tenant is the rows with no ID and the operator's.
+		const partitions = isFleetStamp(tenant, operatorRef)
+			? [...new Set([undefined, operatorRef?.id ?? undefined])]
+			: [tenantId];
+		for (const clerkOrgId of partitions) {
+			const found = await ctx.db
+				.query("tasks")
+				.withIndex("by_orgId_status_clerk_id", (q) =>
+					q.eq("clerkOrgId", clerkOrgId).eq("status", status),
+				)
+				.take(limit);
+			rows.push(...found);
+			reached ||= found.length >= limit;
+		}
 	}
 	cache.scanned += rows.length;
-	const reached = rows.length >= limit;
 	const bucket: Bucket = {
 		rows: rows
-			.filter((r) => r.orgId === recurring.orgId)
+			.filter((r) =>
+				sameTenantStamp(
+					orgRefOfRow({ clerkOrgId: r.clerkOrgId }),
+					tenant,
+					operatorRef,
+				),
+			)
 			.map((r) => ({ _id: r._id, title: r.title, orgId: r.orgId })),
 		truncated: reached,
 		budgetHit: reached && limit < LEGACY_OPEN_LOOKUP_BOUND,
@@ -1040,10 +1067,15 @@ export const processDueTasks = internalMutation({
 				const needsLookup =
 					recurring.assignedToId === undefined || recurring.createdById === undefined;
 				const looked = needsLookup
-					? await taskActorIdFields(ctx, recurring.orgId, {
-							createdBy: recurring.createdBy,
-							assignedTo: recurring.assignedTo,
-						})
+					? await taskActorIdFields(
+							ctx,
+							recurring.orgId,
+							{
+								createdBy: recurring.createdBy,
+								assignedTo: recurring.assignedTo,
+							},
+							recurring.clerkOrgId,
+						)
 					: {};
 				const assignedToId = recurring.assignedToId ?? looked.assignedToId;
 				const createdById = recurring.createdById ?? looked.createdById;

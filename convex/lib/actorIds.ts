@@ -78,12 +78,14 @@ export async function taskActorIdFields(
 	ctx: QueryCtx | MutationCtx,
 	orgSlug: string | undefined | null,
 	names: { createdBy?: string; assignedTo?: string; lastAssignedTo?: string },
+	/** The row's own permanent organisation ID, when it holds one. */
+	orgClerkId?: string,
 ): Promise<{
 	createdById?: string;
 	assignedToId?: string;
 	lastAssignedToId?: string;
 }> {
-	const resolve = actorIdResolver(ctx, orgSlug);
+	const resolve = actorIdResolver(ctx, orgSlug, orgClerkId);
 	const out: {
 		createdById?: string;
 		assignedToId?: string;

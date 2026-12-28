@@ -44,7 +44,7 @@ import { requireProject } from "./lib/taskProject";
 import { v } from "convex/values";
 import type { DatabaseReader, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
-import { findOperatorOrg } from "./lib/operatorOrg";
+import { findOperatorOrg, operatorClerkOrgId } from "./lib/operatorOrg";
 import {
 	type BriefingNoteDoc,
 	type MemoryDoc,
@@ -158,6 +158,37 @@ type OrgPage<R> = {
 	continueCursor: string;
 };
 type PageOpts = { numItems: number; cursor: string | null };
+
+// The `tasks` partitions a namespace owns, by permanent organisation ID. The
+// fleet namespace owns the rows with no ID and the operator organisation's. A
+// tenant namespace owns the rows of the organisation its segment names (its ID,
+// or the slug it holds now); a segment naming no organisation owns only the rows
+// with no ID written under that name.
+async function taskPartitionsOfNamespace(ctx: QueryCtx, namespace: string) {
+	const segment = expectedOrgIdForNamespace(namespace);
+	const operatorSlug = await fleetOperatorSlug(ctx.db, namespace);
+	const operatorId =
+		operatorSlug === undefined ? undefined : await operatorClerkOrgId(ctx.db);
+	const segmentId =
+		segment === undefined
+			? undefined
+			: ((await lookupOrgMapping(ctx, { clerkOrgId: segment }))?.clerkOrgId ??
+				(await clerkOrgIdForSlug(ctx, segment)));
+	const own = segment === undefined ? operatorId : segmentId;
+	return {
+		/** The slug `paginateOrgScopes` walks as its second range, if any. */
+		operatorSlug: operatorId === undefined ? undefined : operatorSlug,
+		/** The index key of the range `paginateOrgScopes` asks for. */
+		partitionOf: (range: string | undefined) =>
+			range === undefined ? undefined : own,
+		partitions: [...new Set(segment === undefined ? [undefined, own] : [own])],
+		owns: (row: { orgId?: string; clerkOrgId?: string }) =>
+			row.clerkOrgId === undefined
+				? segment === undefined ||
+					(segmentId === undefined && row.orgId === segment)
+				: row.clerkOrgId === own,
+	};
+}
 
 // Reads the unstamped range, then the operator-stamped range, as ONE logical
 // paginated scan. The continuation cursor carries its phase ("U|" / "O|") so the
@@ -346,23 +377,24 @@ export const _fetchTasksForBundle = internalQuery({
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	handler: async (ctx, args) => {
-		const op = await fleetOperatorSlug(ctx.db, args.namespace);
+		const tasks = await taskPartitionsOfNamespace(ctx, args.namespace);
 		const result = await paginateOrgScopes(
 			args.namespace,
-			op,
+			tasks.operatorSlug,
 			args.paginationOpts,
 			(orgId, o) =>
 				ctx.db
 					.query("tasks")
-					.withIndex("by_orgId", (q) => q.eq("orgId", orgId))
+					.withIndex("by_orgId_clerk_id", (q) =>
+						q.eq("clerkOrgId", tasks.partitionOf(orgId)),
+					)
 					.paginate(o),
 		);
 		const since = args.sinceMs;
 		const mayRead = await rowRuleOfReader(ctx, args.reader);
 		const scoped = result.page.filter(
 			(r) =>
-				matchesNamespaceScope(r, args.namespace, op) &&
-				mayRead(r),
+				tasks.owns(r) && mayRead(r),
 		);
 		const filtered =
 			since === undefined
@@ -692,20 +724,22 @@ export const _findTaskByTitleAndDescription = internalQuery({
 		const mayRead = await rowRuleOfReader(ctx, reader);
 		// Same cross-tenant fix as `_findBriefingByTitleAndContent` above —
 		// see that comment for the full rationale.
-		const op = await fleetOperatorSlug(ctx.db, namespace);
+		const tasks = await taskPartitionsOfNamespace(ctx, namespace);
 		const result = await paginateOrgScopes(
 			namespace,
-			op,
+			tasks.operatorSlug,
 			paginationOpts,
 			(orgId, o) =>
 				ctx.db
 					.query("tasks")
-					.withIndex("by_orgId", (q) => q.eq("orgId", orgId))
+					.withIndex("by_orgId_clerk_id", (q) =>
+						q.eq("clerkOrgId", tasks.partitionOf(orgId)),
+					)
 					.paginate(o),
 		);
 		const hit = result.page.find(
 			(r) =>
-				matchesNamespaceScope(r, namespace, op) &&
+				tasks.owns(r) &&
 				r.title === title &&
 				(r.description ?? "") === description &&
 				mayRead(r),
@@ -893,15 +927,15 @@ export const _insertImportedTask = internalMutation({
 		// NEW fleet import stays unstamped like a fresh fleet task (orgIdForWrite
 		// yields undefined for the master); dedup also sees the operator stamp.
 		const orgId = expectedOrgIdForNamespace(args.namespace);
-		const op = await fleetOperatorSlug(ctx.db, args.namespace);
+		const tasks = await taskPartitionsOfNamespace(ctx, args.namespace);
 		const mayRead = await rowRuleOfReader(ctx, args.reader);
-		for (const scope of op === undefined ? [orgId] : [orgId, op]) {
+		for (const partition of tasks.partitions) {
 			for await (const row of ctx.db
 				.query("tasks")
-				.withIndex("by_orgId_contentHash", (q) =>
-					q.eq("orgId", scope).eq("contentHash", args.contentHash),
+				.withIndex("by_orgId_contentHash_clerk_id", (q) =>
+					q.eq("clerkOrgId", partition).eq("contentHash", args.contentHash),
 				)) {
-				if (mayRead(row)) return row._id;
+				if (tasks.owns(row) && mayRead(row)) return row._id;
 			}
 		}
 		// Before the write (a replay that dedups above inserts nothing): an import

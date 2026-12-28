@@ -1225,7 +1225,16 @@ export const create = mutation({
 				: {};
 		if (routedRepo !== undefined && reviewPrNumber !== undefined) {
 			const tenant = linkedAssignee?.orgSlug ?? rowOrgId;
-			const open = await findOpenReviewTasksInOrg(ctx, tenant, routedRepo, reviewPrNumber);
+			// The ID the new row will be stamped with. A named organisation with no
+			// ID has no row to find: the insert below refuses it.
+			const tenantId =
+				tenant === undefined
+					? await fleetWriteClerkOrgId(ctx.db, scope.isMaster)
+					: await clerkOrgIdForSlug(ctx, tenant);
+			const open =
+				tenant !== undefined && tenantId === undefined
+					? []
+					: await findOpenReviewTasksInOrg(ctx, tenantId, routedRepo, reviewPrNumber);
 			if (open.length > 0) {
 				throw new ConvexError(
 					`REVIEW_TASK_EXISTS: ${routedRepo} PR #${reviewPrNumber} already has an open review task ${open[0]._id}; reuse it (update or comment on it) instead of creating another — ${JSON.stringify({ code: "REVIEW_TASK_EXISTS", taskId: open[0]._id, repo: routedRepo, prNumber: reviewPrNumber, door: "tasks:create" })}`,
@@ -1374,8 +1383,8 @@ async function issueAlreadyCovered(
 			open.push(
 				...(await ctx.db
 					.query("tasks")
-					.withIndex("by_orgId_status", (q) =>
-						q.eq("orgId", undefined).eq("status", status),
+					.withIndex("by_orgId_status_clerk_id", (q) =>
+						q.eq("clerkOrgId", undefined).eq("status", status),
 					)
 					.order("desc")
 					.take(200)),
@@ -1875,10 +1884,10 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 		// Non-master caller with a resolved org and a filtered read: served from
 		// the org-keyed indexes (see the member branch below). The unfiltered
 		// member read keeps its own by_orgId branch at the end of the chain.
+		// The member's organisation by PERMANENT ID (a tenant reach always holds one).
+		const memberOrgId = reach.reach === "tenant" ? scope.orgClerkId : undefined;
 		const memberOrg =
-			!scope.isMaster && scope.orgSlug !== null && !isUnfilteredRead
-				? scope.orgSlug
-				: null;
+			memberOrgId !== undefined && !isUnfilteredRead ? memberOrgId : null;
 
 		type TaskRow = Doc<"tasks">;
 
@@ -2145,9 +2154,9 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 					if (assignedToInstance !== undefined && project !== undefined) {
 						return await narrow(
 							q
-								.withIndex("by_orgId_instance_project_status", (i) =>
+								.withIndex("by_orgId_instance_project_status_clerk_id", (i) =>
 									i
-										.eq("orgId", memberOrg)
+										.eq("clerkOrgId", memberOrg)
 										.eq("assignedToInstance", assignedToInstance)
 										.eq("project", project)
 										.eq("status", status)
@@ -2159,9 +2168,9 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 					if (assignedToInstance !== undefined) {
 						return await narrow(
 							q
-								.withIndex("by_orgId_instance_status", (i) =>
+								.withIndex("by_orgId_instance_status_clerk_id", (i) =>
 									i
-										.eq("orgId", memberOrg)
+										.eq("clerkOrgId", memberOrg)
 										.eq("assignedToInstance", assignedToInstance)
 										.eq("status", status)
 										.lt("_creationTime", upper),
@@ -2172,9 +2181,9 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 					if (project !== undefined) {
 						return await narrow(
 							q
-								.withIndex("by_orgId_project_status", (i) =>
+								.withIndex("by_orgId_project_status_clerk_id", (i) =>
 									i
-										.eq("orgId", memberOrg)
+										.eq("clerkOrgId", memberOrg)
 										.eq("project", project)
 										.eq("status", status)
 										.lt("_creationTime", upper),
@@ -2187,8 +2196,8 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 						return await windowBucket(updatedSince, (range, n, uc, bf) =>
 							narrow(
 								q
-									.withIndex("by_orgId_status_updatedAt", (i) => {
-										const base = i.eq("orgId", memberOrg).eq("status", status);
+									.withIndex("by_orgId_status_updatedAt_clerk_id", (i) => {
+										const base = i.eq("clerkOrgId", memberOrg).eq("status", status);
 										if (range === "from") return base.gte("updatedAt", updatedSince);
 										if (range === "tie") {
 											return base
@@ -2207,9 +2216,9 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 					if (createdBy !== undefined) {
 						return await narrow(
 							q
-								.withIndex("by_orgId_createdBy_status", (i) =>
+								.withIndex("by_orgId_createdBy_status_clerk_id", (i) =>
 									i
-										.eq("orgId", memberOrg)
+										.eq("clerkOrgId", memberOrg)
 										.eq("createdBy", createdBy)
 										.eq("status", status)
 										.lt("_creationTime", upper),
@@ -2219,9 +2228,9 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 					}
 					return await narrow(
 						q
-							.withIndex("by_orgId_status", (i) =>
+							.withIndex("by_orgId_status_clerk_id", (i) =>
 								i
-									.eq("orgId", memberOrg)
+									.eq("clerkOrgId", memberOrg)
 									.eq("status", status)
 									.lt("_creationTime", upper),
 							)
@@ -2242,14 +2251,13 @@ async function runTasksList(ctx: QueryCtx, args: TasksListArgs, scope: OrgScope)
 				throw scanCapRefusal("key");
 			}
 			allRows = buckets.flat();
-		} else if (isUnfilteredRead && !scope.isMaster && scope.orgSlug !== null) {
+		} else if (isUnfilteredRead && memberOrgId !== undefined) {
 			// No filters — a non-master caller with an org reads its own rows through
-			// `by_orgId` (tenant predicate inside the index range).
-			const orgSlug = scope.orgSlug;
+			// `by_orgId_clerk_id` (tenant predicate inside the index range).
 			allRows = await narrow(
 				ctx.db
 					.query("tasks")
-					.withIndex("by_orgId", (q) => q.eq("orgId", orgSlug))
+					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", memberOrgId))
 					.order("desc"),
 			).take(limit);
 		} else if (
@@ -2553,7 +2561,7 @@ export const listPaginated = query({
 		// `orgId` never match `eq("orgId", slug)`: unstamped rows stay
 		// master-only. filterByOrgScope below still applies the roster narrowing.
 		const memberOrg =
-			!hasFleetRead(scope) && scope.orgSlug !== null ? scope.orgSlug : null;
+			reach.reach === "tenant" ? (scope.orgClerkId ?? null) : null;
 
 		// Assignee filter BY ID (M7): the label names an agent of the caller's own
 		// org (the operator org for the fleet master); a label naming no agent
@@ -2594,14 +2602,14 @@ export const listPaginated = query({
 			if (status !== undefined) {
 				baseQuery = ctx.db
 					.query("tasks")
-					.withIndex("by_orgId_status", (q) =>
-						q.eq("orgId", memberOrg).eq("status", status),
+					.withIndex("by_orgId_status_clerk_id", (q) =>
+						q.eq("clerkOrgId", memberOrg).eq("status", status),
 					)
 					.order("desc");
 			} else {
 				baseQuery = ctx.db
 					.query("tasks")
-					.withIndex("by_orgId", (q) => q.eq("orgId", memberOrg))
+					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", memberOrg))
 					.order("desc");
 			}
 		} else if (args.status !== undefined) {
@@ -2646,7 +2654,12 @@ async function assigneeIsRepoOwnerAgent(
 	task: Doc<"tasks">,
 	assignee: string,
 ): Promise<boolean> {
-	const resolveInTaskOrg = actorIdResolver(ctx, task.orgId, task.clerkOrgId);
+	// A row with no organisation ID is the operator organisation's.
+	const resolveInTaskOrg = actorIdResolver(
+		ctx,
+		task.clerkOrgId === undefined ? undefined : task.orgId,
+		task.clerkOrgId,
+	);
 	const ownerId = await resolveInTaskOrg(
 		(await repoOwner(ctx, task.reviewPrRepoFullName)) ?? undefined,
 	);
@@ -2670,7 +2683,7 @@ async function requireDependencyInTenant(
 	subject: string,
 ): Promise<void> {
 	const dep = await ctx.db.get(depId);
-	if (dep === null || !sameTenantStamp(orgRefOfRow(dep), owner, operatorRef)) {
+	if (dep === null || !sameTenantStamp(orgRefOfRow({ clerkOrgId: dep.clerkOrgId }), owner, operatorRef)) {
 		throw new ConvexError(
 			`DEPENDENCY_NOT_FOUND: task ${depId} does not exist in ${subject} organisation — ${JSON.stringify({ ...payload, dependency: depId })}`,
 		);
@@ -2715,7 +2728,7 @@ async function appendDependencies(
 		await requireDependencyInTenant(
 			ctx,
 			depId,
-			orgRefOfRow(task),
+			orgRefOfRow({ clerkOrgId: task.clerkOrgId }),
 			operatorRef,
 			{ taskId: task._id },
 			"this task's",
@@ -2848,21 +2861,28 @@ export const update = mutation({
 		if (
 			(assignedToAgentId !== undefined || fields.assignedTo !== undefined) &&
 			callerScope.callerActorOrg !== undefined &&
-			task.orgId !== undefined &&
-			callerScope.callerActorOrg !== task.orgId &&
-			(await lookupOrgMapping(ctx, callerScope.callerActorOrg))?.orgKind !== "operator"
+			(task.orgId !== undefined || task.clerkOrgId !== undefined)
 		) {
-			throw assigneeNotInOrgRefusal(
-				assignedToAgentId ?? String(fields.assignedTo),
-				callerScope.callerActorOrg,
-				"tasks:update",
-			);
+			const actorMapping = await lookupOrgMapping(ctx, callerScope.callerActorOrg);
+			if (
+				actorMapping?.orgKind !== "operator" &&
+				!sameOrg({ id: actorMapping?.clerkOrgId }, { id: task.clerkOrgId })
+			) {
+				throw assigneeNotInOrgRefusal(
+					assignedToAgentId ?? String(fields.assignedTo),
+					callerScope.callerActorOrg,
+					"tasks:update",
+				);
+			}
 		}
 		const assigneeById =
 			assignedToAgentId === undefined
 				? undefined
 				: await resolveAgentIdArg(ctx, {
-						orgSlug: await actorOrgFor(ctx.db, task.orgId),
+						orgSlug: await actorOrgFor(
+							ctx.db,
+							task.clerkOrgId === undefined ? undefined : task.orgId,
+						),
 						agentId: assignedToAgentId,
 						field: "assignedToAgentId",
 						door: "tasks:update",
@@ -2997,7 +3017,7 @@ export const update = mutation({
 		) {
 			await requireMissionInTenant(ctx, {
 				missionId: fields.missionId,
-				rowTenant: orgRefOfRow(task),
+				rowTenant: orgRefOfRow({ clerkOrgId: task.clerkOrgId }),
 				operatorRef: await fleetOperatorRef(ctx.db),
 				door: "tasks:update",
 			});
@@ -3036,7 +3056,7 @@ export const update = mutation({
 				await requireDependencyInTenant(
 					ctx,
 					depId,
-					orgRefOfRow(task),
+					orgRefOfRow({ clerkOrgId: task.clerkOrgId }),
 					operatorRef,
 					{ taskId },
 					"this task's",
@@ -3081,9 +3101,10 @@ export const update = mutation({
 				assigneeById?._id ??
 				(await requireAssigneeId(
 					ctx,
-					task.orgId,
+					task.clerkOrgId === undefined ? undefined : task.orgId,
 					patch.assignedTo,
 					"tasks:update",
+					task.clerkOrgId,
 				));
 			patch.lastAssignedToId = task.assignedToId;
 		}
@@ -3273,7 +3294,13 @@ export const update = mutation({
 				repo: task.repo,
 				taskId,
 				isReview: task.isReviewTask === true,
-				tenant: task.orgId,
+				// The organisation's CURRENT label, read by its ID; a row with no ID
+				// is routed as the operator organisation's.
+				tenant:
+					task.clerkOrgId === undefined
+						? undefined
+						: ((await lookupOrgMapping(ctx, { clerkOrgId: task.clerkOrgId }))
+								?.clerkOrgSlug ?? task.orgId),
 				clerkOrgId: task.clerkOrgId,
 				overridden: routeOverride !== undefined,
 				reassignment: true,
@@ -3766,7 +3793,7 @@ export const attachReviewArtifact = mutation({
 			if (
 				actorMapping === null ||
 				!sameTenantStamp(
-					orgRefOfRow(task),
+					orgRefOfRow({ clerkOrgId: task.clerkOrgId }),
 					{ id: actorMapping.clerkOrgId, label: actorMapping.clerkOrgSlug },
 					await fleetOperatorRef(ctx.db),
 				)
@@ -3868,7 +3895,11 @@ export async function unblockWaitersOn(
 		// cannot name the org denies.
 		if (
 			closedTask === null ||
-			!sameTenantStamp(orgRefOfRow(closedTask), orgRefOfRow(waiter), operatorRef)
+			!sameTenantStamp(
+				orgRefOfRow({ clerkOrgId: closedTask.clerkOrgId }),
+				orgRefOfRow({ clerkOrgId: waiter.clerkOrgId }),
+				operatorRef,
+			)
 		) {
 			continue;
 		}
@@ -4071,8 +4102,8 @@ export const blockTask = mutation({
 			if (
 				blocker === null ||
 				!sameTenantStamp(
-					orgRefOfRow(blocker),
-					orgRefOfRow(task),
+					orgRefOfRow({ clerkOrgId: blocker.clerkOrgId }),
+					orgRefOfRow({ clerkOrgId: task.clerkOrgId }),
 					await fleetOperatorRef(ctx.db),
 				)
 			) {
@@ -4568,7 +4599,7 @@ export const complete = mutation({
 			if (
 				mission &&
 				mission.status !== "complete" &&
-				missionIsOfTenant(mission, orgRefOfRow(task), operatorRef)
+				missionIsOfTenant(mission, orgRefOfRow({ clerkOrgId: task.clerkOrgId }), operatorRef)
 			) {
 				// "Every task of the mission is done" is an EXISTENCE question: is there
 				// any OTHER task of the mission's organisation whose status is not
@@ -4591,7 +4622,7 @@ export const complete = mutation({
 							break;
 						}
 						if (t._id === args.taskId) continue;
-						if (missionIsOfTenant(mission, orgRefOfRow(t), operatorRef)) {
+						if (missionIsOfTenant(mission, orgRefOfRow({ clerkOrgId: t.clerkOrgId }), operatorRef)) {
 							blocked = true;
 							break;
 						}
@@ -4956,7 +4987,7 @@ export const start = mutation({
 				.filter(
 					(d): d is NonNullable<typeof d> =>
 						d !== null &&
-						sameTenantStamp(orgRefOfRow(d), orgRefOfRow(task), operatorRef) &&
+						sameTenantStamp(orgRefOfRow({ clerkOrgId: d.clerkOrgId }), orgRefOfRow({ clerkOrgId: task.clerkOrgId }), operatorRef) &&
 						d.status !== "done",
 				)
 				.map((d) => ({ taskId: d._id, title: d.title, status: d.status }));
@@ -5511,7 +5542,7 @@ export const listByMission = query({
 			"tasks:listByMission",
 		);
 		if (scope.refused) return [];
-		if (!scope.isMaster && scope.orgSlug === null) return [];
+		if (!scope.isMaster && scope.orgClerkId === undefined) return [];
 		const statuses = expandTaskStatuses(args.status);
 		const lite = args.fields === "lite";
 		const missionId = args.missionId;
@@ -5582,7 +5613,7 @@ export const listByMission = query({
 		// is pinned), each bounded by the cursor inside the index range; merged
 		// by creation time below, so the page is the true newest `limit` of the
 		// status union.
-		const memberOrg = !scope.isMaster ? scope.orgSlug : null;
+		const memberOrg = !scope.isMaster ? (scope.orgClerkId ?? null) : null;
 		if (memberOrg !== null) {
 			const statusList: TaskStatus[] =
 				statuses !== undefined ? statuses : [...TASK_STATUSES];
@@ -5594,9 +5625,9 @@ export const listByMission = query({
 					async (status) =>
 						await ctx.db
 							.query("tasks")
-							.withIndex("by_orgId_mission_status", (i) =>
+							.withIndex("by_orgId_mission_status_clerk_id", (i) =>
 								i
-									.eq("orgId", memberOrg)
+									.eq("clerkOrgId", memberOrg)
 									.eq("missionId", missionId)
 									.eq("status", status)
 									.lt("_creationTime", upper),
@@ -5710,8 +5741,6 @@ export const listOverdue = query({
 			args.verifiedOrg,
 			"tasks:listOverdue",
 		);
-		const callerOrg = scope.orgSlug;
-		if (!hasFleetRead(scope) && callerOrg === null) return [];
 		const now = Date.now();
 		const limit = args.limit ?? 50;
 
@@ -5735,14 +5764,17 @@ export const listOverdue = query({
 				: [(q: TaskFilterBuilder) => q.eq(q.field("assignedToId"), assigneeId)]),
 		);
 
-		// A non-master caller's tenant is also the `by_orgId` index range. Master
+		// A tenant caller's organisation ID is also the index range. The fleet
 		// scans the table as before.
+		const memberOrgId = reach.reach === "tenant" ? scope.orgClerkId : undefined;
 		const candidates =
-			hasFleetRead(scope) || callerOrg === null
+			memberOrgId === undefined
 				? ctx.db.query("tasks")
 				: ctx.db
 						.query("tasks")
-						.withIndex("by_orgId", (q) => q.eq("orgId", callerOrg));
+						.withIndex("by_orgId_clerk_id", (q) =>
+							q.eq("clerkOrgId", memberOrgId),
+						);
 
 		const overdue = candidates.filter((q) =>
 			q.and(
@@ -6394,8 +6426,8 @@ async function scanBulkCompleteMatches(
 	onlyOrgId?: string,
 	// The same org's permanent ID. When present it decides: a row is matched when
 	// its stored org ID is this one, so a slug stamp another org now holds (or the
-	// former holder's old stamp) matches nothing it should not. `onlyOrgId` (the
-	// slug stamp) decides only for a job scheduled before the ID was carried.
+	// former holder's old stamp) matches nothing it should not. A narrowing that
+	// carries only `onlyOrgId` (a slug, no ID) matches no row.
 	onlyClerkOrgId?: string,
 	// The statuses swept when the filter names none. bulkComplete sweeps the four
 	// open ones (a close of a finished task is meaningless); bulkDelete sweeps
@@ -6457,7 +6489,7 @@ async function scanBulkCompleteMatches(
 				include &&
 				(onlyClerkOrgId !== undefined
 					? sameOrg(orgRefOfRow(task), { id: onlyClerkOrgId })
-					: onlyOrgId === undefined || task.orgId === onlyOrgId) &&
+					: onlyOrgId === undefined) &&
 				isRowVisibleToScope(scope, task)
 			) {
 				matched.push(task);
@@ -6807,8 +6839,8 @@ export const bulkCompleteContinue = internalMutation({
 		note: v.string(),
 		bulkRunId: v.string(),
 		// Carried from the first call's verifiedOrg so every batch keeps the narrowing.
-		// `onlyClerkOrgId` is the org's permanent ID and decides; `onlyOrgId` is the
-		// slug of a job scheduled before the ID was carried (it still drains).
+		// `onlyClerkOrgId` is the org's permanent ID and decides; `onlyOrgId` alone
+		// (a slug, from a job scheduled before the ID was carried) matches no row.
 		onlyOrgId: v.optional(v.string()),
 		onlyClerkOrgId: v.optional(v.string()),
 	},
@@ -7236,7 +7268,7 @@ export const getBulkCompleteRun = query({
 			.withIndex("by_bulkRunId", (q) => q.eq("bulkRunId", args.bulkRunId))
 			.first();
 		if (row === null) return null;
-		if (!hasFleetRead(scope) && (scope.orgSlug === null || row.orgId !== scope.orgSlug)) {
+		if (!hasFleetRead(scope) && !sameOrg({ id: row.clerkOrgId }, { id: scope.orgClerkId })) {
 			return null;
 		}
 		return {
@@ -8122,8 +8154,8 @@ export const searchTasksByKeyword = query({
 				if (args.missionId !== undefined) {
 					qb = qb.eq("missionId", args.missionId);
 				}
-				if (!scope.isMaster && scope.orgSlug !== null) {
-					qb = qb.eq("orgId", scope.orgSlug);
+				if (reach.reach === "tenant") {
+					qb = qb.eq("clerkOrgId", scope.orgClerkId);
 				}
 				return qb;
 			});
@@ -8236,32 +8268,24 @@ export async function findOpenReviewTasks(
 
 /**
  * findOpenReviewTasksInOrg — the tenant-scoped twin of findOpenReviewTasks, for the
- * tasks:create duplicate check. The tenant is the FIRST index-range field
- * (`by_org_review_pr`), so rows of another organisation are never read, not read and
- * dropped. `tenant === undefined` is a fleet-master row: `.eq("orgId", undefined)`
- * matches only rows that carry no orgId.
+ * tasks:create duplicate check: the open rows of the PR (`by_review_pr`, a few rows,
+ * read whole) that are of the tenant holding `tenantId`, compared by permanent ID.
+ * The fleet's tenant is the rows with no ID and the operator organisation's.
  */
 export async function findOpenReviewTasksInOrg(
 	ctx: MutationCtx,
-	tenant: string | undefined,
+	tenantId: string | undefined,
 	repoFullName: string,
 	prNumber: number,
 ): Promise<Doc<"tasks">[]> {
-	const matches: Doc<"tasks">[] = [];
-	for (const status of REVIEW_OPEN_STATUSES) {
-		const batch = await ctx.db
-			.query("tasks")
-			.withIndex("by_org_review_pr", (q) =>
-				q
-					.eq("orgId", tenant)
-					.eq("reviewPrRepoFullName", repoFullName)
-					.eq("reviewPrNumber", prNumber)
-					.eq("status", status),
-			)
-			.collect();
-		matches.push(...batch);
-	}
-	return matches;
+	const operatorRef = await fleetOperatorRef(ctx.db);
+	return (await findOpenReviewTasks(ctx, repoFullName, prNumber)).filter((t) =>
+		sameTenantStamp(
+			orgRefOfRow({ clerkOrgId: t.clerkOrgId }),
+			orgRefOfRow({ clerkOrgId: tenantId }),
+			operatorRef,
+		),
+	);
 }
 
 /**

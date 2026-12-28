@@ -43,10 +43,10 @@ export const verdictForPublish = internalQuery({
 		if (task === null) {
 			return { valid: false as const, reason: "task-not-found" };
 		}
-		// Only the fleet's own tasks (unstamped, or stamped with the operator org,
+		// Only the fleet's own tasks (no organisation ID, or the operator org's,
 		// decided by the package from the stored mapping) can carry an approval.
 		const operator = await fleetOperatorRef(ctx.db);
-		if (!isFleetStamp(orgRefOfRow(task), operator)) {
+		if (!isFleetStamp(orgRefOfRow({ clerkOrgId: task.clerkOrgId }), operator)) {
 			return { valid: false as const, reason: "task-not-found" };
 		}
 		const accepted = await acceptedReviewers(ctx, task.reviewPrRepoFullName);

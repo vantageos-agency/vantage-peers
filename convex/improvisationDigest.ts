@@ -174,7 +174,7 @@ export const scanWindow = query({
 
 		// R-55: every caller-dependent predicate sits in the index range or in the
 		// loop that fills the capped window, never on a window already cut.
-		//   - tenant: a member's own organisation LEADS the range (`by_orgId_status`,
+		//   - tenant: a member's own organisation LEADS the range (`by_orgId_status_clerk_id`,
 		//     `by_tenant_created`), so a foreign row is never read and cannot take a
 		//     slot of the cap;
 		//   - window: the cutoff is the range bound (`_creationTime` / `createdAt`),
@@ -201,9 +201,9 @@ export const scanWindow = query({
 							.take(DIGEST_SCAN_PAGE)
 					: ctx.db
 							.query("tasks")
-							.withIndex("by_orgId_status", (q) => {
+							.withIndex("by_orgId_status_clerk_id", (q) => {
 								const own = q
-									.eq("orgId", callerOrg as string)
+									.eq("clerkOrgId", callerOrgId ?? "")
 									.eq("status", "done");
 								return before === undefined
 									? own.gte("_creationTime", cutoff)
