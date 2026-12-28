@@ -130,8 +130,14 @@ function stubFetch(services, opts = {}) {
 		}
 		const host = new URL(u).hostname;
 		const svc = services.find((s) => s.domains.includes(host));
+		if (svc) svc.healthReads = (svc.healthReads ?? 0) + 1;
 		if (!svc || svc.health === "unreachable") throw new Error("ECONNREFUSED");
-		return new Response(JSON.stringify(svc.health), { status: 200 });
+		if (svc.healthReads <= (svc.failFirst ?? 0)) {
+			return new Response("warming up", { status: 503 });
+		}
+		return new Response(JSON.stringify(svc.health), {
+			status: svc.healthStatus ?? 200,
+		});
 	};
 	fn.calls = calls;
 	return fn;
@@ -251,13 +257,52 @@ const latestOf = (name) => ({
 	createdAt: "2026-10-20T08:00:00.000Z",
 	meta: { commitHash: SHA_A },
 });
-const run = (svcs) => runWatch({ env, fetchImpl: stubFetch(svcs) });
+const run = (svcs) =>
+	runWatch({ env, fetchImpl: stubFetch(svcs), sleep: async () => {} });
+
+describe("deployed but not answering", () => {
+	const n = "svc-fictive-6";
+	for (const [label, patch, why] of [
+		["unreachable", { health: "unreachable" }, "ECONNREFUSED"],
+		["HTTP 503", { healthStatus: 503 }, "HTTP 503"],
+	]) {
+		it(`${label} on every try -> RED, named, exit 1`, async () => {
+			const r = await run(withSvc(n, patch));
+			expect(r.exitCode).toBe(1);
+			expect(r.red).toEqual([n]);
+			const line = lineOf(r.report, n);
+			expect(line).toMatch(/^RED /);
+			expect(line).toContain(`deployed but not answering (${why})`);
+		});
+	}
+	it("a service that answers on the second try is OK", async () => {
+		const r = await run(withSvc(n, { failFirst: 1 }));
+		expect(r.exitCode).toBe(0);
+		expect(lineOf(r.report, n)).toMatch(/^OK /);
+	});
+	it("one public domain that answers is enough", async () => {
+		const r = await run(
+			withSvc(n, { domains: ["dead.example.test", `${n}.example.test`] }),
+		);
+		expect(r.exitCode).toBe(0);
+	});
+	it("a dead domain beside one without a health route is not called down", async () => {
+		const r = await run(
+			withSvc(n, {
+				healthStatus: 404,
+				domains: [`${n}.example.test`, "dead.example.test"],
+			}),
+		);
+		expect(r.exitCode).toBe(0);
+	});
+});
 
 describe("platform green — latest SUCCESS is an active deployment", () => {
 	const unchecked = [
 		["health has no commit", { health: { status: "ok" } }, "health exposes no commit"],
 		["health says unknown", { health: { commit: "unknown" } }, "health exposes no commit"],
-		["health unreachable", { health: "unreachable" }, "health unreachable (ECONNREFUSED)"],
+		["no health route", { healthStatus: 404 }, "health not readable (HTTP 404)"],
+		["health needs a login", { healthStatus: 401 }, "health not readable (HTTP 401)"],
 		["no public domain", { domains: [] }, "no public domain"],
 		["deployment has no commit", { commit: undefined }, "deployment has no commit"],
 	];
