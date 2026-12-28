@@ -163,6 +163,7 @@ import {
 	requireOrgStamp,
 	TENANT_ID_COLUMNS,
 } from "./lib/orgClerkId";
+import { orgByIdLookups } from "./lib/orgIdLookups";
 import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
 import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
@@ -3910,15 +3911,21 @@ export async function unblockWaitersOn(
 		// operator's included (ruling of 2026-12-28): the shape of any message,
 		// permanent ID plus the slug its mapping holds now. A waiter with no
 		// permanent ID keeps the notice unstamped; an ID is never derived from a slug.
+		let noticeSlug = waiter.orgId;
+		if (waiter.clerkOrgId !== undefined) {
+			// The mapping is read by the permanent ID only. Two rows claiming one ID
+			// make the read throw: the closing still goes through, on the task's slug.
+			try {
+				const mapping = await orgByIdLookups(ctx).orgById(waiter.clerkOrgId);
+				noticeSlug = mapping?.label ?? noticeSlug;
+			} catch (error) {
+				console.error(`[unblockWaitersOn] no single mapping: ${String(error)}`);
+			}
+		}
 		const noticeStamp =
 			waiter.clerkOrgId === undefined
 				? {}
-				: orgStampOrNull(
-						TENANT_ID_COLUMNS,
-						(await lookupOrgMapping(ctx, { clerkOrgId: waiter.clerkOrgId }))
-							?.clerkOrgSlug ?? waiter.orgId,
-						waiter.clerkOrgId,
-					);
+				: orgStampOrNull(TENANT_ID_COLUMNS, noticeSlug, waiter.clerkOrgId);
 		// R-53: a waiter is addressed by its stored assignee ID and by nothing else. A waiter
 		// with no assignedToId (a row written before the actor IDs existed, or one the
 		// backfill listed as unknown/ambiguous) is still released above, but no notice and no

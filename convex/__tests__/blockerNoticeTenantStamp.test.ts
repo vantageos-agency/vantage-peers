@@ -38,7 +38,7 @@ const SERVICE = process.env.CLERK_SERVICE_ACCOUNT_USER_ID as string;
 type Closing = "complete" | "fail";
 
 async function scenario(
-	waiterOrg: "client" | "fleet" | "operator",
+	waiterOrg: "client" | "fleet" | "operator" | "operator-id-only",
 	closing: Closing,
 ) {
 	const t = convexTest(schema, modules);
@@ -89,6 +89,10 @@ async function scenario(
 						orgId: "fleet-operator",
 						clerkOrgId: testClerkOrgId("fleet-operator"),
 					}
+				: {}),
+			// The fleet's write stamp today: the permanent ID, no slug.
+			...(waiterOrg === "operator-id-only"
+				? { clerkOrgId: testClerkOrgId("fleet-operator") }
 				: {}),
 			createdAt: 2,
 			updatedAt: 2,
@@ -161,8 +165,8 @@ describe("unblockWaitersOn stamps the notice with the waiter's organisation", ()
 			expect(seen.map((m) => m.from)).toEqual(["system"]);
 		});
 
-		test(`OPERATOR-org waiter (${closing}): notice and receipt carry the operator org's stamp`, async () => {
-			const { rows } = await scenario("operator", closing);
+		test.each(["operator", "operator-id-only"] as const)(`OPERATOR-org waiter (%s, ${closing}): notice and receipt carry the operator org's stamp`, async (shape) => {
+			const { rows } = await scenario(shape, closing);
 			expect(rows.notices).toHaveLength(1);
 			expect(rows.receipts).toHaveLength(1);
 			for (const row of [rows.notices[0], rows.receipts[0]]) {
