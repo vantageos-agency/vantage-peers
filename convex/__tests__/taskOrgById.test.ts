@@ -180,7 +180,9 @@ describe("who reads a task: the permanent organisation ID decides", () => {
 		const r = await svc(w.t).query(api.messages.checkNewMessagesEnvelope, {
 			recipient: "opal",
 		});
-		expect(r.deadDependencies?.entries.map((e) => e.taskId)).toEqual([slugOnly]);
+		expect(r.deadDependencies?.entries.map((e) => e.taskId)).toEqual([
+			slugOnly,
+		]);
 	});
 
 	test("a renamed slug, same ID: still read (held, created, waiting)", async () => {
