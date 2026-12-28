@@ -54,11 +54,11 @@
 			"modules": {}
 		},
 		"R-53": {
-			"count": 307,
-			"measured_tree_sha": "07a60f95f7316bafaba0f136457fd4ffc93b3a8a",
+			"count": 306,
+			"measured_tree_sha": "2295ab9e6cf4fd66fb731dea53075d4cc3b4d0b4",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @3e4247ee (tree 07a60f95) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
-			"output_line": "R-53: 307 site(s) VIOLATE (the principal is the package resolver's output, every write admits by comparing stored IDs with the resolved IDs, the unresolved branch refuses, and no local function decides identity). [conform=21 non-conforming=307 could-not-judge=0] Violations: convex/diary.ts:87 (orchestratorListed: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(agent.name) === claimed`, line 96)); convex/lib/agentIdentity.ts:319 (resolveAgentRef: (; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 307, R-54 78, R-55 2, R-60 11, R-61 4",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @95737d91 (tree 2295ab9e) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"output_line": "R-53: 306 site(s) VIOLATE (the principal is the package resolver's output, every write admits by comparing stored IDs with the resolved IDs, the unresolved branch refuses, and no local function decides identity). [conform=21 non-conforming=307 could-not-judge=0] Violations: convex/diary.ts:87 (orchestratorListed: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(agent.name) === claimed`, line 96)); convex/lib/agentIdentity.ts:319 (resolveAgentRef: (; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 307, R-54 78, R-55 2, R-60 11, R-61 4",
 			"modules": {}
 		},
 		"R-5": {
