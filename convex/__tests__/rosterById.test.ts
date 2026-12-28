@@ -21,13 +21,13 @@
 //   BACKFILL     dry run lists ambiguous and unknown names by row id and writes
 //                nothing; the write run is idempotent.
 
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { normalizeOrchestratorId } from "../_helpers/normalizeOrchestratorId";
 import schema from "../schema";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -179,6 +179,29 @@ describe("ADMITTED / REFUSED — a recipient is judged by the ID roster", () => 
 });
 
 describe("DIRECTORY / RENAME — the stored ID is the answer", () => {
+	test("the operator organisation's admin is served its own roster, not refused", async () => {
+		const { t, ids } = await world();
+		const dir = await asMember(t, OP, "org:admin").query(
+			api.orgRoster.getMyAgentDirectory,
+			{},
+		);
+		expect(dir.map((e) => e.agentId).sort()).toEqual(
+			[ids.opPi, ids.opSigma].sort(),
+		);
+	});
+
+	test("a client organisation's admin is not served the operator's roster", async () => {
+		const { t, ids } = await world();
+		const dir = await asMember(t, C, "org:admin").query(
+			api.orgRoster.getMyAgentDirectory,
+			{},
+		);
+		// its own two agents and the stored coordinator, nothing else.
+		expect(dir.map((e) => e.agentId).sort()).toEqual(
+			[ids.cAda, ids.cEve, ids.opPi].sort(),
+		);
+	});
+
 	test("the coordinator ID is returned from the stored roster, with no name lookup", async () => {
 		const { t, ids } = await world();
 		const dir = await asMember(t, C).query(
@@ -370,12 +393,14 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 
 	test("provisionOrganization stores the seats' agent IDs, in order, each stamped with the new org", async () => {
 		const t = createT();
-		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
-			clerkOrgSlug: "plan-org-ids",
-			clerkOrgId: testClerkOrgId("plan-org-ids"),
-			displayName: "Plan org ids",
-			orchestrators: [{ name: "orch-a" }, { name: "orch-b" }],
-		});
+		await t
+			.withIdentity(FLEET_MASTER)
+			.mutation(api.oauth.provisionOrganizationAsService, {
+				clerkOrgSlug: "plan-org-ids",
+				clerkOrgId: testClerkOrgId("plan-org-ids"),
+				displayName: "Plan org ids",
+				orchestrators: [{ name: "orch-a" }, { name: "orch-b" }],
+			});
 		const mapping = await t.run((ctx) =>
 			ctx.db
 				.query("client_org_mapping")
@@ -426,12 +451,14 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 		const ahead = await insertAgent(t, "plan-org-collide", "orch-a");
 		const before = await agentsOf(t, "plan-org-collide");
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
-				clerkOrgSlug: "plan-org-collide",
-				clerkOrgId: testClerkOrgId("plan-org-collide"),
-				displayName: "Plan org collide",
-				orchestrators: [{ name: "orch-a" }, { name: "orch-b" }],
-			}),
+			t
+				.withIdentity(FLEET_MASTER)
+				.mutation(api.oauth.provisionOrganizationAsService, {
+					clerkOrgSlug: "plan-org-collide",
+					clerkOrgId: testClerkOrgId("plan-org-collide"),
+					displayName: "Plan org collide",
+					orchestrators: [{ name: "orch-a" }, { name: "orch-b" }],
+				}),
 		).rejects.toThrow(/AGENT_NAME_TAKEN/);
 		expect(await mappingOf(t, "plan-org-collide")).toBeNull();
 		const after = await agentsOf(t, "plan-org-collide");
@@ -442,13 +469,15 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 	test("an existing agent passed by ID lands on the roster; the seats get new rows", async () => {
 		const t = createT();
 		const keeper = await insertAgent(t, "plan-org-byid", "keeper");
-		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
-			clerkOrgSlug: "plan-org-byid",
-			clerkOrgId: testClerkOrgId("plan-org-byid"),
-			displayName: "Plan org by id",
-			orchestrators: [{ name: "orch-a" }],
-			agentIds: [keeper],
-		});
+		await t
+			.withIdentity(FLEET_MASTER)
+			.mutation(api.oauth.provisionOrganizationAsService, {
+				clerkOrgSlug: "plan-org-byid",
+				clerkOrgId: testClerkOrgId("plan-org-byid"),
+				displayName: "Plan org by id",
+				orchestrators: [{ name: "orch-a" }],
+				agentIds: [keeper],
+			});
 		const roster = (await mappingOf(t, "plan-org-byid"))?.allowedAgentIds ?? [];
 		expect(roster).toHaveLength(2);
 		expect(roster).toContain(keeper);
@@ -460,13 +489,15 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 		const t = createT();
 		const foreign = await insertAgent(t, "plan-org-other", "keeper");
 		await expect(
-			t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
-				clerkOrgSlug: "plan-org-foreign",
-				clerkOrgId: testClerkOrgId("plan-org-foreign"),
-				displayName: "Plan org foreign",
-				orchestrators: [{ name: "orch-a" }],
-				agentIds: [foreign],
-			}),
+			t
+				.withIdentity(FLEET_MASTER)
+				.mutation(api.oauth.provisionOrganizationAsService, {
+					clerkOrgSlug: "plan-org-foreign",
+					clerkOrgId: testClerkOrgId("plan-org-foreign"),
+					displayName: "Plan org foreign",
+					orchestrators: [{ name: "orch-a" }],
+					agentIds: [foreign],
+				}),
 		).rejects.toThrow(/AGENT_NOT_IN_ORG/);
 		expect(await mappingOf(t, "plan-org-foreign")).toBeNull();
 	});
@@ -474,13 +505,16 @@ describe("WRITERS — a new org's roster is written as agent IDs", () => {
 	test("a same-name agent of ANOTHER org does not collide", async () => {
 		const t = createT();
 		const other = await insertAgent(t, "plan-org-neighbour", "orch-a");
-		await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
-			clerkOrgSlug: "plan-org-fresh",
-			clerkOrgId: testClerkOrgId("plan-org-fresh"),
-			displayName: "Plan org fresh",
-			orchestrators: [{ name: "orch-a" }],
-		});
-		const roster = (await mappingOf(t, "plan-org-fresh"))?.allowedAgentIds ?? [];
+		await t
+			.withIdentity(FLEET_MASTER)
+			.mutation(api.oauth.provisionOrganizationAsService, {
+				clerkOrgSlug: "plan-org-fresh",
+				clerkOrgId: testClerkOrgId("plan-org-fresh"),
+				displayName: "Plan org fresh",
+				orchestrators: [{ name: "orch-a" }],
+			});
+		const roster =
+			(await mappingOf(t, "plan-org-fresh"))?.allowedAgentIds ?? [];
 		expect(roster).toHaveLength(1);
 		expect(roster).not.toContain(other);
 		const neighbour = await agentsOf(t, "plan-org-neighbour");

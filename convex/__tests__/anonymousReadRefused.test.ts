@@ -27,8 +27,8 @@
  */
 
 import { ConvexError } from "convex/values";
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -54,7 +54,9 @@ const NO_ORG = "ordinary-signed-in-user-with-no-org";
 
 for (const subject of [MEMBER_A, MEMBER_B, NO_ORG]) {
 	if (subject === SERVICE_ACCOUNT_USER_ID) {
-		throw new Error(`test-integrity: ${subject} must not be the service account`);
+		throw new Error(
+			`test-integrity: ${subject} must not be the service account`,
+		);
 	}
 }
 
@@ -88,9 +90,10 @@ async function expectRefusal(
 			`${registration} returned a SUCCESS to a caller it must refuse (${reason}). Got: ${JSON.stringify(returned)}`,
 		);
 	}
-	expect(caught, `${registration}: refusal must be a ConvexError`).toBeInstanceOf(
-		ConvexError,
-	);
+	expect(
+		caught,
+		`${registration}: refusal must be a ConvexError`,
+	).toBeInstanceOf(ConvexError);
 	const data = String((caught as ConvexError<string>).data);
 	expect(data, `${registration}: must carry its CODE`).toContain("RBAC_DENIED");
 	expect(data, `${registration}: must name its DOOR`).toContain(registration);
@@ -234,6 +237,42 @@ describe("messages:listBroadcastStatus", () => {
 		expect(r.channel).toBe("sigma");
 		expect(r.receipts.map((x) => x.recipient).sort()).toEqual(["pi", "sigma"]);
 		expect(r.receipts.find((x) => x.recipient === "sigma")?.read).toBe(true);
+	});
+
+	test("an org-a member ON the channel WITHOUT view-own-tasks is REFUSED", async () => {
+		const { t, onChannel } = await world();
+		await t.run(async (ctx) => {
+			const rows = await ctx.db.query("client_org_mapping").collect();
+			const orgA = rows.find((r) => r.clerkOrgSlug === "org-a");
+			if (!orgA) throw new Error("org-a mapping missing");
+			await ctx.db.patch(orgA._id, { scopes: ["view-own-missions"] });
+		});
+		await expect(
+			asMember(t, "org-a", MEMBER_A).query(api.messages.listBroadcastStatus, {
+				messageId: onChannel,
+			}),
+		).rejects.toThrow(/view-own-tasks/);
+	});
+
+	// `team/org-ab` starts with `team/org-a`: the other organisation's message on
+	// it is refused to org-a, and served to its own organisation.
+	test("org-a is REFUSED org-ab's message on channel team/org-ab", async () => {
+		const { t } = await world();
+		await seedOrg(t, "org-ab", ["rho"]);
+		const theirs = await seedMessage(t, "org-ab", "team/org-ab", ["rho"]);
+		await expectRefusal(
+			() =>
+				asMember(t, "org-a", MEMBER_A).query(api.messages.listBroadcastStatus, {
+					messageId: theirs,
+				}),
+			REG,
+			"cross-tenant",
+		);
+		const own = await asMember(t, "org-ab", "member-of-org-ab").query(
+			api.messages.listBroadcastStatus,
+			{ messageId: theirs },
+		);
+		expect(own.channel).toBe("team/org-ab");
 	});
 
 	test("the fleet master RECEIVES the receipts (allow pole only)", async () => {

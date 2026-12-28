@@ -404,6 +404,27 @@ describe("organizationRequests:getMyOrganizationRequest", () => {
 describe("organizationRequests:listOrganizationRequests", () => {
 	const list = api.organizationRequests.listOrganizationRequests;
 
+	test("the queue is oldest first", async () => {
+		const t = await world();
+		for (const [sub, name] of [
+			["user_first", "First Co"],
+			["user_second", "Second Co"],
+			["user_third", "Third Co"],
+		]) {
+			await person(t, sub).mutation(
+				api.organizationRequests.requestOrganization,
+				{ name },
+			);
+		}
+		const served = await operatorAdmin(t).query(list, {});
+		if (!Array.isArray(served)) throw new Error("expected a served array");
+		expect(served.map((r) => r.requestedName)).toEqual([
+			"First Co",
+			"Second Co",
+			"Third Co",
+		]);
+	});
+
 	test("operator admin: a bare array, pending by default, absence is []", async () => {
 		const t = await world();
 		expect(await operatorAdmin(t).query(list, {})).toEqual([]);

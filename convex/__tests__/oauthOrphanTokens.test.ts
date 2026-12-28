@@ -170,6 +170,37 @@ describe("oauthOrphanTokens:inventory", () => {
 		expect(full.oauth_access_tokens.scanned).toBe(3);
 	});
 
+	test("REFRESH truncated with no orphan in view is could-not-measure, never clean", async () => {
+		const t = createT();
+		await client(t, "known");
+		await refresh(t, "R1", "known");
+		await refresh(t, "R2", "known");
+		await refresh(t, "R3", "known");
+		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {
+			cap: 2,
+		});
+		expect(r.oauth_access_tokens.truncated).toBe(false);
+		expect(r.oauth_refresh_tokens.truncated).toBe(true);
+		expect(r.oauth_refresh_tokens.orphans).toEqual([]);
+		expect(r.state).toBe("could-not-measure");
+	});
+
+	test("exactly `cap` rows in each table is not truncated and reads clean", async () => {
+		const t = createT();
+		await client(t, "known");
+		await access(t, "H1", "known");
+		await access(t, "H2", "known");
+		await refresh(t, "R1", "known");
+		await refresh(t, "R2", "known");
+		const r = await t.query(internal.migrations.oauthOrphanTokens.inventory, {
+			cap: 2,
+		});
+		expect(r.oauth_access_tokens.truncated).toBe(false);
+		expect(r.oauth_refresh_tokens.truncated).toBe(false);
+		expect(r.oauth_access_tokens.scanned).toBe(2);
+		expect(r.state).toBe("clean");
+	});
+
 	test("a truncated scan that already found an orphan is orphans-found", async () => {
 		const t = createT();
 		await access(t, "H1", "ghost");
