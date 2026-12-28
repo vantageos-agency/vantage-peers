@@ -2188,7 +2188,8 @@ export default defineSchema({
 	organization_requests: defineTable({
 		requesterSubject: v.string(), // verified Clerk subject
 		requestedName: v.string(),
-		email: v.optional(v.string()), // verified identity claim only
+		// From the verified session; kept unless Clerk says it is unverified (a verification Clerk does not state is kept too).
+		email: v.optional(v.string()),
 		status: v.union(
 			v.literal("pending"),
 			v.literal("approved"),
