@@ -83,6 +83,7 @@ import {
 	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
+import { hasFleetStanding } from "./lib/fleetStanding";
 import { mutation, query } from "./lib/functions";
 import { relayIdentityRefusal } from "./lib/identityRefusalWire";
 import type { RowReader } from "./lib/memoryTenant";
@@ -563,19 +564,23 @@ export const cancelOkfBundleExportDurable = mutation({
 		const identity = await ctx.auth.getUserIdentity();
 		relayIdentityRefusal(() => requireSubjectFromIdentity(identity, { door }));
 
-		const transportScope = await withOrgScope(ctx, {
-			refuseWithoutThrow: true,
-		});
+		const claims = {
+			verifiedActor: args.verifiedActor,
+			verifiedOrg: args.verifiedOrg,
+		};
 		// R-54: the service account is admitted on a verified claim only: an
 		// operator-organisation agent, or the organisation it is served as. It is
-		// judged before the row is read (an unknown job stays
-		// OKF_DURABLE_JOB_NOT_FOUND for a caller that may ask).
-		await requireClaimedCaller(
-			ctx,
-			transportScope,
-			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
-			door,
-		);
+		// judged before the row is read; a session is resolved after, as before (an
+		// unknown job stays OKF_DURABLE_JOB_NOT_FOUND).
+		const judgedFirst =
+			claims.verifiedActor !== undefined ||
+			claims.verifiedOrg !== undefined ||
+			(await hasFleetStanding(ctx, door))
+				? await withOrgScope(ctx, { refuseWithoutThrow: true })
+				: undefined;
+		if (judgedFirst !== undefined) {
+			await requireClaimedCaller(ctx, judgedFirst, claims, door);
+		}
 
 		const progress = await ctx.db
 			.query("okfDurableExportProgress")
@@ -587,6 +592,9 @@ export const cancelOkfBundleExportDurable = mutation({
 			);
 		}
 
+		const transportScope =
+			judgedFirst ?? (await withOrgScope(ctx, { refuseWithoutThrow: true }));
+		await requireClaimedCaller(ctx, transportScope, claims, door);
 		const scope = await resolveVerifiedOrgScope(
 			ctx,
 			transportScope,
