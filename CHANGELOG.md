@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fleet ops
+- **Fleet ops: `migrations/orphanOrgStamp:inventory`, `:run` and `:revert` are added to the production allow list (task k17d4rgwh88gr1byc5jen4etjn8mzbv3).** The list names what may be called; a run that writes still needs its own signed authorization.
 - **Cloud: rows with no permanent organisation ID on tasks, messages, messageReceipts, missions, briefingNotes and diary can be counted, stamped and reverted — `migrations/orphanOrgStamp:inventory|run|revert` (task k1750je84hrvezsfesyg4h9xz18mwkzv).** Internal only, dry run by default. A row is stamped only when its author proves one organisation (author ID; with no ID, a label naming exactly one agent of the operator organisation); a receipt follows its message; everything else is listed by row ID with a reason. No schema, MCP or public function change. Tests: `convex/__tests__/orphanOrgStamp.test.ts`.
 
 ### Removed
