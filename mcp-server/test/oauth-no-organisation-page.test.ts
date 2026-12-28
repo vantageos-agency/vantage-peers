@@ -18,8 +18,8 @@ import { renderNoOrganisationPage } from "../src/authorize.js";
 import { declaredSetting, validateSettings } from "../src/settings.js";
 import {
 	authorizeUrl,
-	HARNESS_ENV,
 	getAuthorize,
+	HARNESS_ENV,
 	type Harness,
 	installAuthorizeHarness,
 	membership,
