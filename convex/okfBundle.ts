@@ -44,7 +44,6 @@ import { hasFleetRead, sameOrg } from "@vantageos/cloud-identity";
 import { requireProject } from "./lib/taskProject";
 import { v } from "convex/values";
 import type {
-	DatabaseReader,
 	MutationCtx,
 	QueryCtx,
 } from "./_generated/server";
@@ -110,9 +109,8 @@ const TYPE_TASK = "task";
 //   - `project/elpi-corp`           → `undefined` (master)
 //   - `project/<other>` (Phase 2)   → `<other>` (Clerk org slug)
 //
-// `matchesNamespaceScope` is applied as a belt-and-braces in-memory filter
-// after the index-bounded pagination scan to guarantee zero cross-namespace
-// leak even for legacy rows missing an orgId.
+// Those two tables are read by organisation ID (`partitionsOfNamespace`), and
+// every row of a page is re-checked against the namespace's `owns`.
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function expectedOrgIdForNamespace(
@@ -123,39 +121,6 @@ export function expectedOrgIdForNamespace(
 	return tail === "" ? undefined : tail;
 }
 
-// RULING 4 (task k174d95s5qqy8t2r5rdrz3pr3d8fqv82): the FLEET namespace owns
-// BOTH the unstamped rows (undecidable ones stay unstamped) AND the rows stamped
-// with the operator org by convex/migrations/backfill_org_stamp. The operator
-// slug is DERIVED at run time from the active orgKind "operator" mapping row
-// (convex/lib/operatorOrg.ts), never typed. `operatorSlug` is only ever
-// consulted for PHASE1_NAMESPACE; a tenant namespace is unchanged.
-export function matchesNamespaceScope(
-	row: { orgId?: string | null | undefined },
-	namespace: string,
-	operatorSlug?: string,
-): boolean {
-	const expected = expectedOrgIdForNamespace(namespace);
-	const actual = row.orgId ?? undefined;
-	if (actual === expected) return true;
-	return (
-		namespace === PHASE1_NAMESPACE &&
-		operatorSlug !== undefined &&
-		actual === operatorSlug
-	);
-}
-
-// The operator slug to ALSO read for the fleet namespace, or undefined when the
-// namespace is not the fleet's or the operator org is not exactly one (fail
-// closed: only the unstamped rows are read, nothing is widened).
-async function fleetOperatorSlug(
-	db: DatabaseReader,
-	namespace: string,
-): Promise<string | undefined> {
-	if (namespace !== PHASE1_NAMESPACE) return undefined;
-	const op = await findOperatorOrg(db);
-	return op.kind === "one" ? op.slug : undefined;
-}
-
 type OrgPage<R> = {
 	page: R[];
 	isDone: boolean;
@@ -163,103 +128,80 @@ type OrgPage<R> = {
 };
 type PageOpts = { numItems: number; cursor: string | null };
 
-// The organisation ID a namespace names, resolved HERE and nowhere else in this
-// file: the fleet namespace names the operator organisation, any other one the
+// The organisation ID a namespace names, and the rows of an org-keyed table it
+// owns. Resolved HERE and nowhere else in this file.
+//
+// `id`: the fleet namespace names the operator organisation, any other one the
 // ID its segment holds (`team/<label>`, and the `project/<slug>` form an import
 // writes into), none when it holds none. A caller that is not the fleet reaches
 // `team/<x>` only when its verified organisation is the one `<x>` names
 // (`requireTenantNamespace`, at the door), so its ID is taken from the verified
 // scope and no label is looked up.
-async function namespaceOrgId(
+//
+// `partitions` / `owns`: by organisation ID only. A row with NO ID belongs to
+// the fleet namespace and to no tenant namespace, whatever its slug says: a
+// tenant namespace never reads that range. The fleet namespace also owns the
+// operator organisation's rows; any other one the rows of `id`, and nothing
+// without it.
+async function partitionsOfNamespace(
 	ctx: QueryCtx | MutationCtx,
 	namespace: string,
 	reader?: RowReader,
-): Promise<string | undefined> {
-	if (namespace === PHASE1_NAMESPACE) return await operatorClerkOrgId(ctx.db);
-	const segment = expectedOrgIdForNamespace(namespace);
-	if (segment === undefined || segment.includes("/")) return undefined;
-	if (
-		teamLabelOfNamespace(namespace) !== null &&
-		reader?.orgClerkId !== undefined &&
-		!hasFleetRead(reader)
-	) {
-		return reader.orgClerkId;
-	}
-	return await stampOfNamespace(ctx, `team/${segment}`);
-}
-
-// The `tasks` partitions a namespace owns, by organisation ID only. A row with
-// NO ID belongs to the fleet namespace and to no tenant namespace, whatever its
-// slug says: a tenant namespace never reads that range. The fleet namespace also
-// owns the operator organisation's rows; any other one the rows of the ID it
-// names, and nothing when it names none.
-async function taskPartitionsOfNamespace(
-	ctx: QueryCtx | MutationCtx,
-	namespace: string,
-	reader: RowReader,
 ) {
 	const fleet = namespace === PHASE1_NAMESPACE;
-	const own = await namespaceOrgId(ctx, namespace, reader);
+	const segment = expectedOrgIdForNamespace(namespace);
+	let id: string | undefined;
+	if (fleet) {
+		id = await operatorClerkOrgId(ctx.db);
+	} else if (segment !== undefined && !segment.includes("/")) {
+		id =
+			teamLabelOfNamespace(namespace) !== null &&
+			reader?.orgClerkId !== undefined &&
+			!hasFleetRead(reader)
+				? reader.orgClerkId
+				: await stampOfNamespace(ctx, `team/${segment}`);
+	}
 	const partitions: Array<string | undefined> = fleet
-		? [...new Set([undefined, own])]
-		: own === undefined
+		? [...new Set([undefined, id])]
+		: id === undefined
 			? []
-			: [own];
+			: [id];
 	return {
+		id,
 		partitions,
 		owns: (row: { clerkOrgId?: string }) =>
 			row.clerkOrgId === undefined
 				? fleet
-				: sameOrg({ id: row.clerkOrgId }, { id: own }),
+				: sameOrg({ id: row.clerkOrgId }, { id }),
 	};
 }
 
-// One page of the `tasks` partitions of a namespace (two only for the fleet's).
-async function paginateTaskPartitions(
-	ctx: QueryCtx,
-	namespace: string,
+// Reads a namespace's partitions (two only for the fleet's: the rows with no ID,
+// then the operator's) as ONE logical paginated scan. The continuation cursor
+// carries its phase ("U|" / "O|") so the callers' `while (!isDone)` loops need
+// nothing more. Every page is a single bounded `.paginate`.
+async function paginatePartitions<R>(
 	partitions: Array<string | undefined>,
 	opts: PageOpts,
-) {
+	read: (clerkOrgId: string | undefined, o: PageOpts) => Promise<OrgPage<R>>,
+): Promise<OrgPage<R>> {
 	if (partitions.length === 0) {
 		return { page: [], isDone: true, continueCursor: "" };
 	}
-	const read = (clerkOrgId: string | undefined, o: PageOpts) =>
-		ctx.db
-			.query("tasks")
-			.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", clerkOrgId))
-			.paginate(o);
-	return partitions.length === 1
-		? await read(partitions[0], opts)
-		: await paginateOrgScopes(namespace, partitions[1], opts, read);
-}
-
-// Reads the unstamped range, then the operator-stamped range, as ONE logical
-// paginated scan. The continuation cursor carries its phase ("U|" / "O|") so the
-// callers' existing `while (!isDone)` loops are unchanged. Every page is a
-// single bounded `.paginate`.
-async function paginateOrgScopes<R>(
-	namespace: string,
-	operatorSlug: string | undefined,
-	opts: PageOpts,
-	read: (orgId: string | undefined, o: PageOpts) => Promise<OrgPage<R>>,
-): Promise<OrgPage<R>> {
-	if (operatorSlug === undefined) {
-		return await read(expectedOrgIdForNamespace(namespace), opts);
-	}
+	if (partitions.length === 1) return await read(partitions[0], opts);
 	const raw = opts.cursor;
-	const inOperator = raw?.startsWith("O|") === true;
+	const inSecond = raw?.startsWith("O|") === true;
 	const inner =
 		raw === null
 			? null
 			: raw.startsWith("U|") || raw.startsWith("O|")
 				? raw.slice(2) || null
 				: raw;
-	const r = await read(inOperator ? operatorSlug : undefined, {
+	const r = await read(partitions[inSecond ? 1 : 0], {
 		numItems: opts.numItems,
 		cursor: inner,
 	});
-	if (inOperator) {
+	if (inSecond) {
 		return {
 			page: r.page,
 			isDone: r.isDone,
@@ -296,9 +238,9 @@ function byteLengthUtf8(s: string): number {
 // fix-pattern m978c0zyjav9tjmp4aq8b04j8n88zhwm). The Node-runtime action
 // drives the cursor loop via `collectAllPages()` in `okfBundleNode.ts`.
 //
-// Each query MUST scope its index lookup by the requested namespace and apply
-// `matchesNamespaceScope()` as a belt-and-braces post-filter to guarantee
-// zero cross-namespace leak. The `sinceMs` filter is applied last on the
+// Each query MUST scope its index lookup by the requested namespace and
+// re-check every row of the page (a tasks or briefingNotes row against the
+// namespace's `owns`), to guarantee zero cross-namespace leak. The `sinceMs` filter is applied last on the
 // already-scoped page (the original bug was that `.collect()` was unbounded
 // AND cross-namespace, defeating `assertCanExportNamespace`).
 //
@@ -369,27 +311,24 @@ export const _fetchBriefingNotesForBundle = internalQuery({
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	handler: async (ctx, args) => {
-		// Use the `by_orgId` index for tenant-scoped reads. Convex treats
-		// `q.eq("orgId", undefined)` as matching rows where the field is unset
-		// (master tenant), which is the Phase 1 case for `project/elpi-corp`.
-		// The fleet namespace additionally reads the operator-stamped rows.
-		const op = await fleetOperatorSlug(ctx.db, args.namespace);
-		const result = await paginateOrgScopes(
+		const notes = await partitionsOfNamespace(
+			ctx,
 			args.namespace,
-			op,
+			args.reader,
+		);
+		const result = await paginatePartitions(
+			notes.partitions,
 			args.paginationOpts,
-			(orgId, o) =>
+			(clerkOrgId, o) =>
 				ctx.db
 					.query("briefingNotes")
-					.withIndex("by_orgId", (q) => q.eq("orgId", orgId))
+					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", clerkOrgId))
 					.paginate(o),
 		);
 		const since = args.sinceMs;
 		const mayRead = await rowRuleOfReader(ctx, args.reader);
 		const scoped = result.page.filter(
-			(r) =>
-				matchesNamespaceScope(r, args.namespace, op) &&
-				mayRead(r),
+			(r) => notes.owns(r) && mayRead(r),
 		);
 		const filtered =
 			since === undefined
@@ -421,18 +360,21 @@ export const _fetchTasksForBundle = internalQuery({
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	handler: async (ctx, args) => {
-		const tasks = await taskPartitionsOfNamespace(
+		const tasks = await partitionsOfNamespace(
 			ctx,
 			args.namespace,
 			args.reader,
 		);
 		const since = args.sinceMs;
 		const mayRead = await rowRuleOfReader(ctx, args.reader);
-		const result = await paginateTaskPartitions(
-			ctx,
-			args.namespace,
+		const result = await paginatePartitions(
 			tasks.partitions,
 			args.paginationOpts,
+			(clerkOrgId, o) =>
+				ctx.db
+					.query("tasks")
+					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", clerkOrgId))
+					.paginate(o),
 		);
 		const scoped = result.page.filter(
 			(r) =>
@@ -706,23 +648,16 @@ export const _findBriefingByTitleAndContent = internalQuery({
 		ctx,
 		{ namespace, title, content, reader, paginationOpts },
 	) => {
-		// Follow-up to #1134 (task k175emjxz6d1pdb5qjv824m9sd8bs6fj): the
-		// original bare `.withIndex("by_topic")` scan had no tenant dimension at
-		// all, so an import from tenant A could dedup-match a row owned by
-		// tenant B — the presence/absence of that "skip" leaked B's data across
-		// the tenant boundary. Scope by the SAME `orgId` derivation already
-		// used by the export-side reads above (`expectedOrgIdForNamespace` +
-		// `matchesNamespaceScope`), reusing the existing `by_orgId` index — no
-		// new index needed.
-		const op = await fleetOperatorSlug(ctx.db, namespace);
-		const result = await paginateOrgScopes(
-			namespace,
-			op,
+		// Scoped like the export read above: a tenant's import never matches, so
+		// never reveals, another tenant's note (#1134).
+		const notes = await partitionsOfNamespace(ctx, namespace, reader);
+		const result = await paginatePartitions(
+			notes.partitions,
 			paginationOpts,
-			(orgId, o) =>
+			(clerkOrgId, o) =>
 				ctx.db
 					.query("briefingNotes")
-					.withIndex("by_orgId", (q) => q.eq("orgId", orgId))
+					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", clerkOrgId))
 					.paginate(o),
 		);
 		// An offloaded note's `content` is a preview, so it is compared by the sha256
@@ -731,7 +666,7 @@ export const _findBriefingByTitleAndContent = internalQuery({
 		let contentSha: string | undefined;
 		let hit: (typeof result.page)[number] | undefined;
 		for (const r of result.page) {
-			if (!matchesNamespaceScope(r, namespace, op) || r.title !== title) continue;
+			if (!notes.owns(r) || r.title !== title) continue;
 			if (!mayRead(r)) continue;
 			if (r.bodyRef === undefined) {
 				if (r.content !== content) continue;
@@ -766,12 +701,15 @@ export const _findTaskByTitleAndDescription = internalQuery({
 		const mayRead = await rowRuleOfReader(ctx, reader);
 		// Same cross-tenant fix as `_findBriefingByTitleAndContent` above —
 		// see that comment for the full rationale.
-		const tasks = await taskPartitionsOfNamespace(ctx, namespace, reader);
-		const result = await paginateTaskPartitions(
-			ctx,
-			namespace,
+		const tasks = await partitionsOfNamespace(ctx, namespace, reader);
+		const result = await paginatePartitions(
 			tasks.partitions,
 			paginationOpts,
+			(clerkOrgId, o) =>
+				ctx.db
+					.query("tasks")
+					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", clerkOrgId))
+					.paginate(o),
 		);
 		const hit = result.page.find(
 			(r) =>
@@ -812,7 +750,7 @@ export const _insertImportedMemory = internalMutation({
 		const clerkOrgId =
 			teamLabelOfNamespace(args.namespace) === null
 				? undefined
-				: await namespaceOrgId(ctx, args.namespace, args.reader);
+				: (await partitionsOfNamespace(ctx, args.namespace, args.reader)).id;
 		const existing = await ctx.db
 			.query("memories")
 			// Scope the dedup to the LIVE row (isLatest:true). The index carries
@@ -880,30 +818,32 @@ export const _insertImportedBriefing = internalMutation({
 	},
 	returns: v.id("briefingNotes"),
 	handler: async (ctx, args) => {
-		// Tag the imported row with the SAME orgId the dedup lookup above scopes
-		// on, so a subsequent import of the same tenant's bundle actually finds
-		// its own prior copy instead of missing it because orgId was never
-		// written (the row would silently fall outside the tenant's scope on
-		// every future dedup lookup, forcing perpetual duplicate imports).
-		// A NEW fleet import stays unstamped, exactly like a fresh fleet briefing
-		// (briefingNotes.create writes `orgId: undefined` for the master); the
-		// dedup lookup also finds the operator-stamped copy the backfill wrote.
+		// The row is stamped with the organisation the dedup below looks in, so a
+		// replay finds it. A fleet import stays unstamped, like a fresh fleet
+		// briefing; the dedup also finds the operator-stamped copy.
 		const orgId = expectedOrgIdForNamespace(args.namespace);
-		const op = await fleetOperatorSlug(ctx.db, args.namespace);
+		const notes = await partitionsOfNamespace(
+			ctx,
+			args.namespace,
+			args.reader,
+		);
 		const mayRead = await rowRuleOfReader(ctx, args.reader);
-		for (const scope of op === undefined ? [orgId] : [orgId, op]) {
+		// A namespace naming no ID is written with its name alone where no operator
+		// organisation exists (self-host); a replay finds that row by that name.
+		const writesNoId = orgId !== undefined && notes.partitions.length === 0;
+		for (const partition of writesNoId ? [undefined] : notes.partitions) {
 			for await (const row of ctx.db
 				.query("briefingNotes")
-				.withIndex("by_orgId_contentHash", (q) =>
-					q.eq("orgId", scope).eq("contentHash", args.contentHash),
+				.withIndex("by_orgId_contentHash_clerk_id", (q) =>
+					q.eq("clerkOrgId", partition).eq("contentHash", args.contentHash),
 				)) {
-				if (mayRead(row)) return row._id;
+				const same = writesNoId
+					? row.orgId === orgId && row.clerkOrgId === undefined
+					: notes.owns(row);
+				if (same && mayRead(row)) return row._id;
 			}
 		}
-		const segmentId =
-			orgId === undefined
-				? undefined
-				: await namespaceOrgId(ctx, args.namespace, args.reader);
+		const segmentId = orgId === undefined ? undefined : notes.id;
 		const unknown = orgId !== undefined && segmentId === undefined;
 		const orgStamp = namespaceOrgStamp(
 			orgId,
@@ -965,7 +905,7 @@ export const _insertImportedTask = internalMutation({
 		// NEW fleet import stays unstamped like a fresh fleet task (orgIdForWrite
 		// yields undefined for the master); dedup also sees the operator stamp.
 		const orgId = expectedOrgIdForNamespace(args.namespace);
-		const tasks = await taskPartitionsOfNamespace(
+		const tasks = await partitionsOfNamespace(
 			ctx,
 			args.namespace,
 			args.reader,
@@ -990,10 +930,7 @@ export const _insertImportedTask = internalMutation({
 		// door that cannot name the project refuses, with the same code every task
 		// door uses.
 		const project = requireProject(args.project, "okfBundle:_insertImportedTask");
-		const segmentId =
-			orgId === undefined
-				? undefined
-				: await namespaceOrgId(ctx, args.namespace, args.reader);
+		const segmentId = orgId === undefined ? undefined : tasks.id;
 		const unknown = orgId !== undefined && segmentId === undefined;
 		const orgStamp = namespaceOrgStamp(
 			orgId,

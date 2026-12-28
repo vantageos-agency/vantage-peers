@@ -34,7 +34,6 @@ import {
 	BUNDLE_PAGE_SIZE,
 	BUNDLE_SOFT_CAP_BYTES,
 	expectedOrgIdForNamespace,
-	matchesNamespaceScope,
 	PHASE1_NAMESPACE,
 	parseSinceArg,
 	shouldIncludeFamily,
@@ -468,10 +467,9 @@ describe("pagination cursor chain (Eta REVISE iter 2)", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 // 8. Eta REVISE iter 2 — cross-namespace isolation (1 test)
 //
-// Verifies the namespace → orgId mapping + `matchesNamespaceScope` predicate
-// reject rows whose `orgId` does not match the requested namespace tail.
-// This is the unit-test layer of the defence-in-depth that the V8 internal
-// queries apply after their `by_orgId` index scan.
+// Verifies the namespace → segment mapping the bundle queries start from. Which
+// rows a namespace owns is pinned against the real queries
+// (taskRowsByOrgId.test.ts).
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("cross-namespace isolation (Eta REVISE iter 2)", () => {
@@ -481,23 +479,5 @@ describe("cross-namespace isolation (Eta REVISE iter 2)", () => {
 
 	test("non-Phase-1 project namespace maps to slug tail", () => {
 		expect(expectedOrgIdForNamespace("project/acme-hr")).toBe("acme-hr");
-	});
-
-	test("matchesNamespaceScope keeps only rows for the requested tenant", () => {
-		const rowsA = [
-			{ _id: "a1", orgId: undefined }, // master
-			{ _id: "a2", orgId: null as unknown as undefined }, // master (legacy null)
-			{ _id: "b1", orgId: "acme-hr" }, // tenant B
-			{ _id: "b2", orgId: "acme" }, // tenant C
-		];
-		const keptForMaster = rowsA.filter((r) =>
-			matchesNamespaceScope(r, PHASE1_NAMESPACE),
-		);
-		expect(keptForMaster.map((r) => r._id)).toEqual(["a1", "a2"]);
-
-		const keptForIris = rowsA.filter((r) =>
-			matchesNamespaceScope(r, "project/acme-hr"),
-		);
-		expect(keptForIris.map((r) => r._id)).toEqual(["b1"]);
 	});
 });

@@ -190,8 +190,11 @@ describe("R-18 import replay idempotence", () => {
 		const rows = await t.run((ctx) =>
 			ctx.db
 				.query("briefingNotes")
-				.withIndex("by_orgId_contentHash", (q) =>
-					q.eq("orgId", "acme-corp").eq("contentHash", contentHash),
+				.filter((q) =>
+					q.and(
+						q.eq(q.field("orgId"), "acme-corp"),
+						q.eq(q.field("contentHash"), contentHash),
+					),
 				)
 				.collect(),
 		);

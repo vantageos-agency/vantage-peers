@@ -967,7 +967,7 @@ export default defineSchema({
 		// sha256(title + "\n" + content) computed once by the importer
 		// (convex/okfBundleNode.ts); the atomic findOrCreate in
 		// convex/okfBundle.ts `_insertImportedBriefing` reads it via
-		// `by_orgId_contentHash` before insert so a replay returns the existing
+		// `by_orgId_contentHash_clerk_id` before insert so a replay returns the existing
 		// row. OPTIONAL: every non-import briefing insert predates it (a
 		// required field would fail validation on existing rows). The dedup
 		// index below never matches an undefined value against a real hash.
@@ -991,12 +991,9 @@ export default defineSchema({
 	})
 		.index("by_topic", ["topic"])
 		.index("by_creator", ["createdBy", "createdAt"])
-		.index("by_orgId", ["orgId"])
 		.index("by_orgId_clerk_id", ["clerkOrgId"])
-		// R-18 import idempotency lookup — (orgId, contentHash) findOrCreate for
-		// OKF bundle briefing imports (briefingNotes scope by orgId, mirroring
-		// the by_orgId dedup key in _findBriefingByTitleAndContent).
-		.index("by_orgId_contentHash", ["orgId", "contentHash"])
+		// R-18 import idempotency lookup — (clerkOrgId, contentHash) findOrCreate
+		// for OKF bundle briefing imports.
 		.index("by_orgId_contentHash_clerk_id", ["clerkOrgId", "contentHash"])
 		// Issue #1260 live-defect fix: `briefingNotes.list`'s `updatedSince`
 		// branch widened to a fixed-size `.take(BRIEFING_NOTES_LIST_SCAN_CAP + 1)`
