@@ -34,7 +34,7 @@ import {
 } from "@vantageos/cloud-identity";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
-import { ConvexError, v } from "convex/values";
+import { v } from "convex/values";
 import { extract, pack } from "tar-stream";
 import { internal as generatedInternal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
