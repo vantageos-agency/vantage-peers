@@ -8,6 +8,10 @@
 // Railway no longer lists it (said once). While it is not judged (being redeployed,
 // stopped) it stays RED in the state and nothing is sent.
 //
+// An unreadable state file is told to the coordinator, not only to the log: the file is
+// set aside as <file>.unreadable and the run starts from an empty state, so every
+// service RED at that moment is named again in the same message.
+//
 // No error text is printed or sent as it came: it can quote a credential.
 //
 // Usage: node scripts/railway-deploy-watch-alert.mjs --state <file.json> [--dry-run]
@@ -16,7 +20,7 @@
 //   --dry-run               prints the message instead of sending it, state unchanged
 //
 // Exit: 0 nothing to say or alert delivered; 1 the alert was NOT delivered (the state
-// is left as it was, so the next run tries again); 2 bad usage or unreadable state.
+// is left as it was, so the next run tries again); 2 bad usage.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -64,12 +68,14 @@ export function decide(prev, run) {
 	};
 }
 
+const EMPTY_STATE = { red: {}, refusals: 0 };
+
 function readState(path) {
 	let text;
 	try {
 		text = readFileSync(path, "utf8");
 	} catch (err) {
-		if (err.code === "ENOENT") return { red: {}, refusals: 0 };
+		if (err.code === "ENOENT") return EMPTY_STATE;
 		throw err;
 	}
 	const s = JSON.parse(text);
@@ -162,14 +168,21 @@ export async function main({ argv, env, fetchImpl, sleep }) {
 		return 2;
 	}
 	let prev;
+	let lost = null;
 	try {
 		prev = readState(path);
 	} catch (err) {
-		console.error(`unreadable state ${path}: ${errorKind(err)}`);
-		return 2;
+		lost = `the state file could not be read (${errorKind(err)}), the watch starts again from an empty one`;
+		console.error(`${path}: ${lost}`);
+		prev = EMPTY_STATE;
 	}
 	const run = await runWatch({ env, fetchImpl, sleep });
-	const { next, alert } = decide(prev, run);
+	const decided = decide(prev, run);
+	const { next } = decided;
+	const alert =
+		lost === null
+			? decided.alert
+			: [lost, decided.alert].filter((x) => x !== null).join("\n");
 	const summary = run.report.split("\n").at(-1);
 	console.log(`${new Date().toISOString()} exit ${run.exitCode} | ${summary}`);
 	if (dryRun) {
@@ -186,6 +199,7 @@ export async function main({ argv, env, fetchImpl, sleep }) {
 			return 1;
 		}
 	}
+	if (lost !== null) renameSync(path, `${path}.unreadable`);
 	writeState(path, next);
 	return 0;
 }

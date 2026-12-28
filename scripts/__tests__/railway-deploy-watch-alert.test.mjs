@@ -190,11 +190,36 @@ describe("the script itself: state file, send, and nothing secret in any output"
 		});
 	}
 
-	it("an unreadable state file refuses, without quoting it", async () => {
-		writeFileSync(state, `{"red": ${BEARER}`);
-		expect(await run("FAILED")).toBe(2);
-		expect(sent).toEqual([]);
-		expect(said()).not.toContain(BEARER);
+	for (const [label, content] of [
+		["not JSON", `{"red": ${BEARER}`],
+		["the shape of an older version", JSON.stringify({ red: ["svc-a"], refusals: 0 })],
+	]) {
+		it(`an unreadable state file (${label}) is told once, with what is RED, and set aside`, async () => {
+			writeFileSync(state, content);
+			expect(await run("FAILED")).toBe(0);
+			expect(sent).toHaveLength(1);
+			expect(sent[0]).toContain("the state file could not be read");
+			expect(sent[0]).toContain("new: svc-a");
+			expect(said()).not.toContain(BEARER);
+			expect(readFileSync(`${state}.unreadable`, "utf8")).toBe(content);
+			expect(await run("FAILED")).toBe(0);
+			expect(sent).toHaveLength(1);
+		});
+	}
+
+	it("an unreadable state file is told even when every service is fine", async () => {
+		writeFileSync(state, "");
+		expect(await run("SUCCESS")).toBe(0);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toContain("the state file could not be read");
+	});
+
+	it("an unreadable state file stays in place when the message is not delivered", async () => {
+		writeFileSync(state, "");
+		expect(await run("SUCCESS", { mcp: new Error("socket closed") })).toBe(1);
+		expect(readFileSync(state, "utf8")).toBe("");
+		expect(await run("SUCCESS")).toBe(0);
+		expect(sent).toHaveLength(2);
 	});
 
 	it("a malformed Railway token is never printed nor sent", async () => {

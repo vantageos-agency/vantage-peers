@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fleet ops
+- **Fleet ops: an unreadable state file of the Railway deploy watch is told to the coordinator (task k1750je84hrvezsfesyg4h9xz18mwkzv).** `scripts/railway-deploy-watch-alert.mjs` sends one message, sets the file aside as `<file>.unreadable` and starts again from an empty state; it used to exit 2 with a line in the log only.
 - **Cloud: rows with no permanent organisation ID on tasks, messages, messageReceipts, missions, briefingNotes and diary can be counted, stamped and reverted — `migrations/orphanOrgStamp:inventory|run|revert` (task k1750je84hrvezsfesyg4h9xz18mwkzv).** Internal only, dry run by default. A row is stamped only when its author proves one organisation (author ID; with no ID, a label naming exactly one agent of the operator organisation); a receipt follows its message; everything else is listed by row ID with a reason. No schema, MCP or public function change. Tests: `convex/__tests__/orphanOrgStamp.test.ts`.
 
 ### Removed
