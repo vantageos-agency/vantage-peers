@@ -146,7 +146,7 @@ describe("okfBundleNode:exportOkfBundle — master namespace", () => {
 		await expectRefused(
 			t.action(EXPORT_REF, args),
 			EXPORT_DOOR,
-			"no-credential",
+			"no-verified-subject",
 		);
 	});
 
@@ -268,7 +268,7 @@ describe("okfBundleNode:importOkfBundle — master namespace", () => {
 				idempotencyKey: "anon-master",
 			}),
 			IMPORT_DOOR,
-			"no-credential",
+			"no-verified-subject",
 		);
 		expect(await memoryCount(t)).toBe(0);
 	});
@@ -434,7 +434,7 @@ describe("okfBundleDurable:cancelOkfBundleExportDurable — master-namespace job
 			t.mutation(api.okfBundleDurable.cancelOkfBundleExportDurable, {
 				jobId: "job-master",
 			}),
-		).rejects.toThrow(/AUTH_NO_IDENTITY/);
+		).rejects.toThrow(/RBAC_DENIED.*no-verified-subject.*okfBundleDurable:cancelOkfBundleExportDurable/);
 		await expectRefused(
 			asNoOrg(t).mutation(api.okfBundleDurable.cancelOkfBundleExportDurable, {
 				jobId: "job-master",

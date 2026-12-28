@@ -335,49 +335,38 @@ describe("validate_okf_bundle action — counting stats", () => {
 // 5. Security gates — Eta REVISE iter 1 (PR #887 BLOCKER1)
 //
 // Mutation-proven handler-level rejections:
-//   - identity present but stripped of all recognised claims → unauth throw
+//   - identity with no subject → RBAC_DENIED
 //   - bundleUrl with non-https scheme → URL_SCHEME_DENIED
 //   - bundleUrl with loopback / private IPv4 / IPv6 host → URL_HOST_DENIED
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("validate_okf_bundle action — security gates (Eta BLOCKER1)", () => {
-	// NOTE on the OKF_VALIDATE_UNAUTHENTICATED branch: convex-test
-	// `withIdentity({})` auto-populates a default `subject` claim, so the
-	// stripped-identity case cannot be reproduced via convex-test without
-	// fighting the harness. The branch IS exercised at the assertCanValidate
-	// helper level (any identity with no recognised claim throws) — covered by
-	// integration smoke against PROD Clerk JWTs where forged tokens carry
-	// neither subject nor org claims.
+	// The gate reads the caller through @vantageos/cloud-identity
+	// (`requireSubjectFromIdentity`): a right is presented by a subject, never
+	// inferred from an organisation claim or a tokenIdentifier. Driven directly
+	// against the exported helper because convex-test's `withIdentity({})`
+	// auto-populates a `subject`.
+	const ctxOf = (identity: Record<string, unknown> | null) => ({
+		auth: { getUserIdentity: async () => identity },
+	});
+	const REFUSED =
+		/RBAC_DENIED.*no-verified-subject.*okfBundleNode:validateOkfBundle/;
 
-	// IDENTITY-CLAIM CASING CLASS (task k173jzg0nxa45a1meycpb5m5898d1c2t):
-	// a Clerk-native identity with no custom JWT template carries the org
-	// slug/id as snake_case (`org_slug`/`org_id`), not camelCase
-	// (`organizationSlug`/`organizationId`). Pre-fix, `assertCanValidate`'s
-	// `hasClaim` presence check only recognised the camelCase spellings, so
-	// an identity carrying ONLY snake_case org claims (no tokenIdentifier,
-	// no subject) was refused OKF_VALIDATE_UNAUTHENTICATED even though it is
-	// a genuine, recognised claim — a fail-closed refusal that looked
-	// correct but denied a legitimate Clerk-native caller. Driven directly
-	// against the exported helper (same pattern as
-	// `assertCanExportNamespace` in okfBundleExportGeneralize.test.ts)
-	// because convex-test's `withIdentity({})` auto-populates a `subject`
-	// claim, which would mask this defect if driven through the action.
-	test("assertCanValidate accepts a snake_case-only identity (org_slug, no organizationSlug/organizationId/subject/tokenIdentifier)", async () => {
-		const ctx = {
-			auth: {
-				getUserIdentity: async () => ({ org_slug: "acme" }),
-			},
-		};
-		await expect(assertCanValidate(ctx)).resolves.toBeUndefined();
+	test.each([
+		["no identity", null],
+		["org_slug only", { org_slug: "acme" }],
+		["org_id only", { org_id: "org_acme" }],
+		["organizationSlug and organizationId only", { organizationSlug: "acme", organizationId: "org_acme" }],
+		["tokenIdentifier only", { tokenIdentifier: "https://issuer|x" }],
+		["empty subject", { subject: "", org_id: "org_acme" }],
+	])("assertCanValidate refuses a credential with no subject: %s", async (_label, identity) => {
+		await expect(assertCanValidate(ctxOf(identity))).rejects.toThrow(REFUSED);
 	});
 
-	test("assertCanValidate accepts a snake_case-only identity (org_id, no other claim)", async () => {
-		const ctx = {
-			auth: {
-				getUserIdentity: async () => ({ org_id: "acme" }),
-			},
-		};
-		await expect(assertCanValidate(ctx)).resolves.toBeUndefined();
+	test("assertCanValidate admits a credential that presents a subject", async () => {
+		await expect(
+			assertCanValidate(ctxOf({ subject: "user_1" })),
+		).resolves.toBeUndefined();
 	});
 
 	test("bundleUrl with http:// scheme is rejected (SSRF defence — scheme allowlist)", async () => {
