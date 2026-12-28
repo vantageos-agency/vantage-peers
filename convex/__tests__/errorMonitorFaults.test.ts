@@ -124,6 +124,12 @@ describe("decision: an operator's per-function rule keeps winning", () => {
 			"escalate",
 		);
 	});
+	test("one create-issue rule raises a group whose functions all have a rule", () => {
+		const rules = [own("skip"), own("create-issue", "rooms:count")];
+		expect(decide(fault, rules, ["rooms:list", "rooms:count"])).toBe(
+			"escalate",
+		);
+	});
 	test("it does not hide the same fault from another function", () => {
 		const names = ["rooms:list", "rooms:count"];
 		expect(decide(fault, [own("skip")], names)).toBe("escalate");
@@ -152,6 +158,64 @@ describe("grouping: one fault, one group", () => {
 		expect(key('more than 5 rows for "acme" — {"a":1}')).toBe(
 			key('more than 900 rows for "globex" — {"a":2}'),
 		);
+	});
+	// The same fault twice, differing only by an ID.
+	const UUID_A = "3f2b8c1a-9d4e-4f6a-b1c2-7a8d9e0f1a2b";
+	const UUID_B = "c4d5e6f7-0a1b-4c2d-8e3f-abcdefabcdef";
+	const REQ_A = "a1b2c3d4e5f60718";
+	const REQ_B = "ffeeddccbbaa9988";
+	const wrongTable = (path: string, id: string) =>
+		thrown(
+			JSON.stringify({
+				path,
+				expectedTable: "tasks",
+				receivedId: id,
+				message: `${path} is not a valid tasks ID.`,
+			}),
+		);
+	const SHAPES: [string, (id: string, fault: string) => string, string, string][] =
+		[
+			[
+				"a request ID in the envelope",
+				(id, fault) => `[Request ID: ${id}] Server Error\n${thrown(fault)}`,
+				REQ_A,
+				REQ_B,
+			],
+			[
+				"a request ID at the end",
+				(id, fault) => `${thrown(fault)}\nRequest ID: ${id}`,
+				REQ_A,
+				REQ_B,
+			],
+			[
+				"a UUID in the sentence",
+				(id, fault) => thrown(`${fault} for session ${id}`),
+				UUID_A,
+				UUID_B,
+			],
+			[
+				"an upper-case UUID",
+				(id, fault) => thrown(`${fault} for session ${id}`),
+				UUID_A.toUpperCase(),
+				UUID_B.toUpperCase(),
+			],
+			["a wrong-table ID", (id, path) => wrongTable(path, id), ID_A, ID_B],
+		];
+	test.each(SHAPES)("%s does not split the group", (_name, message, a, b) => {
+		const group = (id: string, fault: string) =>
+			computeGroupKey("rooms", message(id, fault));
+		expect(group(a, "roster unreadable")).toBe(group(b, "roster unreadable"));
+		expect(group(a, "roster unreadable")).not.toBe(
+			group(a, "mapping unreadable"),
+		);
+	});
+	test("a coded fault keeps its code as key, whatever the envelope", () => {
+		expect(
+			computeGroupKey(
+				"rooms",
+				`[Request ID: ${REQ_A}] Server Error\n${thrown("SCAN_CAP_EXCEEDED: x")}`,
+			),
+		).toBe("rooms:convexerror:SCAN_CAP_EXCEEDED");
 	});
 	test("two different faults stay two groups", () => {
 		expect(key("SCAN_CAP_EXCEEDED: x")).not.toBe(key("COULD_NOT_JUDGE: x"));
