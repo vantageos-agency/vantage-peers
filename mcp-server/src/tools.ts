@@ -10473,8 +10473,10 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 							? [{ type: "text" as const, text: SCAN_CAP_NOTE }]
 							: []),
 					],
+					// `truncated` is the declared flag of a page that is not whole; the
+					// reason is in the text.
 					structuredContent: scanCapped
-						? { ...capped.structured, ...SCAN_CAP_MARK }
+						? { ...capped.structured, truncated: true }
 						: capped.structured,
 				};
 			} catch (error) {

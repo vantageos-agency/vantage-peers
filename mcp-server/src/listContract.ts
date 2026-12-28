@@ -41,8 +41,6 @@ export type ListContract = {
 	form: ListTextForm;
 	/** The handler reports rows withheld by scope (scopedPageContinuation). */
 	scopeFiltered?: true;
-	/** The backend read may stop at its row limit and the page says so (`code`). */
-	scanCapped?: true;
 	/** A cut page carries the cursor after its last row shown (capPage continueFrom). */
 	cutResumes?: true;
 };
@@ -76,7 +74,6 @@ export const LIST_CONTRACTS = {
 		rows: "recurring templates",
 		form: "array-unless-continued",
 		scopeFiltered: true,
-		scanCapped: true,
 	},
 	list_repo_mappings: { rows: "mappings", form: "page-cursor-always" },
 	list_fix_patterns: { rows: "fix patterns", form: "array-on-last-page" },
@@ -91,7 +88,6 @@ export function listReturnsKeys(c: ListContract): string[] {
 		"nextCursor",
 		"truncated",
 		...(c.scopeFiltered ? ["scopeFiltered"] : []),
-		...(c.scanCapped ? ["code"] : []),
 	];
 }
 
@@ -116,7 +112,7 @@ function textSentence(c: ListContract): string {
 /** The Returns clause and the text sentence, as every paged list tool states them. */
 export function listContractText(c: ListContract): string {
 	const keys = listReturnsKeys(c)
-		.map((k) => (k === "scopeFiltered" || k === "code" ? `${k}?` : k))
+		.map((k) => (k === "scopeFiltered" ? "scopeFiltered?" : k))
 		.join(", ");
 	const cutCursor = c.cutResumes
 		? "the cursor that continues after the last row shown"
@@ -124,12 +120,9 @@ export function listContractText(c: ListContract): string {
 	const scope = c.scopeFiltered
 		? "; scopeFiltered counts rows withheld by scope"
 		: "";
-	const cap = c.scanCapped
-		? "; code is SCAN_CAP_EXCEEDED, with truncated true, when the backend stopped at its row limit"
-		: "";
 	return (
 		`Returns { ${keys} }: items are ${c.rows}, newest first; nextCursor is the next page's cursor, null on the last page; ` +
-		`truncated is true when the 60 KB response cap cut the page (nextCursor is then ${cutCursor})${scope}${cap}. ` +
+		`truncated is true when the 60 KB response cap cut the page (nextCursor is then ${cutCursor})${scope}. ` +
 		textSentence(c)
 	);
 }

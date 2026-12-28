@@ -79,7 +79,7 @@ describe("list_recurring_tasks at the scan cap", () => {
 		expect(textOf(r)).toContain("recurring-fixture-001");
 		expect(textOf(r)).toContain("SCAN_CAP_EXCEEDED");
 		expect(textOf(r)).toContain("INCOMPLETE");
-		expect(r.structuredContent).toMatchObject(MARK);
+		expect(r.structuredContent).toMatchObject({ truncated: true });
 		expect(typeof r.structuredContent?.nextCursor).toBe("string");
 	});
 
