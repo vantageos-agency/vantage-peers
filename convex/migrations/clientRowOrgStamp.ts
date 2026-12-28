@@ -271,15 +271,23 @@ async function receiptVerdict(
 			: await messageEvidence(r, message),
 	);
 	if (verdict.kind !== "stamp") return verdict;
+	return (await isThirdOrgRecipient(r, receipt, verdict.orgId))
+		? { kind: "conflict" }
+		: verdict;
+}
+
+/** Is the receipt's recipient an agent of neither this organisation nor the operator's? */
+export async function isThirdOrgRecipient(
+	r: Reader,
+	receipt: Doc<"messageReceipts">,
+	orgId: string,
+): Promise<boolean> {
 	const recipientOrg = await orgOfAgent(r, receipt.recipientId);
-	if (
+	return (
 		recipientOrg !== undefined &&
-		!sameOrg({ id: recipientOrg }, { id: verdict.orgId }) &&
+		!sameOrg({ id: recipientOrg }, { id: orgId }) &&
 		!sameOrg({ id: recipientOrg }, { id: await r.operatorOrgId() })
-	) {
-		return { kind: "conflict" };
-	}
-	return verdict;
+	);
 }
 
 /** The one decision, on a row taken as unstamped. Shared by `run` and `revert`. */

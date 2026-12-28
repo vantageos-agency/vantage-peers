@@ -15,8 +15,12 @@
 //     client organisation, or unresolved, whatever the label says;
 //   - no author ID: a label is evidence for the FLEET only (one agents row in the whole
 //     deployment, the operator's). One client agent's label is `clientLabelOnly`;
-//   - a person never proves an organisation; a "system" message with no author ID is
-//     `systemNoAuthor`;
+//   - a person never proves an organisation;
+//   - a "system" message with no author ID takes the organisation of the task it speaks
+//     of: its content ends with the notice JSON ({"taskId": ...}), and that task's
+//     `clerkOrgId` is the fleet's or one active client's (`bySystemNoticeTask`).
+//     Otherwise (no such JSON, no task, no organisation on it, an inactive or unknown
+//     one) it is `systemNoAuthor`;
 //   - a receipt takes its message's organisation: the message's ID stamp, else the
 //     verdict on the message. The recipient never gives it; a recipient agent of a
 //     THIRD organisation under a client message is a `conflict` (clientRowOrgStamp);
@@ -64,6 +68,7 @@ import {
 } from "./backfill_org_clerk_id";
 import {
 	claimDiaryDay,
+	isThirdOrgRecipient,
 	readerOf,
 	verdictOfAuthorId,
 	verdictOfUnstamped,
@@ -120,7 +125,11 @@ type Unresolved =
 	| "missingMessage"
 	| "messageSlugOnly";
 
-type Evidence = "byAuthorId" | "byLabel" | "byMessageStamp";
+type Evidence =
+	| "byAuthorId"
+	| "byLabel"
+	| "byMessageStamp"
+	| "bySystemNoticeTask";
 
 type Stamp = {
 	kind: "stamp";
@@ -200,6 +209,47 @@ async function isSystemWritten(c: Call, m: Doc<"messages">): Promise<boolean> {
 	return found !== null;
 }
 
+// The notices end with ` — ${JSON.stringify({ taskId, ... })}` (tasks.unblockWaitersOn).
+const NOTICE_TAIL = ' — {"taskId":';
+
+/** The `taskId` of the JSON a notice ENDS with. Prose that mentions one is not read. */
+function noticeTaskId(content: string): string | undefined {
+	const at = content.lastIndexOf(NOTICE_TAIL);
+	if (at === -1) return undefined;
+	try {
+		const tail: unknown = JSON.parse(content.slice(at + " — ".length));
+		const taskId = (tail as { taskId?: unknown }).taskId;
+		return typeof taskId === "string" ? taskId : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** A system notice's organisation is that of the task it speaks of. */
+async function systemNoticeVerdict(
+	c: Call,
+	message: Doc<"messages">,
+): Promise<Verdict> {
+	const none = unresolved("systemNoAuthor");
+	const taskId = noticeTaskId(message.content);
+	const id =
+		taskId === undefined ? null : c.ctx.db.normalizeId("tasks", taskId);
+	const orgId = id === null ? undefined : (await c.ctx.db.get(id))?.clerkOrgId;
+	if (orgId === undefined) return none;
+	const mapping = c.reader.mappings.get(orgId);
+	if (!mapping?.isActive) return none;
+	if (sameOrg({ id: orgId }, { id: c.resolver.operatorOrgId })) {
+		return fleetStamp(c, "bySystemNoticeTask");
+	}
+	return {
+		kind: "stamp",
+		owner: "client",
+		evidence: "bySystemNoticeTask",
+		orgId,
+		orgSlug: mapping.slug,
+	};
+}
+
 /** The verdict of a row's author: its ID alone when present, else its label. */
 async function authorVerdict(
 	c: Call,
@@ -220,7 +270,7 @@ async function authorVerdict(
 	}
 	if (!label) return unresolved("noAuthor");
 	if (message !== undefined && (await isSystemWritten(c, message))) {
-		return unresolved("systemNoAuthor");
+		return await systemNoticeVerdict(c, message);
 	}
 	if (isPersonSubject(label) || isHumanActorName(label)) {
 		return unresolved("personOnly");
@@ -259,6 +309,13 @@ async function receiptVerdict(
 		const verdict = await messageAuthorVerdict(c, message);
 		if (verdict.kind !== "stamp" || verdict.owner === "fleet") return verdict;
 		evidence = verdict.evidence;
+		// A notice's message has no author ID for clientRowOrgStamp to read: the task
+		// proves the organisation, and the third-org veto is the same.
+		if (evidence === "bySystemNoticeTask") {
+			return (await isThirdOrgRecipient(c.reader, receipt, verdict.orgId))
+				? unresolved("conflict")
+				: verdict;
+		}
 	}
 	// A client message: clientRowOrgStamp's receipt rule, third-org veto included.
 	const client = await verdictOfUnstamped(
@@ -324,6 +381,7 @@ const byEvidence = v.object({
 	byAuthorId: v.number(),
 	byLabel: v.number(),
 	byMessageStamp: v.number(),
+	bySystemNoticeTask: v.number(),
 });
 const datesValidator = v.union(
 	v.object({ oldest: v.number(), newest: v.number() }),
@@ -378,7 +436,12 @@ export const inventory = internalQuery({
 	handler: async (ctx, args) => {
 		const c = await callOf(ctx, "migrations/orphanOrgStamp:inventory");
 		const page = await pageOf(ctx, args.table, args.cursor, args.pageSize);
-		const none = () => ({ byAuthorId: 0, byLabel: 0, byMessageStamp: 0 });
+		const none = () => ({
+			byAuthorId: 0,
+			byLabel: 0,
+			byMessageStamp: 0,
+			bySystemNoticeTask: 0,
+		});
 		const resolvable = { fleet: none(), client: none() };
 		const reasons: Record<Unresolved, number> = {
 			noAuthor: 0,
