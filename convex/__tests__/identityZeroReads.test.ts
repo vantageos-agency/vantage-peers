@@ -268,13 +268,12 @@ describe("dashboard", () => {
 
 	// 1000 tasks of the organisation are read, in creation order: a roster row
 	// past that window is not reached, and the answer says it is not complete.
-	test("project summary past its read window says so and serves no count", async () => {
+	test("project summary past its read window says so, and is not a refusal", async () => {
 		const { t } = await world();
 		await seed(t, "tasks", 1005, (i) => task(MINE, { title: `off-${i}`, assignedTo: "bob" }));
 		await seed(t, "tasks", 1, () => task(MINE, { title: "mine", project: "alpha" }));
 		await seed(t, "tasks", 1, () => task(OTHER, { title: "other", project: "beta" }));
 		expect(await member(t).query(api.dashboard.getProjectSummary, {})).toEqual({
-			refused: true,
 			items: [],
 			truncated: true,
 			code: "SCAN_CAP_EXCEEDED",
