@@ -18,6 +18,9 @@
 // Each entry is exactly one of:
 //   { file, poles }  the test file (relative to convex/__tests__/) and the four test()
 //                    titles, which must appear there verbatim;
+//   { file, masterOnly, poles }  every public door on the table refuses a non-master caller,
+//                    so no scoped write exists to derive a key (no W1). W2: a signed-in
+//                    member of an organisation is refused and nothing is written;
 //   { exempt }       a reason of 15+ characters: no public door writes the table, or it is
 //                    fleet-internal only. Never silently absent;
 //   { pending }      "k178wah61pt890dwj10xsesxj98dh9fb - <what is missing>": counted and
@@ -32,6 +35,7 @@ export type PoleTitles = {
 
 export type CoverageEntry =
 	| { file: string; poles: PoleTitles }
+	| { file: string; masterOnly: string; poles: Omit<PoleTitles, "W1"> }
 	| { exempt: string }
 	| { pending: string };
 
@@ -161,6 +165,10 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 	orgMembership: {
 		exempt:
 			"written only by internalMutation applyClerkMembershipEvent/reconcileOrgFromClerk and internalAction backfillFromClerk; no public mutation",
+	},
+	organization_requests: {
+		pending:
+			"k178wah61pt890dwj10xsesxj98dh9fb - table added after the first enumeration; its public writers have no four-pole suite",
 	},
 	queue_coordinators: {
 		pending:
