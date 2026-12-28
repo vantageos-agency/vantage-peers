@@ -9,7 +9,6 @@ import {
 } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
 import {
-	type DoorCaller,
 	hasFleetRead,
 	memberScopeFrom,
 	requireCallerKind,
@@ -75,13 +74,13 @@ function callerLookups(ctx: QueryCtx | MutationCtx) {
 
 // The kinds these doors serve. Anonymous and signed-in-without-organisation are
 // refused by the package with the refusal it carries.
-const SERVED_KINDS: Exclude<DoorCaller["kind"], "anonymous">[] = [
+const SERVED_KINDS = [
 	"member",
 	"org-admin",
 	"operator-admin",
 	"service-for-org",
 	"claimless-service-account",
-];
+] as const;
 
 // WRITE TENANT. The tenant of a mapping row is derived HERE, from the verified
 // scope, and nowhere else — no mutation in this file takes an `orgId` argument.
