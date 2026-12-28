@@ -677,6 +677,8 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "f55d1e52fec005efd677e94f188573623ca98f5f",
             # R-53 309 -> 307, the whole branch, 0.15.0 at d77e24ac, tree 7424a688 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
             "7424a68837e44d71176cdbb3627534d036474a61",
+            # CR-2 225 -> 224, R-53 307 -> 304, the OKF doors, 0.15.0 at 9d805030, tree ce6cf443 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
+            "ce6cf4436abf087f27c13aa3293d32fdb280207f",
         }
         line = entry["output_line"]
         # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as

@@ -1230,13 +1230,14 @@ describe("derive-backend-doctor-oracle identity gate derived from @callerResolve
 	const DOOR = "convex/okfBundleNode.ts";
 	const GATE =
 		'requireResolvedCaller(scope, "okfBundleNode:validateOkfBundle", {\n\t\t\t\talsoRefusePreOrg: true,\n\t\t\t});';
-	const IMPORT = 'import { hasFleetRead } from "@vantageos/cloud-identity";';
+	const IMPORT =
+		'\trequireSubjectFromIdentity,\n} from "@vantageos/cloud-identity";';
 	const withExport = (root, name, body) => {
 		mutate(
 			root,
 			DOOR,
 			IMPORT,
-			`import { ${name}, hasFleetRead } from "@vantageos/cloud-identity";`,
+			`\trequireSubjectFromIdentity,\n\t${name},\n} from "@vantageos/cloud-identity";`,
 		);
 		mutate(root, DOOR, GATE, body);
 	};
