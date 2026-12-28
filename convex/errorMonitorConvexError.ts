@@ -20,7 +20,7 @@ export type ConvexErrorReading =
 	| { shape: "argument" }
 	| { shape: "uncoded"; text: string };
 
-const CONVEX_ERROR_HEAD = /^[ \t]*(?:Uncaught )?ConvexError:[ \t]*/m;
+const CONVEX_ERROR_HEAD = /^[ \t]*Uncaught ConvexError:[ \t]*/m;
 // One optional door prefix (starts lowercase, no space), then UPPER_SNAKE.
 const LEADING_CODE =
 	/^(?:[a-z_][\w./:-]*:[ \t]+)?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b/;
