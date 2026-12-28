@@ -470,3 +470,110 @@ describe("OKF bundles: a namespace names one organisation ID", () => {
 		expect((await t.run((ctx) => ctx.db.get(memory)))?.clerkOrgId).toBe(A_ID);
 	});
 });
+
+describe("OKF bundles: briefing notes follow the same partitions as tasks", () => {
+	const FLEET_NS = "project/elpi-corp";
+	const fleet = {
+		isMaster: true,
+		fleetWide: true,
+		masterSource: "service-account" as const,
+	};
+
+	// A's note keeps the pre-rename slug; S holds that slug now; one has no ID.
+	const notes = (t: T) =>
+		t.run(async (ctx) => {
+			for (const [title, clerkOrgId] of [
+				["a-note", A_ID],
+				["s-note", S_ID],
+				["noid-note", undefined],
+			] as const) {
+				await ctx.db.insert("briefingNotes", {
+					title,
+					topic: "t",
+					participants: [],
+					content: title,
+					contentHash: `h-${title}`,
+					createdBy: "sigma",
+					createdAt: 1,
+					orgId: "acme",
+					...(clerkOrgId === undefined ? {} : { clerkOrgId }),
+				});
+			}
+		});
+
+	async function exported(t: T, namespace: string) {
+		const rows: unknown[] = [];
+		let cursor: string | null = null;
+		for (let i = 0; i < 10; i++) {
+			const r: { page: unknown[]; isDone: boolean; continueCursor: string } =
+				await t.query(internal.okfBundle._fetchBriefingNotesForBundle, {
+					namespace,
+					reader: fleet,
+					paginationOpts: { numItems: 100, cursor },
+				});
+			rows.push(...r.page);
+			if (r.isDone) break;
+			cursor = r.continueCursor;
+		}
+		return names(rows);
+	}
+
+	async function found(t: T, namespace: string, title: string) {
+		let cursor: string | null = null;
+		for (let i = 0; i < 10; i++) {
+			const r: { id: string | null; isDone: boolean; continueCursor: string } =
+				await t.query(internal.okfBundle._findBriefingByTitleAndContent, {
+					namespace,
+					reader: fleet,
+					title,
+					content: title,
+					paginationOpts: { numItems: 100, cursor },
+				});
+			if (r.id !== null || r.isDone) return r.id;
+			cursor = r.continueCursor;
+		}
+		return null;
+	}
+
+	const imported = (t: T, namespace: string, title: string) =>
+		t.mutation(internal.okfBundle._insertImportedBriefing, {
+			namespace,
+			reader: fleet,
+			title,
+			topic: "t",
+			participants: [],
+			content: title,
+			createdBy: "sigma",
+			contentHash: `h-${title}`,
+			now: 1,
+		});
+
+	test("another organisation's note under a reused slug is absent and is no duplicate", async () => {
+		const t = createT();
+		await world(t);
+		await notes(t);
+		expect(await exported(t, "team/acme")).toEqual(["s-note"]);
+		expect(await found(t, "team/acme", "a-note")).toBeNull();
+		const id = await imported(t, "team/acme", "a-note");
+		expect((await t.run((ctx) => ctx.db.get(id)))?.clerkOrgId).toBe(S_ID);
+		expect(await imported(t, "team/acme", "a-note")).toBe(id);
+	});
+
+	test("a note with no ID is in the fleet namespace only", async () => {
+		const t = createT();
+		await world(t);
+		await notes(t);
+		expect(await exported(t, FLEET_NS)).toContain("noid-note");
+		expect(await exported(t, "team/acme")).not.toContain("noid-note");
+		const noId = await found(t, FLEET_NS, "noid-note");
+		expect(noId).not.toBeNull();
+		expect(await found(t, "team/acme", "noid-note")).toBeNull();
+		expect(await imported(t, FLEET_NS, "noid-note")).toBe(noId);
+	});
+
+	test("with no operator organisation, a replayed note import writes no second row", async () => {
+		const t = createT();
+		const first = await imported(t, "team/nobody", "solo");
+		expect(await imported(t, "team/nobody", "solo")).toBe(first);
+	});
+});
