@@ -154,20 +154,36 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 			"writer removed (githubOwnerBinding.ts:27); only internalMutation deactivateInstallation patches it",
 	},
 	githubRepoMapping: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - add/remove are master-only (issuesGithubRepoMappingErrorMonitorWriteScope: anon, non-master refused, master ok); W2/W3 poles not tagged, W1 needs a decision",
+		file: "repoMappingTenant.test.ts",
+		poles: {
+			W1: "githubRepoMapping W1 derives: a member's new mapping is stamped with its own org slug and Clerk org ID",
+			W2: "githubRepoMapping W2 foreign: a member can neither overwrite nor remove org-b's row",
+			W3: "githubRepoMapping W3 refuse: a signed-in caller with no organisation, and an anonymous one, write nothing",
+			W4: "githubRepoMapping W4 master: the service account adds a fleet row under the operator org ID and removes it",
+		},
 	},
 	iframeEmbedSessions: {
 		exempt:
 			"no writer in convex/ source; the only export is the query getSession (iframeEmbedSessions.ts:81)",
 	},
 	issues: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - public doors updateStatus/linkCommit/verify are master-only (issuesGithubRepoMappingErrorMonitorWriteScope); W1 is not applicable, needs a decision between exempt and a stored-key pole",
+		file: "issuesGithubRepoMappingErrorMonitorWriteScope.test.ts",
+		masterOnly:
+			"updateStatus, linkCommit and verify all call requireMasterScope (convex/issues.ts:39, 215, 242, 319); the other writers are internalMutation",
+		poles: {
+			W2: "issues W2 foreign: a member of an organisation is refused every public write door and the row is unchanged",
+			W3: "issues W3 refuse: a signed-in caller with no organisation, and an anonymous one, write nothing",
+			W4: "issues W4 master: the service account writes through all three doors",
+		},
 	},
 	kbUploads: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - kbMutationsWriteScope covers generateUploadUrl only; the kbUploads row written by claimUpload has no stored-orgId W1 pole",
+		file: "kbUploadsTicketsWriteScope.test.ts",
+		poles: {
+			W1: "kbUploads W1 derives: claim and export bind the blob to the member's own org slug and Clerk org ID",
+			W2: "kbUploads W2 foreign: a member cannot take org-b's bound blob nor export org-b's namespace",
+			W3: "kbUploads W3 refuse: a signed-in caller with no organisation, and an anonymous one, bind nothing",
+			W4: "kbUploads W4 master: the service account with a verified org binds the blob for that org",
+		},
 	},
 	memberWriterRoles: {
 		exempt:
@@ -248,12 +264,22 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		},
 	},
 	okfDurableExportEntries: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - rows written by the durable export worker under startOkfBundleExportDurable; no stored-orgId pole",
+		file: "okfDurableExportWriteScope.test.ts",
+		poles: {
+			W1: "okfDurableExportEntries W1 derives: the entries of a member's job carry its own Clerk org ID and rows",
+			W2: "okfDurableExportEntries W2 foreign: a member aiming at org-b gets no job and no entry of org-b",
+			W3: "okfDurableExportEntries W3 refuse: a caller with no organisation gets no job, so no entry is written",
+			W4: "okfDurableExportEntries W4 master: the service account's job writes entries under the fleet marker",
+		},
 	},
 	okfDurableExportProgress: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - okfBundleDurableCancelWriteScope covers cancel (foreign refused, owner ok, master ok); startOkfBundleExportDurable stored-orgId W1 and no-org W3 missing",
+		file: "okfDurableExportWriteScope.test.ts",
+		poles: {
+			W1: "okfDurableExportProgress W1 derives: a member's job is keyed by its own Clerk org ID",
+			W2: "okfDurableExportProgress W2 foreign: a member cannot start an export of org-b's namespace",
+			W3: "okfDurableExportProgress W3 refuse: a signed-in caller with no organisation, and an anonymous one, start nothing",
+			W4: "okfDurableExportProgress W4 master: the service account starts a job under the fleet marker",
+		},
 	},
 	orgMembership: {
 		exempt:
@@ -296,11 +322,21 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		},
 	},
 	tool_usage: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - toolUsage:record public door has no write-scope suite (stored orgSlug/clerkOrgId derivation unpinned)",
+		file: "toolUsageWriteScope.test.ts",
+		poles: {
+			W1: "tool_usage W1 derives: a member's record stores its own org and subject, ignoring a typed caller key",
+			W2: "tool_usage W2 foreign: a member naming org-b by claim is refused and org-b's row is unchanged",
+			W3: "tool_usage W3 refuse: a signed-in caller with no organisation, and an anonymous one, record nothing",
+			W4: "tool_usage W4 master: the service account acting for an org files the forwarded key under that org",
+		},
 	},
 	uploadTickets: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - kbMutationsWriteScope covers generateUploadUrl only; the ticket row from generateUploadUrlWithTicket has no stored-orgId W1 pole",
+		file: "kbUploadsTicketsWriteScope.test.ts",
+		poles: {
+			W1: "uploadTickets W1 derives: a member's ticket is stamped with its own org slug and Clerk org ID",
+			W2: "uploadTickets W2 foreign: a member can neither mint for org-b nor consume org-b's ticket",
+			W3: "uploadTickets W3 refuse: a signed-in caller with no organisation, and an anonymous one, mint and consume nothing",
+			W4: "uploadTickets W4 master: the service account with a verified org mints and consumes for that org",
+		},
 	},
 };
