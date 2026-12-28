@@ -164,9 +164,10 @@ type OrgPage<R> = {
 type PageOpts = { numItems: number; cursor: string | null };
 
 // The organisation ID a namespace names, resolved HERE and nowhere else in this
-// file: the fleet namespace names the operator organisation, `team/<label>` the
-// ID that label holds, any other namespace none. A caller that is not the fleet
-// reaches `team/<x>` only when its verified organisation is the one `<x>` names
+// file: the fleet namespace names the operator organisation, any other one the
+// ID its segment holds (`team/<label>`, and the `project/<slug>` form an import
+// writes into), none when it holds none. A caller that is not the fleet reaches
+// `team/<x>` only when its verified organisation is the one `<x>` names
 // (`requireTenantNamespace`, at the door), so its ID is taken from the verified
 // scope and no label is looked up.
 async function namespaceOrgId(
@@ -175,20 +176,23 @@ async function namespaceOrgId(
 	reader?: RowReader,
 ): Promise<string | undefined> {
 	if (namespace === PHASE1_NAMESPACE) return await operatorClerkOrgId(ctx.db);
-	if (teamLabelOfNamespace(namespace) !== expectedOrgIdForNamespace(namespace)) {
-		return undefined;
-	}
-	if (reader?.orgClerkId !== undefined && !hasFleetRead(reader)) {
+	const segment = expectedOrgIdForNamespace(namespace);
+	if (segment === undefined || segment.includes("/")) return undefined;
+	if (
+		teamLabelOfNamespace(namespace) !== null &&
+		reader?.orgClerkId !== undefined &&
+		!hasFleetRead(reader)
+	) {
 		return reader.orgClerkId;
 	}
-	return await stampOfNamespace(ctx, namespace);
+	return await stampOfNamespace(ctx, `team/${segment}`);
 }
 
 // The `tasks` partitions a namespace owns, by organisation ID only. A row with
 // NO ID belongs to the fleet namespace and to no tenant namespace, whatever its
 // slug says: a tenant namespace never reads that range. The fleet namespace also
-// owns the operator organisation's rows; `team/<label>` owns the rows of the ID
-// it names, and nothing when it names none.
+// owns the operator organisation's rows; any other one the rows of the ID it
+// names, and nothing when it names none.
 async function taskPartitionsOfNamespace(
 	ctx: QueryCtx | MutationCtx,
 	namespace: string,

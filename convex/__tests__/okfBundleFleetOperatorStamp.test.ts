@@ -69,7 +69,11 @@ async function seed(t: T) {
 			noteClient: await note("client-note", { orgId: "acme-hr" }),
 			taskStamped: await task("stamped-task"),
 			taskUnstamped: await task("unstamped-task", { createdBy: "stranger" }),
-			taskClient: await task("client-task", { orgId: "acme-hr" }),
+			// A client's task carries its organisation ID: one without it is the fleet's.
+			taskClient: await task("client-task", {
+				orgId: "acme-hr",
+				clerkOrgId: testClerkOrgId("acme-hr"),
+			}),
 		};
 	});
 }
@@ -252,6 +256,7 @@ describe("fleet OKF bundle after the operator-slug stamp", () => {
 				createdAt: NOW,
 				updatedAt: NOW,
 				orgId: "some-slug",
+				clerkOrgId: testClerkOrgId("some-slug"),
 			});
 		});
 		expect(await drain(t, "_fetchTasksForBundle")).toEqual(["legacy"]);

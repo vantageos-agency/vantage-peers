@@ -44,6 +44,7 @@
 // Mission: k5779qbxhwrfjmj02t31yvehns8911jp. Bug: #1134.
 // Orchestrator: Sigma — VantagePeers | 2026-08-03
 
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { BUNDLE_PAGE_SIZE } from "../okfBundle";
@@ -408,6 +409,18 @@ describe("FIXED — cross-tenant dedup side-channel closed (bipolar: cross-tenan
 
 	test("_findTaskByTitleAndDescription: tenant A does NOT dedup against tenant B's identical title+description — imports its own copy", async () => {
 		const t = createTestConvex();
+		// A tenant's task carries its organisation ID, the one its mapping holds.
+		await t.run(async (ctx) => {
+			await ctx.db.insert("client_org_mapping", {
+				clerkOrgSlug: "tenant-b",
+				clerkOrgId: testClerkOrgId("tenant-b"),
+				displayName: "tenant-b",
+				allowedOrchestrators: ["sigma"],
+				scopes: [],
+				isActive: true,
+				createdAt: NOW,
+			});
+		});
 		const tenantBId = await t.run(async (ctx) =>
 			ctx.db.insert("tasks", {
 				title: "Cross-Tenant Task",
@@ -419,6 +432,7 @@ describe("FIXED — cross-tenant dedup side-channel closed (bipolar: cross-tenan
 				createdAt: NOW,
 				updatedAt: NOW,
 				orgId: "tenant-b",
+				clerkOrgId: testClerkOrgId("tenant-b"),
 			}),
 		);
 
