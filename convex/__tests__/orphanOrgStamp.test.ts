@@ -114,7 +114,7 @@ async function row(t: T, table: Table, author: Author, extra = {}) {
 				return await ctx.db.insert("missions", {
 					name: CONTENT,
 					project: "p",
-					status: "brief",
+					status: "plan",
 					priority: "low",
 					createdAt: 1,
 					updatedAt: 1,
@@ -147,6 +147,7 @@ async function row(t: T, table: Table, author: Author, extra = {}) {
 				return await ctx.db.insert("messageReceipts", {
 					messageId,
 					recipient: "eta",
+					...(orgId !== undefined ? { tenantId: orgId } : {}),
 					...extra,
 				});
 			}
