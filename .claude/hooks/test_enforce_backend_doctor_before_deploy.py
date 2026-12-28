@@ -671,6 +671,12 @@ def test_ratchet_live_baseline_carries_its_command_and_never_rose():
             "13418be2a3651c63e40e1d04a8c92d01a93d5d62",
             # R-53 309 -> 307, R-54 105 -> 78, the 28 claim doors, measured with 0.15.0 at 018456fd, tree ecaef465 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
             "ecaef465d714068066860e3f394103cb4c72215f",
+            # R-4 16, R-54 78, R-55 2 re-measured on the branch brought up to main, 0.15.0 at 3e4247ee, tree 07a60f95 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
+            "07a60f95f7316bafaba0f136457fd4ffc93b3a8a",
+            # CR-2 227 -> 225, role gates by the package, 0.15.0 at 47db1a7d, tree f55d1e52 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
+            "f55d1e52fec005efd677e94f188573623ca98f5f",
+            # R-53 309 -> 307, the whole branch, 0.15.0 at d77e24ac, tree 7424a688 (task k17bqmh6a4b6nw0rzab50tf98x8fyepa)
+            "7424a68837e44d71176cdbb3627534d036474a61",
         }
         line = entry["output_line"]
         # 0.12.0 prints a rule judged from both the source and the oracle (R-4, R-5, R-31) as
