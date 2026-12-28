@@ -1826,15 +1826,7 @@ export const searchBriefingNotesByKeywordServedOutputSchema = matchesOf(
 export const listRecurringTasksServedOutputSchema = pageOf(
 	getRecurringTaskServedOutputSchema,
 	"The recurring schedules, newest first; empty when none matches.",
-	{
-		scopeFiltered: pageScopeFiltered,
-		code: z
-			.literal("SCAN_CAP_EXCEEDED")
-			.optional()
-			.describe(
-				"Present when the backend stopped at its row limit: truncated is true and more schedules may exist than items holds.",
-			),
-	},
+	{ scopeFiltered: pageScopeFiltered },
 );
 
 /** A repo-mapping row: githubRepoMapping:list `returns:` (full rows; lite rows carry a subset). */
