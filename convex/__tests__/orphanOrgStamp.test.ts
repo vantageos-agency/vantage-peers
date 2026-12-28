@@ -436,6 +436,146 @@ describe("system notices take the organisation of their task", () => {
 	});
 });
 
+// Invented names only. A ruling is data the caller passes: no label is in the code.
+const operatorRuling = (label: string) => ({
+	label,
+	judge: "operator" as const,
+	reason: "relay of the operator",
+});
+const fieldRuling = (label: string) => ({
+	label,
+	judge: "orchestratorField" as const,
+	reason: "transport label, the orchestrator field names the writer",
+});
+
+type Ruling = ReturnType<typeof operatorRuling | typeof fieldRuling>;
+const ruledInventory = (t: T, table: Table, labelRulings: Ruling[]) =>
+	t.query(door.inventory, { table, pageSize: 100, labelRulings });
+const ruledRun = (t: T, table: Table, labelRulings: Ruling[], dryRun?: boolean) =>
+	t.mutation(door.run, {
+		table,
+		pageSize: 100,
+		labelRulings,
+		...(dryRun === undefined ? {} : { dryRun }),
+	});
+
+describe.each(TABLES)("%s: label rulings", (table) => {
+	test("a ruled label is stamped; a label left out, a client agent's, a person, a slug and an author ID are not moved", async () => {
+		const t = createT();
+		const a = await seed(t);
+		const date = (d: string) => (table === "diary" ? { date: d } : {});
+		const ruled = await row(t, table, { label: "relay-hub" }, date("2026-04-01"));
+		const byId = await row(t, table, { id: a.alice, label: "relay-hub" }, date("2026-04-02"));
+		const listed = [
+			await row(t, table, { label: "bluefin-old-station" }, date("2026-05-01")),
+			await row(t, table, { label: A }, date("2026-05-02")),
+			await row(t, table, { label: "zz-test-label" }, date("2026-05-03")),
+			await row(t, table, { label: "Relay-Hub" }, date("2026-05-04")),
+			await row(t, table, { label: "alice" }, date("2026-05-05")),
+			await row(t, table, { label: "user:user_one" }, date("2026-05-06")),
+			await row(t, table, { id: a.dangling, label: "relay-hub" }, date("2026-05-07")),
+			await row(t, table, { label: "relay-hub", orgId: A }, date("2026-05-08")),
+		];
+		const rulings = [
+			operatorRuling("relay-hub"),
+			operatorRuling("alice"),
+			operatorRuling("user:user_one"),
+		];
+
+		// Without the argument, nothing changes.
+		const plain = await inventory(t, table);
+		expect(plain.resolvable.fleet.byRuling).toBe(0);
+		expect(plain.byRuling).toEqual([]);
+		expect(plain.unresolvedIds).toContain(ruled);
+
+		const before = await ruledInventory(t, table, rulings);
+		expect(before.byRuling).toEqual([{ label: "relay-hub", count: 1 }]);
+		expect(before.resolvable.fleet.byRuling).toBe(1);
+		expect([...before.unresolvedIds].sort()).toEqual([...listed].sort());
+
+		const all = [ruled, byId, ...listed];
+		const original = await Promise.all(all.map((id) => read(t, id)));
+		const dry = await ruledRun(t, table, rulings);
+		expect(dry).toMatchObject({ dryRun: true, written: 0 });
+		expect(dry.byRuling).toEqual([{ label: "relay-hub", count: 1 }]);
+		expect(await Promise.all(all.map((id) => read(t, id)))).toEqual(original);
+
+		const real = await ruledRun(t, table, rulings, false);
+		expect(real.byRuling).toEqual([{ label: "relay-hub", count: 1 }]);
+		expect(real.stamped).toEqual([
+			{ id: ruled, orgId: OP_ID },
+			{ id: byId, orgId: A_ID },
+		]);
+		expect(await read(t, ruled)).toEqual({ ...original[0], ...added(table, OP_ID, OP) });
+		expect(await Promise.all(listed.map((id) => read(t, id)))).toEqual(original.slice(2));
+
+		const reverted = await t.mutation(door.revert, {
+			table,
+			rows: real.stamped,
+			dryRun: false,
+		});
+		expect(reverted).toMatchObject({ reverted: 2, changedSince: 0 });
+		expect(await Promise.all(all.map((id) => read(t, id)))).toEqual(original);
+	});
+});
+
+describe("label rulings: the orchestrator field, notices and refusals", () => {
+	test("a diary under a transport label takes the organisation of a known operator orchestrator only", async () => {
+		const t = createT();
+		await seed(t);
+		const entry = (orchestrator: string, date: string) =>
+			row(t, "diary", { label: "transport-hub" }, { orchestrator, date });
+		const stamped = await entry("sigma", "2026-06-01");
+		const clash = await entry("pi", "2026-06-01");
+		const listed = [
+			await entry("nobody-here", "2026-06-02"),
+			await entry("alice", "2026-06-03"),
+			await entry("twin", "2026-06-04"),
+		];
+		const rulings = [fieldRuling("transport-hub")];
+		const before = await ruledInventory(t, "diary", rulings);
+		expect(before.byRuling).toEqual([{ label: "transport-hub", count: 1 }]);
+		expect(before.unresolved).toMatchObject({ labelNoAgent: 3, diaryClash: 1 });
+		const untouched = await Promise.all([clash, ...listed].map((id) => read(t, id)));
+		const original = await read(t, stamped);
+
+		const real = await ruledRun(t, "diary", rulings, false);
+		expect(real.stamped).toEqual([{ id: stamped, orgId: OP_ID }]);
+		expect(await Promise.all([clash, ...listed].map((id) => read(t, id)))).toEqual(untouched);
+		await t.mutation(door.revert, { table: "diary", rows: real.stamped, dryRun: false });
+		expect(await read(t, stamped)).toEqual(original);
+	});
+
+	test("a system notice is not moved by a ruling on its sender word", async () => {
+		const t = createT();
+		await seed(t);
+		await row(t, "messages", { label: "system" });
+		const out = await ruledRun(t, "messages", [operatorRuling("system")], false);
+		expect(out.written).toBe(0);
+	});
+
+	test("a receipt follows its message, ruling included", async () => {
+		const t = createT();
+		await seed(t);
+		const receipt = await row(t, "messageReceipts", { label: "relay-hub" });
+		const out = await ruledRun(t, "messageReceipts", [operatorRuling("relay-hub")], false);
+		expect(out.stamped).toEqual([{ id: receipt, orgId: OP_ID }]);
+		expect(out.byRuling).toEqual([{ label: "relay-hub", count: 1 }]);
+	});
+
+	test.each([
+		["an empty label", "tasks", [operatorRuling(" ")]],
+		["an empty reason", "tasks", [{ ...operatorRuling("x"), reason: " " }]],
+		["the same label twice", "tasks", [operatorRuling("x"), operatorRuling("x")]],
+		["orchestratorField off the diary", "tasks", [fieldRuling("x")]],
+	] as const)("refuses %s", async (_name, table, rulings) => {
+		const t = createT();
+		await seed(t);
+		await expect(ruledInventory(t, table, [...rulings])).rejects.toThrow("LABEL_RULING_REFUSED");
+		await expect(ruledRun(t, table, [...rulings], false)).rejects.toThrow("LABEL_RULING_REFUSED");
+	});
+});
+
 describe("diary", () => {
 	test("a day the organisation already holds is left, for a client and for the fleet", async () => {
 		const t = createT();
