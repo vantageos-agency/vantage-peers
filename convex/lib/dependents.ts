@@ -202,7 +202,8 @@ export async function settleDependents(
 
 	if (action === "unlink") {
 		for (const dep of direct) {
-			if (!args.canUnlink(dep)) throw dependentDenied(args, dep, "unlink", operatorRef);
+			if (!args.canUnlink(dep))
+				throw dependentDenied(args, dep, "unlink", operatorRef);
 		}
 		for (const dep of direct) {
 			const remaining = (dep.dependsOn ?? []).filter((id) => id !== parent._id);
@@ -222,7 +223,8 @@ export async function settleDependents(
 	while (queue.length > 0) {
 		const dep = queue.shift() as Doc<"tasks">;
 		if (retired.has(dep._id)) continue;
-		if (!args.canCancel(dep)) throw dependentDenied(args, dep, "cancel", operatorRef);
+		if (!args.canCancel(dep))
+			throw dependentDenied(args, dep, "cancel", operatorRef);
 		if (order.length >= DEPENDENTS_CASCADE_CAP) {
 			throw new ConvexError(
 				`DEPENDENTS_CASCADE_TOO_LARGE: cancelling the dependents of ${parent._id} would retire more than ${DEPENDENTS_CASCADE_CAP} tasks — cancel or unlink in smaller steps, starting from the leaves — ${JSON.stringify({ taskId: parent._id, cap: DEPENDENTS_CASCADE_CAP })}`,

@@ -7,7 +7,11 @@ import {
 	requireVerifiedActorPrincipal,
 } from "./actingPrincipal";
 import { orgRefOfRow } from "./authOrgMapping";
-import { type OrgRef, sameOrg, sameTenantStamp } from "@vantageos/cloud-identity";
+import {
+	type OrgRef,
+	sameOrg,
+	sameTenantStamp,
+} from "@vantageos/cloud-identity";
 import { resolveAgentRef } from "./agentIdentity";
 import { assigneeIdForRead } from "./taskActors";
 import { isHumanActorName } from "./humanActor";
