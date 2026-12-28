@@ -45,7 +45,7 @@
     "@vantageos/agent-engine": "^0.4.0-alpha.0",
     "@vantageos/cloud-identity": "^0.49.0",
     "ai": "^6.0.134",
-    "convex": "^1.42.1",
+    "convex": "^1.48.0",
     "convex-helpers": "^0.1.114",
     "dotenv": "^17.3.1",
     "gray-matter": "^4.0.3",
@@ -69,6 +69,7 @@
     "vitest": "^4.1.1"
   },
   "overrides": {
+    "convex": "^1.48.0",
     "vite": "~8.3.8",
     "cross-spawn": "^7.1.1",
     "proxy-addr": "^2.0.8",
