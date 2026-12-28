@@ -11,13 +11,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { deriveTenantTables } from "../migrations/tenantOrgIdInvariant";
-import schema from "../schema";
 import {
 	type CoverageEntry,
 	type PoleTitles,
 	WRITE_SCOPE_COVERAGE,
-} from "./writeScopeCoverage.manifest";
+} from "../../tests/lib/writeScopeCoverage.manifest";
+import { deriveTenantTables } from "../migrations/tenantOrgIdInvariant";
+import schema from "../schema";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const POLES = ["W1", "W2", "W3", "W4"] as const;
