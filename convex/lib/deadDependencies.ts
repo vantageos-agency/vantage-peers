@@ -64,7 +64,7 @@ export function deadStatusOf(dep: Doc<"tasks"> | null): DeadDependencyStatus | u
  * The dead dependencies of `task`, reading at most `budget.remaining` dependency
  * rows (decremented in place). `exhausted` is true when the list was cut short.
  * A dependency of ANOTHER organisation reads as "missing", whatever its own status
- * (tenant sameness is firstReadyInQueue's: `sameTenantStamp`), so a foreign row
+ * (tenant sameness is `sameTenantStamp` over the permanent org IDs), so a foreign row
  * neither leaks its status nor decides the result. `operatorRef` is the fleet
  * operator org, resolved once by the caller (`fleetOperatorRef`).
  */
@@ -79,7 +79,13 @@ export async function deadDependenciesOf(
 		if (budget.remaining <= 0) return { dead, exhausted: true };
 		budget.remaining -= 1;
 		const row = await ctx.db.get(depId);
-		const sameOrg = row !== null && sameTenantStamp(orgRefOfRow(row), orgRefOfRow(task), operatorRef);
+		const sameOrg =
+			row !== null &&
+			sameTenantStamp(
+				orgRefOfRow({ clerkOrgId: row.clerkOrgId }),
+				orgRefOfRow({ clerkOrgId: task.clerkOrgId }),
+				operatorRef,
+			);
 		const status = deadStatusOf(sameOrg ? row : null);
 		if (status !== undefined) dead.push({ taskId: depId, status });
 	}
@@ -97,22 +103,20 @@ const actorIdsOf = (reader: InboxReader): string[] =>
 	reader.agentId !== undefined ? [reader.agentId] : (reader.nameActorIds ?? []);
 
 /**
- * Where the creator walk reads: the reader's permanent org IDs, plus the rows
- * with no ID for a reader of the operator organisation or the fleet. A master
- * that named a tenant label reads that label's rows (a narrowing).
+ * Where the creator walk reads: the reader's permanent org IDs (a master's named
+ * tenant narrows them), plus the rows with no ID for a reader of the operator
+ * organisation or the fleet.
  */
-function creatorLegs(
+function creatorOrgIds(
 	reader: InboxReader,
 	operatorId: string | undefined,
-): Array<{ orgId: string | undefined } | { label: string | undefined }> {
-	if (reader.tenantOrgs === "all" && reader.tenants !== "all") {
-		return reader.tenants.map((label) => ({ label }));
-	}
-	const ids = new Set(
-		reader.tenantOrgs === "all" ? [undefined, operatorId] : reader.tenantOrgs,
+): Array<string | undefined> {
+	const orgs = reader.taskOrgs ?? reader.tenantOrgs;
+	const ids = new Set<string | undefined>(
+		orgs === "all" ? [undefined, operatorId] : orgs,
 	);
 	if (operatorId !== undefined && ids.has(operatorId)) ids.add(undefined);
-	return [...ids].map((orgId) => ({ orgId }));
+	return [...ids];
 }
 
 /**
@@ -163,22 +167,14 @@ export async function computeDeadDependencies(
 			}
 		}
 	}
-	for (const leg of creatorLegs(reader, operatorRef?.id ?? undefined)) {
+	for (const orgId of creatorOrgIds(reader, operatorRef?.id ?? undefined)) {
 		for (const status of FROZEN_STATUSES) {
-			const rows =
-				"orgId" in leg
-					? ctx.db
-							.query("tasks")
-							.withIndex("by_orgId_status_clerk_id", (q) =>
-								q.eq("clerkOrgId", leg.orgId).eq("status", status),
-							)
-					: ctx.db
-							.query("tasks")
-							.withIndex("by_orgId_status", (q) =>
-								q.eq("orgId", leg.label).eq("status", status),
-							);
 			let scanned = 0;
-			for await (const task of rows) {
+			for await (const task of ctx.db
+				.query("tasks")
+				.withIndex("by_orgId_status_clerk_id", (q) =>
+					q.eq("clerkOrgId", orgId).eq("status", status),
+				)) {
 				if (++scanned > DEAD_DEP_SCAN_BUDGET) {
 					truncated = true;
 					break;
