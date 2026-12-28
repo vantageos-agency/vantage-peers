@@ -90,7 +90,7 @@ const AGENT_READ_CAP = 5000;
 
 type Row = Record<string, unknown> & { _id: string };
 
-type Resolver = {
+export type Resolver = {
 	operatorOrgId: string;
 	/** agents-row _id -> the agent's permanent org ID (absent: the row carries none) */
 	orgIdOfAgentId: Map<string, string | undefined>;
@@ -98,7 +98,7 @@ type Resolver = {
 	orgIdsByName: Map<string, (string | undefined)[]>;
 };
 
-async function loadResolver(db: DatabaseReader, door: string): Promise<Resolver> {
+export async function loadResolver(db: DatabaseReader, door: string): Promise<Resolver> {
 	const operatorOrgId = await requireOperatorOrgId(db, door);
 	const agents = await db.query("agents").take(AGENT_READ_CAP + 1);
 	if (agents.length > AGENT_READ_CAP) {
@@ -126,6 +126,24 @@ function inOperatorOrg(r: Resolver, agentOrgId: string | undefined): boolean {
 	return sameOrg({ id: agentOrgId }, { id: r.operatorOrgId });
 }
 
+export type LabelStanding =
+	| "fleet"
+	| "noAgent"
+	| "severalAgents"
+	| "otherOrg"
+	| "agentWithoutOrg";
+
+/** Who a bare label names in the whole deployment. Only `fleet` is evidence. */
+export function fleetLabelStanding(r: Resolver, label: string): LabelStanding {
+	const orgIds = r.orgIdsByName.get(normalizeOrchestratorId(label));
+	if (orgIds === undefined) return "noAgent";
+	// Exactly one agents row carries the label and it is the operator org's. A row
+	// of another org, or one with no permanent ID, makes the label ambiguous.
+	if (orgIds.length > 1) return "severalAgents";
+	if (inOperatorOrg(r, orgIds[0])) return "fleet";
+	return orgIds[0] ? "otherOrg" : "agentWithoutOrg";
+}
+
 /** The one decision, shared by the count and the backfill. */
 function classify(
 	r: Resolver,
@@ -144,11 +162,7 @@ function classify(
 	}
 	const label = str(row[cols.label]);
 	if (label === undefined || isHumanActorName(label)) return "unattributed";
-	const orgIds = r.orgIdsByName.get(normalizeOrchestratorId(label));
-	if (orgIds === undefined) return "unattributed";
-	// Exactly one agents row carries the label and it is the operator org's. A row
-	// of another org, or one with no permanent ID, makes the label ambiguous.
-	return orgIds.length === 1 && inOperatorOrg(r, orgIds[0]) ? "fleet" : "unattributed";
+	return fleetLabelStanding(r, label) === "fleet" ? "fleet" : "unattributed";
 }
 
 export function pageSizeOf(n: number | undefined): number {
