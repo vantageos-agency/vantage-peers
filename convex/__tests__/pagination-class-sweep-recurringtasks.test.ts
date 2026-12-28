@@ -36,8 +36,10 @@ import schema from "../schema";
 // ─────────────────────────────────────────────────────────────────────────────
 const FLEET_IDENTITY = { subject: "test-service-account-user-id" };
 
-type ListRecurringTaskRow = FunctionReturnType<
-	typeof api.recurringTasks.list
+// The served shape: a bare array (below the scan cap).
+type ListRecurringTaskRow = Extract<
+	FunctionReturnType<typeof api.recurringTasks.list>,
+	unknown[]
 >[number];
 
 const modules = Object.fromEntries(
@@ -83,11 +85,11 @@ describe("recurringTasks.list pagination — createdBefore applied after unbound
 		let pages = 0;
 		while (pages < 10) {
 			pages++;
-			const page: ListRecurringTaskRow[] = await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.recurringTasks.list, {
+			const page: ListRecurringTaskRow[] = (await t.withIdentity(FLEET_IDENTITY as Parameters<typeof t.withIdentity>[0]).query(api.recurringTasks.list, {
 				assignedTo,
 				limit: PAGE_LIMIT,
 				createdBefore,
-			});
+			})) as ListRecurringTaskRow[];
 			collected.push(
 				...page.map((r) => ({ _id: r._id, _creationTime: r._creationTime })),
 			);

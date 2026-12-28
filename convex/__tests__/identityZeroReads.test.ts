@@ -14,7 +14,6 @@
  *
  * Fictitious identifiers only.
  */
-import { ConvexError } from "convex/values";
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { seedAgents } from "../../tests/lib/agentIdOf";
@@ -267,15 +266,19 @@ describe("dashboard", () => {
 		);
 	});
 
-	test("project summary reaches the roster's projects past off-roster volume", async () => {
+	// 1000 tasks of the organisation are read, in creation order: a roster row
+	// past that window is not reached, and the answer says it is not complete.
+	test("project summary past its read window says so and serves no count", async () => {
 		const { t } = await world();
 		await seed(t, "tasks", 1005, (i) => task(MINE, { title: `off-${i}`, assignedTo: "bob" }));
 		await seed(t, "tasks", 1, () => task(MINE, { title: "mine", project: "alpha" }));
 		await seed(t, "tasks", 1, () => task(OTHER, { title: "other", project: "beta" }));
-		const rows = (await member(t).query(api.dashboard.getProjectSummary, {})) as Array<{
-			name: string;
-		}>;
-		expect(rows.map((r) => r.name)).toEqual(["alpha"]);
+		expect(await member(t).query(api.dashboard.getProjectSummary, {})).toEqual({
+			refused: true,
+			items: [],
+			truncated: true,
+			code: "SCAN_CAP_EXCEEDED",
+		});
 	});
 });
 
@@ -531,16 +534,14 @@ describe("recurringTasks.list", () => {
 		expect(await member(t).query(api.recurringTasks.list, {})).toEqual([]);
 	});
 
-	test("a page that cannot be filled within the scan cap is refused, never short", async () => {
+	test("a page that cannot be filled within the scan cap is marked, never a bare []", async () => {
 		const { t } = await world();
 		await seed(t, "recurringTasks", 4005, (i) => recurring(MINE, `off-${i}`, "bob"));
-		let caught: unknown;
-		try {
-			await member(t).query(api.recurringTasks.list, { limit: 3 });
-		} catch (e) {
-			caught = e;
-		}
-		expect(caught).toBeInstanceOf(ConvexError);
-		expect(String((caught as ConvexError<string>).data)).toContain("SCAN_CAP_EXCEEDED");
+		expect(await member(t).query(api.recurringTasks.list, { limit: 3 })).toEqual({
+			refused: true,
+			items: [],
+			truncated: true,
+			code: "SCAN_CAP_EXCEEDED",
+		});
 	});
 });

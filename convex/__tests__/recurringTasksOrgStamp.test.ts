@@ -11,6 +11,7 @@
  *   NO AGENT        the service account naming no agent keeps writing fleet rows.
  */
 
+import type { FunctionReturnType } from "convex/server";
 import { beforeEach, describe, expect, test } from "vitest";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { seedFleetAgents } from "../../tests/lib/seedFleetAgents";
@@ -19,6 +20,12 @@ import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
 import schema from "../schema";
 import { operatorClerkOrgId } from "../../tests/lib/operatorClerkOrgId";
+
+// The served shape: a bare array (below the scan cap).
+type ServedSchedules = Extract<
+	FunctionReturnType<typeof api.recurringTasks.list>,
+	unknown[]
+>;
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -91,9 +98,9 @@ describe("the schedule carries the verified agent's organisation", () => {
 		const row = await t.run((ctx) => ctx.db.get(id));
 		expect(row?.orgId).toBe("org-a");
 		expect(row?.clerkOrgId).toBe(testClerkOrgId("org-a"));
-		const mine = await adminOf(t, "org-a").query(api.recurringTasks.list, {});
+		const mine = (await adminOf(t, "org-a").query(api.recurringTasks.list, {})) as ServedSchedules;
 		expect(mine.map((r) => r._id)).toContain(id);
-		const theirs = await adminOf(t, "org-b").query(api.recurringTasks.list, {});
+		const theirs = (await adminOf(t, "org-b").query(api.recurringTasks.list, {})) as ServedSchedules;
 		expect(theirs.map((r) => r._id)).not.toContain(id);
 	});
 

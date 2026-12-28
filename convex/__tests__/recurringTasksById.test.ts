@@ -23,6 +23,7 @@
  *                pause / resume / remove across the fleet).
  */
 
+import type { FunctionReturnType } from "convex/server";
 import { describe, expect, test, beforeEach } from "vitest";
 import { agentIdOf } from "../../tests/lib/agentIdOf";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
@@ -31,6 +32,12 @@ import { seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
+
+// The served shape: a bare array (below the scan cap).
+type ServedSchedules = Extract<
+	FunctionReturnType<typeof api.recurringTasks.list>,
+	unknown[]
+>;
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -405,23 +412,23 @@ describe("(e) list: assignee by ID, absence stays an absence", () => {
 			priority: "low",
 			cronExpression: "0 9 * * *",
 		});
-		const rows = await memberOf(t, "org-a").query(api.recurringTasks.list, {
+		const rows = (await memberOf(t, "org-a").query(api.recurringTasks.list, {
 			assignedTo: "vera",
-		});
+		})) as ServedSchedules;
 		expect(rows.map((r) => r.title)).toEqual(["standup"]);
 		// "zed" is org-b's agent: org-a resolves the label in org-a only.
-		const foreign = await memberOf(t, "org-a").query(api.recurringTasks.list, {
+		const foreign = (await memberOf(t, "org-a").query(api.recurringTasks.list, {
 			assignedTo: "zed",
-		});
+		})) as ServedSchedules;
 		expect(foreign).toEqual([]);
 	});
 
 	test("a scoped caller with no schedules gets an empty SUCCESS", async () => {
-		const rows = await memberOf(t, "org-b").query(api.recurringTasks.list, {});
+		const rows = (await memberOf(t, "org-b").query(api.recurringTasks.list, {})) as ServedSchedules;
 		expect(rows).toEqual([]);
-		const byAssignee = await memberOf(t, "org-b").query(api.recurringTasks.list, {
+		const byAssignee = (await memberOf(t, "org-b").query(api.recurringTasks.list, {
 			assignedTo: "clio",
-		});
+		})) as ServedSchedules;
 		expect(byAssignee).toEqual([]);
 	});
 });
@@ -444,9 +451,9 @@ describe("(f) the fleet service account keeps its grants", () => {
 		expect(row?.orgId).toBeUndefined();
 
 		await asServiceAccount(t).mutation(api.recurringTasks.create, createArgs());
-		const all = await svc.query(api.recurringTasks.list, {});
+		const all = (await svc.query(api.recurringTasks.list, {})) as ServedSchedules;
 		expect(all.map((r) => r.title).sort()).toEqual(["fleet", "standup"]);
-		const byEta = await svc.query(api.recurringTasks.list, { assignedTo: "eta" });
+		const byEta = (await svc.query(api.recurringTasks.list, { assignedTo: "eta" })) as ServedSchedules;
 		expect(byEta.map((r) => r.title)).toEqual(["fleet"]);
 
 		await svc.mutation(api.recurringTasks.pause, { taskId: id });
