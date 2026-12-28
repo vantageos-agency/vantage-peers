@@ -19,6 +19,16 @@ One read a minute (pi's ruling, task k179m528pj49ndnbk2bkrj2v318dcqxp): Convex k
 
 The script takes no lock. The systemd timer is what keeps two runs from overlapping: the service is `Type=oneshot`, so a timer firing while a run is still going starts nothing. Run the poll through `systemctl --user start error-monitor-host-poll.service`, never by hand beside an enabled timer: two concurrent runs read the same cursor and count the same failures twice.
 
+### On a host without a systemd user session
+
+`systemctl --user` needs a login or lingering (`loginctl show-user <user>`); fab-vp has neither. There, one crontab line takes the timer's place (pi's ruling, 2026-12-28). `flock -n` starts nothing while a run is still going, and `timeout` ends a stuck one:
+
+```
+* * * * * /usr/bin/flock -n $HOME/.cache/error-monitor-host-poll.lock /usr/bin/timeout 300 <path of vault-run> --path /fab1/root-coding-vantage-memory -- <path of node> <checkout>/scripts/error-monitor-host-poll.mjs --row-id <row _id> 2>&1 | /usr/bin/logger -t error-monitor-host-poll
+```
+
+Never both the line and an enabled timer. Give full paths, because cron's `PATH` is short. Read the runs with `journalctl -t error-monitor-host-poll`. To stop, remove the line.
+
 ## Which errors are raised
 
 A `ConvexError` is silenced (log-only) only when it is a deliberate refusal: a code classed `refusal` in `convex/lib/errorCodeClasses.ts`, or a wrong-argument object. A code classed `fault`, an unknown code, or no code escalates, whatever the wildcard rows of `errorMonitorFilterRules` say; no write to that table is needed. A rule naming one function still wins (`errorMonitorFilters:addFilterRule`).
@@ -46,7 +56,7 @@ The backend deploys first, then the checkout the host poller runs from is update
 ## Switching a deployment to the host poller
 
 1. The `monitoredDeployments` row is set `active: false`: the in-backend cron (`pollAllDeployments`) only polls `active: true`, so the two paths never poll the same row.
-2. Read the row's `_id` (it is configuration, not a credential) and put it in the service's `--row-id` argument: the host never names a deployment, repo or orchestrator, the backend reads them from the row. Install and enable the timer (commands in the timer file's header). The one credential, `CONVEX_DEPLOY_KEY_PROD_VP`, is injected by `infisical run` from `/fab1/root-coding-vantage-memory`.
+2. Read the row's `_id` (it is configuration, not a credential) and put it in the service's `--row-id` argument: the host never names a deployment, repo or orchestrator, the backend reads them from the row. Install and enable the timer (commands in the timer file's header), or the crontab line above. The one credential, `CONVEX_DEPLOY_KEY_PROD_VP`, is injected by `infisical run` from `/fab1/root-coding-vantage-memory`.
 3. Remove the log deploy key from the backend environment only after a clean host poll is read back (`errorMonitor:listMonitorHealth` shows the `monitorPollOk:<deployment>` marker moving).
 
 ## Changing the repository name of a row
