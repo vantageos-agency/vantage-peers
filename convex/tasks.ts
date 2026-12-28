@@ -3908,19 +3908,13 @@ export async function unblockWaitersOn(
 
 		// A system notice takes the organisation of the task it speaks of, the
 		// operator's included (ruling of 2026-12-28): the shape of any message,
-		// permanent ID plus the slug its mapping holds now. A waiter with no
+		// permanent ID plus slug. A waiter with no
 		// permanent ID keeps the notice unstamped; an ID is never derived from a slug.
-		let noticeSlug = waiter.orgId;
-		if (waiter.clerkOrgId !== undefined) {
-			// The mapping is read by the permanent ID only. Two rows claiming one ID
-			// make the read throw: the closing still goes through, on the task's slug.
-			try {
-				const mapping = await orgByIdLookups(ctx).orgById(waiter.clerkOrgId);
-				noticeSlug = mapping?.label ?? noticeSlug;
-			} catch (error) {
-				console.error(`[unblockWaitersOn] no single mapping: ${String(error)}`);
-			}
-		}
+		// No new mapping read: the operator's slug is the reference already read
+		// above (the fleet's own rows carry none), a client's is the task's.
+		const noticeSlug = sameOrg({ id: waiter.clerkOrgId }, { id: operatorRef?.id })
+			? operatorRef?.label
+			: waiter.orgId;
 		const noticeStamp =
 			waiter.clerkOrgId === undefined
 				? {}
