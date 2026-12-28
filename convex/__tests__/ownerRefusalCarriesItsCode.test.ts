@@ -11,6 +11,7 @@
  *   PRESENT  the row's own party -> succeeds (no grant withheld)
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { ConvexError } from "convex/values";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
@@ -79,9 +80,9 @@ const asRolelessMemberOfOrgA = (t: T) =>
 	} as Parameters<typeof t.withIdentity>[0]);
 
 const asMaster = (t: T) =>
-	t.withIdentity({
+	withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 
 /** Awaits a refused call and returns the structured ConvexError payload. */
 async function refusalOf(call: Promise<unknown>): Promise<{

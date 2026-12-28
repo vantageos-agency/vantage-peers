@@ -3,7 +3,7 @@ import { convexTest } from "../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { withFleetClaim } from "../tests/lib/withFleetClaim";
+import { withActorClaim, withFleetClaim } from "../tests/lib/withFleetClaim";
 import schema from "./schema";
 import { seedFleetAgents } from "../tests/lib/seedFleetAgents";
 
@@ -74,9 +74,9 @@ async function createMessagingTestConvex() {
 function asMaster<T extends { withIdentity: (identity: { subject: string }) => unknown }>(
 	t: T,
 ): ReturnType<T["withIdentity"]> {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	}) as ReturnType<T["withIdentity"]>;
+	})) as ReturnType<T["withIdentity"]>;
 }
 
 // =============================================================================
@@ -363,7 +363,7 @@ describe("Episodes", () => {
 			severity: "critical",
 		});
 
-		const alphaEpisodes = await t
+		const alphaEpisodes = await withActorClaim(t)
 		.query(api.episodes.listEpisodes, {
 			namespace: "project/alpha",
 		});
@@ -412,7 +412,7 @@ describe("Episodes", () => {
 			severity: "critical",
 		});
 
-		const criticals = await t
+		const criticals = await withActorClaim(t)
 		.query(api.episodes.getCriticalInsights, {});
 
 		expect(criticals).toHaveLength(2);
@@ -610,7 +610,7 @@ describe("Messages", () => {
 		expect(messageId).toBeDefined();
 
 		// Tau should have an unread message
-		const tauMessages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const tauMessages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "tau",
 		});
 		expect(tauMessages).toHaveLength(1);
@@ -624,9 +624,9 @@ describe("Messages", () => {
 		// profiles.upsertProfile now requires the verified fleet master
 		// (convex/lib/auth.ts's withOrgScope isMaster grant — see
 		// convex/__tests__/profilesWriteScope.test.ts).
-		const tMaster = t.withIdentity({
+		const tMaster = withActorClaim(t.withIdentity({
 			subject: "test-service-account-user-id",
-		} as Parameters<typeof t.withIdentity>[0]);
+		} as Parameters<typeof t.withIdentity>[0]));
 
 		// Create profiles so broadcast can resolve recipients dynamically
 		await tMaster.mutation(api.profiles.upsertProfile, {
@@ -648,27 +648,27 @@ describe("Messages", () => {
 			dynamic: { currentTask: undefined, lastSeen: Date.now(), sessionCount: 1 },
 		});
 
-		await t.withIdentity({ subject: "test-service-account-user-id" }).mutation(api.messages.sendMessage, {
+		await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).mutation(api.messages.sendMessage, {
 			from: "pi",
 			channel: "broadcast",
 			content: "Announcement: deploy complete",
 		});
 
 		// Tau should get the broadcast
-		const tauMessages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const tauMessages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "tau",
 		});
 		expect(tauMessages).toHaveLength(1);
 		expect(tauMessages[0].content).toBe("Announcement: deploy complete");
 
 		// Phi should get the broadcast
-		const phiMessages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const phiMessages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "phi",
 		});
 		expect(phiMessages).toHaveLength(1);
 
 		// Pi (the sender) should NOT get the broadcast
-		const piMessages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const piMessages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "pi",
 		});
 		expect(piMessages).toHaveLength(0);
@@ -690,7 +690,7 @@ describe("Messages", () => {
 			content: "Message 2 for Pi",
 		});
 
-		const piMessages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const piMessages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "pi",
 		});
 		expect(piMessages).toHaveLength(2);
@@ -708,7 +708,7 @@ describe("Messages", () => {
 			content: "Read me",
 		});
 
-		const messages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const messages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "pi",
 		});
 		expect(messages).toHaveLength(1);
@@ -729,7 +729,7 @@ describe("Messages", () => {
 			content: "One-time message",
 		});
 
-		const before = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const before = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "pi",
 		});
 		expect(before).toHaveLength(1);
@@ -738,7 +738,7 @@ describe("Messages", () => {
 			receiptIds: [before[0].receiptId],
 		});
 
-		const after = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const after = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "pi",
 		});
 		expect(after).toHaveLength(0);
@@ -766,7 +766,7 @@ describe("Messages", () => {
 			content: "Tau message",
 		});
 
-		const piMessages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.listMessages, {
+		const piMessages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.listMessages, {
 			from: "pi",
 		});
 		expect(piMessages).toHaveLength(2);
@@ -785,7 +785,7 @@ describe("Messages", () => {
 		});
 
 		// Verify receipt exists before deletion
-		const before = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const before = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "tau",
 		});
 		expect(before).toHaveLength(1);
@@ -801,7 +801,7 @@ describe("Messages", () => {
 		expect(result.receiptsDeleted).toBe(1);
 
 		// Message should no longer appear in tau's inbox
-		const after = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const after = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "tau",
 		});
 		expect(after).toHaveLength(0);
@@ -884,7 +884,7 @@ describe("Messages", () => {
 			content: "Field-projection test",
 		});
 
-		const messages = await t.withIdentity({ subject: "test-service-account-user-id" }).query(api.messages.checkNewMessages, {
+		const messages = await withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" })).query(api.messages.checkNewMessages, {
 			recipient: "tau",
 		});
 

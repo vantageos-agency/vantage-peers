@@ -14,7 +14,7 @@ import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { api } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import schema from "../schema";
 
 const modules = Object.fromEntries(
@@ -35,12 +35,18 @@ const OTHER = "client-x";
 const OTHER_ID = testClerkOrgId(OTHER) as string;
 const SERVICE = process.env.CLERK_SERVICE_ACCOUNT_USER_ID as string;
 
-type Closing = "complete" | "fail";
+type Closing = "complete" | "fail" | "erase";
 
 async function scenario(
-	waiterOrg: "client" | "fleet" | "operator" | "operator-id-only",
+	waiterOrg:
+		| "client"
+		| "client-id-only"
+		| "fleet"
+		| "operator"
+		| "operator-id-only",
 	closing: Closing,
 ) {
+	const isClient = waiterOrg === "client" || waiterOrg === "client-id-only";
 	const t = convexTest(schema, modules);
 	await seedFleetAgents(t, ["eta", "sigma"]);
 	const { blockerId, waiterId } = await t.run(async (ctx) => {
@@ -55,7 +61,7 @@ async function scenario(
 		});
 		// The client org's own agent, so its tasks carry assignee IDs and its
 		// blocker can be closed by it.
-		await ctx.db.insert("agents", {
+		const clientAgentId = await ctx.db.insert("agents", {
 			orgSlug: CLIENT,
 			clerkOrgId: CLIENT_ID,
 			name: "cw-agent",
@@ -65,24 +71,29 @@ async function scenario(
 		});
 		const blockerId = await insertTaskRow(ctx, {
 			title: "blocker",
-			assignedTo: waiterOrg === "client" ? "cw-agent" : "eta",
-			createdBy: waiterOrg === "client" ? "cw-agent" : "eta",
+			assignedTo: isClient ? "cw-agent" : "eta",
+			createdBy: isClient ? "cw-agent" : "eta",
 			priority: "medium",
 			status: "in_progress",
 			// The blocker is of the waiter's own organisation: a pointer across
 			// organisations is skipped by the unblock loop (blockTaskOrgScope.test.ts).
-			...(waiterOrg === "client" ? { orgId: CLIENT, clerkOrgId: CLIENT_ID } : {}),
+			...(isClient ? { orgId: CLIENT, clerkOrgId: CLIENT_ID } : {}),
 			createdAt: 1,
 			updatedAt: 1,
 		});
 		const waiterId = await insertTaskRow(ctx, {
 			title: "waiter",
-			assignedTo: waiterOrg === "client" ? "cw-agent" : "sigma",
-			createdBy: waiterOrg === "client" ? "cw-agent" : "sigma",
+			assignedTo: isClient ? "cw-agent" : "sigma",
+			createdBy: isClient ? "cw-agent" : "sigma",
 			priority: "medium",
 			status: "blocked",
 			blockedOnTaskId: blockerId,
 			...(waiterOrg === "client" ? { orgId: CLIENT, clerkOrgId: CLIENT_ID } : {}),
+			// The permanent ID and no slug. The assignee ID is given here: with no
+			// slug the fixture would look the label up in the operator org.
+			...(waiterOrg === "client-id-only"
+				? { clerkOrgId: CLIENT_ID, assignedToId: clientAgentId }
+				: {}),
 			// A task created before 2026-10-29 carries the operator org stamp: still the fleet's.
 			...(waiterOrg === "operator"
 				? {
@@ -101,7 +112,7 @@ async function scenario(
 	});
 	// A client org's blocker is closed by a member of that org; the fleet's by the
 	// service account acting as its agent.
-	if (waiterOrg === "client") {
+	if (isClient) {
 		await t.run(async (ctx) => {
 			await ctx.db.insert("memberWriterRoles", {
 				roles: ["org:admin", "org:editor"],
@@ -110,7 +121,7 @@ async function scenario(
 		});
 	}
 	const svc =
-		waiterOrg === "client"
+		isClient
 			? t.withIdentity({
 					subject: "user-w",
 					org_slug: CLIENT,
@@ -118,8 +129,13 @@ async function scenario(
 					org_role: "org:admin",
 				} as Parameters<typeof t.withIdentity>[0])
 			: t.withIdentity({ subject: SERVICE });
-	const closer = waiterOrg === "client" ? undefined : "eta";
-	if (closing === "complete") {
+	const closer = isClient ? undefined : "eta";
+	if (closing === "erase") {
+		await t.mutation(internal.erase.eraseRowFleet, {
+			table: "tasks",
+			rowId: blockerId,
+		});
+	} else if (closing === "complete") {
 		await svc.mutation(api.tasks.complete, {
 			taskId: blockerId,
 			callerOrchestrator: closer,
@@ -165,6 +181,25 @@ describe("unblockWaitersOn stamps the notice with the waiter's organisation", ()
 			expect(seen.map((m) => m.from)).toEqual(["system"]);
 		});
 
+		test(`TENANT waiter (${closing}): the claimless fleet service account does not read the stamped notice by name`, async () => {
+			const { t, rows } = await scenario("client", closing);
+			expect(rows.receipts).toHaveLength(1);
+			expect(rows.receipts[0].recipient).toBe("cw-agent");
+			expect(rows.receipts[0].readAt).toBeUndefined();
+			const svc = t.withIdentity({ subject: SERVICE });
+			const byName = { recipient: "cw-agent" };
+			expect(await svc.query(api.messages.checkNewMessages, byName)).toEqual([]);
+			expect(
+				(await svc.query(api.messages.checkNewMessagesEnvelope, byName))
+					.messages,
+			).toEqual([]);
+			expect(
+				await svc.query(api.messages.getUnreadCount, {
+					orchestratorId: "cw-agent",
+				}),
+			).toBe(0);
+		});
+
 		test.each(["operator", "operator-id-only"] as const)(`OPERATOR-org waiter (%s, ${closing}): notice and receipt carry the operator org's stamp`, async (shape) => {
 			const { rows } = await scenario(shape, closing);
 			expect(rows.notices).toHaveLength(1);
@@ -191,6 +226,27 @@ describe("unblockWaitersOn stamps the notice with the waiter's organisation", ()
 				await svc.query(api.messages.getUnreadCount, { orchestratorId: "sigma" }),
 			).toBe(1);
 		});
+	}
+});
+
+test("ERASED blocker: the notice and its receipt carry the waiter's organisation", async () => {
+	const { rows } = await scenario("client", "erase");
+	expect(rows.notices).toHaveLength(1);
+	expect(rows.notices[0].content).toContain("was erased by its owner");
+	expect(rows.receipts).toHaveLength(1);
+	for (const row of [rows.notices[0], rows.receipts[0]]) {
+		expect(row.tenantId).toBe(CLIENT);
+		expect(row.tenantOrgId).toBe(CLIENT_ID);
+	}
+});
+
+test("client waiter with a permanent ID and no slug: notice and receipt carry tenantOrgId and no tenantId", async () => {
+	const { rows } = await scenario("client-id-only", "complete");
+	expect(rows.notices).toHaveLength(1);
+	expect(rows.receipts).toHaveLength(1);
+	for (const row of [rows.notices[0], rows.receipts[0]]) {
+		expect(row.tenantOrgId).toBe(CLIENT_ID);
+		expect(row.tenantId).toBeUndefined();
 	}
 });
 

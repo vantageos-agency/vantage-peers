@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { storeClaimed } from "../../tests/fixtures/storeClaimed";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
 import { __setQueryEmbedderForTests, __setRagSearcherForTests } from "../search";
@@ -204,8 +205,8 @@ describe("missionTemplates (deletedAt): a soft-deleted template is not served", 
 	test("master listNames: the retired name is absent", async () => {
 		const t = createT();
 		await seed(t);
-		const names = await t
-			.withIdentity({ subject: "test-service-account-user-id" } as Identity)
+		const names = await withActorClaim(t
+			.withIdentity({ subject: "test-service-account-user-id" } as Identity))
 			.query(api.missionTemplates.listNames, {});
 		expect(names).toContain("tpl-live");
 		expect(names).not.toContain("tpl-dead");

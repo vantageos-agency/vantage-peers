@@ -25,6 +25,7 @@
  * pre-fix tree too — there is nothing to turn RED at the member level).
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
@@ -75,9 +76,9 @@ function asMemberOfOrgA(t: T) {
 }
 
 function asMaster(t: T) {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 // ── seeds ───────────────────────────────────────────────────────────────────
@@ -219,12 +220,18 @@ describe("briefingNotes.deleteBriefingNote — the word 'system' is not authorit
 		expect(await t.run((ctx) => ctx.db.get(noteId))).toBeNull();
 	});
 
-	test("MASTER: the verified master typing 'system' still deletes", async () => {
+	test("MASTER: the service account carrying the author's claim still deletes", async () => {
 		const t = createT();
 		const noteId = await seedNote(t, "seat-b");
+		await seedOrgA(t);
+		await seedAgents(t, [["org-a", "seat-b"]]);
+		const verifiedActor = {
+			agentId: (await findAgentId(t, "org-a", "seat-b")) as Id<"agents">,
+			orgSlug: "org-a",
+		};
 		const result = await asMaster(t).mutation(
 			api.briefingNotes.deleteBriefingNote,
-			{ noteId, callerOrchestrator: "system" },
+			{ noteId, callerOrchestrator: "seat-b", verifiedActor },
 		);
 		expect(result.deleted).toBe(true);
 	});
@@ -365,14 +372,16 @@ describe("diary.deleteDiary — the word 'system' is not authority", () => {
 		expect(await t.run((ctx) => ctx.db.get(diaryId))).toBeNull();
 	});
 
-	test("MASTER: the verified master typing 'system' still deletes", async () => {
+	test("MASTER: the service account carrying an agent claim is refused a client's entry", async () => {
 		const t = createT();
 		const diaryId = await seedDiary(t, "seat-b");
-		const result = await asMaster(t).mutation(api.diary.deleteDiary, {
-			diaryId,
-			callerOrchestrator: "system",
-		});
-		expect(result.deleted).toBe(true);
+		await expect(
+			asMaster(t).mutation(api.diary.deleteDiary, {
+				diaryId,
+				callerOrchestrator: "seat-b",
+			}),
+		).rejects.toThrow(/RBAC_DENIED.*diary:deleteDiary.*entry-not-fleet/);
+		expect(await t.run((ctx) => ctx.db.get(diaryId))).not.toBeNull();
 	});
 });
 

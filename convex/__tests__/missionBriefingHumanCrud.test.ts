@@ -451,6 +451,7 @@ describe("briefingNotes.create — human, no createdBy", () => {
 			...args,
 			createdBy: "sigma",
 			verifiedActor: await sigmaProof(t),
+			verifiedOrg: { orgSlug: "org-a" },
 		});
 		expect((await nrow(t, id))?.createdBy).toBe("sigma");
 	});

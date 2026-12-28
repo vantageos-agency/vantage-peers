@@ -21,7 +21,7 @@
 // Orchestrator: Sigma — VantagePeers | 2026-07-04
 
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { seedServiceAccount } from "../../tests/fixtures/seedServiceAccount";
 import schema from "../schema";
 // biome-ignore lint/suspicious/noExplicitAny: intentional — export does not
@@ -52,6 +52,15 @@ async function withFakeCtx(
 	const t = convexTest(schema, import.meta.glob("../_generated/*.ts"));
 	await seedServiceAccount(t, SERVICE_SUBJECT);
 	await t.run(async (dbCtx) => {
+		await dbCtx.db.insert("client_org_mapping", {
+			clerkOrgSlug: "org_test123",
+			clerkOrgId: "org_test123",
+			allowedOrchestrators: [],
+			scopes: [],
+			displayName: "org_test123",
+			isActive: true,
+			createdAt: 1,
+		});
 		const ctx = {
 			db: dbCtx.db,
 			auth: {
@@ -83,7 +92,10 @@ function invokeHandler(ctx: any, args: { orgId: string; namespace: string }) {
 			"generateUploadUrl is not exported (or has no ._handler) from convex/kbMutations.ts.",
 		);
 	}
-	return fn._handler(ctx, args);
+	return fn._handler(ctx, {
+		...args,
+		verifiedOrg: { orgSlug: "org_test123" },
+	});
 }
 
 describe("kbMutations.generateUploadUrl", () => {
@@ -99,11 +111,19 @@ describe("kbMutations.generateUploadUrl", () => {
 		});
 	});
 
-	test("no-org reject: empty orgId throws AUTH_NO_ORG_ID", async () => {
+	test("empty orgId: the tenant gate refuses, naming the door, and mints no URL", async () => {
 		await withFakeCtx(async (ctx) => {
+			const mint = vi.spyOn(
+				(ctx as unknown as { storage: { generateUploadUrl: () => unknown } })
+					.storage,
+				"generateUploadUrl",
+			);
 			await expect(
 				invokeHandler(ctx, { orgId: "", namespace: "team/org_test123" }),
-			).rejects.toThrow(/AUTH_NO_ORG_ID/);
+			).rejects.toThrow(
+				/^RBAC_DENIED: "kbMutations:generateUploadUrl".*"reason":"not-fleet-master"/,
+			);
+			expect(mint).not.toHaveBeenCalled();
 		});
 	});
 

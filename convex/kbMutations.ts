@@ -19,6 +19,7 @@
  * Orchestrator: Sigma — VantagePeers | 2026-06-27
  */
 
+import { hasFleetRead, sameOrg, sha256Hex } from "@vantageos/cloud-identity";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
@@ -27,19 +28,19 @@ import {
 	internalQuery,
 	type MutationCtx,
 } from "./_generated/server";
-import { mutation } from "./lib/functions";
 import { assertOrgArgs } from "./kbShared";
-import { hasFleetRead, sameOrg, sha256Hex } from "@vantageos/cloud-identity";
 import {
 	actionOrgScopeValidator,
 	isNamespaceAllowedForScope,
-	type OrgScope,
 	projectActionOrgScope,
 	refuseStorageOwnership,
 	requireResolvedCaller,
 	requireTenantNamespace,
 	withOrgScope,
 } from "./lib/auth";
+import { lookupOrgMapping } from "./lib/authOrgMapping";
+import { mutation } from "./lib/functions";
+import { rbacDenied } from "./lib/inboxReader";
 import {
 	memoryVisibleToScope,
 	operatorReadsRowWithoutOrg,
@@ -47,12 +48,12 @@ import {
 	stampOfNamespace,
 	teamLabelOfNamespace,
 } from "./lib/memoryTenant";
-import { lookupOrgMapping } from "./lib/authOrgMapping";
 import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
+import { refuseClaimlessServiceAccount } from "./lib/taskDoorClaim";
 import {
+	requireVerifiedOrgFromServiceAccount,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
-	requireVerifiedOrgFromServiceAccount,
 } from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -499,9 +500,15 @@ export const generateUploadUrl = mutation({
 	returns: v.string(),
 	handler: async (ctx, args) => {
 		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("kbMutations:generateUploadUrl", …) at mcp-server/src/tools/kbIngest.ts:301, and from vantage-peers-dashboard components/settings/okf/okf-validate-panel.tsx:150 via useMutation(api.kbMutations.generateUploadUrl) (measured: `git grep -nE "api\.kbMutations\.generateUploadUrl\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
+		const transportScope = await withOrgScope(ctx);
+		refuseClaimlessServiceAccount(
+			transportScope,
+			{ verifiedOrg: args.verifiedOrg },
+			"kbMutations:generateUploadUrl",
+		);
 		const scope = await resolveVerifiedOrgScope(
 			ctx,
-			await withOrgScope(ctx),
+			transportScope,
 			args.verifiedOrg,
 			"kbMutations:generateUploadUrl",
 		);
@@ -555,15 +562,6 @@ export const generateUploadUrl = mutation({
 // vantage-peers-dashboard {app,components,hooks,lib,contexts,providers}.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * The org an upload ticket is bound to: the VERIFIED scope's org; only the fleet
- * master, which resolves none of its own, takes the org it names (and the gate
- * above has already admitted that name for it).
- */
-function ticketOrgOf(scope: OrgScope, namedOrgId: string): string {
-	return scope.orgSlug ?? namedOrgId;
-}
-
 export const UPLOAD_TICKET_TTL_MS = 15 * 60 * 1000;
 
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -593,9 +591,15 @@ export const generateUploadUrlWithTicket = mutation({
 	}),
 	handler: async (ctx, args) => {
 		// write-contract: MCP transport and one dashboard consumer. The service account is admitted only carrying a verifiedOrg claim (a seat's org, DOOR_SCOPE "always"); a claimless service-account call is refused RBAC_DENIED, never served as master (S-28, a right is presented, never inferred). A Clerk-signed member needs no claim. Issued via mcp-server client.mutation("kbMutations:generateUploadUrlWithTicket", …) in mcp-server/src/tools/kbIngest.ts (generate_upload_url, imperative), and by vantage-peers-dashboard components/settings/okf/okf-validate-panel.tsx:146 (useMutation, imperative, on a user action; dashboard PR #71, branch sigma/okf-validate-ticket-flow at 3fffb85; measured 2026-10-08 with `git grep -n "generateUploadUrlWithTicket|claimUpload" 3fffb85 -- app components hooks lib contexts providers`: only okf-validate-panel.tsx and its test); never a subscribing pre-org client shell. The RBAC_DENIED throw is the R-16 coded refusal the MCP layer catches, not an uncaught Server Error.
+		const transportScope = await withOrgScope(ctx);
+		refuseClaimlessServiceAccount(
+			transportScope,
+			{ verifiedOrg: args.verifiedOrg },
+			"kbMutations:generateUploadUrlWithTicket",
+		);
 		const scope = await resolveVerifiedOrgScope(
 			ctx,
-			await withOrgScope(ctx),
+			transportScope,
 			args.verifiedOrg,
 			"kbMutations:generateUploadUrlWithTicket",
 		);
@@ -617,16 +621,20 @@ export const generateUploadUrlWithTicket = mutation({
 		).join("");
 		const createdAt = Date.now();
 		const expiresAt = createdAt + UPLOAD_TICKET_TTL_MS;
-		// Bound to the VERIFIED org: a member's scope resolves its own org (the gate
-		// above admits no other); the fleet master resolves none (`orgSlug` null)
-		// and acts on the org it names, as in assertScopeAuthorizesOrg.
-		// A member's own ID; the fleet master, the ID of the organisation it names.
+		if (typeof scope.orgSlug !== "string") {
+			throw rbacDenied(
+				"kbMutations:generateUploadUrlWithTicket",
+				"org-missing",
+				"an upload ticket is bound to a verified organisation and this call resolves none",
+			);
+		}
+		// Bound to the VERIFIED org, name and permanent ID: every caller this door
+		// admits resolves one (a member's own, or the claimed organisation the
+		// service account is narrowed to). None, or no ID, is refused.
 		const ownerStamp = requireOrgStamp(
 			ORG_ID_COLUMNS,
-			ticketOrgOf(scope, args.orgId),
-			(scope.orgSlug === null
-				? await stampOfNamespace(ctx, `team/${args.orgId}`)
-				: scope.orgClerkId) || undefined,
+			scope.orgSlug,
+			scope.orgClerkId || undefined,
 			"kbMutations:generateUploadUrlWithTicket",
 		);
 		await ctx.db.insert("uploadTickets", {

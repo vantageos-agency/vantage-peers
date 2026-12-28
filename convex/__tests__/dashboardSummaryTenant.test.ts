@@ -19,7 +19,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { withFleetClaim } from "../../tests/lib/withFleetClaim";
+import { withActorClaim, withFleetClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -43,9 +43,9 @@ const asOrg = (t: T, org: string) =>
 		org_id: testClerkOrgId(org),
 	} as Parameters<typeof t.withIdentity>[0]);
 const asMaster = (t: T) =>
-	t.withIdentity({
+	withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 const asNoOrg = (t: T) =>
 	t.withIdentity({ subject: "user-no-org" } as Parameters<
 		typeof t.withIdentity

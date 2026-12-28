@@ -66,6 +66,7 @@
  * (the withheld grant). A blanket refusal is not a fix.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
@@ -143,9 +144,9 @@ const asNoOrg = (t: ReturnType<typeof createT>) =>
 	>[0]);
 
 const asMaster = (t: ReturnType<typeof createT>) =>
-	t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Parameters<
+	withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Parameters<
 		typeof t.withIdentity
-	>[0]);
+	>[0]));
 
 // `orgId` is written directly here rather than through `tasks.create`, because
 // `create` accepts no `orgId` argument and stamps none — see the header note on

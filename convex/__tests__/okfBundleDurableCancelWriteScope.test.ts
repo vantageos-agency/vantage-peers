@@ -28,6 +28,7 @@
  * independent of the missing package artifact.
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -62,9 +63,11 @@ function asOrgB(t: ReturnType<typeof createT>) {
 }
 
 function asMaster(t: ReturnType<typeof createT>) {
-	return t.withIdentity({
-		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	return withActorClaim(
+		t.withIdentity({
+			subject: "test-service-account-user-id",
+		} as Parameters<typeof t.withIdentity>[0]),
+	);
 }
 
 // Tenant namespace ownership comes from an ACTIVE client_org_mapping row, not

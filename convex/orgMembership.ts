@@ -16,12 +16,15 @@ import { query } from "./lib/functions";
 import {
 	lookupOrgMapping,
 	requireResolvedCaller,
+	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
 import { orgRefOfScope } from "./lib/authOrgMapping";
 import { clerkOrgIdForSlug, CLERK_SLUG_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { RETIREMENT } from "./lib/retired";
 import { orgHasPendingInvites, scheduleInviteBind } from "./lib/personalAgentInvite";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
+import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // orgMembership — who belongs to which organisation, kept live from Clerk.
@@ -165,7 +168,11 @@ function assertNotTruncated(rowCount: number, describe: string): void {
 }
 
 export const getMembership = query({
-	args: { clerkOrgSlug: v.optional(v.string()) },
+	args: {
+		clerkOrgSlug: v.optional(v.string()),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
+	},
 	returns: v.array(membershipShape),
 	handler: async (ctx, args) => {
 		// isolation-contract: no reactive subscriber exists — enumerated at /root/coding/vantage-peers-dashboard@71da625 with `grep -rn 'api\.orgMembership\.getMembership' --include=*.tsx --include=*.ts app components hooks lib contexts providers` -> 0 matches. Only the dashboard was enumerated; other callers were not individually traced. R-50 declared divergence (a claim, verified against that enumeration).
@@ -173,7 +180,21 @@ export const getMembership = query({
 		// narrows the signed-in-no-org branch to a typed refused scope
 		// instead of a throw. The pre-existing anonymous-caller throw below
 		// is UNCHANGED (out of this brief's scope, a distinct caller class).
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"orgMembership:getMembership",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"orgMembership:getMembership",
+		);
 
 		// A caller presenting no credential at all is refused by RAISING, before
 		// any db.query call (`requireResolvedCaller`: the one refusal helper).
@@ -186,14 +207,21 @@ export const getMembership = query({
 			return [];
 		}
 
-		if (args.clerkOrgSlug !== undefined) {
+		// A claimed organisation with no argument means that organisation, never
+		// the service account's own memberships across organisations.
+		const requested =
+			args.clerkOrgSlug ??
+			(args.verifiedOrg === undefined
+				? undefined
+				: (scope.orgSlug ?? undefined));
+		if (requested !== undefined) {
 			// The argument is a LABEL naming the org to read. It is resolved to its
 			// mapping row and the two organisations are compared by their permanent
 			// IDs (`sameOrg`): a member of a NEW org that took a freed slug is not a
 			// member of the org the stale label used to name, and a renamed org keeps
 			// its members. The service account and the operator admin (master) may
 			// read any org.
-			const target = await lookupOrgMapping(ctx, args.clerkOrgSlug);
+			const target = await lookupOrgMapping(ctx, requested);
 			if (
 				!hasFleetRead(scope) &&
 				!(
@@ -203,7 +231,7 @@ export const getMembership = query({
 			) {
 				throw new ConvexError(
 					`RBAC_DENIED: caller may only read membership for its own organisation — ${JSON.stringify(
-						{ requested: args.clerkOrgSlug, reason: "not-own-organisation" },
+						{ requested, reason: "not-own-organisation" },
 					)}`,
 				);
 			}
@@ -217,7 +245,7 @@ export const getMembership = query({
 				// Retired (tombstoned) members are narrowed out BEFORE the bound.
 				.filter((q) => q.eq(q.field(RETIREMENT.orgMembership.field), undefined))
 				.take(MEMBERSHIP_QUERY_LIMIT);
-			assertNotTruncated(rows.length, `org "${args.clerkOrgSlug}"`);
+			assertNotTruncated(rows.length, `org "${requested}"`);
 			return rows.map(toShape);
 		}
 

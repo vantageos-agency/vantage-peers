@@ -350,11 +350,13 @@ describe("derive-backend-doctor-oracle coherence tier + written justification", 
 				file,
 				`${text.slice(0, start)}const door = "businessUnits:create";\n\t\tconst scope = { isMaster: true, orgSlug: null };\n\t\tconst acting = false;\n\t\tconst fleet = true;${text.slice(end)}`,
 			);
-			mutate(
+			// and its writer-role gate: the first such block in the file is create's
+			mutateSpan(
 				root,
 				"convex/businessUnits.ts",
-				"\t\t\tif (!acting) await requireMemberWriterRole(ctx, scope, door);\n",
-				"",
+				"if (!acting && scope.serviceTransport !== true) {",
+				"ownerId = await requireLabelOnScopeRoster(",
+				"ownerId = await requireLabelOnScopeRoster(",
 			);
 			const r = derive(root);
 			expect(r.status, r.stderr).toBe(0);

@@ -1,4 +1,4 @@
-import { hasFleetRead } from "@vantageos/cloud-identity";
+import { hasFleetRead, isServiceAccountScope } from "@vantageos/cloud-identity";
 import { v, ConvexError } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
@@ -14,6 +14,8 @@ import {
 } from "./lib/seatNamespace";
 import { memberNamespaceRoots } from "./lib/teamNamespace";
 import { resolveVerifiedPerson, verifiedPersonValidator } from "./lib/personPrincipal";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
+import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // storeEpisode
@@ -80,7 +82,10 @@ export const storeEpisode = mutation({
         agentProof: args.verifiedActor !== undefined,
       },
     );
-    const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor);
+    const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor, {
+      namespace: args.namespace,
+      door: "episodes:storeEpisode",
+    });
     if (!isMemoryNamespaceAllowed(scope, args.namespace, ownAgent)) {
       throw new ConvexError(
         `RBAC_DENIED: caller may not write to namespace "${args.namespace}" — ${JSON.stringify({ orgSlug: scope.orgSlug })}. ${memoryWritableRootsText(scope, ownAgent)}`,
@@ -240,6 +245,16 @@ export const listEpisodes = query({
     // scope as the empty page. Reuses the EXACT mechanism its sibling
     // memories.ts::listMemories already uses — no second identity layer.
     const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+    // R-54: the service account is admitted only as a verified operator agent.
+    // A seat acting for its org is not the service account: unchanged.
+    if (isServiceAccountScope(scope)) {
+      await requireClaimedCaller(
+        ctx,
+        scope,
+        { verifiedActor: args.verifiedActor },
+        "episodes:listEpisodes",
+      );
+    }
     const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor);
     if (!isMemoryNamespaceAllowed(scope, args.namespace, ownAgent)) {
       return [];
@@ -362,7 +377,11 @@ async function readTenantCritical(
 // returns-projection: cross-namespace digest — flattens insight/context out of episode, omits the rest of the memory document
 // ─────────────────────────────────────────────────────────────────────────────
 export const getCriticalInsights = query({
-  args: { limit: v.optional(v.number()) },
+  args: {
+    limit: v.optional(v.number()),
+    verifiedActor: v.optional(verifiedActorValidator),
+    verifiedOrg: v.optional(verifiedOrgValidator),
+  },
   returns: v.array(
     v.object({
       _id: v.id("memories"),
@@ -387,7 +406,20 @@ export const getCriticalInsights = query({
     // namespace. An anonymous or no-org caller owns no namespace root, so it
     // reads nothing: the typed empty array, never a throw (reactive subscriber,
     // same reasoning as listEpisodes above).
-    const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+    const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+    // R-54: the service account is admitted on a verified claim only.
+    await requireClaimedCaller(
+      ctx,
+      transportScope,
+      { verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+      "episodes:getCriticalInsights",
+    );
+    const scope = await resolveVerifiedOrgScope(
+      ctx,
+      transportScope,
+      args.verifiedOrg,
+      "episodes:getCriticalInsights",
+    );
 
     const limit = args.limit ?? 30;
 

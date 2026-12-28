@@ -19,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -59,7 +60,9 @@ const claimB = { orgSlug: B, orgId: B_ID };
 const claimDead = { orgSlug: D, orgId: D_ID };
 
 const asService = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+	withActorClaim(
+		t.withIdentity({ subject: "test-service-account-user-id" } as Identity),
+	);
 const memberOf = (t: T, slug: string) =>
 	t.withIdentity({
 		subject: `member-of-${slug}`,
@@ -199,11 +202,13 @@ describe("orgRoster:getForAccessToken applies the verified org inside the read",
 		expect(out).toContain("RBAC_DENIED");
 		expect(out).toContain("token-outside-verified-org");
 	});
-	test("UNCHANGED: the service account with no claim reads B's token roster", async () => {
+	test("UNCHANGED: the service account with B's org claim reads B's token roster", async () => {
 		const t = await world();
-		const r = await q<string[]>(asService(t), api.orgRoster.getForAccessToken, {
-			tokenHash: `tok-${B}`,
-		});
+		const r = await q<string[]>(
+			withActorClaim(asService(t)),
+			api.orgRoster.getForAccessToken,
+			{ tokenHash: `tok-${B}` },
+		);
 		expect(r).toEqual(["bob"]);
 	});
 	test("REFUSED: a member presenting verifiedOrg is refused RBAC_DENIED", async () => {

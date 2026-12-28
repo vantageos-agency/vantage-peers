@@ -53,7 +53,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { withFleetClaim } from "../../tests/lib/withFleetClaim";
+import { withActorClaim, withFleetClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
@@ -106,9 +106,9 @@ const asNoOrg = (t: T) =>
 
 /** The fleet's own caller — ALLOW poles only, never to prove a denial. */
 const asMaster = (t: T) =>
-	t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Parameters<
+	withActorClaim(t.withIdentity({ subject: SERVICE_ACCOUNT_USER_ID } as Parameters<
 		typeof t.withIdentity
-	>[0]);
+	>[0]));
 
 async function seedOrgMapping(t: T, clerkOrgSlug: string, roster = ["sigma"]) {
 	await t.run(async (ctx) => {

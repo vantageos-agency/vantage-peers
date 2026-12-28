@@ -1,3 +1,7 @@
+import type { OrderedQuery } from "convex/server";
+import { filter } from "convex-helpers/server/filter";
+import type { DataModel } from "./_generated/dataModel";
+import { withinScanCap } from "./lib/scanCap";
 import { sameOrg } from "@vantageos/cloud-identity";
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
@@ -388,13 +392,6 @@ export const settle = mutation({
 // list — list mandates with optional filters, newest first
 // ─────────────────────────────────────────────────────────────────────────────
 
-// PR #635 wide-scan-cap pattern (see convex/tasks.ts TASK_LIST_SCAN_CAP,
-// convex/profiles.ts PROFILES_LIST_SCAN_CAP, lot 1 mission k574p02m). When
-// paginating via `createdBefore`, the post-take filter only finds rows
-// older than the cursor if the FETCH is wide enough to include them —
-// mission k574p02m DEFECT 2, lot 2.
-export const MANDATES_LIST_SCAN_CAP = 2000;
-
 export const list = query({
 	args: {
 		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
@@ -497,8 +494,19 @@ export const list = query({
 		}
 
 		const limit = args.limit ?? 50;
-		const needsWideScan = args.createdBefore !== undefined;
-		const fetchCap = needsWideScan ? MANDATES_LIST_SCAN_CAP + 1 : limit;
+		const before = args.createdBefore;
+		// The cursor anchor is a bound of the index range where the index ends in
+		// creation time; elsewhere it is applied by the read, ahead of the take.
+		const anchor = before ?? Number.MAX_VALUE;
+		const olderThanAnchor = <Q extends OrderedQuery<DataModel["mandates"]>>(
+			source: Q,
+		): Q =>
+			before === undefined
+				? source
+				: filter(
+						source,
+						withinScanCap("mandates:list", (r) => r._creationTime < before),
+					);
 
 		let rows: Doc<"mandates">[];
 
@@ -520,50 +528,58 @@ export const list = query({
 			rows = await ctx.db
 				.query("mandates")
 				.withIndex("by_requestedBy", (q) =>
-					q.eq("requestedBy", args.requestedBy!).eq("status", args.status!),
+					q
+						.eq("requestedBy", args.requestedBy!)
+						.eq("status", args.status!)
+						.lt("_creationTime", anchor),
 				)
 				.order("desc")
-				.take(fetchCap);
+				.take(limit);
 		} else if (args.requestedBy !== undefined) {
-			rows = await ctx.db
-				.query("mandates")
-				.withIndex("by_requestedBy", (q) =>
-					q.eq("requestedBy", args.requestedBy!),
-				)
-				.order("desc")
-				.take(fetchCap);
+			rows = await olderThanAnchor(
+				ctx.db
+					.query("mandates")
+					.withIndex("by_requestedBy", (q) =>
+						q.eq("requestedBy", args.requestedBy!),
+					)
+					.order("desc"),
+			).take(limit);
 		} else if (args.fulfilledBy !== undefined && args.status !== undefined) {
 			rows = await ctx.db
 				.query("mandates")
 				.withIndex("by_fulfilledBy", (q) =>
-					q.eq("fulfilledBy", args.fulfilledBy!).eq("status", args.status!),
+					q
+						.eq("fulfilledBy", args.fulfilledBy!)
+						.eq("status", args.status!)
+						.lt("_creationTime", anchor),
 				)
 				.order("desc")
-				.take(fetchCap);
+				.take(limit);
 		} else if (args.fulfilledBy !== undefined) {
-			rows = await ctx.db
-				.query("mandates")
-				.withIndex("by_fulfilledBy", (q) =>
-					q.eq("fulfilledBy", args.fulfilledBy!),
-				)
-				.order("desc")
-				.take(fetchCap);
+			rows = await olderThanAnchor(
+				ctx.db
+					.query("mandates")
+					.withIndex("by_fulfilledBy", (q) =>
+						q.eq("fulfilledBy", args.fulfilledBy!),
+					)
+					.order("desc"),
+			).take(limit);
 		} else if (args.status !== undefined) {
+			rows = await olderThanAnchor(
+				ctx.db
+					.query("mandates")
+					.withIndex("by_status", (q) => q.eq("status", args.status!))
+					.order("desc"),
+			).take(limit);
+		} else {
 			rows = await ctx.db
 				.query("mandates")
-				.withIndex("by_status", (q) => q.eq("status", args.status!))
+				.withIndex("by_creation_time", (q) => q.lt("_creationTime", anchor))
 				.order("desc")
-				.take(fetchCap);
-		} else {
-			rows = await ctx.db.query("mandates").order("desc").take(fetchCap);
+				.take(limit);
 		}
 
-		// S3.3 B8 follow-up batch 1 — cursor paging anchor: drop rows newer-or-equal to before.
-		if (args.createdBefore !== undefined) {
-			const before = args.createdBefore;
-			rows = rows.filter((r) => r._creationTime < before);
-		}
-		return rows.slice(0, limit);
+		return rows;
 	},
 });
 

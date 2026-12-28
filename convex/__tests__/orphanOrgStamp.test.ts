@@ -421,6 +421,24 @@ describe("system notices take the organisation of their task", () => {
 		},
 	);
 
+	test("a notice whose prose carries a block of the same shape takes the FINAL task's organisation", async () => {
+		const { t, tasks, send } = await world();
+		// A task title that is itself a notice tail, naming a task of another org.
+		const title = carried(tasks.fleet);
+		const sent = await send(
+			carried(tasks.client, `UNBLOCKED: task x ("${title}") is unblocked`),
+		);
+		const before = await inventory(t, "messages");
+		expect(before.resolvable.client.bySystemNoticeTask).toBe(1);
+		expect(before.resolvable.fleet.bySystemNoticeTask).toBe(0);
+		const out = await run(t, "messages", false);
+		expect(out.stamped).toEqual([{ id: sent.messageId, orgId: A_ID }]);
+		expect(await read(t, sent.messageId)).toMatchObject({
+			tenantOrgId: A_ID,
+			tenantId: A,
+		});
+	});
+
 	test("receipts follow a message already stamped", async () => {
 		const { t } = await mailbox();
 		await run(t, "messages", false);

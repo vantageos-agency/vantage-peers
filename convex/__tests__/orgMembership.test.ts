@@ -27,6 +27,7 @@
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import { MEMBERSHIP_QUERY_LIMIT } from "../orgMembership";
 import schema from "../schema";
@@ -112,7 +113,7 @@ describe("orgMembership — provisioning writes an idempotent audit row", () => 
 		process.env.BEARER_SECRET_MASTER = "test-master-secret-membership";
 		try {
 			const t = createT();
-			await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
+			await withActorClaim(t.withIdentity(FLEET_MASTER)).mutation(api.oauth.provisionOrganizationAsService, {
 				clerkOrgSlug: "org-membership-master",
 				clerkOrgId: testClerkOrgId("org-membership-master"),
 				displayName: "Master Path Org",
@@ -215,9 +216,11 @@ describe("orgMembership.getMembership — direction 1: who administers org X", (
 			const previousServiceAccount = process.env.CLERK_SERVICE_ACCOUNT_USER_ID;
 			process.env.CLERK_SERVICE_ACCOUNT_USER_ID = "service-account-membership";
 			try {
-				const tMaster = t.withIdentity({
-					subject: "service-account-membership",
-				} as Parameters<typeof t.withIdentity>[0]);
+				const tMaster = withActorClaim(
+					t.withIdentity({
+						subject: "service-account-membership",
+					} as Parameters<typeof t.withIdentity>[0]),
+				);
 				const rows = await tMaster.query(api.orgMembership.getMembership, {
 					clerkOrgSlug: "org-membership-d",
 				});

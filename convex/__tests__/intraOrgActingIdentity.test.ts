@@ -185,6 +185,7 @@ describe("briefingNotes:create — author is the caller's own", () => {
 		await master(t).mutation(api.briefingNotes.create, {
 			...args("bob"),
 			verifiedActor: { agentId: bob as Id<"agents">, orgSlug: "org-b" },
+			verifiedOrg: { orgSlug: "org-b" },
 		});
 		expect(await t.run((c) => c.db.query("briefingNotes").collect())).toHaveLength(1);
 	});

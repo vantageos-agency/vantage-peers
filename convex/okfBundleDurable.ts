@@ -67,24 +67,28 @@
  * tarball exists without that action.
  */
 
-import type { RowReader } from "./lib/memoryTenant";
 import { hasFleetRead } from "@vantageos/cloud-identity";
 import { createFunctionHandle } from "convex/server";
 import { v } from "convex/values";
 import { components, internal as generatedInternal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
+import { internalMutation } from "./_generated/server";
 import {
-	internalMutation,
-	type MutationCtx,
-	type QueryCtx,
-} from "./_generated/server";
-import { mutation, query } from "./lib/functions";
-import { BUNDLE_PAGE_SIZE } from "./okfBundle";
-import {
+	type OrgScope,
 	requireResolvedCaller,
 	requireTenantNamespace,
+	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
+import { hasFleetStanding } from "./lib/fleetStanding";
+import { mutation, query } from "./lib/functions";
+import type { RowReader } from "./lib/memoryTenant";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
+import {
+	resolveVerifiedOrgScope,
+	verifiedOrgValidator,
+} from "./lib/verifiedOrg";
+import { BUNDLE_PAGE_SIZE } from "./okfBundle";
 
 // Codegen-lag workaround (mirrors okfBundle.ts / okfBundleNode.ts comment).
 // `components.agentEngine.*` is not yet in `_generated/api.d.ts`'s typed
@@ -108,12 +112,11 @@ const agentEngineComponents = components as any;
 // iter-2 #888 fail-closed fix, generalized non-master namespaces #B3).
 // ─────────────────────────────────────────────────────────────────────────
 
-
-async function assertCanExportNamespaceV8(
-	ctx: QueryCtx | MutationCtx,
+function assertCanExportNamespaceV8(
+	scope: OrgScope,
 	namespace: string,
 	door: string,
-): Promise<void> {
+): void {
 	if (typeof namespace !== "string" || namespace.length === 0) {
 		throw new Error(
 			`OKF_NAMESPACE_INVALID: namespace must be a non-empty string, got "${namespace}".`,
@@ -129,7 +132,6 @@ async function assertCanExportNamespaceV8(
 	// is served any namespace; a member only `team/<resolvedOrgSlug>`; every
 	// other namespace, including `project/elpi-corp`, is master-only and refused
 	// `RBAC_DENIED` naming the door. See okfBundleNode.ts:assertCanExportNamespace.
-	const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
 	requireTenantNamespace(scope, namespace, door);
 }
 
@@ -158,12 +160,31 @@ export const startOkfBundleExportDurable = mutation({
 		sinceMs: v.optional(v.number()),
 		totalSteps: v.number(),
 		maxAttemptsPerStep: v.optional(v.number()),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: v.string(),
 	handler: async (ctx, args): Promise<string> => {
 		// write-contract: no caller outside convex-test — 0 call sites in mcp-server (grep of "okfBundleDurable:startOkfBundleExportDurable" under mcp-server/src and mcp-server/server-http.ts) and 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); callers are convex/__tests__ only. No subscribing pre-org client shell can reach it; the no-org throw is a refusal at an imperative SDK call, never at a render.
-		await assertCanExportNamespaceV8(
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
 			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"okfBundleDurable:startOkfBundleExportDurable",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"okfBundleDurable:startOkfBundleExportDurable",
+		);
+		assertCanExportNamespaceV8(
+			scope,
 			args.namespace,
 			"okfBundleDurable:startOkfBundleExportDurable",
 		);
@@ -171,7 +192,6 @@ export const startOkfBundleExportDurable = mutation({
 		// scope: the member's permanent Clerk org ID, or the fleet marker for the
 		// master. Never from a caller argument; the namespace being exported is
 		// its own field.
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
 		const tenantOrgId = hasFleetRead(scope)
 			? FLEET_EXPORT_TENANT
 			: (scope.orgClerkId ?? NO_ORG_ID_TENANT);
@@ -411,7 +431,11 @@ export const _exportOkfBundleStepInternal = internalMutation({
 // ─────────────────────────────────────────────────────────────────────────
 
 export const getOkfBundleExportDurableStatus = query({
-	args: { jobId: v.string() },
+	args: {
+		jobId: v.string(),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
+	},
 	returns: v.object({
 		status: v.union(
 			v.literal("running"),
@@ -444,10 +468,30 @@ export const getOkfBundleExportDurableStatus = query({
 		// REFUSAL SHAPE — a RAISE. isolation-contract: no reactive subscriber
 		// (grep getOkfBundleExportDurableStatus in mcp-server/src and dashboard
 		// app components hooks lib -> 0 hits).
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		requireResolvedCaller(scope, "okfBundleDurable:getOkfBundleExportDurableStatus", {
-			alsoRefusePreOrg: true,
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
 		});
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"okfBundleDurable:getOkfBundleExportDurableStatus",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"okfBundleDurable:getOkfBundleExportDurableStatus",
+		);
+		requireResolvedCaller(
+			scope,
+			"okfBundleDurable:getOkfBundleExportDurableStatus",
+			{
+				alsoRefusePreOrg: true,
+			},
+		);
 		if (!hasFleetRead(scope)) {
 			const owned = await ctx.db
 				.query("okfDurableExportProgress")
@@ -458,8 +502,8 @@ export const getOkfBundleExportDurableStatus = query({
 					`OKF_DURABLE_JOB_NOT_FOUND: no progress row for jobId="${args.jobId}".`,
 				);
 			}
-			await assertCanExportNamespaceV8(
-				ctx,
+			assertCanExportNamespaceV8(
+				scope,
 				owned.namespace,
 				"okfBundleDurable:getOkfBundleExportDurableStatus",
 			);
@@ -502,7 +546,11 @@ export const getOkfBundleExportDurableStatus = query({
 // unauthenticated existence oracle on `jobId` (mirrors
 // convex/briefingNotes.ts's deleteBriefingNote/update ordering).
 export const cancelOkfBundleExportDurable = mutation({
-	args: { jobId: v.string() },
+	args: {
+		jobId: v.string(),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
+	},
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		// write-contract: no caller outside convex-test — 0 call sites in mcp-server (grep of "okfBundleDurable:cancelOkfBundleExportDurable" under mcp-server/src and mcp-server/server-http.ts) and 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); callers are convex/__tests__ only. No subscribing pre-org client shell can reach it; the no-org throw is a refusal at an imperative SDK call, never at a render.
@@ -511,6 +559,25 @@ export const cancelOkfBundleExportDurable = mutation({
 			throw new Error(
 				`AUTH_NO_IDENTITY: anonymous caller cannot cancel OKF durable export job "${args.jobId}".`,
 			);
+		}
+
+		const door = "okfBundleDurable:cancelOkfBundleExportDurable";
+		const claims = {
+			verifiedActor: args.verifiedActor,
+			verifiedOrg: args.verifiedOrg,
+		};
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as. It is
+		// judged before the row is read; a session is resolved after, as before (an
+		// unknown job stays OKF_DURABLE_JOB_NOT_FOUND).
+		const judgedFirst =
+			claims.verifiedActor !== undefined ||
+			claims.verifiedOrg !== undefined ||
+			(await hasFleetStanding(ctx, door))
+				? await withOrgScope(ctx, { refuseWithoutThrow: true })
+				: undefined;
+		if (judgedFirst !== undefined) {
+			await requireClaimedCaller(ctx, judgedFirst, claims, door);
 		}
 
 		const progress = await ctx.db
@@ -523,11 +590,21 @@ export const cancelOkfBundleExportDurable = mutation({
 			);
 		}
 
+		const transportScope =
+			judgedFirst ?? (await withOrgScope(ctx, { refuseWithoutThrow: true }));
+		await requireClaimedCaller(ctx, transportScope, claims, door);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			door,
+		);
+
 		// progress.namespace is the stored export namespace — reuse the exact
 		// tenant-membership check startOkfBundleExportDurable already
 		// enforces, never a second resolver.
-		await assertCanExportNamespaceV8(
-			ctx,
+		assertCanExportNamespaceV8(
+			scope,
 			progress.namespace,
 			"okfBundleDurable:cancelOkfBundleExportDurable",
 		);

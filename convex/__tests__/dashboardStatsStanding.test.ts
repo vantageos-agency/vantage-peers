@@ -22,7 +22,7 @@
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { withFleetClaim } from "../../tests/lib/withFleetClaim";
+import { withActorClaim, withFleetClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import schema from "../schema";
 
@@ -44,7 +44,7 @@ const EMPTY = "org-empty";
 const NOW = 1_700_000_000_000;
 
 const asService = (t: T) =>
-	t.withIdentity({ subject: "test-service-account-user-id" } as Identity);
+	withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" } as Identity));
 const asMember = (t: T, slug: string, role: string) =>
 	t.withIdentity({
 		subject: `user-${slug}-${role}`,

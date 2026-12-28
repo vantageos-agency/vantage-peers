@@ -16,6 +16,7 @@
  * AUTHORITY (the word "system" asserted by a non-fleet verified row).
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { ConvexError } from "convex/values";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
@@ -37,7 +38,7 @@ const modules = Object.fromEntries(
 type T = ReturnType<typeof convexTest>;
 const createT = (): T =>
 	convexTest(schema, modules) as unknown as ReturnType<typeof convexTest>;
-const svc = (t: T) => t.withIdentity({ subject: "test-service-account-user-id" });
+const svc = (t: T) => withActorClaim(t.withIdentity({ subject: "test-service-account-user-id" }));
 
 type World = {
 	t: T;
@@ -354,13 +355,14 @@ describe("family 3: briefing notes", () => {
 		expect(await del(w, "system", w.systemRow, id)).toBe("RBAC_DENIED");
 		expect(await note(w, id)).not.toBeNull();
 	});
-	test("UNPROVEN unchanged: the service account with no proof and the word 'system' still deletes", async () => {
+	test("the service account carrying the author's proof still deletes", async () => {
 		const w = await world();
 		const id = await seeded(w);
 		const got = await code(
 			svc(w.t).mutation(api.briefingNotes.deleteBriefingNote, {
 				noteId: id,
-				callerOrchestrator: "system",
+				callerOrchestrator: "Quill",
+				...proofOf(w.quill, w.orgSlug),
 			} as never),
 		);
 		expect(got).toBe("NO_ERROR");

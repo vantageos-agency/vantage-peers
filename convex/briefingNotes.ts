@@ -1,3 +1,7 @@
+import type { OrderedQuery } from "convex/server";
+import { filter } from "convex-helpers/server/filter";
+import { withinScanCap } from "./lib/scanCap";
+import type { DataModel } from "./_generated/dataModel";
 import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { fleetWriteClerkOrgId } from "./lib/operatorOrg";
 import { v } from "convex/values";
@@ -27,6 +31,11 @@ import { sameOrg } from "@vantageos/cloud-identity";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { isFleetSystemCaller } from "./lib/systemCaller";
 import { requireId } from "./lib/ids";
+import {
+	permanentOrgIdOfSlug,
+	requireForwardedAgentOfOrg,
+	writerTargetOrgId,
+} from "./lib/actingPrincipal";
 import { isHumanActorName, resolveHumanActor } from "./lib/humanActor";
 import { resolveVerifiedPerson, verifiedPersonValidator } from "./lib/personPrincipal";
 import { actorIdResolver, type ActorIdResolver } from "./lib/actorIds";
@@ -36,6 +45,7 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { refuseClaimlessServiceAccount } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // participant-visibility helpers (Day 165 fix — task
@@ -440,6 +450,18 @@ export const create = mutation({
 		if (claimedCreator !== undefined) {
 			requireParticipantsOnRoster(stampScope, args.participants, "briefingNotes:create");
 		}
+		if (verifiedActor !== undefined) {
+			await requireForwardedAgentOfOrg(
+				ctx,
+				verifiedActor,
+				await writerTargetOrgId(ctx, {
+					verifiedOrgId: stampScope.orgClerkId,
+					claimOrgSlug: verifiedActor.orgSlug,
+					door: "briefingNotes:create",
+				}),
+				"briefingNotes:create",
+			);
+		}
 		const noteId = await ctx.db.insert("briefingNotes", {
 			...rest,
 			createdBy,
@@ -767,22 +789,11 @@ export const list = query({
 		const needsVisibilityFilter = scope.isMaster
 			? args.master !== true && args.callerIdentities !== undefined
 			: true;
-		// A non-master read with NO updatedSince and NO callerIdentities has no
-		// pre-slice filter: the tenant predicate already lives inside the
-		// `by_orgId` / `by_orgId_topic` index range below (the in-memory
-		// `r.orgId === orgSlug` check further down stays as defence in depth, it
-		// removes nothing), and the rows come back newest-first. Widening it to
-		// BRIEFING_NOTES_LIST_SCAN_CAP + 1 full-content rows is what tripped the
-		// cap (row count or the 16MB byte ceiling) for the dashboard's
-		// `briefingNotes.list { limit: 50 }`; it now reads `limit` rows.
-		// updatedSince keeps its widened union (its indexes are not org-prefixed,
-		// so the org filter is a real pre-slice filter there) and callerIdentities
-		// keeps its widened scan (participant visibility is a pre-slice filter).
-		const needsWideScan =
-			args.updatedSince !== undefined ||
-			(scope.isMaster
-				? needsVisibilityFilter
-				: args.callerIdentities !== undefined);
+		// Participant visibility and, for a member, the `updatedSince` bound are
+		// applied by the read itself, ahead of the take, so a page is `limit` notes
+		// the caller may see. Only the master's `updatedSince` union keeps a widened
+		// scan: its two halves must be read whole before they are merged.
+		const needsWideScan = args.updatedSince !== undefined && scope.isMaster;
 		const fetchCap = needsWideScan ? BRIEFING_NOTES_LIST_SCAN_CAP + 1 : limit;
 
 		// S3.3 B8 — cursor paging anchor (forward, newest-first). Pushed INTO the
@@ -790,6 +801,32 @@ export const list = query({
 		// next `limit` rows older than the anchor, not the newest rows minus the
 		// ones newer than it (which paged to an empty result).
 		const before = args.createdBefore;
+		const identities = needsVisibilityFilter
+			? args.callerIdentities
+			: undefined;
+		const memberSince = scope.isMaster ? undefined : args.updatedSince;
+		// The master's `updatedSince` indexes do not end in creation time.
+		const unionAnchor = needsWideScan ? before : undefined;
+		const narrowed = <Q extends OrderedQuery<DataModel["briefingNotes"]>>(
+			source: Q,
+		): Q =>
+			identities === undefined &&
+			memberSince === undefined &&
+			unionAnchor === undefined
+				? source
+				: filter(
+						source,
+						withinScanCap(
+							"briefingNotes:list",
+							async (r: Doc<"briefingNotes">) =>
+								(memberSince === undefined ||
+									(r.updatedAt ?? r.createdAt) >= memberSince) &&
+								(unionAnchor === undefined ||
+									r._creationTime < unionAnchor) &&
+								(identities === undefined ||
+									(await identityMatchesParticipant(ctx, r, identities))),
+						),
+					);
 		let rows: Doc<"briefingNotes">[];
 		// Issue #1260 — updatedSince pushes its bound INTO the query via an index
 		// ending in `updatedAt`, so the byte ceiling is measured against the
@@ -797,16 +834,10 @@ export const list = query({
 		// full-content documents.
 		// Master only: the `updatedSince` indexes are not org-prefixed, so an org
 		// member never reads them (R-11) — it reads its own org's index range and
-		// applies the bound in memory (see the member branch below).
-		const usedIndexedUpdatedSinceBound =
-			args.updatedSince !== undefined && scope.isMaster;
+		// the read applies the bound (see `narrowed` above).
 		// Set to true below if EITHER half of the updatedSince union hit its
 		// own cap — the trigger for the "scan may be incomplete" refusal.
 		let updatedSinceBranchOverflowed = false;
-		// Set to true below (non-updatedSince path only) when the org-bound,
-		// topic-bound, or full-table scan hit its cap OR the platform's own
-		// byte-ceiling error — see fetchCappedOrOverflow, issue #1294.
-		let plainScanOverflowed = false;
 		// True when a plain (non-updatedSince) fetch tripped the platform byte
 		// ceiling. fetchCappedOrOverflow turns that error into an EMPTY result, so
 		// without a narrow-fetch refusal below a narrow read would silently answer
@@ -842,42 +873,46 @@ export const list = query({
 			if (args.topic !== undefined) {
 				const topic = args.topic;
 				branchAResult = await fetchCappedOrOverflow(() =>
-					ctx.db
-						.query("briefingNotes")
-						.withIndex("by_topic_updatedAt", (q) =>
-							q.eq("topic", topic).gte("updatedAt", since),
-						)
-						.order("desc")
-						.take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
+					narrowed(
+						ctx.db
+							.query("briefingNotes")
+							.withIndex("by_topic_updatedAt", (q) =>
+								q.eq("topic", topic).gte("updatedAt", since),
+							)
+							.order("desc")
+						).take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
 				);
 				branchBResult = await fetchCappedOrOverflow(() =>
-					ctx.db
-						.query("briefingNotes")
-						.withIndex("by_topic_updatedAt_createdAt", (q) =>
-							q
-								.eq("topic", topic)
-								.eq("updatedAt", undefined)
-								.gte("createdAt", since),
-						)
-						.order("desc")
-						.take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
+					narrowed(
+						ctx.db
+							.query("briefingNotes")
+							.withIndex("by_topic_updatedAt_createdAt", (q) =>
+								q
+									.eq("topic", topic)
+									.eq("updatedAt", undefined)
+									.gte("createdAt", since),
+							)
+							.order("desc")
+						).take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
 				);
 			} else {
 				branchAResult = await fetchCappedOrOverflow(() =>
-					ctx.db
-						.query("briefingNotes")
-						.withIndex("by_updatedAt", (q) => q.gte("updatedAt", since))
-						.order("desc")
-						.take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
+					narrowed(
+						ctx.db
+							.query("briefingNotes")
+							.withIndex("by_updatedAt", (q) => q.gte("updatedAt", since))
+							.order("desc")
+						).take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
 				);
 				branchBResult = await fetchCappedOrOverflow(() =>
-					ctx.db
-						.query("briefingNotes")
-						.withIndex("by_updatedAt_createdAt", (q) =>
-							q.eq("updatedAt", undefined).gte("createdAt", since),
-						)
-						.order("desc")
-						.take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
+					narrowed(
+						ctx.db
+							.query("briefingNotes")
+							.withIndex("by_updatedAt_createdAt", (q) =>
+								q.eq("updatedAt", undefined).gte("createdAt", since),
+							)
+							.order("desc")
+						).take(BRIEFING_NOTES_LIST_SCAN_CAP + 1),
 				);
 			}
 			updatedSinceBranchOverflowed =
@@ -914,39 +949,29 @@ export const list = query({
 			const capped =
 				args.topic !== undefined
 					? await fetchCappedOrOverflow(() =>
-							ctx.db
-								.query("briefingNotes")
-								.withIndex("by_orgId_topic_clerk_id", (q) => {
-									const r = q.eq("clerkOrgId", orgClerkId).eq("topic", args.topic as string);
-									return before === undefined ? r : r.lt("_creationTime", before);
-								})
-								.order("desc")
-								.take(fetchCap),
+							narrowed(
+								ctx.db
+									.query("briefingNotes")
+									.withIndex("by_orgId_topic_clerk_id", (q) => {
+										const r = q.eq("clerkOrgId", orgClerkId).eq("topic", args.topic as string);
+										return before === undefined ? r : r.lt("_creationTime", before);
+									})
+									.order("desc")
+								).take(fetchCap),
 						)
 					: await fetchCappedOrOverflow(() =>
-							ctx.db
-								.query("briefingNotes")
-								.withIndex("by_orgId_clerk_id", (q) => {
-									const r = q.eq("clerkOrgId", orgClerkId);
-									return before === undefined ? r : r.lt("_creationTime", before);
-								})
-								.order("desc")
-								.take(fetchCap),
+							narrowed(
+								ctx.db
+									.query("briefingNotes")
+									.withIndex("by_orgId_clerk_id", (q) => {
+										const r = q.eq("clerkOrgId", orgClerkId);
+										return before === undefined ? r : r.lt("_creationTime", before);
+									})
+									.order("desc")
+								).take(fetchCap),
 						);
 			rows = capped.rows;
-			plainScanOverflowed = capped.overflowed;
 			plainScanByteLimitHit = capped.byteLimitHit;
-			// `updatedSince` for a member: the org's own index range was read above,
-			// so the bound is applied to THAT set — `(updatedAt ?? createdAt) >=
-			// since`, the same set the master's two-branch union covers, newest
-			// created first (the order the `createdBefore` cursor pages by). A
-			// foreign org's notes are never read to answer it.
-			if (args.updatedSince !== undefined) {
-				const since = args.updatedSince;
-				rows = rows
-					.filter((r) => (r.updatedAt ?? r.createdAt) >= since)
-					.sort((a, b) => b._creationTime - a._creationTime);
-			}
 		} else if (args.topic !== undefined) {
 			// Master path -- unchanged scan shape, now wrapped in
 			// fetchCappedOrOverflow (same helper already used by the updatedSince
@@ -954,30 +979,30 @@ export const list = query({
 			// to our own SCAN_CAP_EXCEEDED refusal instead of the raw,
 			// unactionable platform error.
 			const capped = await fetchCappedOrOverflow(() =>
-				ctx.db
-					.query("briefingNotes")
-					.withIndex("by_topic", (q) => {
-						const r = q.eq("topic", args.topic as string);
-						return before === undefined ? r : r.lt("_creationTime", before);
-					})
-					.order("desc")
-					.take(fetchCap),
+				narrowed(
+					ctx.db
+						.query("briefingNotes")
+						.withIndex("by_topic", (q) => {
+							const r = q.eq("topic", args.topic as string);
+							return before === undefined ? r : r.lt("_creationTime", before);
+						})
+						.order("desc")
+					).take(fetchCap),
 			);
 			rows = capped.rows;
-			plainScanOverflowed = capped.overflowed;
 			plainScanByteLimitHit = capped.byteLimitHit;
 		} else {
 			const capped = await fetchCappedOrOverflow(() =>
-				ctx.db
-					.query("briefingNotes")
-					.withIndex("by_creation_time", (q) =>
-						before === undefined ? q : q.lt("_creationTime", before),
-					)
-					.order("desc")
-					.take(fetchCap),
+				narrowed(
+					ctx.db
+						.query("briefingNotes")
+						.withIndex("by_creation_time", (q) =>
+							before === undefined ? q : q.lt("_creationTime", before),
+						)
+						.order("desc")
+					).take(fetchCap),
 			);
 			rows = capped.rows;
-			plainScanOverflowed = capped.overflowed;
 			plainScanByteLimitHit = capped.byteLimitHit;
 		}
 
@@ -989,22 +1014,13 @@ export const list = query({
 		// updatedSince window" is only offered when it can actually change the
 		// candidate count (the updatedSince branches above, now indexed).
 		//
-		// updatedSince branch: check EACH half's own cap
+		// updatedSince union: check EACH half's own cap
 		// (updatedSinceBranchOverflowed), not the merged `rows.length` — the
 		// merged length is the SUM of two independently-capped scans and can
 		// exceed BRIEFING_NOTES_LIST_SCAN_CAP even when neither half is
-		// actually saturated (e.g. 1500 + 1500 on a cap of 2000), which would
-		// be a false refusal of a genuinely complete result.
-		// Non-updatedSince branch: `plainScanOverflowed` comes straight from
-		// fetchCappedOrOverflow, which already folds in BOTH the row-count cap
-		// AND the platform's own byte-ceiling error (issue #1294) -- never
-		// re-derive it from `rows.length` alone, that would miss a byte trip
-		// that returned zero rows.
-		const scanOverflowed = usedIndexedUpdatedSinceBound
-			? updatedSinceBranchOverflowed
-			: plainScanOverflowed;
-		if ((needsWideScan && scanOverflowed) || plainScanByteLimitHit) {
-			const windowAdvice = usedIndexedUpdatedSinceBound
+		// saturated. A byte-ceiling trip (issue #1294) is refused too.
+		if (updatedSinceBranchOverflowed || plainScanByteLimitHit) {
+			const windowAdvice = needsWideScan
 				? " or shrink the updatedSince window"
 				: "";
 			throw new ConvexError(
@@ -1012,46 +1028,7 @@ export const list = query({
 			);
 		}
 
-		// Day 165 — participant visibility, resolved via the by_participant_note
-		// index inside callerCanRead/identityMatchesParticipant (never a scan
-		// of `participants`/a post-query handler filter). Runs over the
-		// (possibly widened, and now possibly updatedSince-indexed) fetch
-		// above. Security fix — a non-master (org-scoped) caller ALWAYS gets
-		// the orgId isolation check here (never just the participant check),
-		// and its `master` argument is IGNORED — only a verified
-		// scope.isMaster caller reaches the legacy `callerCanRead` path.
-		if (needsVisibilityFilter) {
-			if (scope.isMaster) {
-				const identities = args.callerIdentities as string[];
-				const checked = await Promise.all(
-					rows.map(async (r) => ({
-						row: r,
-						visible: await callerCanRead(ctx, r, args.master, identities),
-					})),
-				);
-				rows = checked.filter((c) => c.visible).map((c) => c.row);
-			} else {
-				const mine = orgRefOfScope(scope);
-				const identities = args.callerIdentities;
-				const checked = await Promise.all(
-					rows.map(async (r) => ({
-						row: r,
-						visible:
-							sameOrg(orgRefOfRow(r), mine) &&
-							(identities === undefined ||
-								(await identityMatchesParticipant(ctx, r, identities))),
-					})),
-				);
-				rows = checked.filter((c) => c.visible).map((c) => c.row);
-			}
-		}
-		// The updatedSince union is read by updatedAt, not by creation time, so the
-		// anchor is applied to it here (the plain reads already carry it).
-		if (before !== undefined) {
-			rows = rows.filter((r) => r._creationTime < before);
-		}
-		// Re-bound to the requested page size now that the filter has run over
-		// the widened superset (no-op when a wide scan wasn't needed).
+		// Re-bound to the page size: the updatedSince union holds two halves.
 		rows = rows.slice(0, limit);
 
 		if (lite) return rows.map(projectBriefingNoteLite);
@@ -1093,6 +1070,13 @@ export const deleteBriefingNote = mutation({
 		// order lets noteId existence act as an unauthenticated existence
 		// oracle.
 		const scope = await withOrgScope(ctx);
+		// R-54: no claim, no fleet. The actor itself is judged by ID below
+		// (requireAuthenticatedCaller), and must be the note's author.
+		refuseClaimlessServiceAccount(
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"briefingNotes:deleteBriefingNote",
+		);
 		if (!scope.isMaster && scope.orgSlug === null) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller may not delete briefing note ${args.noteId} — ${JSON.stringify({ orgSlug: null })}`,
@@ -1268,6 +1252,22 @@ export const update = mutation({
 				`RBAC_DENIED: ${callerOrchestrator} is not creator of this briefing note — ${JSON.stringify({ registration: "briefingNotes:update", orgSlug: scope.orgSlug, reason: "not-creator" })}`,
 			);
 		}
+		if (verifiedActor !== undefined) {
+			await requireForwardedAgentOfOrg(
+				ctx,
+				verifiedActor,
+				await writerTargetOrgId(ctx, {
+					verifiedOrgId: scope.orgClerkId,
+					// The note's own stamp; an older row carries only the label.
+					writtenOrgId:
+						note.clerkOrgId ??
+						(await permanentOrgIdOfSlug(ctx, note.orgId)),
+					claimOrgSlug: verifiedActor.orgSlug,
+					door: "briefingNotes:update",
+				}),
+				"briefingNotes:update",
+			);
+		}
 		if (fields.participants !== undefined && callerOrchestrator !== undefined) {
 			requireParticipantsOnRoster(scope, fields.participants, "briefingNotes:update");
 		}
@@ -1347,7 +1347,14 @@ export const searchBriefingNotesByKeyword = query({
 		const limit = Math.min(Math.max(args.limit ?? 20, 1), 200);
 		const lite = args.fields === "lite";
 
-		const results = await ctx.db
+		// Day 165 — participant visibility, applied WITHIN the tenant set the
+		// search filter selects (never overrides tenant isolation) and by the read
+		// itself, ahead of the take. A non-master caller's `master` argument is
+		// IGNORED: only a verified scope.isMaster caller's is honoured.
+		const needsVisibilityFilter = scope.isMaster
+			? args.master !== true && args.callerIdentities !== undefined
+			: args.callerIdentities !== undefined;
+		const matches = ctx.db
 			.query("briefingNotes")
 			.withSearchIndex("search_content", (q) => {
 				let qb = q.search("content", args.query);
@@ -1356,56 +1363,17 @@ export const searchBriefingNotesByKeyword = query({
 					qb = qb.eq("createdBy", args.createdBy);
 				// M10c: the tenant filter is the org's permanent ID (the slug in
 				// `orgId` is a renamable label). Members only: the master reads on.
-				if (!scope.isMaster && scope.orgSlug !== null) {
-					qb = qb.eq("clerkOrgId", orgClerkId);
+				if (!scope.isMaster) {
+					qb = qb.eq("clerkOrgId", orgClerkId ?? "");
 				}
 				return qb;
-			})
-			.take(limit);
-
-		// Defense-in-depth: briefingNotes have no pilot/assignedTo so
-		// filterByOrgScope() does not fit. Enforce orgId match inline for
-		// non-master scopes — the index .eq("orgId", scope.orgSlug) above
-		// is the primary isolation; this is the belt-and-suspenders pass.
-		const tenantFiltered = scope.isMaster
-			? results
-			: results.filter((r) => sameOrg(orgRefOfRow(r), orgRefOfScope(scope)));
-
-		// Day 165 — participant visibility, applied WITHIN the tenant set
-		// established above (never overrides tenant isolation). Resolved via
-		// the by_participant_note index inside callerCanRead/
-		// identityMatchesParticipant. Security hardening (same fix as
-		// `get`/`list`): a non-master (org-scoped) caller's client-supplied
-		// `master` argument is IGNORED here too — a client-supplied
-		// `master: true` must never let an org-scoped caller bypass its own
-		// org's participant restriction. Only a verified scope.isMaster
-		// caller (the legacy `callerCanRead` path) honours the `master` arg.
-		const needsVisibilityFilter = scope.isMaster
-			? args.master !== true && args.callerIdentities !== undefined
-			: args.callerIdentities !== undefined;
-		const filtered = needsVisibilityFilter
-			? (
-					await Promise.all(
-						tenantFiltered.map(async (r) => ({
-							row: r,
-							visible: scope.isMaster
-								? await callerCanRead(
-										ctx,
-										r,
-										args.master,
-										args.callerIdentities,
-									)
-								: await identityMatchesParticipant(
-										ctx,
-										r,
-										args.callerIdentities as string[],
-									),
-						})),
-					)
+			});
+		const filtered = await (needsVisibilityFilter
+			? filter(matches, async (r: Doc<"briefingNotes">) =>
+					identityMatchesParticipant(ctx, r, args.callerIdentities as string[]),
 				)
-					.filter((c) => c.visible)
-					.map((c) => c.row)
-			: tenantFiltered;
+			: matches
+		).take(limit);
 
 		// Same rule as `list`: hydrate within a budget, mark what could not be.
 		if (!lite) return await hydrateWithinBudget(ctx.db, filtered);

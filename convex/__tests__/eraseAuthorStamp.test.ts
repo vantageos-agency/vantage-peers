@@ -132,7 +132,8 @@ describe("the author ID is stored from the verified caller", () => {
 	});
 
 	test("memories:storeMemory — another org's agent as the proof is refused and nothing is written", async () => {
-		const before = (await t.run((ctx) => ctx.db.query("memories").collect())).length;
+		const before = (await t.run((ctx) => ctx.db.query("memories").collect()))
+			.length;
 		expect(
 			await code(
 				service().mutation(api.memories.storeMemory, {
@@ -145,7 +146,9 @@ describe("the author ID is stored from the verified caller", () => {
 				} as never),
 			),
 		).not.toBe("SERVED");
-		expect((await t.run((ctx) => ctx.db.query("memories").collect())).length).toBe(before);
+		expect(
+			(await t.run((ctx) => ctx.db.query("memories").collect())).length,
+		).toBe(before);
 	});
 
 	test("episodes:storeEpisode — a seat stores its verified agent ID on the memories row", async () => {
@@ -172,7 +175,9 @@ describe("the author ID is stored from the verified caller", () => {
 			createdBy: ALICE,
 			...seat(A, ALICE),
 		} as never);
-		expect((await rowOf("diary", proven))?.createdById).toBe(agents[`${A}/${ALICE}`]);
+		expect((await rowOf("diary", proven))?.createdById).toBe(
+			agents[`${A}/${ALICE}`],
+		);
 		const unproven = await service().mutation(api.diary.write, {
 			orchestrator: ALICE,
 			date: "2026-11-04",
@@ -229,9 +234,7 @@ describe("a fleet station's proven agent is stored as the author ID", () => {
 			createdBy: "sigma",
 			...extra,
 		} as never)) as string;
-	const writeDiary = async (
-		extra: Record<string, unknown>,
-	): Promise<string> =>
+	const writeDiary = async (extra: Record<string, unknown>): Promise<string> =>
 		(await service().mutation(api.diary.write, {
 			orchestrator: "sigma",
 			date: "2026-11-05",
@@ -324,10 +327,12 @@ describe("a fleet station's proven agent is stored as the author ID", () => {
 		expect((await rowOf("diary", id))?.content).toBe("station entry");
 	});
 
-	test("fleet reads carrying a proof return what they return without one", async () => {
+	test("fleet reads: with a proof both doors return the stored rows; without one listMemories serves them and listEpisodes is refused claimless", async () => {
 		const namespace = "orchestrator/sigma";
-		await storeMemory(proof("sigma"));
-		await storeEpisode(proof("sigma"));
+		const memory = await storeMemory(proof("sigma"));
+		const episode = await storeEpisode(proof("sigma"));
+		const ids = (rows: unknown[]) =>
+			(rows as Array<{ _id: string }>).map((row) => row._id).sort();
 		const list = async (extra: Record<string, unknown>) =>
 			(
 				(await service().query(api.memories.listMemories, {
@@ -340,10 +345,16 @@ describe("a fleet station's proven agent is stored as the author ID", () => {
 				namespace,
 				...extra,
 			} as never)) as unknown[];
-		expect((await list(proof("sigma"))).length).toBe(2);
-		expect(await list(proof("sigma"))).toEqual(await list({}));
-		expect((await episodes(proof("sigma"))).length).toBe(1);
-		expect(await episodes(proof("sigma"))).toEqual(await episodes({}));
+		expect(ids(await list(proof("sigma")))).toEqual([memory, episode].sort());
+		expect(ids(await episodes(proof("sigma")))).toEqual([episode]);
+		expect(ids(await list({}))).toEqual([memory, episode].sort());
+		const refused = await episodes({}).then(
+			() => "SERVED",
+			(error: unknown) => String((error as { data?: unknown }).data),
+		);
+		expect(refused).toContain("RBAC_DENIED");
+		expect(refused).toContain("claimless-service-account");
+		expect(refused).toContain("episodes:listEpisodes");
 	});
 
 	// ERASE BOUNDARY: a station may write into a namespace stamped with a CLIENT
@@ -380,23 +391,44 @@ describe("a fleet station's proven agent is stored as the author ID", () => {
 			}
 		});
 
-		test("diary: an entry the station writes for a client is not erasable by it; its own is", async () => {
+		test("diary: a station cannot write in a client organisation, nor can another client's agent; the client's agent can, and the station erases only its own entry", async () => {
 			const eraseDiary = (rowId: string) =>
 				service().mutation(api.erase.eraseRow, {
 					table: "diary",
 					rowId,
 					...proof("sigma"),
 				} as never);
+			const refusal = async (p: Promise<unknown>) =>
+				await p.then(
+					() => "SERVED",
+					(error: unknown) => String((error as { data?: unknown }).data),
+				);
+			const inA = { orchestrator: ALICE, verifiedOrg: { orgSlug: A } };
+			const before = await count();
+			for (const attempt of [
+				{ ...proof("sigma"), ...inA },
+				{
+					verifiedActor: { agentId: agents[`${B}/${BOB}`], orgSlug: B },
+					createdBy: BOB,
+					...inA,
+				},
+			]) {
+				const text = await refusal(writeDiary(attempt));
+				expect(text).toContain("ORG_MISMATCH");
+				expect(text).toContain("diary:write");
+			}
+			expect(await count()).toEqual(before);
+
 			const client = await writeDiary({
-				...proof("sigma"),
-				orchestrator: ALICE,
-				verifiedOrg: { orgSlug: A },
+				verifiedActor: { agentId: agents[`${A}/${ALICE}`], orgSlug: A },
+				createdBy: ALICE,
+				...inA,
 			});
-			const before = await rowOf("diary", client);
-			expect(before?.clerkOrgId).toBe(testClerkOrgId(A));
-			expect(before?.createdById).toBe(fleet.sigma);
+			const row = await rowOf("diary", client);
+			expect(row?.clerkOrgId).toBe(testClerkOrgId(A));
+			expect(row?.createdById).toBe(agents[`${A}/${ALICE}`]);
 			expect(await code(eraseDiary(client))).toBe("RBAC_DENIED");
-			expect(await rowOf("diary", client)).toEqual(before);
+			expect(await rowOf("diary", client)).toEqual(row);
 
 			const own = await writeDiary(proof("sigma"));
 			expect(await code(eraseDiary(own))).toBe("SERVED");

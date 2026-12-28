@@ -29,6 +29,10 @@
  * Fictitious identifiers only — org-a/org-b, seat-a/seat-b.
  */
 
+import {
+	fleetActorClaim,
+	withActorClaim,
+} from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -85,9 +89,11 @@ function asOrgA(t: ReturnType<typeof createT>) {
 }
 
 function asMaster(t: ReturnType<typeof createT>) {
-	return t.withIdentity({
-		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	return withActorClaim(
+		t.withIdentity({
+			subject: "test-service-account-user-id",
+		} as Parameters<typeof t.withIdentity>[0]),
+	);
 }
 
 describe("diary.write — write-scope enforcement", () => {
@@ -199,6 +205,10 @@ describe("diary.deleteDiary — write-scope enforcement", () => {
 			orchestrator: "seat-b",
 			content: "org-b's entry, to be deleted first",
 		});
+		const author = await fleetActorClaim(t, "seat-b");
+		await t.run((ctx) =>
+			ctx.db.patch(diaryId, { createdById: author.verifiedActor.agentId }),
+		);
 		await asMaster(t).mutation(api.diary.deleteDiary, {
 			diaryId,
 			callerOrchestrator: "seat-b",
@@ -258,6 +268,10 @@ describe("diary.deleteDiary — write-scope enforcement", () => {
 			content: "org-b's entry",
 		});
 
+		const author = await fleetActorClaim(t, "seat-b");
+		await t.run((ctx) =>
+			ctx.db.patch(diaryId, { createdById: author.verifiedActor.agentId }),
+		);
 		const result = await tMaster.mutation(api.diary.deleteDiary, {
 			diaryId,
 			callerOrchestrator: "seat-b",

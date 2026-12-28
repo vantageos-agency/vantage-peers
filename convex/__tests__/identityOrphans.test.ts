@@ -28,6 +28,7 @@
 import { beforeEach, describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { requireVerifiedActorPrincipal } from "../lib/actingPrincipal";
@@ -57,7 +58,7 @@ const STALE_LABEL = "e".repeat(64);
 const OWN_RENAMED = "f".repeat(64);
 
 let t: T;
-const service = () => t.withIdentity({ subject: SERVICE });
+const service = () => withActorClaim(t.withIdentity({ subject: SERVICE }));
 const memberIdentity = (org: string, role = "org:admin") => ({
 	subject: `member-of-${org}`,
 	org_slug: org,

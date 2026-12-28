@@ -1,31 +1,44 @@
-import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import {
 	isFleetStamp,
 	type OrgRef,
+	requireWriterRole,
 	sameOrg,
 	sameTenantStamp,
 } from "@vantageos/cloud-identity";
-import { v, ConvexError } from "convex/values";
 import type { FilterBuilder, NamedTableInfo } from "convex/server";
+import { ConvexError, v } from "convex/values";
 import type { DataModel, Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import { mutation, query } from "./lib/functions";
-import { creatorValidator } from "./schema";
-import { requireResolvedCaller, verifiedActorValidator, withOrgScope, type OrgScope } from "./lib/auth";
-import { seatAgentIdOf } from "./lib/seatNamespace";
-import { memoryAuthorIdOf } from "./lib/memoryTenant";
-import { isFleetSystemCaller } from "./lib/systemCaller";
-import { fleetOperatorRef, fleetWriteClerkOrgId } from "./lib/operatorOrg";
-import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
-import { memberActorOf, resolveHumanActor } from "./lib/humanActor";
-import { requireMemberWriterRole } from "./memberWriterRoles";
-import { listedAgentsOfOrg } from "./lib/rosterIds";
 import { normalizeOrchestratorId } from "./_helpers/normalizeOrchestratorId";
+import {
+	requireForwardedAgentOfOrg,
+	writerTargetOrgId,
+} from "./lib/actingPrincipal";
+import {
+	type OrgScope,
+	requireResolvedCaller,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
+import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
+import { mutation, query } from "./lib/functions";
+import { memberActorOf, resolveHumanActor } from "./lib/humanActor";
+import { relayIdentityRefusal } from "./lib/identityRefusalWire";
+import { rbacDenied } from "./lib/inboxReader";
+import { memoryAuthorIdOf } from "./lib/memoryTenant";
+import { fleetOperatorRef, fleetWriteClerkOrgId } from "./lib/operatorOrg";
+import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
+import { listedAgentsOfOrg } from "./lib/rosterIds";
+import { isFleetSystemCaller } from "./lib/systemCaller";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import {
 	resolveVerifiedOrgMapping,
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { loadMemberWriterRoles } from "./memberWriterRoles";
+import { creatorValidator } from "./schema";
+import { requireAuthenticatedCaller } from "./tasks";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // The diary is read and written by ID scope (module M10b; see
@@ -77,7 +90,12 @@ async function listedAgents(
 	door: string,
 ): Promise<Doc<"agents">[]> {
 	if (scope.orgSlug === null) return [];
-	return await listedAgentsOfOrg(ctx, scope.orgClerkId, scope.allowedAgentIds, door);
+	return await listedAgentsOfOrg(
+		ctx,
+		scope.orgClerkId,
+		scope.allowedAgentIds,
+		door,
+	);
 }
 
 /** Is `name` the label of an agent on the caller's ID roster? The master reaches every orchestrator. */
@@ -151,7 +169,10 @@ async function ownDiaryRow(
 		for await (const row of ctx.db
 			.query("diary")
 			.withIndex("by_org_orchestrator_date_clerk_id", (q) =>
-				q.eq("clerkOrgId", key).eq("orchestrator", orchestrator).eq("date", date),
+				q
+					.eq("clerkOrgId", key)
+					.eq("orchestrator", orchestrator)
+					.eq("date", date),
 			)) {
 			if (tenant.owns(row)) return row;
 			seen += 1;
@@ -257,14 +278,31 @@ export const write = mutation({
 				actForOrgMapping: actingMapping,
 			});
 		}
-		if (!(await orchestratorListed(ctx, tenantScope, args.orchestrator, "diary:write"))) {
+		if (
+			!(await orchestratorListed(
+				ctx,
+				tenantScope,
+				args.orchestrator,
+				"diary:write",
+			))
+		) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller may not write a diary entry for orchestrator "${args.orchestrator}" — ${JSON.stringify({ orgSlug: tenantScope.orgSlug, reason: "orchestrator-not-listed" })}`,
 			);
 		}
 		// A person writes only with a writer role (data: convex/memberWriterRoles.ts);
 		// the master is the transport-verified MCP server and carries no member role.
-		if (!scope.isMaster) await requireMemberWriterRole(ctx, scope, "diary:write");
+		if (!scope.isMaster && scope.serviceTransport !== true) {
+			const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+			relayIdentityRefusal(() =>
+				requireWriterRole({
+					role: scope.orgRole,
+					writerRoles,
+					door: "diary:write",
+					orgSlug: scope.orgSlug,
+				}),
+			);
+		}
 		// The author is the verified caller (below); a member's stamp needs
 		// the org's permanent ID, or the row it wrote could never be read back.
 		// The master is the transport-verified MCP server and passes the author of
@@ -274,20 +312,44 @@ export const write = mutation({
 			scope.isMaster || scope.serviceTransport === true
 				? undefined
 				: memberActorOf(scope);
-		if (ownAuthor !== undefined && args.createdBy !== undefined && args.createdBy !== ownAuthor) {
+		if (
+			ownAuthor !== undefined &&
+			args.createdBy !== undefined &&
+			args.createdBy !== ownAuthor
+		) {
 			throw new ConvexError(
 				`RBAC_DENIED: the author of a diary entry is the verified caller — ${JSON.stringify({ reason: "author-not-caller", door: "diary:write", orgSlug: scope.orgSlug })}`,
 			);
 		}
 		const createdBy = ownAuthor ?? args.createdBy;
-		// The author BY ID: the verified agent (judged by the one agent-proof check), or the
-		// verified person; a label alone is not an identity.
-		// The proof is judged whether or not a label came with it.
-		const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor);
+		// A forwarded agent is bound to the verified organisation this entry is
+		// written in, before anything is written. The proof is judged whether or
+		// not a label came with it.
+		const agent =
+			args.verifiedActor === undefined
+				? undefined
+				: await requireForwardedAgentOfOrg(
+						ctx,
+						args.verifiedActor,
+						// A fleet write without a verified organisation is stamped as
+						// the operator's, so only its agents write it.
+						await writerTargetOrgId(ctx, {
+							verifiedOrgId: tenantScope.orgClerkId,
+							claimOrgSlug: args.verifiedActor.orgSlug,
+							door: "diary:write",
+						}),
+						"diary:write",
+					);
+		// The author BY ID: that agent, or the verified person; a label alone is not
+		// an identity.
 		const createdById =
 			createdBy === undefined
-				? ownAgent
-				: memoryAuthorIdOf(createdBy, ownAgent, ownAuthor === undefined);
+				? agent?.principalId
+				: memoryAuthorIdOf(
+						createdBy,
+						agent?.principalId,
+						ownAuthor === undefined,
+					);
 		if (!tenantScope.isMaster && tenantScope.orgClerkId === undefined) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller's organisation has no permanent org ID to stamp a diary entry with — ${JSON.stringify({ reason: "org-id-missing", door: "diary:write", orgSlug: tenantScope.orgSlug })}`,
@@ -297,7 +359,12 @@ export const write = mutation({
 		const now = Date.now();
 
 		// Check for existing entry
-		const existing = await ownDiaryRow(ctx, tenantScope, args.orchestrator, args.date);
+		const existing = await ownDiaryRow(
+			ctx,
+			tenantScope,
+			args.orchestrator,
+			args.date,
+		);
 
 		if (existing !== null) {
 			// R-52 — the row was selected as the caller's OWN (ownDiaryRow), so this
@@ -325,7 +392,10 @@ export const write = mutation({
 			return existing._id;
 		}
 
-		const fleetClerkOrgId = await fleetWriteClerkOrgId(ctx.db, tenantScope.isMaster);
+		const fleetClerkOrgId = await fleetWriteClerkOrgId(
+			ctx.db,
+			tenantScope.isMaster,
+		);
 		return await ctx.db.insert("diary", {
 			date: args.date,
 			orchestrator: args.orchestrator,
@@ -337,7 +407,14 @@ export const write = mutation({
 			createdAt: now,
 			// R-52 tenant stamp, derived from the verified scope. A master write is
 			// fleet-owned: it carries the operator organisation's permanent ID.
-			...(requireOrgStamp(ORG_ID_COLUMNS, tenantScope.isMaster ? undefined : tenantScope.orgSlug, tenantScope.isMaster || tenantScope.orgSlug === null ? fleetClerkOrgId : tenantScope.orgClerkId, "diary:write")),
+			...requireOrgStamp(
+				ORG_ID_COLUMNS,
+				tenantScope.isMaster ? undefined : tenantScope.orgSlug,
+				tenantScope.isMaster || tenantScope.orgSlug === null
+					? fleetClerkOrgId
+					: tenantScope.orgClerkId,
+				"diary:write",
+			),
 		});
 	},
 });
@@ -382,8 +459,12 @@ export const get = query({
 		//   grep -rn "api\.diary\." --include=*.tsx --include=*.ts \
 		//     app components hooks lib contexts providers  -> 0 hits
 		// The MCP `diary_read` tool reads it one-shot.
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
-		requireResolvedCaller(transportScope, "diary:get", { alsoRefusePreOrg: true });
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
+		requireResolvedCaller(transportScope, "diary:get", {
+			alsoRefusePreOrg: true,
+		});
 		// A service-account bearer's verified org: the read runs under that org's
 		// member scope (its tenant range, its ID roster), never the fleet range.
 		const scope = await resolveVerifiedOrgScope(
@@ -392,7 +473,9 @@ export const get = query({
 			args.verifiedOrg,
 			"diary:get",
 		);
-		if (!(await orchestratorListed(ctx, scope, args.orchestrator, "diary:get"))) {
+		if (
+			!(await orchestratorListed(ctx, scope, args.orchestrator, "diary:get"))
+		) {
 			return null;
 		}
 		return await ownDiaryRow(ctx, scope, args.orchestrator, args.date);
@@ -450,7 +533,7 @@ export const DIARY_LIST_SCAN_CAP = 250;
 
 export const list = query({
 	args: {
-	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
+		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
 		orchestrator: v.optional(creatorValidator),
 		// v2.4.8: filter by auth-derived author (distinct from orchestrator).
 		// Applied by the read, before the take (see `callerFilter`).
@@ -487,7 +570,9 @@ export const list = query({
 		// the signed-in-no-org branch to a typed refused scope (no org, no
 		// roster), answered below with the refusal envelope, never a
 		// throw.
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
 
 		// REFUSAL SHAPE (task k17066vn8kh5v1a8xkgsx0bnxs8fjre5; four callers, see
 		// .claude/rules/refusal-is-distinguishable-from-absence.md):
@@ -516,7 +601,9 @@ export const list = query({
 		}
 
 		if (!scope.isMaster && args.orchestrator !== undefined) {
-			if (!(await orchestratorListed(ctx, scope, args.orchestrator, "diary:list"))) {
+			if (
+				!(await orchestratorListed(ctx, scope, args.orchestrator, "diary:list"))
+			) {
 				return [];
 			}
 		}
@@ -558,7 +645,9 @@ export const list = query({
 				rows = window;
 			} else {
 				const capped = window.length >= DIARY_LIST_SCAN_CAP;
-				const oldest = capped ? window[window.length - 1]._creationTime : undefined;
+				const oldest = capped
+					? window[window.length - 1]._creationTime
+					: undefined;
 				const matched = await ctx.db
 					.query("diary")
 					.withIndex("by_creation_time", (q) => {
@@ -633,6 +722,7 @@ export const deleteDiary = mutation({
 	args: {
 		diaryId: v.id("diary"),
 		callerOrchestrator: v.optional(creatorValidator),
+		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.object({ deleted: v.boolean() }),
 	handler: async (ctx, args) => {
@@ -652,6 +742,22 @@ export const deleteDiary = mutation({
 		// get-then-scope order lets diaryId existence act as an
 		// unauthenticated existence oracle.
 		const scope = await withOrgScope(ctx);
+		// R-54: the service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"diary:deleteDiary",
+		);
+		// The name the call acts under is the verified agent's, never a typed one.
+		if (args.verifiedActor !== undefined) {
+			await requireAuthenticatedCaller(
+				ctx,
+				args.callerOrchestrator,
+				args.verifiedActor,
+			);
+		}
 
 		// Anonymous/no-identity, non-master (isMaster===false, orgSlug===null)
 		// can never pass orchestratorListed for ANY orchestrator —
@@ -682,10 +788,35 @@ export const deleteDiary = mutation({
 			);
 		}
 
+		// With a verified agent, ownership is judged by ID, never by name: the entry
+		// is the fleet's (the operator's stamp, or none) and this agent wrote it. A
+		// row with no author ID names nobody.
+		if (
+			args.verifiedActor !== undefined &&
+			args.callerOrchestrator !== undefined
+		) {
+			const detail = `diary:deleteDiary: caller may not delete diary entry ${args.diaryId}`;
+			if (!isFleetStamp(orgRefOfRow(entry), await fleetOperatorRef(ctx.db))) {
+				throw rbacDenied("diary:deleteDiary", "entry-not-fleet", detail);
+			}
+			if (entry.createdById === undefined) {
+				throw rbacDenied("diary:deleteDiary", "no-author-id", detail);
+			}
+			if (entry.createdById !== args.verifiedActor.agentId) {
+				throw rbacDenied("diary:deleteDiary", "not-author", detail);
+			}
+			await ctx.db.delete(args.diaryId);
+			return { deleted: true };
+		}
+
 		// HUMAN path (task k17d5k5bw741p3681bc0pq76ah8fk4sn): a dashboard org:admin
 		// deletes an entry of its OWN organisation in its own name, whichever agent
 		// wrote it. Destructive: admin only (same decision as messages:deleteMessage).
-		if (args.callerOrchestrator === undefined && !scope.isMaster) {
+		if (
+			args.verifiedActor === undefined &&
+			args.callerOrchestrator === undefined &&
+			!scope.isMaster
+		) {
 			await resolveHumanActor(ctx, scope, {
 				door: "diary:deleteDiary",
 				row: { orgId: entry.orgId },
@@ -698,7 +829,14 @@ export const deleteDiary = mutation({
 			return { deleted: true };
 		}
 
-		if (!(await orchestratorListed(ctx, scope, entry.orchestrator, "diary:deleteDiary"))) {
+		if (
+			!(await orchestratorListed(
+				ctx,
+				scope,
+				entry.orchestrator,
+				"diary:deleteDiary",
+			))
+		) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller may not delete diary entry ${args.diaryId} (orchestrator "${entry.orchestrator}") — ${JSON.stringify({ orgSlug: scope.orgSlug, reason: "orchestrator-not-listed" })}`,
 			);
@@ -706,7 +844,17 @@ export const deleteDiary = mutation({
 
 		// A session typing an owner's name is still a person: it needs a writer role
 		// (a viewer cannot delete by typing a name). The fleet is not a member.
-		if (!scope.isMaster) await requireMemberWriterRole(ctx, scope, "diary:deleteDiary");
+		if (!scope.isMaster && scope.serviceTransport !== true) {
+			const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+			relayIdentityRefusal(() =>
+				requireWriterRole({
+					role: scope.orgRole,
+					writerRoles,
+					door: "diary:deleteDiary",
+					orgSlug: scope.orgSlug,
+				}),
+			);
+		}
 		if (args.callerOrchestrator === undefined) {
 			throw new ConvexError(
 				`RBAC_DENIED: callerOrchestrator is required to delete a diary entry — omitting it is refused, not exempted — ${JSON.stringify({ registration: "diary:deleteDiary", orgSlug: scope.orgSlug, reason: "caller-orchestrator-required" })}`,
@@ -735,6 +883,8 @@ export const listByDateRange = query({
 		from: v.string(),
 		to: v.string(),
 		orchestrator: v.optional(creatorValidator),
+		verifiedActor: v.optional(verifiedActorValidator),
+		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	returns: v.array(
 		v.object({
@@ -760,13 +910,36 @@ export const listByDateRange = query({
 		// `orchestrator` is given, else per row), never another org's.
 		// isolation-contract: no reactive subscriber (0 hits for
 		// `api\.diary\.` in vantage-peers-dashboard app/components/hooks/lib).
-		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
+		// R-54: the service account is admitted on a verified claim only: an
+		// operator-organisation agent, or the organisation it is served as.
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			"diary:listByDateRange",
+		);
+		const scope = await resolveVerifiedOrgScope(
+			ctx,
+			transportScope,
+			args.verifiedOrg,
+			"diary:listByDateRange",
+		);
 		requireResolvedCaller(scope, "diary:listByDateRange", {
 			alsoRefusePreOrg: true,
 		});
 		if (args.orchestrator !== undefined) {
 			const orchestrator = args.orchestrator;
-			if (!(await orchestratorListed(ctx, scope, orchestrator, "diary:listByDateRange"))) {
+			if (
+				!(await orchestratorListed(
+					ctx,
+					scope,
+					orchestrator,
+					"diary:listByDateRange",
+				))
+			) {
 				return [];
 			}
 			if (scope.isMaster) {

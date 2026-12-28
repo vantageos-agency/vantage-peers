@@ -15,6 +15,7 @@
  *   (c) stamped                      its own org only
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { ConvexError } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
@@ -59,7 +60,7 @@ async function world(): Promise<World> {
 
 const asA = (t: T) => t.withIdentity(memberA() as Identity);
 const asB = (t: T) => t.withIdentity(memberB() as Identity);
-const asService = (t: T) => t.withIdentity({ subject: SERVICE });
+const asService = (t: T) => withActorClaim(t.withIdentity({ subject: SERVICE }));
 // B's seat reaches Convex as the service account carrying B's label as the claim.
 const viaBClaim = { verifiedOrg: { orgSlug: SLUG } };
 

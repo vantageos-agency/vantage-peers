@@ -23,9 +23,12 @@
  * narrowing check intact.
  */
 
+import { findAgentId, seedAgents } from "../../tests/lib/agentIdOf";
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { seedOperatorOrg } from "../../tests/lib/seedRosterAgents";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -102,9 +105,9 @@ function asOrgB(t: ReturnType<typeof createT>) {
 }
 
 function asMaster(t: ReturnType<typeof createT>) {
-	return t.withIdentity({
+	return withActorClaim(t.withIdentity({
 		subject: "test-service-account-user-id",
-	} as Parameters<typeof t.withIdentity>[0]);
+	} as Parameters<typeof t.withIdentity>[0]));
 }
 
 async function seedNote(
@@ -216,6 +219,7 @@ describe("briefingNotes.create — write-scope enforcement", () => {
 			content: "c",
 			createdBy: "seat-a",
 			verifiedActor,
+			verifiedOrg: { orgSlug: "org-a" },
 		});
 		const row = await t.run((ctx) => ctx.db.get(noteId));
 		expect(row?.createdBy).toBe("seat-a");
@@ -241,6 +245,27 @@ describe("briefingNotes.create — write-scope enforcement", () => {
 			}),
 		).rejects.toThrow(/ORG_MISMATCH/);
 		expect((await t.run((ctx) => ctx.db.get(noteId)))?.content).toBe("c");
+	});
+
+	test("a client's agent through the service account with no verifiedOrg is refused and writes no note", async () => {
+		const t = createT();
+		await seedOrgAMapping(t);
+		const verifiedActor = await seatAProof(t);
+		// The fleet write it would be is stamped as the operator organisation's.
+		await seedOperatorOrg(t, ["sigma"], "operator-note-org");
+		await expect(
+			asMaster(t).mutation(api.briefingNotes.create, {
+				title: "agent note",
+				topic: "handoff",
+				participants: ["seat-a"],
+				content: "c",
+				createdBy: "seat-a",
+				verifiedActor,
+			}),
+		).rejects.toThrow(/ORG_MISMATCH.*briefingNotes:create/);
+		expect(
+			await t.run((ctx) => ctx.db.query("briefingNotes").collect()),
+		).toHaveLength(0);
 	});
 
 	test("the master/service-account identity creates a note with no orgId (legacy/internal)", async () => {
@@ -547,9 +572,16 @@ describe("briefingNotes.deleteBriefingNote — write-scope enforcement", () => {
 		const noteId = await seedNote(t, "org-b", "seat-b");
 		const tMaster = asMaster(t);
 
+		await seedOrgBMapping(t);
+		await seedAgents(t, [["org-b", "seat-b"]]);
+		const verifiedActor = {
+			agentId: (await findAgentId(t, "org-b", "seat-b")) as Id<"agents">,
+			orgSlug: "org-b",
+		};
 		const result = await tMaster.mutation(api.briefingNotes.deleteBriefingNote, {
 			noteId,
-			callerOrchestrator: "system",
+			callerOrchestrator: "seat-b",
+			verifiedActor,
 		});
 		expect(result.deleted).toBe(true);
 	});

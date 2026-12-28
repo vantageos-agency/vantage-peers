@@ -1,3 +1,5 @@
+import { filter } from "convex-helpers/server/filter";
+import { withinScanCap } from "./lib/scanCap";
 import { clerkOrgIdForSlug, ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
@@ -9,7 +11,11 @@ import {
 	type QueryCtx,
 } from "./_generated/server";
 import { mappingIsProven } from "./githubOwnerBinding";
-import { requireResolvedCaller, withOrgScope } from "./lib/auth";
+import {
+	requireResolvedCaller,
+	verifiedActorValidator,
+	withOrgScope,
+} from "./lib/auth";
 import { appendCommit, normaliseCommitSha } from "./lib/commitSha";
 import { requireFleetDoor, scopeWithFleetStanding } from "./lib/fleetStanding";
 import { mutation, query } from "./lib/functions";
@@ -18,6 +24,7 @@ import {
 	resolveVerifiedOrgScope,
 	verifiedOrgValidator,
 } from "./lib/verifiedOrg";
+import { requireClaimedCaller } from "./lib/taskDoorClaim";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Auth — fleet-internal surface, no per-org owner field
@@ -421,13 +428,6 @@ export const getByRepoNumber = query({
 // listByProject — list issues by project with optional status filter
 // ─────────────────────────────────────────────────────────────────────────────
 
-// PR #635 wide-scan-cap pattern (see convex/tasks.ts TASK_LIST_SCAN_CAP,
-// convex/profiles.ts PROFILES_LIST_SCAN_CAP, lot 1 mission k574p02m). When
-// paginating via `createdBefore`, the post-take filter only finds rows
-// older than the cursor if the FETCH is wide enough to include them —
-// mission k574p02m DEFECT 2, lot 2.
-export const ISSUES_LIST_BY_PROJECT_SCAN_CAP = 2000;
-
 export const listByProject = query({
 	args: {
 		fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
@@ -475,43 +475,32 @@ export const listByProject = query({
 			operatorHumanMayRead: true,
 		});
 		const limit = args.limit ?? 50;
-		const needsWideScan = args.createdBefore !== undefined;
-		const fetchCap = needsWideScan
-			? ISSUES_LIST_BY_PROJECT_SCAN_CAP + 1
-			: limit;
-		// Both caller filters are applied INSIDE the index range (by_project_status
-		// when a status is named): narrowing the project's newest rows in memory
-		// after the take answered a short page with no cursor while older matching
-		// rows existed.
+		// Every caller filter is a part of the index range (by_project_status when
+		// a status is named), the cursor anchor included.
 		const status = args.status;
-		const before = args.createdBefore;
-		let results =
+		const before = args.createdBefore ?? Number.MAX_VALUE;
+		const source =
 			status !== undefined
-				? await ctx.db
+				? ctx.db
 						.query("issues")
 						.withIndex("by_project_status", (q) =>
-							q.eq("project", args.project).eq("status", status),
+							q
+								.eq("project", args.project)
+								.eq("status", status)
+								.lt("_creationTime", before),
 						)
-						.order("desc")
-						.take(fetchCap)
-				: await ctx.db
+				: ctx.db
 						.query("issues")
-						.withIndex("by_project", (q) => q.eq("project", args.project))
-						.order("desc")
-						.take(fetchCap);
-
-		if (before !== undefined) {
-			results = results.filter((r) => r._creationTime < before);
-		}
-		return results.slice(0, limit);
+						.withIndex("by_project", (q) =>
+							q.eq("project", args.project).lt("_creationTime", before),
+						);
+		return await source.order("desc").take(limit);
 	},
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // listByOrchestrator — list issues by assignedOrchestrator with optional status
 // ─────────────────────────────────────────────────────────────────────────────
-
-export const ISSUES_LIST_BY_ORCHESTRATOR_SCAN_CAP = 2000;
 
 export const listByOrchestrator = query({
 	args: {
@@ -560,44 +549,45 @@ export const listByOrchestrator = query({
 			operatorHumanMayRead: true,
 		});
 		const limit = args.limit ?? 50;
-		const needsWideScan = args.createdBefore !== undefined;
-		const fetchCap = needsWideScan
-			? ISSUES_LIST_BY_ORCHESTRATOR_SCAN_CAP + 1
-			: limit;
-		let rows: Doc<"issues">[];
-		if (args.status !== undefined) {
-			const statusFilter = args.status;
-			rows = await ctx.db
+		const before = args.createdBefore;
+		const status = args.status;
+		if (status !== undefined) {
+			return await ctx.db
 				.query("issues")
 				.withIndex("by_assigned", (q) =>
 					q
 						.eq("assignedOrchestrator", args.assignedOrchestrator)
-						.eq("status", statusFilter),
+						.eq("status", status)
+						.lt("_creationTime", before ?? Number.MAX_VALUE),
 				)
 				.order("desc")
-				.take(fetchCap);
-		} else {
-			rows = await ctx.db
-				.query("issues")
-				.withIndex("by_assigned", (q) =>
-					q.eq("assignedOrchestrator", args.assignedOrchestrator),
-				)
-				.order("desc")
-				.take(fetchCap);
+				.take(limit);
 		}
-		if (args.createdBefore !== undefined) {
-			const before = args.createdBefore;
-			rows = rows.filter((r) => r._creationTime < before);
-		}
-		return rows.slice(0, limit);
+		// With no status the index orders by status first, so the anchor cannot be
+		// a range of it: it is applied by the read, ahead of the take.
+		const source = ctx.db
+			.query("issues")
+			.withIndex("by_assigned", (q) =>
+				q.eq("assignedOrchestrator", args.assignedOrchestrator),
+			)
+			.order("desc");
+		const older =
+			before === undefined
+				? source
+				: filter(
+						source,
+						withinScanCap(
+							"issues:listByOrchestrator",
+							(r) => r._creationTime < before,
+						),
+					);
+		return await older.take(limit);
 	},
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
 // listByStatus — list all issues matching a given status (no orchestrator filter)
 // ─────────────────────────────────────────────────────────────────────────────
-
-export const ISSUES_LIST_BY_STATUS_SCAN_CAP = 2000;
 
 export const listByStatus = query({
 	args: {
@@ -662,18 +652,14 @@ export const listByStatus = query({
 		});
 
 		const limit = args.limit ?? 50;
-		const needsWideScan = args.createdBefore !== undefined;
-		const fetchCap = needsWideScan ? ISSUES_LIST_BY_STATUS_SCAN_CAP + 1 : limit;
-		let rows: Doc<"issues">[] = await ctx.db
+		const before = args.createdBefore ?? Number.MAX_VALUE;
+		return await ctx.db
 			.query("issues")
-			.withIndex("by_status", (q) => q.eq("status", args.status))
+			.withIndex("by_status", (q) =>
+				q.eq("status", args.status).lt("_creationTime", before),
+			)
 			.order("desc")
-			.take(fetchCap);
-		if (args.createdBefore !== undefined) {
-			const before = args.createdBefore;
-			rows = rows.filter((r) => r._creationTime < before);
-		}
-		return rows.slice(0, limit);
+			.take(limit);
 	},
 });
 
@@ -976,7 +962,10 @@ export const listExternalOpenForMonitor = internalQuery({
 });
 
 export const listExternalOpen = query({
-	args: externalOpenArgs,
+	args: {
+		...externalOpenArgs,
+		verifiedActor: v.optional(verifiedActorValidator),
+	},
 	// returns-projection: external-PR tracking dashboard summary row — full issue fetched via issues.get when a row is opened
 	returns: externalOpenReturns,
 	handler: async (ctx, args) => {
@@ -1008,6 +997,14 @@ export const listExternalOpen = query({
 		// signed-in-but-not-yet-onboarded caller's throw to crash, and that caller
 		// must not be handed a fabricated absence either.
 		const scope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		// R-54: fleet-only. The service account is admitted only as a verified
+		// operator-organisation agent; a claimless call is refused.
+		await requireClaimedCaller(
+			ctx,
+			scope,
+			{ verifiedActor: args.verifiedActor },
+			"issues:listExternalOpen",
+		);
 		const fleet = await requireFleetDoor(
 			ctx,
 			scope,

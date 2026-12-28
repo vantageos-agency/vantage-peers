@@ -12,6 +12,7 @@
  * write treats "*" as naming nobody, so it is never an assignable name).
  */
 
+import { withActorClaim } from "../../tests/lib/withFleetClaim";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
@@ -130,7 +131,7 @@ describe("getMyOrgRoster answers the operator admin with the roster the write en
 		vi.stubEnv("CLERK_SERVICE_ACCOUNT_USER_ID", SA);
 		const t = createT();
 		await seed(t);
-		expect(await as(t, { subject: SA }).query(api.orgRoster.getMyOrgRoster, {})).toEqual(["*"]);
+		expect(await withActorClaim(as(t, { subject: SA })).query(api.orgRoster.getMyOrgRoster, {})).toEqual(["*"]);
 	});
 
 	test("anonymous -> same refusal shape as before (no identity is never a roster)", async () => {
