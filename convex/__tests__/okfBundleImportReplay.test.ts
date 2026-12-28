@@ -161,6 +161,7 @@ describe("R-18 import replay idempotence", () => {
 		const contentHash = hash(`${title}\n${content}`);
 
 		const first = await t.mutation(internal.okfBundle._insertImportedBriefing, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: ns,
 			title,
 			topic: "replay",
@@ -173,6 +174,7 @@ describe("R-18 import replay idempotence", () => {
 		const second = await t.mutation(
 			internal.okfBundle._insertImportedBriefing,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: ns,
 				title,
 				topic: "replay",
@@ -204,6 +206,7 @@ describe("R-18 import replay idempotence", () => {
 		const contentHash = hash(`${title}\n${description}`);
 
 		const first = await t.mutation(internal.okfBundle._insertImportedTask, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			project: "p",
 			namespace: ns,
 			title,
@@ -216,6 +219,7 @@ describe("R-18 import replay idempotence", () => {
 			now: NOW,
 		});
 		const second = await t.mutation(internal.okfBundle._insertImportedTask, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			project: "p",
 			namespace: ns,
 			title,
@@ -254,6 +258,7 @@ describe("R-18 idempotency key is tenant-scoped — cross-tenant deny", () => {
 		const contentHash = hash(`${title}\n${description}`);
 
 		const idA = await t.mutation(internal.okfBundle._insertImportedTask, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			project: "p",
 			namespace: "team/tenant-a",
 			title,
@@ -266,6 +271,7 @@ describe("R-18 idempotency key is tenant-scoped — cross-tenant deny", () => {
 			now: NOW,
 		});
 		const idB = await t.mutation(internal.okfBundle._insertImportedTask, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			project: "p",
 			namespace: "team/tenant-b",
 			title,

@@ -71,6 +71,7 @@ describe("kbMutations.markDocSoftDeleted", () => {
 		});
 
 		const marked = await t.mutation(internal.kbMutations.markDocSoftDeleted, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: "team/org-x/doc-1",
 		});
 		expect(marked).toBeGreaterThan(0);

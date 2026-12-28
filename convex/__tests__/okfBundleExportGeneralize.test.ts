@@ -84,7 +84,7 @@ describe("B3 — assertCanExportNamespace generalized (mission k5779qbxh)", () =
 		const ctx = ctxWithIdentity({ organizationSlug: "abc-123" });
 		await expect(
 			assertCanExportNamespace(ctx, "team/abc-123"),
-		).resolves.toBeUndefined();
+		).resolves.toBeDefined();
 	});
 
 	test("denies team/<orgSlug> when caller org slug does not match the tail (cross-tenant)", async () => {
@@ -102,7 +102,7 @@ describe("B3 — assertCanExportNamespace generalized (mission k5779qbxh)", () =
 		const ctx = ctxWithIdentity({ subject: "svc" }, { master: true });
 		await expect(
 			assertCanExportNamespace(ctx, "project/elpi-corp"),
-		).resolves.toBeUndefined();
+		).resolves.toBeDefined();
 	});
 
 	test("INVERTED (encoded the leak): an ordinary identity with org elpi-corp is NOT the fleet master and is refused the master namespace", async () => {
@@ -137,7 +137,7 @@ describe("B3 — assertCanExportNamespace generalized (mission k5779qbxh)", () =
 		const ctx = ctxWithIdentity({ organizationSlug: "team-zen" });
 		await expect(
 			assertCanExportNamespace(ctx, "team/team-zen"),
-		).resolves.toBeUndefined();
+		).resolves.toBeDefined();
 		await expect(
 			assertCanExportNamespace(ctx, "team/other"),
 		).rejects.toThrow(/RBAC_DENIED/);
@@ -168,7 +168,7 @@ describe("B3 — assertCanExportNamespace generalized (mission k5779qbxh)", () =
 		const ctx = ctxWithIdentity({ org_slug: "team-zen" });
 		await expect(
 			assertCanExportNamespace(ctx, "team/team-zen"),
-		).resolves.toBeUndefined();
+		).resolves.toBeDefined();
 		await expect(
 			assertCanExportNamespace(ctx, "team/other"),
 		).rejects.toThrow(/RBAC_DENIED/);
@@ -188,7 +188,7 @@ describe("B3 — assertCanExportNamespace generalized (mission k5779qbxh)", () =
 				ctxWithIdentity({ tokenIdentifier: "system:cron" }, { master: true }),
 				"project/elpi-corp",
 			),
-		).resolves.toBeUndefined();
+		).resolves.toBeDefined();
 		await expect(
 			assertCanExportNamespace(ctx, "team/anyone"),
 		).rejects.toThrow(/RBAC_DENIED/);
@@ -213,14 +213,14 @@ describe("B3 — assertCanExportNamespace generalized (mission k5779qbxh)", () =
 			const ctx = ctxWithIdentity({ organizationSlug: "acme" });
 			await expect(
 				assertCanExportNamespace(ctx, "team/acme"),
-			).resolves.toBeUndefined();
+			).resolves.toBeDefined();
 		});
 
 		test("ALLOW pole: an identity carrying only org_slug (snake_case) matching the namespace tail exports its own namespace", async () => {
 			const ctx = ctxWithIdentity({ org_slug: "acme" });
 			await expect(
 				assertCanExportNamespace(ctx, "team/acme"),
-			).resolves.toBeUndefined();
+			).resolves.toBeDefined();
 		});
 
 		// DENY / precedence pole. On the OLD id-first code, an identity

@@ -42,7 +42,7 @@
 
 import { requireProject } from "./lib/taskProject";
 import { v } from "convex/values";
-import type { DatabaseReader } from "./_generated/server";
+import type { DatabaseReader, QueryCtx } from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { findOperatorOrg } from "./lib/operatorOrg";
 import {
@@ -63,7 +63,14 @@ import {
 	ORG_ID_COLUMNS,
 	requireOrgStamp,
 } from "./lib/orgClerkId";
-import { stampOfNamespace, teamLabelOfNamespace } from "./lib/memoryTenant";
+import {
+	memoryVisibleToScope,
+	operatorReadsRowWithoutOrg,
+	type RowReader,
+	rowReaderValidator,
+	stampOfNamespace,
+	teamLabelOfNamespace,
+} from "./lib/memoryTenant";
 import { sha256Hex } from "./briefingNoteBodies";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -228,10 +235,26 @@ const PAGINATION_OPTS_VALIDATOR = v.object({
 	cursor: v.union(v.string(), v.null()),
 });
 
+/**
+ * The row rule of a bundle (export, and the import's duplicate check), one for
+ * memories, briefing notes and tasks: a row is the reader's when it carries the
+ * reader's organisation ID (memoryVisibleToScope). The fleet reads every row; a
+ * reader with no ID reads no row; the operator organisation also reads the rows
+ * with no organisation ID.
+ */
+async function rowRuleOfReader(
+	ctx: QueryCtx,
+	reader: RowReader,
+): Promise<(row: { clerkOrgId?: string }) => boolean> {
+	const operatorRead = await operatorReadsRowWithoutOrg(ctx.db, reader);
+	return (row) => memoryVisibleToScope(reader, row) || operatorRead(row);
+}
+
 export const _fetchMemoriesForBundle = internalQuery({
 	args: {
 		namespace: v.string(),
 		sinceMs: v.optional(v.number()),
+		reader: rowReaderValidator,
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	handler: async (ctx, args) => {
@@ -245,7 +268,10 @@ export const _fetchMemoriesForBundle = internalQuery({
 		// Defense-in-depth: re-assert namespace match (the by_namespace index
 		// already guarantees it, but we mirror the briefing/task guard for
 		// uniformity and to catch any future index-config regression).
-		const scoped = result.page.filter((r) => r.namespace === args.namespace);
+		const mayRead = await rowRuleOfReader(ctx, args.reader);
+		const scoped = result.page.filter(
+			(r) => r.namespace === args.namespace && mayRead(r),
+		);
 		const filtered =
 			since === undefined
 				? scoped
@@ -264,6 +290,7 @@ export const _fetchBriefingNotesForBundle = internalQuery({
 	args: {
 		namespace: v.string(),
 		sinceMs: v.optional(v.number()),
+		reader: rowReaderValidator,
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	handler: async (ctx, args) => {
@@ -283,8 +310,11 @@ export const _fetchBriefingNotesForBundle = internalQuery({
 					.paginate(o),
 		);
 		const since = args.sinceMs;
-		const scoped = result.page.filter((r) =>
-			matchesNamespaceScope(r, args.namespace, op),
+		const mayRead = await rowRuleOfReader(ctx, args.reader);
+		const scoped = result.page.filter(
+			(r) =>
+				matchesNamespaceScope(r, args.namespace, op) &&
+				mayRead(r),
 		);
 		const filtered =
 			since === undefined
@@ -312,6 +342,7 @@ export const _fetchTasksForBundle = internalQuery({
 	args: {
 		namespace: v.string(),
 		sinceMs: v.optional(v.number()),
+		reader: rowReaderValidator,
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	handler: async (ctx, args) => {
@@ -327,8 +358,11 @@ export const _fetchTasksForBundle = internalQuery({
 					.paginate(o),
 		);
 		const since = args.sinceMs;
-		const scoped = result.page.filter((r) =>
-			matchesNamespaceScope(r, args.namespace, op),
+		const mayRead = await rowRuleOfReader(ctx, args.reader);
+		const scoped = result.page.filter(
+			(r) =>
+				matchesNamespaceScope(r, args.namespace, op) &&
+				mayRead(r),
 		);
 		const filtered =
 			since === undefined
@@ -562,10 +596,12 @@ export const _findMemoryByContent = internalQuery({
 	args: {
 		namespace: v.string(),
 		content: v.string(),
+		reader: rowReaderValidator,
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	returns: DEDUP_RESULT_VALIDATOR,
-	handler: async (ctx, { namespace, content, paginationOpts }) => {
+	handler: async (ctx, { namespace, content, reader, paginationOpts }) => {
+		const mayRead = await rowRuleOfReader(ctx, reader);
 		const result = await ctx.db
 			.query("memories")
 			.withIndex("by_namespace", (q) =>
@@ -573,7 +609,7 @@ export const _findMemoryByContent = internalQuery({
 			)
 			.paginate(paginationOpts);
 		const hit = result.page.find(
-			(r) => r.namespace === namespace && r.content === content,
+			(r) => r.namespace === namespace && r.content === content && mayRead(r),
 		);
 		return {
 			id: hit ? hit._id : null,
@@ -588,10 +624,14 @@ export const _findBriefingByTitleAndContent = internalQuery({
 		namespace: v.string(),
 		title: v.string(),
 		content: v.string(),
+		reader: rowReaderValidator,
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	returns: DEDUP_RESULT_VALIDATOR,
-	handler: async (ctx, { namespace, title, content, paginationOpts }) => {
+	handler: async (
+		ctx,
+		{ namespace, title, content, reader, paginationOpts },
+	) => {
 		// Follow-up to #1134 (task k175emjxz6d1pdb5qjv824m9sd8bs6fj): the
 		// original bare `.withIndex("by_topic")` scan had no tenant dimension at
 		// all, so an import from tenant A could dedup-match a row owned by
@@ -613,10 +653,12 @@ export const _findBriefingByTitleAndContent = internalQuery({
 		);
 		// An offloaded note's `content` is a preview, so it is compared by the sha256
 		// of its whole body (`bodyRef.sha256`), computed over the incoming content once.
+		const mayRead = await rowRuleOfReader(ctx, reader);
 		let contentSha: string | undefined;
 		let hit: (typeof result.page)[number] | undefined;
 		for (const r of result.page) {
 			if (!matchesNamespaceScope(r, namespace, op) || r.title !== title) continue;
+			if (!mayRead(r)) continue;
 			if (r.bodyRef === undefined) {
 				if (r.content !== content) continue;
 			} else {
@@ -639,10 +681,15 @@ export const _findTaskByTitleAndDescription = internalQuery({
 		namespace: v.string(),
 		title: v.string(),
 		description: v.string(),
+		reader: rowReaderValidator,
 		paginationOpts: PAGINATION_OPTS_VALIDATOR,
 	},
 	returns: DEDUP_RESULT_VALIDATOR,
-	handler: async (ctx, { namespace, title, description, paginationOpts }) => {
+	handler: async (
+		ctx,
+		{ namespace, title, description, reader, paginationOpts },
+	) => {
+		const mayRead = await rowRuleOfReader(ctx, reader);
 		// Same cross-tenant fix as `_findBriefingByTitleAndContent` above —
 		// see that comment for the full rationale.
 		const op = await fleetOperatorSlug(ctx.db, namespace);
@@ -660,7 +707,8 @@ export const _findTaskByTitleAndDescription = internalQuery({
 			(r) =>
 				matchesNamespaceScope(r, namespace, op) &&
 				r.title === title &&
-				(r.description ?? "") === description,
+				(r.description ?? "") === description &&
+				mayRead(r),
 		);
 		return {
 			id: hit ? hit._id : null,
@@ -687,24 +735,27 @@ export const _insertImportedMemory = internalMutation({
 	},
 	returns: v.id("memories"),
 	handler: async (ctx, args) => {
+		// M10a: a team row carries its org's permanent ID, or no client org could
+		// ever read it back (convex/lib/memoryTenant.ts).
+		const clerkOrgId = await stampOfNamespace(ctx, args.namespace);
 		const existing = await ctx.db
 			.query("memories")
-			// Scope the dedup to the LIVE row (isLatest:true). The by_namespace_contentHash
-			// index carries isLatest because soft_delete_memory, the TTL cron, and the
-			// `updates` relation all flip a memory to isLatest:false WITHOUT deleting it —
-			// without this column a re-import would match a DEAD row, insert nothing, and
-			// falsely report success, leaving the memory unrestored (Eta REVISE #1253).
+			// Scope the dedup to the LIVE row (isLatest:true). The index carries
+			// isLatest because soft_delete_memory, the TTL cron, and the `updates`
+			// relation all flip a memory to isLatest:false WITHOUT deleting it —
+			// without this column a re-import would match a DEAD row, insert
+			// nothing, and falsely report success (Eta REVISE #1253). It carries
+			// the organisation ID because only a row stamped like the one this
+			// import writes answers for it.
 			.withIndex("by_namespace_contentHash", (q) =>
 				q
 					.eq("namespace", args.namespace)
 					.eq("isLatest", true)
-					.eq("contentHash", args.contentHash),
+					.eq("contentHash", args.contentHash)
+					.eq("clerkOrgId", clerkOrgId),
 			)
 			.unique();
 		if (existing !== null) return existing._id;
-		// M10a: a team row carries its org's permanent ID, or no client org could
-		// ever read it back (convex/lib/memoryTenant.ts).
-		const clerkOrgId = await stampOfNamespace(ctx, args.namespace);
 		// A `team/<x>` row of a known organisation with no ID could not be read back.
 		const label = teamLabelOfNamespace(args.namespace);
 		if (
@@ -749,6 +800,7 @@ export const _insertImportedBriefing = internalMutation({
 		// as `_insertImportedMemory`. Keyed on (orgId, contentHash) because
 		// briefingNotes scope by orgId, mirroring `_findBriefingByTitleAndContent`.
 		contentHash: v.string(),
+		reader: rowReaderValidator,
 		now: v.number(),
 	},
 	returns: v.id("briefingNotes"),
@@ -763,14 +815,15 @@ export const _insertImportedBriefing = internalMutation({
 		// dedup lookup also finds the operator-stamped copy the backfill wrote.
 		const orgId = expectedOrgIdForNamespace(args.namespace);
 		const op = await fleetOperatorSlug(ctx.db, args.namespace);
+		const mayRead = await rowRuleOfReader(ctx, args.reader);
 		for (const scope of op === undefined ? [orgId] : [orgId, op]) {
-			const existing = await ctx.db
+			for await (const row of ctx.db
 				.query("briefingNotes")
 				.withIndex("by_orgId_contentHash", (q) =>
 					q.eq("orgId", scope).eq("contentHash", args.contentHash),
-				)
-				.first();
-			if (existing !== null) return existing._id;
+				)) {
+				if (mayRead(row)) return row._id;
+			}
 		}
 		// The segment is an organisation's ID, its slug, or names none.
 		const byId =
@@ -831,6 +884,7 @@ export const _insertImportedTask = internalMutation({
 		// same TOCTOU fix. Keyed on (orgId, contentHash), mirroring
 		// `_findTaskByTitleAndDescription`.
 		contentHash: v.string(),
+		reader: rowReaderValidator,
 		now: v.number(),
 	},
 	returns: v.id("tasks"),
@@ -840,14 +894,15 @@ export const _insertImportedTask = internalMutation({
 		// yields undefined for the master); dedup also sees the operator stamp.
 		const orgId = expectedOrgIdForNamespace(args.namespace);
 		const op = await fleetOperatorSlug(ctx.db, args.namespace);
+		const mayRead = await rowRuleOfReader(ctx, args.reader);
 		for (const scope of op === undefined ? [orgId] : [orgId, op]) {
-			const existing = await ctx.db
+			for await (const row of ctx.db
 				.query("tasks")
 				.withIndex("by_orgId_contentHash", (q) =>
 					q.eq("orgId", scope).eq("contentHash", args.contentHash),
-				)
-				.first();
-			if (existing !== null) return existing._id;
+				)) {
+				if (mayRead(row)) return row._id;
+			}
 		}
 		// Before the write (a replay that dedups above inserts nothing): an import
 		// door that cannot name the project refuses, with the same code every task

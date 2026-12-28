@@ -12,11 +12,11 @@
  * "client". An existing slug keeps the requireOrgAdmin path (admin of THAT org).
  */
 
-import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
 import schema from "../schema";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -277,9 +277,11 @@ describe("pre-existing paths unchanged", () => {
 		process.env.BEARER_SECRET_MASTER = "operator-create-master";
 		try {
 			const t = createT();
-			const r = await t.withIdentity(FLEET_MASTER).mutation(api.oauth.provisionOrganizationAsService, {
-				...args("client-master"),
-			});
+			const r = await t
+				.withIdentity(FLEET_MASTER)
+				.mutation(api.oauth.provisionOrganizationAsService, {
+					...args("client-master"),
+				});
 			expect(r.replay).toBe(false);
 			const m = await t.run(async (ctx) => ctx.db.get(r.mappingId));
 			expect(m?.orgKind).toBeUndefined();
@@ -350,5 +352,200 @@ describe("oauth:canCreateOrganization -- same predicate as the mutation", () => 
 			accepted = false;
 		}
 		expect(asked.allowed).toBe(accepted);
+	});
+});
+
+// `organizationRequestId` names the organisation request a set-up serves: the
+// same mutation records the organisation's permanent ID on that request.
+describe("provisionOrganization for an organisation request", () => {
+	const provision = api.oauth.provisionOrganization;
+
+	async function world(
+		status: "pending" | "approved" | "refused" = "pending",
+		recorded?: string,
+	) {
+		const t = createT();
+		await seedOrg(t, "operator-org", "operator", ["op-seat"]);
+		const requestId = await t.run(async (ctx) =>
+			ctx.db.insert("organization_requests", {
+				requesterSubject: "user_newcomer",
+				requestedName: "Acme",
+				status,
+				createdAt: 1,
+				expiresAt: Number.MAX_SAFE_INTEGER,
+				...(recorded ? { clerkOrgId: recorded } : {}),
+			}),
+		);
+		return { t, requestId };
+	}
+
+	const admin = (t: T) => as(t, "operator-org", "org:admin", "user_op_1");
+	const row = (t: T) =>
+		t.run(async (ctx) => ctx.db.query("organization_requests").unique());
+	const written = (t: T) =>
+		t.run(async (ctx) => ({
+			mappings: (await ctx.db.query("client_org_mapping").collect()).length,
+			agents: (await ctx.db.query("agents").collect()).length,
+			profiles: (await ctx.db.query("oauth_scope_profiles").collect()).length,
+			clients: (await ctx.db.query("oauth_clients").collect()).length,
+			access: (await ctx.db.query("oauth_access_tokens").collect()).length,
+			refresh: (await ctx.db.query("oauth_refresh_tokens").collect()).length,
+		}));
+
+	test("SERVED: the ID is recorded on the pending request", async () => {
+		const { t, requestId } = await world();
+		const r = await admin(t).mutation(provision, {
+			...args("client-acme"),
+			organizationRequestId: requestId,
+		});
+		expect(r.replay).toBe(false);
+		expect(await row(t)).toMatchObject({
+			status: "pending",
+			clerkOrgId: testClerkOrgId("client-acme"),
+		});
+	});
+
+	test("without the argument, no request row is touched", async () => {
+		const { t } = await world();
+		const before = await row(t);
+		await admin(t).mutation(provision, args("client-acme"));
+		expect(await row(t)).toEqual(before);
+	});
+
+	test.each([
+		"approved",
+		"refused",
+	] as const)("REFUSED a %s request: nothing is provisioned", async (status) => {
+		const { t, requestId } = await world(status);
+		const before = await written(t);
+		const call = admin(t).mutation(provision, {
+			...args("client-acme"),
+			organizationRequestId: requestId,
+		});
+		await expect(call).rejects.toThrow(/INVALID_TRANSITION/);
+		await expect(call).rejects.toThrow(/"reason":"already-decided"/);
+		expect(await written(t)).toEqual(before);
+		expect((await row(t))?.clerkOrgId).toBeUndefined();
+	});
+
+	test("REFUSED a request that does not exist: nothing is provisioned", async () => {
+		const { t, requestId } = await world();
+		await t.run(async (ctx) => ctx.db.delete(requestId));
+		const before = await written(t);
+		const call = admin(t).mutation(provision, {
+			...args("client-acme"),
+			organizationRequestId: requestId,
+		});
+		await expect(call).rejects.toThrow(/INVALID_TARGET/);
+		await expect(call).rejects.toThrow(/"reason":"request-not-found"/);
+		expect(await written(t)).toEqual(before);
+	});
+
+	test("SERVED: a request already carrying the same ID", async () => {
+		const { t, requestId } = await world(
+			"pending",
+			testClerkOrgId("client-acme"),
+		);
+		await admin(t).mutation(provision, {
+			...args("client-acme"),
+			organizationRequestId: requestId,
+		});
+		expect((await row(t))?.clerkOrgId).toBe(testClerkOrgId("client-acme"));
+	});
+
+	test("SERVED: a replay of an existing organisation with the same ID", async () => {
+		const { t, requestId } = await world(
+			"pending",
+			testClerkOrgId("operator-org"),
+		);
+		const r = await admin(t).mutation(provision, {
+			...args("operator-org", ["op-seat"]),
+			organizationRequestId: requestId,
+		});
+		expect(r.replay).toBe(true);
+		expect((await row(t))?.clerkOrgId).toBe(testClerkOrgId("operator-org"));
+	});
+
+	test("REFUSED a request carrying a different ID: nothing is provisioned", async () => {
+		const { t, requestId } = await world("pending", testClerkOrgId("other"));
+		const before = await written(t);
+		const call = admin(t).mutation(provision, {
+			...args("client-acme"),
+			organizationRequestId: requestId,
+		});
+		await expect(call).rejects.toThrow(/INVALID_TRANSITION/);
+		await expect(call).rejects.toThrow(/"reason":"organisation-id-conflict"/);
+		expect(await written(t)).toEqual(before);
+		expect((await row(t))?.clerkOrgId).toBe(testClerkOrgId("other"));
+	});
+
+	test("a set-up that fails records nothing on the request", async () => {
+		const { t, requestId } = await world();
+		await expect(
+			admin(t).mutation(provision, {
+				...args("client-acme", ["master"]),
+				organizationRequestId: requestId,
+			}),
+		).rejects.toThrow(/reserved orchestrator name/);
+		expect((await row(t))?.clerkOrgId).toBeUndefined();
+	});
+
+	const refused: Array<
+		[string, (t: T) => Pick<T, "mutation">, string, { callerToken?: string }]
+	> = [
+		[
+			"admin of a client organisation replaying its own",
+			(t) => as(t, "client-a", "org:admin"),
+			"standing-not-allowed",
+			{},
+		],
+		[
+			"operator member who is not admin",
+			(t) => as(t, "operator-org", "org:member"),
+			"role-not-admin",
+			{},
+		],
+		["anonymous", (t) => t, "no-verified-subject", {}],
+		[
+			"fleet service account on the callerToken path",
+			(t) => t.withIdentity(FLEET_MASTER),
+			"no-verified-organisation",
+			{ callerToken: "unused" },
+		],
+	];
+
+	test.each(
+		refused,
+	)("REFUSED %s: the request row is unchanged", async (_who, mk, reason, extra) => {
+		const { t, requestId } = await world();
+		await seedOrg(t, "client-a", "client", ["acme-lead"]);
+		// The fixture writes the service account's rows before its first call;
+		// they are written here so the counts below see the door's writes only.
+		await t.withIdentity(FLEET_MASTER).run(async () => {});
+		const before = await row(t);
+		const counts = await written(t);
+		await denied(
+			mk(t).mutation(provision, {
+				...args("client-a", ["acme-lead"]),
+				...extra,
+				organizationRequestId: requestId,
+			}),
+			reason,
+		);
+		expect(await row(t)).toEqual(before);
+		expect(await written(t)).toEqual(counts);
+	});
+
+	test("the service account's own door takes no request ID", async () => {
+		const { t, requestId } = await world();
+		await expect(
+			t
+				.withIdentity(FLEET_MASTER)
+				.mutation(api.oauth.provisionOrganizationAsService, {
+					...args("client-acme"),
+					organizationRequestId: requestId,
+				} as unknown as ReturnType<typeof args>),
+		).rejects.toThrow(/organizationRequestId/);
+		expect((await row(t))?.clerkOrgId).toBeUndefined();
 	});
 });

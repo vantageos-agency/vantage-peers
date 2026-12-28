@@ -357,6 +357,7 @@ describe("reads of an offloaded note", () => {
 				isDone: boolean;
 				continueCursor: string;
 			} = await t.query(internal.okfBundle._fetchBriefingNotesForBundle, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "project/elpi-corp",
 				paginationOpts: { numItems: 50, cursor },
 			});
@@ -380,6 +381,7 @@ describe("reads of an offloaded note", () => {
 		for (let guard = 0; guard < 10 && found === null; guard++) {
 			const r: { id: string | null; isDone: boolean; continueCursor: string } =
 				await t.query(internal.okfBundle._findBriefingByTitleAndContent, {
+					reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 					namespace: "project/elpi-corp",
 					title: "big note",
 					content: body,
@@ -393,6 +395,7 @@ describe("reads of an offloaded note", () => {
 		expect(r.id).toBe(id);
 		// Same size, one character different: not the same note.
 		const other = await t.query(internal.okfBundle._findBriefingByTitleAndContent, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			namespace: "project/elpi-corp",
 			title: "big note",
 			content: `${body.slice(0, -1)}!`,
@@ -402,6 +405,7 @@ describe("reads of an offloaded note", () => {
 		const unstampedPhase = await t.query(
 			internal.okfBundle._findBriefingByTitleAndContent,
 			{
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: "project/elpi-corp",
 				title: "big note",
 				content: `${body.slice(0, -1)}!`,

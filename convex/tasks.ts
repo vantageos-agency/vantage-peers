@@ -111,6 +111,8 @@ import {
 	githubReviewTasksOn,
 	isAutomationOrigin,
 	mayCancelAutomationTask,
+	cancelCoordinatorOrg,
+	coordinatorMayCancel,
 	mayReassignReviewTask,
 	repoOwner,
 	resolveReviewer,
@@ -540,8 +542,7 @@ function assertTaskCallerAuthorized(
 	const isReviewerReclaim =
 		isReviewTask(task) && isActor(task.lastAssignedToId);
 	const isAuthorized =
-		isActor(task.createdById) ||
-		isActor(task.assignedToId) ||
+		isCreatorOrAssignee(task, callerScope) ||
 		isFleetSystemCaller(callerScope, actingName) ||
 		isReviewerReclaim ||
 		reviewReassignGranted === true;
@@ -576,6 +577,23 @@ function mayEditDependentAsActor(
 	} catch {
 		return false;
 	}
+}
+
+// The caller is the task's creator or its assignee, both BY ID: a row whose creator
+// or assignee carries no ID admits nobody by name. assertTaskCallerAuthorized adds
+// the reviewer-reclaim branch to it; an agent's own right to CANCEL is this rule
+// (tasks:update and, for a dependent, tasks:failTask): a prior assignee may reclaim
+// a review task, never cancel it. tasks:update also admits the two listed grants
+// (automation cancellers, task coordinators).
+function isCreatorOrAssignee(
+	task: { createdById?: string; assignedToId?: string },
+	callerScope: CallerScope,
+): boolean {
+	const callerId = callerScope.callerActorId;
+	return (
+		callerId !== undefined &&
+		(task.createdById === callerId || task.assignedToId === callerId)
+	);
 }
 
 function expandTaskStatuses(
@@ -2898,8 +2916,22 @@ export const update = mutation({
 			cancelReason.trim() !== "" &&
 			nonCancelFields.length === 0 &&
 			(await mayCancelAutomationTask(ctx, actingName));
+		// Coordinator cancel grant (k17aqj7r1y9vy9tgbgrga422qh8mwt6s): an agent
+		// listed BY ID under "taskCancelCoordinators" may cancel an open task of its
+		// own organisation. `callerLabel` is set only on a call proven by ID, so an
+		// asserted name earns nothing. Read once; each dependent reuses it below.
+		const coordinatorOrgId =
+			fields.status === "cancelled" && callerScope.callerLabel !== undefined
+				? await cancelCoordinatorOrg(ctx, callerScope.callerActorId)
+				: null;
+		const coordinatorCancelGranted =
+			nonCancelFields.length === 0 &&
+			coordinatorMayCancel(coordinatorOrgId, task);
 		const memberActor = await authorizeTaskActor(ctx, task, actingName, taskId, callerScope, "tasks:update", {
-			reviewReassignGranted: reviewReassignGranted || automationCancelGranted,
+			reviewReassignGranted:
+				reviewReassignGranted ||
+				automationCancelGranted ||
+				coordinatorCancelGranted,
 		});
 
 		// An ASSIGNMENT target is not an asserted caller name, so the caller
@@ -3075,10 +3107,10 @@ export const update = mutation({
 			);
 		}
 
-		// Day 157 — cancelled is a terminal status, settable only by the task's
-		// CREATOR (stricter than assertTaskCallerAuthorized above, which also
-		// allows the assignee), and requires a non-empty reason. Mirrors the
-		// deleteTask RBAC (convex/tasks.ts deleteTask) but never deletes data.
+		// Day 157 — cancelled is a terminal status, settable by the task's CREATOR
+		// or its ASSIGNEE, by agent ID (isCreatorOrAssignee; operator decision of
+		// 2026-12-27), or by one of the two listed grants above, and requires a
+		// non-empty reason. deleteTask stays creator-only: a cancel never deletes data.
 		if (dependentsAction !== undefined && patch.status !== "cancelled") {
 			throw new ConvexError(
 				`DEPENDENTS_ACTION_NOT_APPLICABLE: dependentsAction was provided but this call does not cancel task ${taskId} — pass status="cancelled" with it, or omit dependentsAction — ${JSON.stringify({ taskId })}`,
@@ -3103,12 +3135,12 @@ export const update = mutation({
 				});
 			} else if (
 				!automationCancelGranted &&
+				!coordinatorCancelGranted &&
 				!isFleetSystemCaller(callerScope, actingName) &&
-				(callerScope.callerActorId === undefined ||
-					task.createdById !== callerScope.callerActorId)
+				!isCreatorOrAssignee(task, callerScope)
 			) {
 				throw new ConvexError(
-					`RBAC_DENIED: Only ${task.createdBy} (creator) or system can cancel task ${taskId} — ${JSON.stringify({ caller: actingName, creator: task.createdBy, taskId })}`,
+					`RBAC_DENIED: Only ${task.createdBy} (creator), ${task.assignedTo} (assignee), a listed task coordinator or system can cancel task ${taskId} — ${JSON.stringify({ caller: actingName, creator: task.createdBy, assignee: task.assignedTo, taskId })}`,
 				);
 			}
 			if (!cancelReason || cancelReason.trim() === "") {
@@ -3128,8 +3160,8 @@ export const update = mutation({
 			const mayRetire = (dep: Doc<"tasks">): boolean =>
 				memberActor !== undefined ||
 				isFleetSystemCaller(callerScope, actingName) ||
-				(callerScope.callerActorId !== undefined &&
-					dep.createdById === callerScope.callerActorId);
+				isCreatorOrAssignee(dep, callerScope) ||
+				coordinatorMayCancel(coordinatorOrgId, dep);
 			await settleDependents(ctx, {
 				door: "tasks:update",
 				parent: task,
@@ -4656,7 +4688,8 @@ export const failTask = mutation({
 		// Task k174cre4s9jrzyabadtm7t4nax8k7dhr — a failed task's live dependents
 		// would never become startable; the failer says what happens to them. The
 		// rights over a dependent are never borrowed from the failer's right to fail
-		// THIS task: creator of the dependent, fleet system, or an org admin (human).
+		// THIS task: creator or assignee of the dependent, fleet system, or an org
+		// admin (human).
 		const failActingName = actingNameOf(callerScope, args.callerOrchestrator);
 		const failerIsAdmin =
 			memberActor !== undefined &&
@@ -4664,8 +4697,7 @@ export const failTask = mutation({
 		const mayRetireOnFail = (dep: Doc<"tasks">): boolean =>
 			failerIsAdmin ||
 			isFleetSystemCaller(callerScope, failActingName) ||
-			(callerScope.callerActorId !== undefined &&
-				dep.createdById === callerScope.callerActorId);
+			isCreatorOrAssignee(dep, callerScope);
 		await settleDependents(ctx, {
 			door: "tasks:failTask",
 			parent: task,

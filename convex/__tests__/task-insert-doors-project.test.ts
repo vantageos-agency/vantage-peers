@@ -318,6 +318,7 @@ describe("OKF import", () => {
 		const t = await world();
 		await expect(
 			t.mutation(internal.okfBundle._insertImportedTask, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				...insertArgs,
 				project: " ",
 			}),
@@ -328,6 +329,7 @@ describe("OKF import", () => {
 	test("PRESENT: _insertImportedTask stores the project", async () => {
 		const t = await world();
 		const id = await t.mutation(internal.okfBundle._insertImportedTask, {
+			reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 			...insertArgs,
 			project: "elpi-corp",
 		});
