@@ -36,7 +36,6 @@ import {
 	refuseStorageOwnership,
 	requireResolvedCaller,
 	requireTenantNamespace,
-	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
 import { lookupOrgMapping } from "./lib/authOrgMapping";
@@ -50,10 +49,7 @@ import {
 	teamLabelOfNamespace,
 } from "./lib/memoryTenant";
 import { ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
-import {
-	refuseClaimlessServiceAccount,
-	requireClaimedCaller,
-} from "./lib/taskDoorClaim";
+import { refuseClaimlessServiceAccount } from "./lib/taskDoorClaim";
 import {
 	requireVerifiedOrgFromServiceAccount,
 	resolveVerifiedOrgScope,
@@ -500,19 +496,14 @@ export const generateUploadUrl = mutation({
 		namespace: v.string(),
 		// The org the MCP transport verified for a seat bearer (doorScope.ts).
 		verifiedOrg: v.optional(verifiedOrgValidator),
-		// The operator-organisation agent the transport verified (the fleet).
-		verifiedActor: v.optional(verifiedActorValidator),
 	},
 	returns: v.string(),
 	handler: async (ctx, args) => {
 		// write-contract: imperative at both transports, never a render — issued via mcp-server client.mutation("kbMutations:generateUploadUrl", …) at mcp-server/src/tools/kbIngest.ts:301, and from vantage-peers-dashboard components/settings/okf/okf-validate-panel.tsx:150 via useMutation(api.kbMutations.generateUploadUrl) (measured: `git grep -nE "api\.kbMutations\.generateUploadUrl\b" origin/main -- app components hooks lib contexts providers` at dashboard origin/main 7bdae4b, 2026-12-18; 1 hit(s)). A signed-in session with no organisation never mounts that component: every protected dashboard page is gated server-side on orgRoster:getMyOrgRoster (lib/auth/dashboardGate.ts) and refused before any page renders. The refusal below is a coded throw at an imperative call, never at a render.
 		const transportScope = await withOrgScope(ctx);
-		// R-54: the service account is admitted on a verified claim only: an
-		// operator-organisation agent, or the organisation it is served as.
-		await requireClaimedCaller(
-			ctx,
+		refuseClaimlessServiceAccount(
 			transportScope,
-			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			{ verifiedOrg: args.verifiedOrg },
 			"kbMutations:generateUploadUrl",
 		);
 		const scope = await resolveVerifiedOrgScope(

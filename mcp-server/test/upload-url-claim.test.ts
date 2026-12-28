@@ -1,8 +1,9 @@
 /**
- * generate_upload_url without sha256 -> kbMutations:generateUploadUrl carries a
- * claim the door admits, per caller class (task k17bqmh6a4b6nw0rzab50tf98x8fyepa;
- * VantagePeers Cloud + Self-host). The door refuses the fleet service account that
- * carries no claim, and the master bearer resolves no verifiedOrg.
+ * generate_upload_url without sha256 (kbMutations:generateUploadUrl), per caller
+ * class (task k17bqmh6a4b6nw0rzab50tf98x8fyepa; VantagePeers Cloud + Self-host).
+ * The door refuses the fleet service account that carries no claim; no MCP call
+ * reaches it that way: a fleet bearer is refused by the tool itself (no team
+ * namespace), and an organisation seat sends verifiedOrg.
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,7 +48,7 @@ type Handler = (args: Record<string, unknown>) => Promise<{
 	content?: Array<{ text?: string }>;
 }>;
 
-async function uploadUrl(ctx: OAuthContext) {
+function uploadUrl(ctx: OAuthContext) {
 	const tools = new Map<string, Handler>();
 	const reg = (...a: unknown[]) => {
 		tools.set(a[0] as string, a[a.length - 1] as Handler);
@@ -63,8 +64,7 @@ async function uploadUrl(ctx: OAuthContext) {
 	registerTools(server, client as any, ctx);
 	const handler = tools.get("generate_upload_url");
 	if (!handler) throw new Error("generate_upload_url was not registered");
-	const result = await handler({});
-	return { result, mutation };
+	return { run: () => handler({}), mutation };
 }
 
 beforeEach(() => {
@@ -78,21 +78,15 @@ afterEach(() => {
 });
 
 describe("generate_upload_url without sha256: the claim per caller class", () => {
-	it("a fleet bearer with a verified agent ID sends that proof and no verifiedOrg", async () => {
-		const { result, mutation } = await uploadUrl(MASTER_AGENT);
-		expect(result.isError, result.content?.[0]?.text).not.toBe(true);
-		expect(mutation).toHaveBeenCalledTimes(1);
-		const [name, args] = mutation.mock.calls[0];
-		expect(name).toBe("kbMutations:generateUploadUrl");
-		expect(args.verifiedActor).toEqual({
-			agentId: OPS_AGENT,
-			orgSlug: OPS_ORG,
-		});
-		expect(args).not.toHaveProperty("verifiedOrg");
+	it("a fleet bearer is refused by the tool and no door is called", async () => {
+		const tools = uploadUrl(MASTER_AGENT);
+		await expect(tools.run()).rejects.toThrow(/AUTH_NO_ORG_ID/);
+		expect(tools.mutation).not.toHaveBeenCalled();
 	});
 
 	it("a client-organisation seat sends verifiedOrg and never an actor", async () => {
-		const { result, mutation } = await uploadUrl(CLIENT_SEAT);
+		const { run, mutation } = uploadUrl(CLIENT_SEAT);
+		const result = await run();
 		expect(result.isError, result.content?.[0]?.text).not.toBe(true);
 		const [, args] = mutation.mock.calls[0];
 		expect(args.verifiedOrg).toEqual({ orgSlug: ORG });
