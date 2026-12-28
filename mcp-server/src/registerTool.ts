@@ -60,6 +60,7 @@ import {
 	seatAgentOf,
 	toPackageOAuthCtx,
 } from "./auth.js";
+import { composeServedDescription } from "./descriptionsFr.js";
 import { claimFor, verifiedCallerOf } from "./doorCall.js";
 import { isClerkMember } from "./memberAuthor.js";
 import { verifiedActorOf } from "./verifiedActor.js";
@@ -807,10 +808,14 @@ export function defineTool(
 	// biome-ignore lint/suspicious/noExplicitAny: SDK overload set is wider than our spec type.
 	const registerTool = server.registerTool.bind(server) as any;
 	// A tool a person without an agent cannot call says so (NO_PERSON_DOOR_NOTE).
-	const advertisedDescription =
-		actingKeys.length > 0 && !exemptByDeclaration && personDoor !== true
-			? `${description}${NO_PERSON_DOOR_NOTE}`
-			: description;
+	const noPersonDoor =
+		actingKeys.length > 0 && !exemptByDeclaration && personDoor !== true;
+	const english = noPersonDoor
+		? `${description}${NO_PERSON_DOOR_NOTE}`
+		: description;
+	// mcp-standard C-19: the served description is "<English> / <French>"
+	// (descriptionsFr.ts composes).
+	const advertisedDescription = composeServedDescription(name, english);
 	registerTool(
 		name,
 		{

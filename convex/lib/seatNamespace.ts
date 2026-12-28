@@ -6,6 +6,7 @@ import {
 	type QueryCtx,
 } from "../_generated/server";
 import {
+	isServiceTransport,
 	requireAgentCredentialMatch,
 	type OrgScope,
 	type VerifiedActor,
@@ -35,6 +36,9 @@ import { isTeamNamespaceAllowed, memberNamespaceRoots } from "./teamNamespace";
 //                                 orchestrator's own memory. A seat without a proof,
 //                                 another agent of the same org and another org's
 //                                 agent own no orchestrator namespace.
+// The fleet master (the service account acting for no organisation: a fleet
+// station) already owns every namespace. Its proof is judged by the same check and
+// its agent ID is stored as the author of what it writes; it grants no namespace.
 // This file decides no identity of its own: it reads the already-resolved scope.
 // Row visibility is unchanged: a row is served by its org-ID stamp
 // (memoryVisibleToScope), so a namespace two organisations both name never serves
@@ -106,18 +110,21 @@ export function memoryWritableRootsText(
 }
 
 /**
- * The ID of the agent the transport verified for a seat acting for its org, or
- * undefined (not a seat, or no proof). The proof is judged by the one existing
- * check (`requireAgentCredentialMatch`: the service account only, an active agent
- * of THE ACTING ORG by permanent ID) and refuses by raising; the ID it returns is
- * the one that check just validated.
+ * The ID of the agent the transport verified, for a call carried by the fleet
+ * service account (`isServiceTransport`: a seat acting for its org, or a fleet
+ * station acting for none), or undefined (another transport, or no proof). The
+ * proof is judged by the one existing check (`requireAgentCredentialMatch`: an
+ * active agent in the org the proof states and, under an acting org, THAT org by
+ * permanent ID) and refuses by raising; the ID it returns is the one that check
+ * just validated. The ID names the author; it is a namespace right for an acting
+ * seat only (`memoryWritableRootsOf`).
  */
 export async function seatAgentIdOf(
 	ctx: QueryCtx | MutationCtx,
 	scope: OrgScope,
 	verifiedActor: VerifiedActor | undefined,
 ): Promise<string | undefined> {
-	if (verifiedActor === undefined || scope.serviceTransport !== true) {
+	if (verifiedActor === undefined || !isServiceTransport(scope)) {
 		return undefined;
 	}
 	await requireAgentCredentialMatch(ctx, undefined, scope.orgSlug, {

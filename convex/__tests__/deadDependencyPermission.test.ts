@@ -164,7 +164,7 @@ async function updateWorld(depOpts: { createdBy: string; assignedTo: string }) {
 }
 
 // Parent of the failTask tests: created by bea, ASSIGNED to bob and in progress,
-// so AGENT bob may fail it as assignee but holds no creator right over anything.
+// so AGENT bob may fail it as assignee; its right over a dependent is its own.
 async function failWorld(depOpts: { createdBy: string; assignedTo: string }) {
 	const w = await fixture();
 	const parent = await seed(w.t, { title: "parent", createdBy: "bea", assignedTo: "bob", status: "in_progress" });
@@ -216,12 +216,36 @@ describe("tasks:update cancel — dependents gate (tasks.ts:2948-2970 -> depende
 		expect(d?.status).toBe("todo");
 	});
 
-	test("AGENT bob + dependentsAction=cancel on a dependent bob only is ASSIGNEE of -> RBAC_DENIED (assignee may unlink, not cancel); nothing changes [canCancel dependents.ts:126]", async () => {
+	test("AGENT bob + dependentsAction=cancel on a dependent bob only is ASSIGNEE of -> served: the assignee may cancel it directly, so it may retire it here [canCancel]", async () => {
 		const { t, agent, parent, dep } = await updateWorld({ createdBy: "bea", assignedTo: "bob" });
+		await update(agent, parent, "bob", { dependentsAction: "cancel" });
+		const [p, d] = await rows(t, [parent, dep]);
+		expect(p?.status).toBe("cancelled");
+		expect(d?.status).toBe("cancelled");
+		expect(d?.cancelledBy).toBe("bob");
+		expect(d?.cancelledById).toBe(d?.assignedToId);
+	});
+
+	test("AGENT bob as ASSIGNEE of the parent: one dependent it holds and one foreign -> both actions RBAC_DENIED naming the foreign one, nothing written", async () => {
+		const { t, agent } = await fixture();
+		const parent = await seed(t, { title: "parent", createdBy: "bea", assignedTo: "bob" });
+		const held = await seed(t, { title: "held", createdBy: "bea", assignedTo: "bob", dependsOn: [parent] });
+		const foreign = await seed(t, { title: "foreign", createdBy: "bea", assignedTo: "cy", dependsOn: [parent] });
+		const before = await rows(t, [parent, held, foreign]);
+		for (const dependentsAction of ["cancel", "unlink"]) {
+			const text = await refusalOf(update(agent, parent, "bob", { dependentsAction }));
+			expect(text).toContain("RBAC_DENIED");
+			expect(text).toContain(foreign);
+			expect(await rows(t, [parent, held, foreign])).toEqual(before);
+		}
+	});
+
+	test("AGENT bob + dependentsAction=cancel on a dependent assigned to bob by NAME only (assignedToId unset) -> RBAC_DENIED; nothing changes", async () => {
+		const { t, agent, parent, dep } = await updateWorld({ createdBy: "bea", assignedTo: "bob" });
+		await t.run((ctx) => ctx.db.patch(dep as Id<"tasks">, { assignedToId: undefined }));
 		const before = await rows(t, [parent, dep]);
 		const text = await refusalOf(update(agent, parent, "bob", { dependentsAction: "cancel" }));
 		expect(text).toContain("RBAC_DENIED");
-		expect(text).toContain(dep);
 		expect(await rows(t, [parent, dep])).toEqual(before);
 	});
 });
@@ -254,6 +278,14 @@ describe("tasks:failTask — dependents gate (tasks.ts:4455-4480 -> dependents.t
 		const [p, d] = await rows(t, [parent, dep]);
 		expect(p?.status).toBe("failed");
 		expect(d?.dependsOn).toEqual([]);
+	});
+
+	test("AGENT bob + dependentsAction=cancel, bob is the ASSIGNEE of the dependent -> served (same rule as update_task) [canCancel]", async () => {
+		const { t, agent, parent, dep } = await failWorld({ createdBy: "bea", assignedTo: "bob" });
+		await failTask(agent, parent, "bob", { dependentsAction: "cancel" });
+		const [p, d] = await rows(t, [parent, dep]);
+		expect(p?.status).toBe("failed");
+		expect(d?.status).toBe("cancelled");
 	});
 
 	test("EDITOR (human member org:editor, no callerOrchestrator) + cancel -> RBAC_DENIED naming the dependent; nothing changes [failerIsAdmin false, tasks.ts:4457-4465]", async () => {

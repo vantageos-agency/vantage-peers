@@ -59,6 +59,23 @@ function projectsPayload(services) {
 											edges: [
 												{
 													node: {
+														...(s.active === "omit"
+															? {}
+															: {
+																	activeDeployments:
+																		s.active !== undefined
+																			? s.active
+																			: s.status
+																				? [
+																						{
+																							id: `dep-${s.name}`,
+																							status: s.status,
+																							createdAt: s.createdAt,
+																							meta: { commitHash: s.commit },
+																						},
+																					]
+																				: [],
+																}),
 														latestDeployment: s.status
 															? {
 																	id: `dep-${s.name}`,
@@ -217,32 +234,128 @@ describe("REFUSE — exit 2, never 0", () => {
 	});
 });
 
-describe("health without commit", () => {
-	it("is listed 'not judged', run stays 0, summary counts it", async () => {
-		const svcs = fleet({
-			healthCommit: {
-				"svc-fictive-1": { status: "ok" },
-				"svc-fictive-4": { commit: "unknown" },
-			},
+const lineOf = (report, name) =>
+	report.split("\n").find((l) => l.includes(`${name}:`));
+// Replace fields of one fictive service.
+const withSvc = (name, patch, opts) =>
+	fleet(opts).map((s) => (s.name === name ? { ...s, ...patch } : s));
+const older = (name, sha = SHA_B) => ({
+	id: `dep-old-${name}`,
+	status: "SUCCESS",
+	createdAt: "2026-06-01T08:00:00.000Z",
+	meta: { commitHash: sha },
+});
+const latestOf = (name) => ({
+	id: `dep-${name}`,
+	status: "SUCCESS",
+	createdAt: "2026-10-20T08:00:00.000Z",
+	meta: { commitHash: SHA_A },
+});
+const run = (svcs) => runWatch({ env, fetchImpl: stubFetch(svcs) });
+
+describe("platform green — latest SUCCESS is an active deployment", () => {
+	const unchecked = [
+		["health has no commit", { health: { status: "ok" } }, "health exposes no commit"],
+		["health says unknown", { health: { commit: "unknown" } }, "health exposes no commit"],
+		["health unreachable", { health: "unreachable" }, "health unreachable (ECONNREFUSED)"],
+		["no public domain", { domains: [] }, "no public domain"],
+		["deployment has no commit", { commit: undefined }, "deployment has no commit"],
+	];
+	for (const [label, patch, why] of unchecked) {
+		it(`${label} -> OK, marked not cross-checked, counted`, async () => {
+			const r = await run(withSvc("svc-fictive-1", patch));
+			expect(r.exitCode).toBe(0);
+			const line = lineOf(r.report, "svc-fictive-1");
+			expect(line).toMatch(/^OK /);
+			expect(line).toContain("served commit not cross-checked");
+			expect(line).toContain(why);
+			expect(r.report).toContain("7 ok, 0 RED, 0 not judged");
+			expect(r.report).toContain("1 ok without served-commit cross-check");
 		});
-		const r = await runWatch({ env, fetchImpl: stubFetch(svcs) });
-		expect(r.exitCode).toBe(0);
-		expect(r.report).toMatch(
-			/svc-fictive-1.*not judged: health exposes no commit/,
-		);
-		expect(r.report).toMatch(
-			/svc-fictive-4.*not judged: health exposes no commit/,
-		);
-		expect(r.report).toMatch(/2 not judged/);
+	}
+	it("a matching served commit is not marked, and the count is 0", async () => {
+		const r = await run(fleet());
+		expect(lineOf(r.report, "svc-fictive-1")).not.toContain("cross-check");
+		expect(r.report).toContain("0 ok without served-commit cross-check");
 	});
-	it("unreachable health is listed with the reason, not judged", async () => {
-		const svcs = fleet({ healthCommit: { "svc-fictive-6": "unreachable" } });
-		const r = await runWatch({ env, fetchImpl: stubFetch(svcs) });
+	it("among several active deployments (rollout overlap) -> OK", async () => {
+		const n = "svc-fictive-2";
+		const r = await run(withSvc(n, { active: [older(n), latestOf(n)] }));
 		expect(r.exitCode).toBe(0);
-		expect(r.report).toMatch(
-			/svc-fictive-6.*not judged: health unreachable \(ECONNREFUSED\)/,
+		expect(lineOf(r.report, n)).toMatch(/^OK /);
+	});
+});
+
+describe("latest SUCCESS but another deployment serves", () => {
+	it("active list without the latest -> RED naming the serving commit", async () => {
+		const n = "svc-fictive-3";
+		// health agrees with the latest: only the platform can turn it red
+		const r = await run(withSvc(n, { active: [older(n)] }));
+		expect(r.exitCode).toBe(1);
+		const line = lineOf(r.report, n);
+		expect(line).toMatch(/^RED /);
+		expect(line).toContain("serving another deployment");
+		expect(line).toContain(SHA_B);
+	});
+	it("active list empty -> not judged, never OK", async () => {
+		const n = "svc-fictive-3";
+		const r = await run(withSvc(n, { active: [] }));
+		expect(r.exitCode).toBe(0);
+		expect(lineOf(r.report, n)).toMatch(/^SKIP .*no active deployment/);
+		expect(r.report).toContain("6 ok, 0 RED, 1 not judged");
+	});
+});
+
+describe("latest FAILED or CRASHED — which commit still serves", () => {
+	for (const status of ["FAILED", "CRASHED"]) {
+		it(`${status} with an older active deployment names its commit`, async () => {
+			const n = "svc-fictive-4";
+			const r = await run(
+				withSvc(n, { status, commit: SHA_A, active: [older(n)] }),
+			);
+			expect(r.exitCode).toBe(1);
+			const line = lineOf(r.report, n);
+			expect(line).toMatch(/^RED /);
+			expect(line).toContain(`still serving ${SHA_B}`);
+		});
+	}
+	it("CRASHED and itself the only active one -> no 'still serving'", async () => {
+		const n = "svc-fictive-4";
+		const r = await run(withSvc(n, { status: "CRASHED" }));
+		expect(r.exitCode).toBe(1);
+		expect(lineOf(r.report, n)).not.toContain("still serving");
+	});
+	it("FAILED with nothing active -> RED, no 'still serving'", async () => {
+		const n = "svc-fictive-4";
+		const r = await run(withSvc(n, { status: "FAILED", active: [] }));
+		expect(r.exitCode).toBe(1);
+		expect(lineOf(r.report, n)).not.toContain("still serving");
+	});
+});
+
+describe("activeDeployments is read, and an unreadable one refuses", () => {
+	it("the query asks for it", async () => {
+		const f = stubFetch(fleet());
+		await runWatch({ env, fetchImpl: f });
+		expect(JSON.parse(f.calls[0].init.body).query).toMatch(
+			/activeDeployments\s*\{\s*id status createdAt meta\s*\}/,
 		);
 	});
+	const bad = [
+		["missing", "omit"],
+		["null", null],
+		["not an array", { edges: [] }],
+		["an entry without id", [{ status: "SUCCESS" }]],
+		["a null entry", [null]],
+	];
+	for (const [label, active] of bad) {
+		it(`${label} -> exit 2, never OK`, async () => {
+			const r = await run(withSvc("svc-fictive-5", { active }));
+			expect(r.exitCode).toBe(2);
+			expect(r.report).toMatch(/unreadable shape at .*activeDeployments/);
+			expect(r.report).not.toMatch(/^OK /m);
+		});
+	}
 });
 
 describe("notify (dependency injection)", () => {
@@ -331,15 +444,10 @@ describe("source grep", () => {
 });
 
 describe("a run that judged nothing refuses to judge (exit 2), never green", () => {
-	const allHealth = (h) =>
-		Object.fromEntries(
-			Array.from({ length: 7 }, (_, i) => [`svc-fictive-${i + 1}`, h]),
-		);
 	const cases = [
-		["every /health unreachable", (s) => fleet({ healthCommit: allHealth("unreachable") })],
+		["every active list empty", () => fleet().map((x) => ({ ...x, active: [] }))],
 		["every deployment mid-flight", () => fleet().map((x, i) => ({ ...x, status: ["DEPLOYING", "QUEUED", "WAITING"][i % 3] }))],
 		["every deployment REMOVED", () => fleet().map((x) => ({ ...x, status: "REMOVED" }))],
-		["no health exposes a commit", () => fleet({ healthCommit: allHealth({ status: "ok" }) })],
 	];
 	for (const [label, build] of cases) {
 		it(`${label} -> exit 2, reasons named, notify called`, async () => {

@@ -76,3 +76,5 @@ run migrations/backfill_org_stamp:stampOne
 run migrations/migrationRuns:status
 run migrations/migrationRuns:latest
 run migrations/migrationRuns:fail
+run taskCancelCoordinators:set
+run taskCancelCoordinators:get

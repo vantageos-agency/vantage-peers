@@ -249,6 +249,7 @@ for (const { name, ref } of PATHS) {
 			await ingestChunk(t, `team/${X_ID}/doc-a`, "alpha");
 			const keep = await ingestChunk(t, `team/${X_ID}/doc-b`, "bravo");
 			await t.mutation(internal.kbMutations.markDocSoftDeleted, {
+				reader: { isMaster: true, fleetWide: true, masterSource: "service-account" },
 				namespace: `team/${X_ID}/doc-a`,
 			});
 			expect(await applyScheduledRagSupersedes(t)).toBe(1);

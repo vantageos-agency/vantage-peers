@@ -25,6 +25,10 @@ One occurrence is counted per polled batch and error group. The default threshol
 
 A row raised before tasks existed (an issue number, no task) is raised again only after a 24h gap followed by a full threshold of occurrences.
 
+## Deploy order
+
+The backend deploys first, then the checkout the host poller runs from is updated. `ingestPolled` refuses a field its validator does not declare, so a newer script against an older backend records `INGEST_FAILED` on every poll that carries a failure, and the cursor does not move. An older script against a newer backend works.
+
 ## Before the first poll
 
 `AUTO_IRP_PAUSED` must be off, or the poll processes nothing and records `KILL_SWITCH_ACTIVE`. Read it with `convex env get AUTO_IRP_PAUSED` against the production deployment.

@@ -8,20 +8,28 @@
 //
 // Usage: RAILWAY_API_TOKEN=... node scripts/railway-deploy-watch.mjs [--notify]
 //
+// Judgement, from the platform (latestDeployment and activeDeployments):
+//   latest FAILED/CRASHED                    RED, naming the commit still served
+//   latest SUCCESS and active                GREEN
+//   latest SUCCESS, others active, not it    RED (serving another deployment)
+//   latest SUCCESS, nothing active           NOT_JUDGED (may be stopped or asleep)
+//   non-final status, or no deployment       NOT_JUDGED
+//
 // Exit codes:
-//   0  every latest deployment is SUCCESS and no served commit diverges
-//   1  at least one service is RED (FAILED/CRASHED, or serving a commit other
-//      than its last success); each is NAMED with status, date and commit SHA
+//   0  no service is RED and at least one is GREEN
+//   1  at least one service is RED; each is NAMED with status, date and commit
+//      SHA
 //   2  REFUSING TO JUDGE: token missing/invalid, API error, unreadable shape,
-//      or zero services derived. Names the instrument that failed. Never 0.
+//      zero services derived, or no service judged. Names the instrument that
+//      failed. Never 0.
 //
 // Token: env RAILWAY_API_TOKEN only. It is never printed or logged.
 //
-// SHA check: for a service with a public domain, GET https://<domain>/health.
-// If the JSON carries `commit` (not "unknown"), it must match the latest SUCCESS
-// deployment's commit. Absent/"unknown" commit, or unreachable health, is listed
-// as "not judged" and counted in the summary; it turns the run neither red nor
-// (by itself) green.
+// SHA cross-check, on top of a platform GREEN: for a service with a public
+// domain, GET https://<domain>/health. A readable `commit` that differs from the
+// latest deployment's commit turns it RED. No domain, unreachable health or no
+// comparable commit leaves it GREEN; its line and the summary say the served
+// commit was not cross-checked.
 //
 // --notify: on exit 1 or 2, the message body is handed to an injected `notify`
 // function. In this CLI that function prints "NOTIFY: <body>" to stdout and, if
@@ -43,6 +51,7 @@ const QUERY = `query Watch {
         serviceInstances { edges { node {
           environmentId
           latestDeployment { id status createdAt meta }
+          activeDeployments { id status createdAt meta }
           domains {
             serviceDomains { domain }
             customDomains { domain }
@@ -86,6 +95,18 @@ const edges = (v, what) => {
 	return v.edges.map((e) => e?.node);
 };
 
+/** The platform's list of deployments now serving; refuses an unreadable one. */
+function parseActive(list) {
+	const readable = (d) => isObj(d) && typeof d.id === "string";
+	if (!Array.isArray(list) || !list.every(readable)) {
+		throw new Refusal(
+			"Railway GraphQL API",
+			"unreadable shape at instance.activeDeployments",
+		);
+	}
+	return list.map((d) => ({ id: d.id, commit: d.meta?.commitHash }));
+}
+
 /** Pure: Railway response body -> flat list of service entries. */
 export function parseServices(body) {
 	if (!isObj(body)) throw new Refusal("Railway GraphQL API", "unreadable body");
@@ -106,6 +127,12 @@ export function parseServices(body) {
 				if (!isObj(inst))
 					throw new Refusal("Railway GraphQL API", "unreadable instance");
 				const dep = inst.latestDeployment;
+				if (dep && typeof dep.id !== "string") {
+					throw new Refusal(
+						"Railway GraphQL API",
+						"unreadable shape at instance.latestDeployment",
+					);
+				}
 				const doms = inst.domains ?? {};
 				const domains = [
 					...(doms.customDomains ?? []),
@@ -116,6 +143,8 @@ export function parseServices(body) {
 				out.push({
 					name: svc.name,
 					project: project.name,
+					id: dep?.id,
+					active: parseActive(inst.activeDeployments),
 					status: dep?.status,
 					createdAt: dep?.createdAt,
 					commit: dep?.meta?.commitHash,
@@ -127,7 +156,7 @@ export function parseServices(body) {
 	return out;
 }
 
-/** Pure: judged entries -> { exitCode, report }. Entry: {name, verdict, status, createdAt, commit, reason}. */
+/** Pure: judged entries -> { exitCode, report }. Entry: {name, verdict, status, createdAt, commit, reason, unchecked}. */
 export function buildReport(entries) {
 	const lines = [];
 	const red = entries.filter((e) => e.verdict === "RED");
@@ -142,12 +171,17 @@ export function buildReport(entries) {
 		lines.push(`SKIP ${e.name}: not judged: ${e.reason}`);
 	}
 	for (const e of green) {
+		const line =
+			`OK ${e.name}: ${e.status} ${e.createdAt ?? ""} ${e.commit ?? ""}`.trimEnd();
 		lines.push(
-			`OK ${e.name}: ${e.status} ${e.createdAt ?? ""} ${e.commit ?? ""}`.trimEnd(),
+			e.unchecked
+				? `${line} — served commit not cross-checked (${e.reason})`
+				: line,
 		);
 	}
+	const unchecked = green.filter((e) => e.unchecked).length;
 	lines.push(
-		`SUMMARY: ${entries.length} services, ${green.length} ok, ${red.length} RED, ${nj.length} not judged`,
+		`SUMMARY: ${entries.length} services, ${green.length} ok, ${red.length} RED, ${nj.length} not judged, ${unchecked} ok without served-commit cross-check`,
 	);
 	if (red.length > 0) return { exitCode: 1, report: lines.join("\n") };
 	// A run that judged nothing is not green: zero ok and zero RED with services
@@ -211,37 +245,17 @@ async function readHealth(fetchImpl, domains) {
 	return { ok: false, reason: lastErr };
 }
 
-async function judge(fetchImpl, svc) {
-	const base = {
-		name: svc.name,
-		status: svc.status,
-		createdAt: svc.createdAt,
-		commit: svc.commit,
-		reason: "",
-	};
-	if (svc.status === undefined) {
-		return { ...base, verdict: "NOT_JUDGED", reason: "no deployment found" };
-	}
-	const verdict = classifyDeployment(svc.status);
-	if (verdict === "RED") return { ...base, verdict };
-	if (verdict === "NOT_JUDGED") {
-		return { ...base, verdict, reason: `status ${svc.status} is not final` };
-	}
-	if (svc.domains.length === 0) {
-		return {
-			...base,
-			verdict: "NOT_JUDGED",
-			reason: "SUCCESS but no public domain to check the served commit",
-		};
-	}
+/** A platform GREEN, cross-checked against /health when a commit is readable. */
+async function crossCheck(fetchImpl, svc, base) {
+	const green = (why) => ({
+		...base,
+		verdict: "GREEN",
+		unchecked: why !== undefined,
+		reason: why ?? "",
+	});
+	if (svc.domains.length === 0) return green("no public domain");
 	const h = await readHealth(fetchImpl, svc.domains);
-	if (!h.ok) {
-		return {
-			...base,
-			verdict: "NOT_JUDGED",
-			reason: `health unreachable (${h.reason})`,
-		};
-	}
+	if (!h.ok) return green(`health unreachable (${h.reason})`);
 	const served = isObj(h.json) ? h.json.commit : undefined;
 	const cmp = compareCommits(served, svc.commit);
 	if (cmp === "different") {
@@ -252,13 +266,51 @@ async function judge(fetchImpl, svc) {
 		};
 	}
 	if (cmp === "not-comparable") {
+		// A commit compared with itself tells which of the two sides is unreadable.
+		return green(
+			compareCommits(svc.commit, svc.commit) === "same"
+				? "health exposes no commit"
+				: "deployment has no commit",
+		);
+	}
+	return green();
+}
+
+const commitsOf = (deployments) =>
+	deployments.map((d) => d.commit ?? "commit unknown").join(", ");
+
+async function judge(fetchImpl, svc) {
+	const base = {
+		name: svc.name,
+		status: svc.status,
+		createdAt: svc.createdAt,
+		commit: svc.commit,
+		reason: "",
+	};
+	const notJudged = (reason) => ({ ...base, verdict: "NOT_JUDGED", reason });
+	if (svc.status === undefined) return notJudged("no deployment found");
+	const verdict = classifyDeployment(svc.status);
+	const latestIsActive = svc.active.some((d) => d.id === svc.id);
+	const others = svc.active.filter((d) => d.id !== svc.id);
+	if (verdict === "RED") {
+		const reason =
+			others.length > 0 ? `still serving ${commitsOf(others)}` : "";
+		return { ...base, verdict, reason };
+	}
+	if (verdict === "NOT_JUDGED") {
+		return notJudged(`status ${svc.status} is not final`);
+	}
+	if (svc.active.length === 0) {
+		return notJudged("no active deployment (may be stopped or asleep)");
+	}
+	if (!latestIsActive) {
 		return {
 			...base,
-			verdict: "NOT_JUDGED",
-			reason: "health exposes no commit",
+			verdict: "RED",
+			reason: `serving another deployment, ${commitsOf(others)}`,
 		};
 	}
-	return { ...base, verdict: "GREEN" };
+	return crossCheck(fetchImpl, svc, base);
 }
 
 /**

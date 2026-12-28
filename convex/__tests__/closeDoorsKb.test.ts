@@ -98,6 +98,7 @@ async function seedChunk(t: T, orgId: string, docId: string) {
 			content: "chunk",
 			type: "reference",
 			namespace: `team/${orgId}/${docId}`,
+			clerkOrgId: testClerkOrgId(orgId),
 			createdBy: "system",
 			relations: [],
 			isLatest: true,
