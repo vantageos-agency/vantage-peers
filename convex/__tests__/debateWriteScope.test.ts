@@ -96,8 +96,20 @@ const template = (
 	language: "en",
 	turnInstruction,
 	participants: [
-		{ id: "p1", label: "one", kind: "agent", agentId: first, transport: "waker" },
-		{ id: "p2", label: "two", kind: "agent", agentId: second, transport: "waker" },
+		{
+			id: "p1",
+			label: "one",
+			kind: "agent",
+			agentId: first,
+			transport: "waker",
+		},
+		{
+			id: "p2",
+			label: "two",
+			kind: "agent",
+			agentId: second,
+			transport: "waker",
+		},
 	],
 	roundLimit: 2,
 	maxAnswerChars: 100,
@@ -128,11 +140,14 @@ async function seedA(w: World) {
 
 const rows = <N extends TableNames>(t: T, table: N) =>
 	t.run((ctx) => ctx.db.query(table).collect());
-const ofOrg = async <N extends "debateSettings" | "debateTemplates" | "debateRooms">(
+const ofOrg = async <
+	N extends "debateSettings" | "debateTemplates" | "debateRooms",
+>(
 	t: T,
 	table: N,
 	org: string,
-) => (await rows(t, table)).filter((r) => r.tenantOrgId === testClerkOrgId(org));
+) =>
+	(await rows(t, table)).filter((r) => r.tenantOrgId === testClerkOrgId(org));
 
 /** The refusal text of a call that must be refused. */
 async function refusal(p: Promise<unknown>): Promise<string> {
@@ -147,7 +162,9 @@ async function refusal(p: Promise<unknown>): Promise<string> {
 
 async function expectNoOrg(call: () => Promise<unknown>) {
 	const msg = await refusal(call());
-	expect(msg).toContain("RBAC_DENIED: The credential carries no verified organisation.");
+	expect(msg).toContain(
+		"RBAC_DENIED: The credential carries no verified organisation.",
+	);
 	expect(msg).toContain("no-verified-organisation");
 }
 async function expectAnonymous(call: () => Promise<unknown>) {
@@ -170,14 +187,20 @@ describe("debateSettings write scope", () => {
 		await adminA(w.t).mutation(api.debate.upsertSettings, SETTINGS);
 		const stored = await rows(w.t, "debateSettings");
 		expect(stored).toHaveLength(1);
-		expect(stored[0]).toMatchObject({ tenantId: A, tenantOrgId: testClerkOrgId(A) });
+		expect(stored[0]).toMatchObject({
+			tenantId: A,
+			tenantOrgId: testClerkOrgId(A),
+		});
 	});
 
 	test("debateSettings: W2 foreign: an org-a upsert leaves org-b's row unchanged and stores under org-a", async () => {
 		const w = await world();
 		await adminB(w.t).mutation(api.debate.upsertSettings, SETTINGS);
 		const before = await ofOrg(w.t, "debateSettings", B);
-		await adminA(w.t).mutation(api.debate.upsertSettings, { ...SETTINGS, pollSeconds: 9 });
+		await adminA(w.t).mutation(api.debate.upsertSettings, {
+			...SETTINGS,
+			pollSeconds: 9,
+		});
 		// a supplied tenant key is not an argument of the door
 		await expect(
 			adminA(w.t).mutation(api.debate.upsertSettings, {
@@ -193,8 +216,12 @@ describe("debateSettings write scope", () => {
 
 	test("debateSettings: W3 refuse: signed in with no organisation, or anonymous, no row is written", async () => {
 		const w = await world();
-		await expectNoOrg(() => preOrg(w.t).mutation(api.debate.upsertSettings, SETTINGS));
-		await expectAnonymous(() => w.t.mutation(api.debate.upsertSettings, SETTINGS));
+		await expectNoOrg(() =>
+			preOrg(w.t).mutation(api.debate.upsertSettings, SETTINGS),
+		);
+		await expectAnonymous(() =>
+			w.t.mutation(api.debate.upsertSettings, SETTINGS),
+		);
 		expect(await rows(w.t, "debateSettings")).toEqual([]);
 	});
 
@@ -230,12 +257,17 @@ describe("debateTemplates write scope", () => {
 		});
 		expect(
 			await refusal(
-				adminA(w.t).mutation(api.debate.upsertTemplate, { template: template(w.b1, w.b2, "hijack") }),
+				adminA(w.t).mutation(api.debate.upsertTemplate, {
+					template: template(w.b1, w.b2, "hijack"),
+				}),
 			),
 		).toContain("RBAC_DENIED");
 		expect(
 			await refusal(
-				adminA(w.t).mutation(api.erase.eraseRow, { table: "debateTemplates", rowId: b.templateId }),
+				adminA(w.t).mutation(api.erase.eraseRow, {
+					table: "debateTemplates",
+					rowId: b.templateId,
+				}),
 			),
 		).toContain("RBAC_DENIED");
 		expect(await ofOrg(w.t, "debateTemplates", B)).toEqual(before);
@@ -246,11 +278,21 @@ describe("debateTemplates write scope", () => {
 		const b = await seedB(w);
 		const before = await rows(w.t, "debateTemplates");
 		const upsert = { template: template(w.b1, w.b2, "changed") };
-		await expectNoOrg(() => preOrg(w.t).mutation(api.debate.upsertTemplate, upsert));
-		await expectAnonymous(() => w.t.mutation(api.debate.upsertTemplate, upsert));
+		await expectNoOrg(() =>
+			preOrg(w.t).mutation(api.debate.upsertTemplate, upsert),
+		);
+		await expectAnonymous(() =>
+			w.t.mutation(api.debate.upsertTemplate, upsert),
+		);
 		const erase = { table: "debateTemplates" as const, rowId: b.templateId };
-		expect(await refusal(preOrg(w.t).mutation(api.erase.eraseRow, erase))).toContain("RBAC_DENIED: The credential does not identify a principal by ID.");
-		expect(await refusal(w.t.mutation(api.erase.eraseRow, erase))).toContain("RBAC_DENIED");
+		expect(
+			await refusal(preOrg(w.t).mutation(api.erase.eraseRow, erase)),
+		).toContain(
+			"RBAC_DENIED: The credential does not identify a principal by ID.",
+		);
+		expect(await refusal(w.t.mutation(api.erase.eraseRow, erase))).toContain(
+			"RBAC_DENIED",
+		);
 		expect(await rows(w.t, "debateTemplates")).toEqual(before);
 	});
 
@@ -260,12 +302,17 @@ describe("debateTemplates write scope", () => {
 		const before = await rows(w.t, "debateTemplates");
 		expect(
 			await refusal(
-				service(w.t).mutation(api.debate.upsertTemplate, { template: template(w.b1, w.b2, "changed") }),
+				service(w.t).mutation(api.debate.upsertTemplate, {
+					template: template(w.b1, w.b2, "changed"),
+				}),
 			),
 		).toContain("RBAC_DENIED");
 		expect(
 			await refusal(
-				service(w.t).mutation(api.erase.eraseRow, { table: "debateTemplates", rowId: b.templateId }),
+				service(w.t).mutation(api.erase.eraseRow, {
+					table: "debateTemplates",
+					rowId: b.templateId,
+				}),
 			),
 		).toContain("RBAC_DENIED");
 		expect(await rows(w.t, "debateTemplates")).toEqual(before);
@@ -277,7 +324,10 @@ describe("debateRooms write scope", () => {
 	test("debateRooms: W1 derives: a plain member opening a room stores its own tenantId and tenantOrgId with no org argument", async () => {
 		const w = await world();
 		const templateId = await seedA(w);
-		const id = await memberA(w.t).mutation(api.debate.createRoom, { templateId, subject: "s" });
+		const id = await memberA(w.t).mutation(api.debate.createRoom, {
+			templateId,
+			subject: "s",
+		});
 		expect(await w.t.run((ctx) => ctx.db.get(id))).toMatchObject({
 			tenantId: A,
 			tenantOrgId: testClerkOrgId(A),
@@ -292,18 +342,30 @@ describe("debateRooms write scope", () => {
 		const before = await rows(w.t, "debateRooms");
 		expect(
 			await refusal(
-				memberA(w.t).mutation(api.debate.createRoom, { templateId: b.templateId, subject: "s" }),
+				memberA(w.t).mutation(api.debate.createRoom, {
+					templateId: b.templateId,
+					subject: "s",
+				}),
 			),
 		).toContain("DEBATE_TEMPLATE_NOT_FOUND");
 		expect(
-			await memberA(w.t).mutation(api.debate.postTurn, { roomId: b.roomId, turnSeq: 1, text: "x" }),
+			await memberA(w.t).mutation(api.debate.postTurn, {
+				roomId: b.roomId,
+				turnSeq: 1,
+				text: "x",
+			}),
 		).toMatchObject({ refused: "not_a_participant" });
 		expect(
-			await refusal(adminA(w.t).mutation(api.debate.closeRoom, { roomId: b.roomId })),
+			await refusal(
+				adminA(w.t).mutation(api.debate.closeRoom, { roomId: b.roomId }),
+			),
 		).toContain("RBAC_DENIED");
 		expect(
 			await refusal(
-				adminA(w.t).mutation(api.erase.eraseRow, { table: "debateRooms", rowId: b.roomId }),
+				adminA(w.t).mutation(api.erase.eraseRow, {
+					table: "debateRooms",
+					rowId: b.roomId,
+				}),
 			),
 		).toContain("RBAC_DENIED");
 		expect(await rows(w.t, "debateRooms")).toEqual(before);
@@ -317,14 +379,26 @@ describe("debateRooms write scope", () => {
 		const create = { templateId: b.templateId, subject: "s" };
 		const post = { roomId: b.roomId, turnSeq: 1, text: "x" };
 		const erase = { table: "debateRooms" as const, rowId: b.roomId };
-		await expectNoOrg(() => preOrg(w.t).mutation(api.debate.createRoom, create));
+		await expectNoOrg(() =>
+			preOrg(w.t).mutation(api.debate.createRoom, create),
+		);
 		await expectNoOrg(() => preOrg(w.t).mutation(api.debate.postTurn, post));
-		await expectNoOrg(() => preOrg(w.t).mutation(api.debate.closeRoom, { roomId: b.roomId }));
+		await expectNoOrg(() =>
+			preOrg(w.t).mutation(api.debate.closeRoom, { roomId: b.roomId }),
+		);
 		await expectAnonymous(() => w.t.mutation(api.debate.createRoom, create));
 		await expectAnonymous(() => w.t.mutation(api.debate.postTurn, post));
-		await expectAnonymous(() => w.t.mutation(api.debate.closeRoom, { roomId: b.roomId }));
-		expect(await refusal(preOrg(w.t).mutation(api.erase.eraseRow, erase))).toContain("RBAC_DENIED: The credential does not identify a principal by ID.");
-		expect(await refusal(w.t.mutation(api.erase.eraseRow, erase))).toContain("RBAC_DENIED");
+		await expectAnonymous(() =>
+			w.t.mutation(api.debate.closeRoom, { roomId: b.roomId }),
+		);
+		expect(
+			await refusal(preOrg(w.t).mutation(api.erase.eraseRow, erase)),
+		).toContain(
+			"RBAC_DENIED: The credential does not identify a principal by ID.",
+		);
+		expect(await refusal(w.t.mutation(api.erase.eraseRow, erase))).toContain(
+			"RBAC_DENIED",
+		);
 		expect(await rows(w.t, "debateRooms")).toEqual(before);
 		expect(await rows(w.t, "debateTurns")).toEqual([]);
 	});

@@ -2,9 +2,10 @@
  * TEST FIXTURE ONLY. The two-organisation world and the callers of the core and
  * tasks write-scope suites (task k178wah61pt890dwj10xsesxj98dh9fb).
  */
+
+import schema from "../../convex/schema";
 import { convexTest } from "../fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../fixtures/testClerkOrgId";
-import schema from "../../convex/schema";
 import { seedOperatorOrg, seedRosterAgents } from "./seedRosterAgents";
 
 type Modules = Record<string, () => Promise<unknown>>;
@@ -60,7 +61,8 @@ const orgA = (t: T, role: string) =>
 export const member = (t: T) => orgA(t, "org:editor");
 export const admin = (t: T) => orgA(t, "org:admin");
 export const preOrg = (t: T) => identity(t, { subject: "user-without-org" });
-export const master = (t: T) => identity(t, { subject: "test-service-account-user-id" });
+export const master = (t: T) =>
+	identity(t, { subject: "test-service-account-user-id" });
 
 export async function outcome(write: () => Promise<unknown>): Promise<string> {
 	try {
@@ -77,9 +79,9 @@ export async function outcome(write: () => Promise<unknown>): Promise<string> {
 // What the two no-key callers are told is missing.
 const NO_ORG =
 	/"orgSlug":null|caller has no verified organisation|credential does not identify a principal by ID|carries no verified organisation|is a fleet-master measurement/;
-export const ANON = /AUTH_REQUIRED: no verified identity|no credential presented|"orgSlug":null|caller has no verified organisation|requires an authenticated org|carries no verified organisation|No verified identity was presented/;
+export const ANON =
+	/AUTH_REQUIRED: no verified identity|no credential presented|"orgSlug":null|caller has no verified organisation|requires an authenticated org|carries no verified organisation|No verified identity was presented/;
 export const noKeyCallers = (t: T): [Caller, RegExp][] => [
 	[preOrg(t), NO_ORG],
 	[t, ANON],
 ];
-

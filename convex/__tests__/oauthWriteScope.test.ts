@@ -112,9 +112,7 @@ async function world() {
 			for (const kind of ["seat", "person"] as const) {
 				const refresh = sha(`refresh-${kind}-${slug}`);
 				const person =
-					kind === "person"
-						? { principal: "person" as const, agentId }
-						: {};
+					kind === "person" ? { principal: "person" as const, agentId } : {};
 				await ctx.db.insert("oauth_access_tokens", {
 					tokenHash: sha(`access-${kind}-${slug}`),
 					clientId: `client-${slug}`,
@@ -398,9 +396,7 @@ describe("oauth_scope_profiles (master only)", () => {
 	test("oauth_scope_profiles W4 master: provisioning by the service account stamps slug and org id", async () => {
 		const { t } = await world();
 		await DOORS.provisionOrganizationAsService(service(t));
-		expect(
-			await rowsOf(t, "oauth_scope_profiles", "org-new"),
-		).toMatchObject([
+		expect(await rowsOf(t, "oauth_scope_profiles", "org-new")).toMatchObject([
 			{
 				profileId: "bot-org-new-org-new",
 				clerkOrgSlug: "org-new",

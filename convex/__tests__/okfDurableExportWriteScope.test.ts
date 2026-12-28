@@ -6,9 +6,9 @@
 // convex-test (okfBundleDurable.test.ts), so a stub component stands in for
 // `durableJob.start` and records that tenant.
 
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { defineSchema, mutationGeneric } from "convex/server";
 import { v } from "convex/values";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
@@ -115,10 +115,11 @@ async function runStep(t: T, jobId: string) {
 	const orgId = startedTenants.get(jobId);
 	if (orgId === undefined) throw new Error(`the engine never got ${jobId}`);
 	await t.run((ctx) =>
-		ctx.runMutation(
-			internalAny.okfBundleDurable._exportOkfBundleStepInternal,
-			{ orgId, jobId, stepIndex: 0 },
-		),
+		ctx.runMutation(internalAny.okfBundleDurable._exportOkfBundleStepInternal, {
+			orgId,
+			jobId,
+			stepIndex: 0,
+		}),
 	);
 }
 
