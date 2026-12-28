@@ -802,7 +802,12 @@ describe("every family of the export is judged row by row", () => {
 					own: text.includes("OWNMARK"),
 				};
 			};
-			expect(await seen("master")).toEqual({ orphan: true, own: true });
+			// A TASK with no ID belongs to the fleet namespace only, so no `team/`
+			// bundle holds it, the fleet's included.
+			expect(await seen("master")).toEqual({
+				orphan: family !== "task",
+				own: true,
+			});
 			for (const who of CLIENTS_OF_A) {
 				expect(await seen(who), who).toEqual({ orphan: false, own: true });
 			}
@@ -811,7 +816,8 @@ describe("every family of the export is judged row by row", () => {
 
 	for (const [tenant, expected] of [
 		[A.id, ["OWN", "OWN", "OWN"]],
-		["fleet", ["ORPHAN", "ORPHAN", "ORPHAN", "OWN", "OWN", "OWN"]],
+		// Memory and briefing only for ORPHAN: the task with no ID is in no `team/` bundle.
+		["fleet", ["ORPHAN", "ORPHAN", "OWN", "OWN", "OWN"]],
 	] as const) {
 		test(`the durable export of tenant ${tenant}`, async () => {
 			const w = await world();
@@ -1210,8 +1216,13 @@ describe("the import takes as a duplicate only a row the importer may read", () 
 	test("the fleet master takes every one of them as a duplicate", async () => {
 		const w = await world();
 		await seedDuplicates(w);
-		for (const content of ["NOORG-COPY", "B-COPY", "A-COPY"]) {
-			expect((await importAs(w, "master", content)).skipped).toBe(3);
+		// A task with no ID is not in the team namespace, so it is no duplicate there.
+		for (const [content, skipped] of [
+			["NOORG-COPY", 2],
+			["B-COPY", 3],
+			["A-COPY", 3],
+		] as const) {
+			expect((await importAs(w, "master", content)).skipped, content).toBe(skipped);
 		}
 	});
 
@@ -1440,7 +1451,8 @@ describe("the operator organisation keeps its read of rows with no organisation"
 			);
 			expect(bundle).toContain("OPNOORG");
 			expect(bundle).toContain("OPBRIEF");
-			expect(bundle).toContain("OPTASK");
+			// The operator's task with no ID is the fleet namespace's, not its team's.
+			expect(bundle).not.toContain("OPTASK");
 			expect(bundle).not.toContain("BMARK");
 		});
 
