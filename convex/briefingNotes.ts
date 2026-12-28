@@ -32,6 +32,7 @@ import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { isFleetSystemCaller } from "./lib/systemCaller";
 import { requireId } from "./lib/ids";
 import {
+	permanentOrgIdOfSlug,
 	requireForwardedAgentOfOrg,
 	writerTargetOrgId,
 } from "./lib/actingPrincipal";
@@ -1257,7 +1258,10 @@ export const update = mutation({
 				verifiedActor,
 				await writerTargetOrgId(ctx, {
 					verifiedOrgId: scope.orgClerkId,
-					writtenOrgId: note.clerkOrgId,
+					// The note's own stamp; an older row carries only the label.
+					writtenOrgId:
+						note.clerkOrgId ??
+						(await permanentOrgIdOfSlug(ctx, note.orgId)),
 					claimOrgSlug: verifiedActor.orgSlug,
 					door: "briefingNotes:update",
 				}),
