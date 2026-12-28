@@ -179,9 +179,11 @@ function decideConvexError(
 		return (raising ? null : silencedBy(own[0])) ?? { kind: "escalate" };
 	}
 	if (!refusal) return { kind: "escalate" };
+	// A per-function rule cannot match here (one function: handled above;
+	// several: the joined name is no function's), so only wildcards apply.
 	const wildcard = evaluateFilter(
 		{ functionName: group.functionNames.join(", "), errorMessage },
-		filterRules.filter((r) => r.functionName === "*"),
+		filterRules,
 	);
 	return (
 		silencedBy(wildcard) ?? {

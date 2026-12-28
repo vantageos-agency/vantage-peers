@@ -127,6 +127,9 @@ describe("decision: an operator's per-function rule keeps winning", () => {
 	test("it does not hide the same fault from another function", () => {
 		const names = ["rooms:list", "rooms:count"];
 		expect(decide(fault, [own("skip")], names)).toBe("escalate");
+		// Nor does it turn another function's refusal into an issue.
+		const refusal = thrown("RBAC_DENIED: x");
+		expect(decide(refusal, [own("skip")], names)).toBe("log-only");
 		expect(
 			decide(fault, [own("skip"), own("skip", "rooms:count")], names),
 		).toBe("skip");
