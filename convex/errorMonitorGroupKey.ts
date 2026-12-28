@@ -133,6 +133,7 @@ export function extractValidatorKeyword(errorMessage: string): string {
  *   - Strip `Request ID: <hex>` clauses
  *   - Strip ISO-8601 timestamps
  *   - Strip standalone long hex runs (≥16 hex chars) — request IDs without label
+ *   - Mask UUIDs and Convex document ids
  *
  * Visible for testing.
  */
@@ -140,23 +141,22 @@ export function normaliseFallback(s: string): string {
 	return s
 		.replace(/Request ID\s*:\s*[0-9a-f]+/gi, "")
 		.replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?/g, "")
+		.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi, "_")
 		.replace(/\b[0-9a-f]{16,}\b/gi, "")
+		.replace(/\b(?=[a-z]*\d)[a-z0-9]{31,34}\b/g, "_")
 		.replace(/\s+/g, " ")
 		.trim();
 }
 
 /**
  * A codeless ConvexError sentence without what varies between two occurrences:
- * the JSON tail, quoted values, Convex ids and numbers.
+ * the JSON tail, quoted values, ids and numbers. Ids are masked first: once
+ * their digits are replaced, no id pattern matches any more.
  */
 function normaliseUncoded(s: string): string {
 	return normaliseFallback(
-		s
-			.replace(/\s(?:—|--)\s*\{.*$/s, "")
-			.replace(/"[^"\n]*"/g, '"_"')
-			.replace(/\b(?=[a-z]*\d)[a-z0-9]{31,34}\b/g, "_")
-			.replace(/\d+/g, "N"),
-	);
+		s.replace(/\s(?:—|--)\s*\{.*$/s, "").replace(/"[^"\n]*"/g, '"_"'),
+	).replace(/\d+/g, "N");
 }
 
 /**
