@@ -824,7 +824,6 @@ export default defineSchema({
 		// tasks.listByMission for non-master callers: the tenant is the leading
 		// equality, so a member's mission read never touches another org's rows
 		// and the scan cap bounds the member's own mission. Additive.
-		.index("by_orgId_mission_status", ["orgId", "missionId", "status"])
 		.index("by_orgId_mission_status_clerk_id", [
 			"clerkOrgId",
 			"missionId",
@@ -888,6 +887,14 @@ export default defineSchema({
 		// reviewBacklogSweep started calling closeReviewTasksForPr once per
 		// backlog row (multiplying the unbounded scan N times per sweep run).
 		.index("by_review_pr", ["reviewPrRepoFullName", "reviewPrNumber", "status"])
+		// Tenant-first twin of by_review_pr for the tasks:create duplicate check (R-11:
+		// tenant isolation is an index-range predicate, not a post-query filter).
+		.index("by_org_review_pr_clerk_id", [
+			"clerkOrgId",
+			"reviewPrRepoFullName",
+			"reviewPrNumber",
+			"status",
+		])
 		// Day 102 v2.11.0 — CRUD baseline PR-C-bis option B (mission k575kc1r):
 		// Convex native BM25 search on task title, with filterFields for the
 		// common targeting axes (assignedTo, status, project, missionId).

@@ -8268,9 +8268,9 @@ export async function findOpenReviewTasks(
 
 /**
  * findOpenReviewTasksInOrg — the tenant-scoped twin of findOpenReviewTasks, for the
- * tasks:create duplicate check: the open rows of the PR (`by_review_pr`, a few rows,
- * read whole) that are of the tenant holding `tenantId`, compared by permanent ID.
- * The fleet's tenant is the rows with no ID and the operator organisation's.
+ * tasks:create duplicate check. The tenant's permanent ID is the FIRST index-range
+ * field (`by_org_review_pr_clerk_id`), so rows of another organisation are never
+ * read. The fleet's tenant is the rows with no ID and the operator organisation's.
  */
 export async function findOpenReviewTasksInOrg(
 	ctx: MutationCtx,
@@ -8279,13 +8279,26 @@ export async function findOpenReviewTasksInOrg(
 	prNumber: number,
 ): Promise<Doc<"tasks">[]> {
 	const operatorRef = await fleetOperatorRef(ctx.db);
-	return (await findOpenReviewTasks(ctx, repoFullName, prNumber)).filter((t) =>
-		sameTenantStamp(
-			orgRefOfRow({ clerkOrgId: t.clerkOrgId }),
-			orgRefOfRow({ clerkOrgId: tenantId }),
-			operatorRef,
-		),
-	);
+	const partitions = isFleetStamp({ id: tenantId }, operatorRef)
+		? [...new Set([undefined, operatorRef?.id ?? undefined])]
+		: [tenantId];
+	const matches: Doc<"tasks">[] = [];
+	for (const clerkOrgId of partitions) {
+		for (const status of REVIEW_OPEN_STATUSES) {
+			const batch = await ctx.db
+				.query("tasks")
+				.withIndex("by_org_review_pr_clerk_id", (q) =>
+					q
+						.eq("clerkOrgId", clerkOrgId)
+						.eq("reviewPrRepoFullName", repoFullName)
+						.eq("reviewPrNumber", prNumber)
+						.eq("status", status),
+				)
+				.collect();
+			matches.push(...batch);
+		}
+	}
+	return matches;
 }
 
 /**

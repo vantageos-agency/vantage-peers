@@ -76,7 +76,9 @@ async function seedSchedule(
 			nextRunAt: past,
 			active: true,
 			createdBy: "sigma",
-			...(opts.orgId !== undefined ? { orgId: opts.orgId } : {}),
+			...(opts.orgId !== undefined
+				? { orgId: opts.orgId, clerkOrgId: testClerkOrgId(opts.orgId) }
+				: {}),
 			...(opts.assignedToId !== undefined
 				? { assignedToId: opts.assignedToId }
 				: {}),
@@ -220,7 +222,9 @@ describe("processDueTasks — legacy rows without lastTaskId", () => {
 				priority: "medium" as const,
 				status: opts.status ?? "todo",
 				createdBy: "sigma",
-				...(opts.orgId !== undefined ? { orgId: opts.orgId } : {}),
+				...(opts.orgId !== undefined
+				? { orgId: opts.orgId, clerkOrgId: testClerkOrgId(opts.orgId) }
+				: {}),
 				createdAt: Date.now() - DAY,
 				updatedAt: Date.now() - DAY,
 			}),
@@ -383,7 +387,9 @@ describe("processDueTasks — the open-instance lookup keys on the assignee agen
 				priority: "medium" as const,
 				status: "todo" as const,
 				createdBy: "sigma",
-				...(opts.orgId !== undefined ? { orgId: opts.orgId } : {}),
+				...(opts.orgId !== undefined
+				? { orgId: opts.orgId, clerkOrgId: testClerkOrgId(opts.orgId) }
+				: {}),
 				createdAt: Date.now() - DAY,
 				updatedAt: Date.now() - DAY,
 			}),

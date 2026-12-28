@@ -89,6 +89,7 @@ async function world(t: T) {
 			status: "execute",
 			priority: "medium",
 			pilot: "sigma",
+			agents: [],
 			createdBy: "sigma",
 			createdAt: 1,
 			updatedAt: 1,
@@ -222,7 +223,7 @@ describe("task comparisons follow the organisation ID", () => {
 		);
 		await asOps(t).mutation(api.tasks.update, {
 			taskId: own,
-			addDependencies: [w.noId],
+			addDependsOn: [w.noId],
 			callerOrchestrator: "sigma",
 		});
 		expect((await t.run((ctx) => ctx.db.get(own)))?.dependsOn).toEqual([w.noId]);
@@ -237,7 +238,7 @@ describe("task comparisons follow the organisation ID", () => {
 		await expect(
 			asS(t).mutation(api.tasks.update, {
 				taskId: sTask?._id as Id<"tasks">,
-				addDependencies: [w.noId],
+				addDependsOn: [w.noId],
 				callerOrchestrator: "sigma",
 			}),
 		).rejects.toThrow(/DEPENDENCY_NOT_FOUND/);

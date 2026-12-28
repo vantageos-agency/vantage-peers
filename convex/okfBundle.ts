@@ -159,11 +159,11 @@ type OrgPage<R> = {
 };
 type PageOpts = { numItems: number; cursor: string | null };
 
-// The `tasks` partitions a namespace owns, by permanent organisation ID. The
-// fleet namespace owns the rows with no ID and the operator organisation's. A
-// tenant namespace owns the rows of the organisation its segment names (its ID,
-// or the slug it holds now); a segment naming no organisation owns only the rows
-// with no ID written under that name.
+// The `tasks` partitions a namespace owns. A row carrying an organisation ID is
+// judged by that ID only: the fleet namespace owns the operator organisation's,
+// a tenant namespace those of the organisation its segment names (its ID, or the
+// slug it holds now). A row with NO ID is in the namespace its stamp names
+// (`matchesNamespaceScope`), and only the fleet and the operator may read it.
 async function taskPartitionsOfNamespace(ctx: QueryCtx, namespace: string) {
 	const segment = expectedOrgIdForNamespace(namespace);
 	const operatorSlug = await fleetOperatorSlug(ctx.db, namespace);
@@ -176,16 +176,18 @@ async function taskPartitionsOfNamespace(ctx: QueryCtx, namespace: string) {
 				(await clerkOrgIdForSlug(ctx, segment)));
 	const own = segment === undefined ? operatorId : segmentId;
 	return {
-		/** The slug `paginateOrgScopes` walks as its second range, if any. */
-		operatorSlug: operatorId === undefined ? undefined : operatorSlug,
+		/**
+		 * The second range `paginateOrgScopes` walks after the rows with no ID:
+		 * the organisation's, when the namespace names one that holds an ID.
+		 */
+		secondRange: own === undefined ? undefined : (segment ?? operatorSlug),
 		/** The index key of the range `paginateOrgScopes` asks for. */
 		partitionOf: (range: string | undefined) =>
 			range === undefined ? undefined : own,
-		partitions: [...new Set(segment === undefined ? [undefined, own] : [own])],
+		partitions: [...new Set([undefined, own])],
 		owns: (row: { orgId?: string; clerkOrgId?: string }) =>
 			row.clerkOrgId === undefined
-				? segment === undefined ||
-					(segmentId === undefined && row.orgId === segment)
+				? matchesNamespaceScope(row, namespace, operatorSlug)
 				: row.clerkOrgId === own,
 	};
 }
@@ -380,7 +382,7 @@ export const _fetchTasksForBundle = internalQuery({
 		const tasks = await taskPartitionsOfNamespace(ctx, args.namespace);
 		const result = await paginateOrgScopes(
 			args.namespace,
-			tasks.operatorSlug,
+			tasks.secondRange,
 			args.paginationOpts,
 			(orgId, o) =>
 				ctx.db
@@ -727,7 +729,7 @@ export const _findTaskByTitleAndDescription = internalQuery({
 		const tasks = await taskPartitionsOfNamespace(ctx, namespace);
 		const result = await paginateOrgScopes(
 			namespace,
-			tasks.operatorSlug,
+			tasks.secondRange,
 			paginationOpts,
 			(orgId, o) =>
 				ctx.db

@@ -54,7 +54,7 @@ async function seedReviewTask(t: T, note: string, orgId?: string) {
 			createdAt: now,
 			updatedAt: now,
 			completedAt: now,
-			...(orgId ? { orgId } : {}),
+			...(orgId ? { orgId, clerkOrgId: `org_${orgId}` } : {}),
 		});
 	});
 }

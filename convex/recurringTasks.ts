@@ -921,10 +921,9 @@ async function loadBucket(
 		return { rows: [], truncated: true, budgetHit: true };
 	}
 	const limit = Math.min(LEGACY_OPEN_LOOKUP_BOUND, remaining);
-	// The schedule's tenant by PERMANENT ID: the one the generated task is stamped
-	// with. A named organisation with no ID has no instance (the run refuses it).
-	const tenantId =
-		recurring.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, recurring.orgId));
+	// The schedule's tenant by PERMANENT ID (`processDueTasks` passes the one the
+	// generated task is stamped with). A named organisation with no ID has no instance (the run refuses it).
+	const tenantId = recurring.clerkOrgId;
 	if (recurring.orgId !== undefined && tenantId === undefined) {
 		return { rows: [], truncated: false, budgetHit: false };
 	}
@@ -1092,7 +1091,11 @@ export const processDueTasks = internalMutation({
 				// is logged and recorded on the schedule row (skippedRuns,
 				// lastSkippedAt, lastSkipReason). nextRunAt still advances, so the
 				// schedule does not re-fire on every 15-minute tick.
-				const open = await findOpenInstance(ctx, recurring, bucketCache);
+				const tenantId =
+					recurring.clerkOrgId ?? (await clerkOrgIdForSlug(ctx, recurring.orgId));
+				const schedule =
+					tenantId === undefined ? recurring : { ...recurring, clerkOrgId: tenantId };
+				const open = await findOpenInstance(ctx, schedule, bucketCache);
 				if (open.kind !== "none") {
 					const reason =
 						open.kind === "open"
@@ -1184,7 +1187,7 @@ export const processDueTasks = internalMutation({
 				// A later schedule in this page with the same title, assignee and
 				// tenant must see this instance as open.
 				bucketCache.buckets
-					.get(keyOf(recurring, "todo"))
+					.get(keyOf(schedule, "todo"))
 					?.rows.push({
 						_id: insertedId,
 						title: recurring.title,
