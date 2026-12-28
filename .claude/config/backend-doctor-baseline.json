@@ -55,9 +55,9 @@
 		},
 		"R-53": {
 			"count": 307,
-			"measured_tree_sha": "ecaef465d714068066860e3f394103cb4c72215f",
+			"measured_tree_sha": "07a60f95f7316bafaba0f136457fd4ffc93b3a8a",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @018456fd (tree ecaef465) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @3e4247ee (tree 07a60f95) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
 			"output_line": "R-53: 307 site(s) VIOLATE (the principal is the package resolver's output, every write admits by comparing stored IDs with the resolved IDs, the unresolved branch refuses, and no local function decides identity). [conform=21 non-conforming=307 could-not-judge=0] Violations: convex/diary.ts:87 (orchestratorListed: (d) local identity layer — compares names to admit (`normalizeOrchestratorId(agent.name) === claimed`, line 96)); convex/lib/agentIdentity.ts:319 (resolveAgentRef: (; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 307, R-54 78, R-55 2, R-60 11, R-61 4",
 			"modules": {}
 		},
@@ -79,17 +79,17 @@
 		},
 		"R-54": {
 			"count": 78,
-			"measured_tree_sha": "ecaef465d714068066860e3f394103cb4c72215f",
+			"measured_tree_sha": "07a60f95f7316bafaba0f136457fd4ffc93b3a8a",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @018456fd (tree ecaef465) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @3e4247ee (tree 07a60f95) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
 			"output_line": "R-54: 78 site(s) VIOLATE (a door resolving its caller through the organisation-scope resolver declares a verified-claim argument and refuses the call that is the service account and carries no claim, or is service-account-only, session-only, or declared fleet-wide). [conform=148 non-conforming=78 could-not-judge=8] Violations: convex/briefingNotes.ts:311 (create: (B) the claim is optional: accepts verifiedActor, verifiedOrg, verifiedPerson but no branch refuses the claimless; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 307, R-54 78, R-55 2, R-60 11, R-61 4",
 			"modules": {}
 		},
 		"R-55": {
 			"count": 2,
-			"measured_tree_sha": "13418be2a3651c63e40e1d04a8c92d01a93d5d62",
+			"measured_tree_sha": "07a60f95f7316bafaba0f136457fd4ffc93b3a8a",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @9fed0e64 (tree 13418be2) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @3e4247ee (tree 07a60f95) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
 			"output_line": "R-55: 2 site(s) VIOLATE (every caller-dependent predicate (tenant, roster, channel, status, time cursor) sits in the index range or the query builder before .take/.paginate, or the narrowing sits in a fill loop, or a refusal on a full window stands between the bound and the narrowing). [conform=78 non-conforming=2 could-not-judge=0] Violations: convex/messages.ts:3049 (listByChannelPaginated: bounded read (paginate) at line 3087, then a caller-dependent narrowing after the bound — line 3184: r; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 308, R-54 105, R-55 2, R-60 11, R-61 4",
 			"modules": {}
 		},
@@ -119,9 +119,9 @@
 		},
 		"R-4": {
 			"count": 16,
-			"measured_tree_sha": "13418be2a3651c63e40e1d04a8c92d01a93d5d62",
+			"measured_tree_sha": "07a60f95f7316bafaba0f136457fd4ffc93b3a8a",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @9fed0e64 (tree 13418be2) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean checkout @3e4247ee (tree 07a60f95) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
 			"output_line": "R-4: 16 site(s) VIOLATE (no `.collect()`/`.take()`/`.paginate()` read is filtered in memory on an argument-driven predicate over a field its index range does not bound). [conform=0 non-conforming=16 could-not-judge=0] Violations: convex/improvisationDigest.ts:218 (scanWindow: line 218 a loop skips rows on `orchFilter` (row assignedTo) after reading rows; 2 of 2 read path(s) are not bounded by the index range on assignedTo (read at line 193, 202; index by_creation_time, by_orgId_status) — a sca; MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 16, R-5 61, R-53 308, R-54 105, R-55 2, R-60 11, R-61 4",
 			"modules": {}
 		},
