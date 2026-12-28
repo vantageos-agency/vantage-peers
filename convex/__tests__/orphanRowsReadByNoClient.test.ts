@@ -1216,10 +1216,11 @@ describe("the import takes as a duplicate only a row the importer may read", () 
 	test("the fleet master takes every one of them as a duplicate", async () => {
 		const w = await world();
 		await seedDuplicates(w);
-		// A task with no ID is not in the team namespace, so it is no duplicate there.
+		// A task with no ID, or with another organisation's ID, is not in the team
+		// namespace whatever its slug says, so it is no duplicate there.
 		for (const [content, skipped] of [
 			["NOORG-COPY", 2],
-			["B-COPY", 3],
+			["B-COPY", 2],
 			["A-COPY", 3],
 		] as const) {
 			expect((await importAs(w, "master", content)).skipped, content).toBe(skipped);
