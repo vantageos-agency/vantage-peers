@@ -43,7 +43,11 @@
 import { hasFleetRead, sameOrg } from "@vantageos/cloud-identity";
 import { requireProject } from "./lib/taskProject";
 import { v } from "convex/values";
-import type { DatabaseReader, QueryCtx } from "./_generated/server";
+import type {
+	DatabaseReader,
+	MutationCtx,
+	QueryCtx,
+} from "./_generated/server";
 import { internalMutation, internalQuery } from "./_generated/server";
 import { findOperatorOrg, operatorClerkOrgId } from "./lib/operatorOrg";
 import {
