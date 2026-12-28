@@ -182,7 +182,7 @@ describe("no organisation: the two links", () => {
 	it("both are escaped in the page source", async () => {
 		process.env.AUTHORIZE_DASHBOARD_URL = `${DASHBOARD}?plan=a&from=b`;
 		const html = await (await get(url(), BROWSER_ACCEPT)).text();
-		expect(html).toContain(`href="${DASHBOARD}?plan=a&amp;from=b"`);
+		expect.soft(html).toContain(`href="${DASHBOARD}?plan=a&amp;from=b"`);
 		const back = html.match(/href="(https:\/\/client\.example[^"]*)"/)?.[1];
 		expect(back).toContain("&amp;error=access_denied&amp;");
 		expect(back).not.toMatch(/&(?!amp;)/);
