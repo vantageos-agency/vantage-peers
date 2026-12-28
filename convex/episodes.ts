@@ -82,7 +82,10 @@ export const storeEpisode = mutation({
         agentProof: args.verifiedActor !== undefined,
       },
     );
-    const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor);
+    const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor, {
+      namespace: args.namespace,
+      door: "episodes:storeEpisode",
+    });
     if (!isMemoryNamespaceAllowed(scope, args.namespace, ownAgent)) {
       throw new ConvexError(
         `RBAC_DENIED: caller may not write to namespace "${args.namespace}" — ${JSON.stringify({ orgSlug: scope.orgSlug })}. ${memoryWritableRootsText(scope, ownAgent)}`,

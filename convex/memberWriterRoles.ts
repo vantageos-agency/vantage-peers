@@ -1,9 +1,13 @@
-import { resolveWriterRole } from "@vantageos/cloud-identity";
+import {
+	requireWriterRole,
+	selectWriterRoles,
+} from "@vantageos/cloud-identity";
 import { ConvexError, v } from "convex/values";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { query } from "./lib/functions";
-import { type OrgScope, requireResolvedCaller, withOrgScope } from "./lib/auth";
+import { requireResolvedCaller, withOrgScope } from "./lib/auth";
+import { relayIdentityRefusal } from "./lib/identityRefusalWire";
 import { clerkOrgIdForSlug, ORG_SLUG_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import {
 	resolveVerifiedPerson,
@@ -23,81 +27,26 @@ import {
 // that is absent, or not in the list, is refused — never inherited.
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Resolve the writer-role list for an org; `[]` when no list exists anywhere. */
+/**
+ * STORAGE READ of the writer-role list for an org. Which stored list applies
+ * (the org's row, else the fleet default, else none) is the package's
+ * `selectWriterRoles`; whether a role may write is its `requireWriterRole`,
+ * called by each door. No organisation has no list, hence `[]` (refuses all).
+ */
 export async function loadMemberWriterRoles(
 	ctx: QueryCtx | MutationCtx,
-	orgSlug: string,
+	orgSlug: string | null,
 ): Promise<string[]> {
+	if (orgSlug === null) return [];
 	const orgRow = await ctx.db
 		.query("memberWriterRoles")
 		.withIndex("by_org", (q) => q.eq("orgSlug", orgSlug))
 		.first();
-	if (orgRow !== null) return orgRow.roles;
 	const fleetRow = await ctx.db
 		.query("memberWriterRoles")
 		.withIndex("by_org", (q) => q.eq("orgSlug", undefined))
 		.first();
-	return fleetRow?.roles ?? [];
-}
-
-/**
- * Refuse a member whose verified role is not on the allowlist. The decision is
- * @vantageos/cloud-identity's `resolveWriterRole` (fail closed: an absent role,
- * an absent list and an empty list all refuse); this adapter only says it in
- * the backend's wire shape.
- */
-export function assertMemberMayWrite(
-	scope: Pick<OrgScope, "orgRole" | "orgSlug">,
-	writerRoles: readonly string[],
-	door: string,
-): void {
-	const decision = resolveWriterRole({
-		role: scope.orgRole,
-		writerRoles,
-		door,
-		orgSlug: scope.orgSlug,
-	});
-	if (!decision.ok) {
-		const r = decision.refusal;
-		throw new ConvexError(
-			`${r.code}: member role is not a writer role — ${JSON.stringify({
-				reason: r.reason,
-				door: r.door,
-				role: r.role,
-				orgSlug: r.orgSlug,
-			})}`,
-		);
-	}
-}
-
-/**
- * The writer-role gate of a door that an ORG MEMBER reaches directly (no agent
- * proof): the member's verified role must be on the allowlist of its own org
- * (`loadMemberWriterRoles`, fail closed). A scope with no organisation refuses.
- * The fleet does not pass through here: its standing is the package's, decided
- * by the door.
- */
-export async function requireMemberWriterRole(
-	ctx: QueryCtx | MutationCtx,
-	scope: Pick<OrgScope, "orgRole" | "orgSlug" | "serviceTransport">,
-	door: string,
-): Promise<void> {
-	// The fleet service account acting for an org (`__actingOrg`, task
-	// k179y0wpsd6fv7055f4p2w6b358hdrxe) carries no human role to judge: a person
-	// token's writer role is judged at the MCP bearer (registerTool,
-	// memberWriterRoles:assertPersonMayWrite) and a seat token has none, exactly
-	// as when this account was resolved fleet master and skipped this gate.
-	if (scope.serviceTransport === true) return;
-	if (scope.orgSlug === null) {
-		throw new ConvexError(
-			`RBAC_DENIED: caller has no organisation to write in — ${JSON.stringify({ reason: "no-organisation", door })}`,
-		);
-	}
-	assertMemberMayWrite(
-		scope,
-		await loadMemberWriterRoles(ctx, scope.orgSlug),
-		door,
-	);
+	return selectWriterRoles(orgRow?.roles, fleetRow?.roles).roles;
 }
 
 /**
@@ -156,9 +105,8 @@ export const setMemberWriterRoles = internalMutation({
  * no active organisation. The claim is MANDATORY: a call that names an
  * organisation or a role by argument, or carries no token, has no way in. The
  * decision is then the same pair the member-acting path uses:
- * `loadMemberWriterRoles` (org row, else fleet default, else none) and
- * `assertMemberMayWrite` (fail closed: an absent role, an absent list or an
- * empty list never means "all").
+ * `loadMemberWriterRoles` (storage) and the package's `requireWriterRole` (fail
+ * closed: an absent role, an absent list or an empty list never means "all").
  */
 export const assertPersonMayWrite = query({
 	args: {
@@ -182,7 +130,15 @@ export const assertPersonMayWrite = query({
 			args.verifiedPerson,
 			{ door: args.door },
 		);
-		await requireMemberWriterRole(ctx, person, args.door);
+		const writerRoles = await loadMemberWriterRoles(ctx, person.orgSlug);
+		relayIdentityRefusal(() =>
+			requireWriterRole({
+				role: person.orgRole,
+				writerRoles,
+				door: args.door,
+				orgSlug: person.orgSlug,
+			}),
+		);
 		return { allowed: true as const };
 	},
 });

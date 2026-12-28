@@ -26,7 +26,9 @@ import { hasFleetStanding, requireFleetDoor } from "./lib/fleetStanding";
 import { memberActorOf } from "./lib/humanActor";
 import { clerkOrgIdForSlug, ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
 import { requireLabelOnScopeRoster } from "./lib/rosterLabels";
-import { requireMemberWriterRole } from "./memberWriterRoles";
+import { loadMemberWriterRoles } from "./memberWriterRoles";
+import { relayIdentityRefusal } from "./lib/identityRefusalWire";
+import { requireWriterRole } from "@vantageos/cloud-identity";
 import { RETIREMENT, liveOrNull } from "./lib/retired";
 import { syncEdgesOfChild } from "./lib/dependencyEdges";
 import { requireClaimedCaller } from "./lib/taskDoorClaim";
@@ -577,8 +579,11 @@ export const instantiateTemplateIntoMission = mutation({
 			assigneeLabels.add(step.assignedTo ?? mission.pilot);
 		}
 		if (!fleet) {
-			if (args.verifiedOrg === undefined) {
-				await requireMemberWriterRole(ctx, scope, door);
+			if (args.verifiedOrg === undefined && scope.serviceTransport !== true) {
+				const writerRoles = await loadMemberWriterRoles(ctx, scope.orgSlug);
+				relayIdentityRefusal(() =>
+					requireWriterRole({ role: scope.orgRole, writerRoles, door, orgSlug: scope.orgSlug }),
+				);
 			}
 			if (args.callerOrchestrator !== undefined) {
 				await requireLabelOnScopeRoster(

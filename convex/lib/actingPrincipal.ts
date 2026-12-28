@@ -4,22 +4,26 @@ import {
 	assertTargetBelongsTo,
 	type IdentityRefusal,
 	IdentityRefusalError,
+	membershipPersonLookups,
 	type OrgKind,
 	type PrincipalLookups,
-	membershipPersonLookups,
 	type RecipientLookups,
 	requireServiceAccountStanding,
 	resolveActingPrincipal,
+	resolveAgentWriterFromIdentity,
+	sameOrg,
 } from "@vantageos/cloud-identity";
 import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import {
-	lookupOrgMapping,
-	type OrgScope,
-	type VerifiedActor,
-} from "./auth";
+import { lookupOrgMapping, type OrgScope, type VerifiedActor } from "./auth";
 import { orgMappingLookups } from "./authOrgMapping";
+import { requireOperatorOrgId } from "./operatorOrg";
+import {
+	orgByIdLookups,
+	orgByIdPrincipalLookups,
+	serviceAccountIdentityLookups,
+} from "./orgIdLookups";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // actingPrincipal — the vantage-peers ADAPTER onto @vantageos/cloud-identity's
@@ -62,7 +66,11 @@ export function principalLookups(ctx: Ctx): PrincipalLookups {
 				.withIndex("by_id", (q) => q.eq("_id", id))
 				.unique();
 			if (row === null) return null;
-			return { id: row._id, orgId: row.clerkOrgId ?? null, active: row.isActive };
+			return {
+				id: row._id,
+				orgId: row.clerkOrgId ?? null,
+				active: row.isActive,
+			};
 		},
 		organisationById: async (orgId) => {
 			const mapping = await lookupOrgMapping(ctx, { clerkOrgId: orgId });
@@ -107,7 +115,11 @@ export function principalLookupsOverAgents(
 		agentById: async (agentId) => {
 			const row = byId.get(agentId);
 			if (row === undefined) return null;
-			return { id: row._id, orgId: row.clerkOrgId ?? null, active: row.isActive };
+			return {
+				id: row._id,
+				orgId: row.clerkOrgId ?? null,
+				active: row.isActive,
+			};
 		},
 		organisationById: async (orgId) => {
 			const mapping = await lookupOrgMapping(ctx, { clerkOrgId: orgId });
@@ -463,8 +475,10 @@ export async function requireAssigneeAgentActive(
 	// The organisation is its permanent ID: the one the caller verified, else the
 	// one the label names now. A label that names no organisation with an ID is a
 	// refusal in the door's own code, and the agent row is judged against the ID.
-	const verifiedOrgId = orgClerkId ?? (await permanentOrgIdOfSlug(ctx, orgSlug));
-	if (verifiedOrgId === undefined) throw orgHasNoPermanentIdRefusal(orgSlug, door);
+	const verifiedOrgId =
+		orgClerkId ?? (await permanentOrgIdOfSlug(ctx, orgSlug));
+	if (verifiedOrgId === undefined)
+		throw orgHasNoPermanentIdRefusal(orgSlug, door);
 	const resolved = await resolveActingPrincipal(
 		{ kind: "agent", agentId, verifiedOrgId },
 		principalLookups(ctx),
@@ -530,7 +544,11 @@ export async function addressRecipientById(
 	// The recipient's own stored org ID; a row with none judges against "", which
 	// no organisation has, so it is refused (never matched by slug).
 	const resolved = await resolveActingPrincipal(
-		{ kind: "agent", agentId: recipient._id, verifiedOrgId: recipient.clerkOrgId ?? "" },
+		{
+			kind: "agent",
+			agentId: recipient._id,
+			verifiedOrgId: recipient.clerkOrgId ?? "",
+		},
 		lookups,
 		door,
 	);
@@ -582,4 +600,65 @@ export function isActiveOperatorMapping(
 	mapping: { isActive: boolean; orgKind?: string } | null,
 ): boolean {
 	return orgKindOfMapping(mapping) === "operator";
+}
+
+/**
+ * The organisation a forwarded agent must belong to for one write: the verified
+ * organisation of the call when it carries one. With none (a fleet write), the
+ * operator organisation, read from stored data, except when the row written is
+ * already the agent's own organisation's: that is an agent writing in its own
+ * organisation. Fails closed when there is not exactly one operator organisation.
+ */
+export async function writerTargetOrgId(
+	ctx: QueryCtx | MutationCtx,
+	input: {
+		verifiedOrgId: string | undefined;
+		writtenOrgId?: string;
+		claimOrgSlug: string;
+		door: string;
+	},
+): Promise<string> {
+	if (input.verifiedOrgId !== undefined) return input.verifiedOrgId;
+	if (input.writtenOrgId !== undefined) {
+		const claimOrgId = await permanentOrgIdOfSlug(ctx, input.claimOrgSlug);
+		if (sameOrg({ id: input.writtenOrgId }, { id: claimOrgId })) {
+			return input.writtenOrgId;
+		}
+	}
+	return await requireOperatorOrgId(ctx.db, input.door);
+}
+
+/**
+ * Binds a forwarded `verifiedActor` to the organisation a write is made in. The
+ * decision is the package's (`resolveAgentWriterFromIdentity`, the form of
+ * `resolveAgentWriter` that reads the service account from the transport, so it
+ * holds when that account also acts for an org): the caller is the fleet service
+ * account, the agent is active, of the claimed organisation, and that
+ * organisation is `targetOrgId` (see `writerTargetOrgId`). This adapter converts
+ * the wire's org label to the permanent ID the mapping row stores and says the
+ * refusal under the stable codes (`STABLE_CODE`).
+ */
+export async function requireForwardedAgentOfOrg(
+	ctx: QueryCtx | MutationCtx,
+	verifiedActor: VerifiedActor,
+	targetOrgId: string,
+	door: string,
+): Promise<ActingPrincipal> {
+	const orgId = await permanentOrgIdOfSlug(ctx, verifiedActor.orgSlug);
+	const writer = await resolveAgentWriterFromIdentity(
+		ctx.auth,
+		{
+			verifiedActor:
+				orgId === undefined ? null : { agentId: verifiedActor.agentId, orgId },
+			targetOrgId,
+		},
+		{
+			principalLookups: orgByIdPrincipalLookups(ctx),
+			orgLookups: orgByIdLookups(ctx),
+			serviceAccountLookups: serviceAccountIdentityLookups(ctx),
+		},
+		{ door },
+	);
+	if (!writer.ok) return refuseWith(writer.refusal);
+	return writer.principal;
 }
