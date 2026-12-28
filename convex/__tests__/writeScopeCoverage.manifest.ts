@@ -84,8 +84,14 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		},
 	},
 	client_org_mapping: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - setQueueCoordinators (public) and oauth:provisionOrganization write it; no four-pole suite",
+		file: "oauthWriteScope.test.ts",
+		masterOnly:
+			"provisionOrganization* (service account or operator admin, new slug) and putPersonCode (service account) insert/patch it; other writers are internal",
+		poles: {
+			W2: "client_org_mapping W2 foreign: an org-a member or admin cannot write org-b's or a new mapping",
+			W3: "client_org_mapping W3 refuse: no organisation and anonymous write nothing",
+			W4: "client_org_mapping W4 master: the service account and the operator admin create a mapping",
+		},
 	},
 	debateRooms: {
 		pending:
@@ -169,20 +175,42 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		},
 	},
 	oauth_access_tokens: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - oauth:createAccessToken/rotateRefreshToken and others (16 public mutations in oauth.ts) have no four-pole write-scope suite",
+		file: "oauthWriteScope.test.ts",
+		poles: {
+			W1: "oauth_access_tokens W1 derives: an org admin retiring its agent revokes only its own org's person token",
+			W2: "oauth_access_tokens W2 foreign: org-a cannot mint, revoke or retarget org-b's tokens",
+			W3: "oauth_access_tokens W3 refuse: no organisation and anonymous write nothing",
+			W4: "oauth_access_tokens W4 master: the service account mints with slug and org id taken from the profile",
+		},
 	},
 	oauth_person_codes: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - oauth:putPersonCode has no four-pole write-scope suite",
+		file: "oauthWriteScope.test.ts",
+		masterOnly:
+			"putPersonCode/consumePersonCode require the service account (oauth.ts:2824,2902); purge is internal",
+		poles: {
+			W2: "oauth_person_codes W2 foreign: an org-a member or admin cannot write or consume org-b's codes",
+			W3: "oauth_person_codes W3 refuse: no organisation and anonymous write nothing",
+			W4: "oauth_person_codes W4 master: the service account stores and consumes a code",
+		},
 	},
 	oauth_refresh_tokens: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - oauth:createRefreshToken/rotateRefreshToken have no four-pole write-scope suite",
+		file: "oauthWriteScope.test.ts",
+		poles: {
+			W1: "oauth_refresh_tokens W1 derives: an org admin retiring its agent revokes only its own org's person refresh token",
+			W2: "oauth_refresh_tokens W2 foreign: org-a cannot issue, rotate or revoke org-b's refresh tokens",
+			W3: "oauth_refresh_tokens W3 refuse: no organisation and anonymous write nothing",
+			W4: "oauth_refresh_tokens W4 master: the service account issues with slug and org id taken from the profile",
+		},
 	},
 	oauth_scope_profiles: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - oauth:seedDefaultProfiles/provisionOrganization/patchScopeProfileEmergency have no four-pole write-scope suite",
+		file: "oauthWriteScope.test.ts",
+		masterOnly:
+			"service account (seedDefaultProfiles, patchScopeProfileEmergency, *AsService) or operator admin on a new slug (provisionOrganization); other writers are internal",
+		poles: {
+			W2: "oauth_scope_profiles W2 foreign: an org-a member or admin cannot write org-b's or a new profile",
+			W3: "oauth_scope_profiles W3 refuse: no organisation and anonymous write nothing",
+			W4: "oauth_scope_profiles W4 master: provisioning by the service account stamps slug and org id",
+		},
 	},
 	okfDurableExportEntries: {
 		pending:
@@ -197,12 +225,22 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 			"written only by internalMutation applyClerkMembershipEvent/reconcileOrgFromClerk and internalAction backfillFromClerk; no public mutation",
 	},
 	organization_requests: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - table added after the first enumeration; its public writers have no four-pole suite",
+		file: "oauthWriteScope.test.ts",
+		poles: {
+			W1: "organization_requests W1 derives: the row carries the caller's verified subject and no org column",
+			W2: "organization_requests W2 foreign: another person or another org's admin cannot alter the request",
+			W3: "organization_requests W3 refuse: no organisation decides nothing, anonymous and org members ask nothing",
+			W4: "organization_requests W4 master: the operator admin approves and stamps slug and org id; the service account is refused",
+		},
 	},
 	queue_coordinators: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - written by clientOrgMapping:setQueueCoordinators; no write-scope suite",
+		file: "oauthWriteScope.test.ts",
+		poles: {
+			W1: "queue_coordinators W1 derives: an org admin's list is stored under its own org id only",
+			W2: "queue_coordinators W2 foreign: org-a cannot name org-b, nor list org-b's agent",
+			W3: "queue_coordinators W3 refuse: no organisation, anonymous and a plain member write nothing",
+			W4: "queue_coordinators W4 master: the operator admin writes its own list; the service account has no path",
+		},
 	},
 	recurringTasks: {
 		file: "coreTablesWriteScope.test.ts",
