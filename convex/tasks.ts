@@ -156,7 +156,13 @@ import {
 	callerActorOf,
 	requireAssigneeId,
 } from "./lib/taskActors";
-import { clerkOrgIdForSlug, ORG_ID_COLUMNS, requireOrgStamp } from "./lib/orgClerkId";
+import {
+	clerkOrgIdForSlug,
+	ORG_ID_COLUMNS,
+	orgStampOrNull,
+	requireOrgStamp,
+	TENANT_ID_COLUMNS,
+} from "./lib/orgClerkId";
 import { requireEnglishWorkOrder } from "./lib/workOrderLanguage";
 import { fleetRosterNameWords } from "./lib/workOrderRoster";
 import {
@@ -3900,22 +3906,19 @@ export async function unblockWaitersOn(
 				)}`;
 		}
 
-		// The notice belongs to the waiter's organisation (Pi receipt
-		// k9768tz43k6dvy6bgvgz9p4x2x8hcw85). A waiter of a CLIENT org (an organisation
-		// with a permanent ID that is not the operator's) stamps the notice and its
-		// receipt with that org, so the org's own readers receive it. A FLEET waiter
-		// (unstamped, or stamped with the operator org, as every task created before
-		// 2026-10-29 was) keeps the notice unstamped: the fleet shape, read by the fleet
-		// reader. That is a fleet decision, not an oversight; a client waiter with no
-		// permanent ID yet is also left unstamped rather than given an ID derived from
-		// its slug.
-		const waiterOrg = { id: waiter.clerkOrgId, label: waiter.orgId };
-		const clientStamp =
-			waiter.clerkOrgId !== undefined &&
-			waiter.orgId !== undefined &&
-			!isFleetStamp(waiterOrg, operatorRef)
-				? { tenantId: waiter.orgId, tenantOrgId: waiter.clerkOrgId }
-				: {};
+		// A system notice takes the organisation of the task it speaks of, the
+		// operator's included (ruling of 2026-12-28): the shape of any message,
+		// permanent ID plus the slug its mapping holds now. A waiter with no
+		// permanent ID keeps the notice unstamped; an ID is never derived from a slug.
+		const noticeStamp =
+			waiter.clerkOrgId === undefined
+				? {}
+				: orgStampOrNull(
+						TENANT_ID_COLUMNS,
+						(await lookupOrgMapping(ctx, { clerkOrgId: waiter.clerkOrgId }))
+							?.clerkOrgSlug ?? waiter.orgId,
+						waiter.clerkOrgId,
+					);
 		// R-53: a waiter is addressed by its stored assignee ID and by nothing else. A waiter
 		// with no assignedToId (a row written before the actor IDs existed, or one the
 		// backfill listed as unknown/ambiguous) is still released above, but no notice and no
@@ -3927,14 +3930,14 @@ export async function unblockWaitersOn(
 			channel: waiter.assignedTo,
 			content,
 			createdAt: now,
-			...clientStamp,
+			...noticeStamp,
 		});
 		await ctx.db.insert("messageReceipts", {
 			messageId,
 			recipient: waiter.assignedTo,
 			recipientId: waiter.assignedToId,
 			readAt: undefined,
-			...clientStamp,
+			...noticeStamp,
 		});
 	}
 	return released;
