@@ -18,9 +18,11 @@
 // Each entry is exactly one of:
 //   { file, poles }  the test file (relative to convex/__tests__/) and the four test()
 //                    titles, which must appear there verbatim;
-//   { file, masterOnly, poles }  every public door on the table refuses a non-master caller,
-//                    so no scoped write exists to derive a key (no W1). W2: a signed-in
-//                    member of an organisation is refused and nothing is written;
+//   { file, masterOnly, poles }  every public door that STORES a row refuses a non-master
+//                    caller, so no scoped write exists to derive a key (no W1). A scoped
+//                    door that only deletes is named in the reason and exercised by the
+//                    poles. W2: a signed-in member of an organisation is refused and
+//                    nothing is written;
 //   { exempt }       a reason of 15+ characters: no public door writes the table, or it is
 //                    fleet-internal only. Never silently absent.
 
@@ -78,7 +80,7 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		poles: {
 			W1: "W1 derives: org-a creating a note gets orgId forced to its own org (human path, no createdBy)",
 			W2: "W2 foreign: org-a trying to update org-b's note is refused",
-			W3: "W3 refuse: an anonymous (no identity) caller is refused",
+			W3: "W3 refuse: a signed-in caller with no organisation, and an anonymous one, create nothing",
 			W4: "W4 master: the master/service-account identity creates a note with no orgId (legacy/internal)",
 		},
 	},
@@ -166,11 +168,11 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 	issues: {
 		file: "issuesGithubRepoMappingErrorMonitorWriteScope.test.ts",
 		masterOnly:
-			"updateStatus, linkCommit and verify all call requireMasterScope (convex/issues.ts:39, 215, 242, 319); the other writers are internalMutation",
+			"updateStatus, linkCommit and verify all call requireMasterScope (convex/issues.ts); the one scoped door, erase:eraseRow, only deletes a row of the admin's own organisation and stores no key; the other writers are internal",
 		poles: {
-			W2: "issues W2 foreign: a member of an organisation is refused every public write door and the row is unchanged",
+			W2: "issues W2 foreign: a member of an organisation, and another organisation's admin, are refused every public write door and the row is unchanged",
 			W3: "issues W3 refuse: a signed-in caller with no organisation, and an anonymous one, write nothing",
-			W4: "issues W4 master: the service account writes through all three doors",
+			W4: "issues W4 master: the service account writes through its three doors, and only the organisation's own admin erases the row",
 		},
 	},
 	kbUploads: {
@@ -218,7 +220,7 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		poles: {
 			W1: "W1 derives: org-a creating a mission gets orgId forced to its own org, regardless of the createdBy/pilot argument it passes",
 			W2: "W2 foreign: org-a trying to update org-b's mission is refused",
-			W3: "W3 refuse: an anonymous (no identity) caller is refused",
+			W3: "W3 refuse: a signed-in caller with no organisation, and an anonymous one, create nothing",
 			W4: "W4 master: the master/service-account identity creates a mission with no orgId (legacy/internal)",
 		},
 	},

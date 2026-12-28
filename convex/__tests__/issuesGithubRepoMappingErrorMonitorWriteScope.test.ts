@@ -44,6 +44,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { noKeyCallers } from "../../tests/lib/writeScopeWorld";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
@@ -598,11 +600,44 @@ describe("errorMonitor.removeDeployment — write-scope enforcement", () => {
 	});
 });
 
-// ─── write scope of the issues table (master-only public doors) ──────────────
+// ─── write scope of the issues table (master-only doors, and the admin erase) ─
 
 describe("issues write scope", () => {
 	const issueRow = (t: ReturnType<typeof createT>) =>
 		t.run((ctx) => ctx.db.query("issues").collect());
+
+	/** org-a and org-b, and one issue row that belongs to org-a. */
+	async function world() {
+		const t = createT();
+		const id = await seedIssue(t);
+		await t.run(async (ctx) => {
+			for (const slug of ["org-a", "org-b"]) {
+				await ctx.db.insert("client_org_mapping", {
+					clerkOrgSlug: slug,
+					clerkOrgId: testClerkOrgId(slug),
+					allowedOrchestrators: [`seat-${slug}`],
+					scopes: ["view-own-tasks"],
+					displayName: slug,
+					isActive: true,
+					createdAt: 1,
+				});
+			}
+			await ctx.db.patch(id, {
+				orgId: "org-a",
+				clerkOrgId: testClerkOrgId("org-a"),
+			});
+		});
+		const erase = (caller: ReturnType<typeof asOrgA>) =>
+			caller.mutation(api.erase.eraseRow, { table: "issues", rowId: id });
+		return { t, erase };
+	}
+
+	const inOrg = (t: ReturnType<typeof createT>, slug: string, role: string) =>
+		t.withIdentity({
+			subject: `${role}-of-${slug}`,
+			org_id: testClerkOrgId(slug),
+			org_role: role,
+		} as Parameters<typeof t.withIdentity>[0]);
 
 	const writes = (caller: ReturnType<typeof asOrgA>) => [
 		() =>
@@ -635,20 +670,25 @@ describe("issues write scope", () => {
 		}
 	}
 
-	test("issues W2 foreign: a member of an organisation is refused every public write door and the row is unchanged", async () => {
-		const t = createT();
-		await seedOrgAMapping(t);
-		await seedIssue(t);
+	test("issues W2 foreign: a member of an organisation, and another organisation's admin, are refused every public write door and the row is unchanged", async () => {
+		const { t, erase } = await world();
 		const before = await issueRow(t);
-		for (const write of writes(asOrgA(t))) {
-			expect(await refusal(write())).toMatch(/RBAC_DENIED/);
+		for (const caller of [
+			inOrg(t, "org-a", "org:member"),
+			inOrg(t, "org-b", "org:admin"),
+		]) {
+			for (const write of [...writes(caller), () => erase(caller)]) {
+				expect(await refusal(write())).toMatch(/RBAC_DENIED/);
+			}
 		}
+		expect(await refusal(erase(inOrg(t, "org-b", "org:admin")))).toContain(
+			'"reason":"target-other-organisation"',
+		);
 		expect(await issueRow(t)).toEqual(before);
 	});
 
 	test("issues W3 refuse: a signed-in caller with no organisation, and an anonymous one, write nothing", async () => {
-		const t = createT();
-		await seedIssue(t);
+		const { t, erase } = await world();
 		const before = await issueRow(t);
 		const preOrg = t.withIdentity({ subject: "signed-in-with-no-organisation" });
 		for (const write of writes(preOrg)) {
@@ -662,15 +702,30 @@ describe("issues write scope", () => {
 				/RBAC_DENIED: this mutation requires master or service-account scope/,
 			);
 		}
+		for (const [caller, missing] of noKeyCallers(t)) {
+			expect(
+				await refusal(
+					caller.mutation(api.erase.eraseRow, {
+						table: "issues",
+						rowId: before[0]._id,
+					}),
+				),
+			).toMatch(missing);
+		}
 		expect(await issueRow(t)).toEqual(before);
 	});
 
-	test("issues W4 master: the service account writes through all three doors", async () => {
-		const t = createT();
-		await seedIssue(t);
+	test("issues W4 master: the service account writes through its three doors, and only the organisation's own admin erases the row", async () => {
+		const { t, erase } = await world();
 		for (const write of writes(asMaster(t))) await write();
 		const [row] = await issueRow(t);
 		expect(row.status).toBe("verified");
 		expect(row.fixCommits).toEqual(["deadbeef"]);
+
+		// The service account names no person or agent here, so it may not erase.
+		expect(await refusal(erase(asMaster(t)))).toMatch(/RBAC_DENIED/);
+		expect(await issueRow(t)).toEqual([row]);
+		await erase(inOrg(t, "org-a", "org:admin"));
+		expect(await issueRow(t)).toEqual([]);
 	});
 });
