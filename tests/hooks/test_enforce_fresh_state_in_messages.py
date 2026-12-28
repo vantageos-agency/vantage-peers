@@ -29,6 +29,7 @@ Caught by Eta on PR #1094. He proved the false positive before asking for the fi
 """
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -41,31 +42,23 @@ HOOK = REPO_ROOT / "artifacts" / "enforce-fresh-state-in-messages.py"
 REPO = "vantageos-agency/vantage-peers"
 
 
-def pr_state_now(number: int) -> str | None:
-    """The PR's state AT THIS INSTANT, resolved from GitHub. Never typed, never cached.
+PR_1092 = f"https://api.github.com/repos/{REPO}/pulls/1092"
+FAKE_HTTP = Path(__file__).resolve().parent / "fake_http.py"
 
-    Returns None when it cannot be resolved — and None must never be silently treated as
-    a state. The caller skips with a stated reason instead of asserting against a value it
-    could not obtain: "I could not measure" and "the state is X" are different outcomes,
-    and collapsing them is the very failure this whole file exists to prevent.
+
+def run_hook(content: str, answers: dict | None = None) -> subprocess.CompletedProcess:
+    """Run the hook with GitHub answered from `answers` (url -> answer, see fake_http.py).
+
+    No test here reaches the network: the anonymous GitHub limit (60 calls an hour per
+    address) and two live reads that disagreed under load both turned this file red with
+    nothing wrong in the code. A URL absent from `answers` ends the run with exit 97.
     """
-    p = subprocess.run(
-        ["gh", "pr", "view", str(number), "-R", REPO, "--json", "state", "-q", ".state"],
-        capture_output=True,
-        text=True,
-    )
-    if p.returncode != 0:
-        return None
-    state = (p.stdout or "").strip().upper()
-    return state or None
-
-
-def run_hook(content: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        [sys.executable, str(HOOK)],
+        [sys.executable, str(FAKE_HTTP), str(HOOK)],
         input=json.dumps({"tool_input": {"content": content}}),
         capture_output=True,
         text=True,
+        env={**os.environ, "FAKE_HTTP": json.dumps(answers or {})},
     )
 
 
@@ -117,50 +110,47 @@ def test_must_pass_legitimate_messages_are_never_blocked(content):
 # Without this pole, the fix above would be indistinguishable from deleting the guard.
 
 
-def test_must_block_stale_live_state_asserted_in_evidence():
-    """A state ASSERTED as current, in the field reserved for assertions, that
-    contradicts reality -> refused, citing BOTH values.
+LIVE_STATES = {
+    "OPEN": {"state": "open", "merged": False},
+    "MERGED": {"state": "closed", "merged": True},
+    "CLOSED": {"state": "closed", "merged": False},
+}
 
-    THIS TEST USED TO CONTAIN THE DISEASE IT TESTS FOR, and it is worth saying plainly.
 
-    It hardcoded `evidence: PR #1092 -> MERGED` and asserted the hook would BLOCK it,
-    because at the time #1092 was OPEN. Then #1092 was merged. The claim became TRUE, the
-    hook correctly allowed it, and the test went red — not because the guard broke, but
-    because THE TEST HAD TYPED A LIVE STATE BY HAND and the state moved underneath it.
+@pytest.mark.parametrize("live", LIVE_STATES)
+@pytest.mark.parametrize("typed", LIVE_STATES)
+def test_must_block_stale_live_state_asserted_in_evidence(typed, live):
+    """A state ASSERTED as current, in the field reserved for assertions, is refused when it
+    contradicts what GitHub answers, citing BOTH values, and allowed when it agrees.
 
-    A test written to prove that hand-typed states go stale, defeated by a hand-typed state
-    going stale. There is no better demonstration that discipline does not close this class:
-    I wrote the guard, I wrote the warning, and I still typed the value.
-
-    So the state is RESOLVED, and the false claim is DERIVED from it: read what the PR
-    actually is right now, then assert the OPPOSITE. The claim is false by construction, at
-    every instant, forever — it cannot rot, because nothing about it was typed.
+    GitHub's answer is a fixture, so the claim is false (or true) by construction on every
+    run, whatever the pull request has become since.
     """
-    live = pr_state_now(1092)
-    if live is None:
-        pytest.skip(
-            "GitHub unreachable from this runner — the state cannot be resolved, so no "
-            "provably-false claim can be constructed. A skip that says why, not a green "
-            "that says nothing."
-        )
-
-    # Assert the opposite of reality, whatever reality happens to be.
-    false_claim = "OPEN" if live != "OPEN" else "MERGED"
-    content = f"evidence:  PR #1092 ({REPO}) -> {false_claim}\n"
-    proc = run_hook(content)
-
-    if proc.returncode == 0 and "cannot verify" in (proc.stderr or "").lower():
-        pytest.skip(
-            "the hook could not reach GitHub and declined to conclude rather than blocking "
-            "on a network failure. Not a pass; a stated inability, which is what it must do."
-        )
-
-    assert proc.returncode != 0, (
-        f"MISSED — the claim `-> {false_claim}` contradicts the live state ({live}) and was "
-        "allowed through. Narrowing the scan scope must not amount to switching the guard "
-        f"off:\nstderr: {proc.stderr}"
+    proc = run_hook(
+        f"evidence:  PR #1092 ({REPO}) -> {typed}\n", {PR_1092: {"json": LIVE_STATES[live]}}
     )
-    assert false_claim in proc.stderr and live in proc.stderr, (
-        "The block must name BOTH values — the one typed and the one that is real. A refusal "
-        f"that does not say what it saw is not actionable.\nstderr: {proc.stderr}"
+    if typed == live:
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stderr == ""
+        return
+    assert proc.returncode == 2, (
+        f"MISSED: `-> {typed}` contradicts the live state ({live}) and was not refused.\n"
+        f"stderr: {proc.stderr}"
     )
+    assert f"typed:   {typed}\n" in proc.stderr and f"live:    {live}\n" in proc.stderr, (
+        "The block must name BOTH values, the one typed and the one that is real.\n"
+        f"stderr: {proc.stderr}"
+    )
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [{"status": 403}, {"status": 429}, {"status": 500}, {"status": 404}, {"down": "no route"}],
+    ids=["rate-limit", "too-many", "server-error", "not-found", "unreachable"],
+)
+def test_an_unreadable_state_is_said_never_taken_for_a_pass(answer):
+    """GitHub refused, failed or did not answer: the hook lets the message go, as declared,
+    and says that it could not verify. A silent exit 0 would read as a verified claim."""
+    proc = run_hook(f"evidence:  PR #1092 ({REPO}) -> OPEN\n", {PR_1092: answer})
+    assert proc.returncode == 0, proc.stderr
+    assert "cannot verify" in proc.stderr

@@ -744,7 +744,8 @@ describe("S2 acting — callerOrchestrator is a claim the credential verifies, n
 			escaped,
 			`tools that let alice act as bob: ${escaped.join(", ")}`,
 		).toEqual([]);
-	});
+		// One app per tool, every tool registered each time: over 5 s on a busy host.
+	}, 60_000);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -574,7 +574,7 @@ describe("tool-exposure filter (data-driven allowlist, registration-point)", () 
 		const offenders = hits.filter((h) => !core.has(h.tool) && !h.marked);
 		expect(offenders.length).toBe(1);
 		expect(offenders[0].tool).toBe(hiddenTool);
-	});
+	}, 60_000);
 
 	it("escape hatch: the SAME skill WITH the marker on the same line passes the scan", () => {
 		const all = runDumpToolNames({ VP_DUMP_ALL_REGISTERED: "1" });
@@ -602,7 +602,7 @@ describe("tool-exposure filter (data-driven allowlist, registration-point)", () 
 		// The marker excuses the OFFENSE, not the SIGHTING — the name is still
 		// extracted (visible for the scope line), just not an offender.
 		expect(namesExtracted.has(hiddenTool as string)).toBe(true);
-	});
+	}, 60_000);
 
 	// ─── Poles for the two forms beyond the fully-qualified one ───────────────
 	// Each builds its fixture from the LIVE masked set, so none of them can

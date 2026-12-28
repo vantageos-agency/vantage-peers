@@ -14,12 +14,15 @@ import {
 	sha256Base64Url,
 	sha256Hex,
 } from "../src/auth.js";
+import { renderNoOrganisationPage } from "../src/authorize.js";
 import { declaredSetting, validateSettings } from "../src/settings.js";
 import {
 	authorizeUrl,
 	HARNESS_ENV,
+	getAuthorize,
 	type Harness,
 	installAuthorizeHarness,
+	membership,
 } from "./lib/authorizeHarness.js";
 
 const modules = Object.fromEntries(
@@ -44,6 +47,9 @@ const BROWSER_ACCEPT =
 	"text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
 const JSON_BODY =
 	'{"error":"access_denied","error_description":"no-organization"}';
+
+/** Its organisation is provisioned here, so the picker is shown to a member. */
+const ORG = "org_picker";
 
 type T = ReturnType<typeof convexTest<typeof schema>>;
 
@@ -80,6 +86,15 @@ beforeEach(async () => {
 			scopeProfile: "tenant-profile",
 			createdAt: Date.now(),
 			tokenEndpointAuthMethod: "client_secret_basic",
+		});
+		await ctx.db.insert("client_org_mapping", {
+			clerkOrgSlug: "org-picker",
+			clerkOrgId: ORG,
+			allowedOrchestrators: [],
+			scopes: ["vantage:read", "vantage:write"],
+			displayName: "org-picker",
+			isActive: true,
+			createdAt: Date.now(),
 		});
 	});
 });
@@ -160,6 +175,61 @@ describe("no organisation: browser navigation", () => {
 
 	it("GET /authorize/callback answers the page", async () => {
 		await assertPage(await get(await signedCallbackUrl(), BROWSER_ACCEPT));
+	});
+});
+
+describe("no organisation: the two links", () => {
+	it("both are escaped in the page source", async () => {
+		process.env.AUTHORIZE_DASHBOARD_URL = `${DASHBOARD}?plan=a&from=b`;
+		const html = await (await get(url(), BROWSER_ACCEPT)).text();
+		expect(html).toContain(`href="${DASHBOARD}?plan=a&amp;from=b"`);
+		const back = html.match(/href="(https:\/\/client\.example[^"]*)"/)?.[1];
+		expect(back).toContain("&amp;error=access_denied&amp;");
+		expect(back).not.toMatch(/&(?!amp;)/);
+	});
+
+	it.each([
+		"javascript:alert(1)//",
+		"data:text/html,x",
+		"vbscript:x",
+	])("a return address in the scheme of %s is never rendered", (redirectUri) => {
+		const page = (to: string) =>
+			renderNoOrganisationPage({
+				dashboardUrl: undefined,
+				issuer: "http://localhost:3000",
+				clientReturn: { redirectUri: to, state: null },
+			});
+		expect(page(redirectUri)).not.toContain("href=");
+		// The same page does carry a link for an address it may show.
+		expect(page("vscode://client/callback")).toContain(
+			'href="vscode://client/callback?error=access_denied',
+		);
+	});
+
+	it("the return link is still there after the organisation picker's post", async () => {
+		const member = "user_leaving";
+		harness.setMemberships(member, [membership(ORG, "org-picker")]);
+		const session = await harness.session(member);
+		const { picker } = await getAuthorize(app, url(), session);
+		expect(picker?.consentToken).toBeTruthy();
+		// The person leaves the organisation while the picker is on screen.
+		harness.setMemberships(member, []);
+		const res = await app.request("http://localhost:3000/authorize/org", {
+			method: "POST",
+			redirect: "manual",
+			headers: {
+				accept: BROWSER_ACCEPT,
+				"content-type": "application/x-www-form-urlencoded",
+				cookie: `__session=${session}`,
+			},
+			body: new URLSearchParams({
+				state: picker?.state ?? "",
+				consentToken: picker?.consentToken ?? "",
+				orgId: ORG,
+				approved: "true",
+			}).toString(),
+		});
+		await assertPage(res);
 	});
 });
 
