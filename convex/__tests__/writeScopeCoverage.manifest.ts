@@ -66,12 +66,22 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		},
 	},
 	bulk_complete_runs: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - written by tasks:bulkComplete; no write-scope suite names it",
+		file: "tasksWriteScope.test.ts",
+		poles: {
+			W1: "bulk_complete_runs W1 derives: the run row stores the caller's orgId and clerkOrgId",
+			W2: "bulk_complete_runs W2 foreign: an org-b claim or seat writes no run and closes nothing",
+			W3: "bulk_complete_runs W3 refuse: a signed-in caller with no organisation and an anonymous caller write no run",
+			W4: "bulk_complete_runs W4 master: the service account run is stored unstamped by any client org",
+		},
 	},
 	businessUnits: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - crossTenantWriteR52 pins update (REFUSED/PRESENT) and create stamping; no signed-in-no-org W3 or foreign-arg W2 on create/remove",
+		file: "coreTablesWriteScope.test.ts",
+		poles: {
+			W1: "businessUnits W1 derives: the stored orgId and clerkOrgId come from the member's scope",
+			W2: "businessUnits W2 foreign: org-b's owner, claim and units are refused and unchanged",
+			W3: "businessUnits W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing",
+			W4: "businessUnits W4 master: the service account creates a fleet unit and removes it",
+		},
 	},
 	client_org_mapping: {
 		pending:
@@ -90,8 +100,13 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 			"k178wah61pt890dwj10xsesxj98dh9fb - debate:upsertTemplate has no write-scope suite",
 	},
 	diary: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - diaryEpisodesWriteScope has anon/foreign/own/master but no assertion on the stored orgId/clerkOrgId (W1) and no signed-in-no-org W3",
+		file: "coreTablesWriteScope.test.ts",
+		poles: {
+			W1: "diary W1 derives: the stored orgId and clerkOrgId come from the member's scope",
+			W2: "diary W2 foreign: org-b's seat, entry and org claim are refused and unchanged",
+			W3: "diary W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing",
+			W4: "diary W4 master: the service account writes a fleet entry and deletes it",
+		},
 	},
 	githubOwnerBindings: {
 		exempt:
@@ -118,16 +133,31 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 			"only internalMutation setMemberWriterRoles writes it (memberWriterRoles.ts:111); no public door",
 	},
 	memories: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - memoriesWriteScope has anon, foreign namespace, own namespace, master but no assertion on the STORED clerkOrgId (W1) and no signed-in-no-org W3",
+		file: "coreTablesWriteScope.test.ts",
+		poles: {
+			W1: "memories W1 derives: the stored clerkOrgId and author come from the member's scope",
+			W2: "memories W2 foreign: org-b's namespace, author and rows are refused and unchanged",
+			W3: "memories W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing",
+			W4: "memories W4 master: the service account writes, stamped from the namespace it names",
+		},
 	},
 	messageReceipts: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - written by sendMessage; same gap as messages (no stored tenantOrgId pole on the receipt rows)",
+		file: "coreTablesWriteScope.test.ts",
+		poles: {
+			W1: "messageReceipts W1 derives: a member's send stores its own tenant slug and Clerk org ID",
+			W2: "messageReceipts W2 foreign: an org-b tenant, seat or row is never written by org-a",
+			W3: "messageReceipts W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing",
+			W4: "messageReceipts W4 master: the service account sends a fleet message to a named tenant",
+		},
 	},
 	messages: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - messagesWriteScope pins markAsRead/deleteMessage only; sendMessage has no stored-tenantId W1 / foreign-tenant W2 / no-org W3 pole",
+		file: "coreTablesWriteScope.test.ts",
+		poles: {
+			W1: "messages W1 derives: a member's send stores its own tenant slug and Clerk org ID",
+			W2: "messages W2 foreign: an org-b tenant, seat or row is never written by org-a",
+			W3: "messages W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing",
+			W4: "messages W4 master: the service account sends a fleet message to a named tenant",
+		},
 	},
 	missions: {
 		file: "missionsWriteScope.test.ts",
@@ -175,12 +205,22 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 			"k178wah61pt890dwj10xsesxj98dh9fb - written by clientOrgMapping:setQueueCoordinators; no write-scope suite",
 	},
 	recurringTasks: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - recurringTasksWriteScope has anon/foreign-seat/own/master but no stored-key W1 and no signed-in-no-org W3",
+		file: "coreTablesWriteScope.test.ts",
+		poles: {
+			W1: "recurringTasks W1 derives: the stored orgId and clerkOrgId come from the member's scope",
+			W2: "recurringTasks W2 foreign: org-b's seat and schedules are refused and unchanged",
+			W3: "recurringTasks W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing",
+			W4: "recurringTasks W4 master: the service account creates a fleet schedule and pauses it",
+		},
 	},
 	tasks: {
-		pending:
-			"k178wah61pt890dwj10xsesxj98dh9fb - public doors create/update/start/complete/... have no tagged W1-W4 set; crossOrgSameOrchestratorNameStamp and crossTenantWriteR52 pin read-back isolation only; needs stored-key W1, foreign-arg W2, signed-in-no-org W3",
+		file: "tasksWriteScope.test.ts",
+		poles: {
+			W1: "tasks W1 derives: the stored orgId and clerkOrgId come from the member's scope",
+			W2: "tasks W2 foreign: org-b's seat, mission and tasks are refused and unchanged",
+			W3: "tasks W3 refuse: a signed-in caller with no organisation and an anonymous caller write nothing",
+			W4: "tasks W4 master: the service account creates a fleet task, starts it and deletes it",
+		},
 	},
 	tool_usage: {
 		pending:
