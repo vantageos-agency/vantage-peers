@@ -12,6 +12,7 @@ import { storeClaimed } from "../../tests/fixtures/storeClaimed";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedBillableProjects } from "../../tests/lib/seedBillableProjects";
 import { insertTaskRow } from "../../tests/lib/seedFleetAgents";
+import { fleetActorClaim } from "../../tests/lib/withFleetClaim";
 import {
 	A,
 	ANON,
@@ -53,6 +54,9 @@ const TABLES = [
 	"businessUnits",
 ] as const;
 type Table = (typeof TABLES)[number];
+
+/** R-54: what the service account is told at a door that needs a verified claim. */
+const CLAIMLESS = /"reason":"claimless-service-account"/;
 
 /** Every row of the table, for "nothing was written / changed". */
 const rows = (t: T, table: Table) =>
@@ -396,17 +400,19 @@ describe("memories write scope", () => {
 
 	test("memories W4 master: the service account writes, stamped from the namespace it names", async () => {
 		const ns = `team/${A}/notes`;
-		const asMaster: ((who: Caller) => Promise<unknown>)[] = [
+		type Claim = Partial<Awaited<ReturnType<typeof fleetActorClaim>>>;
+		const storeScoped = (who: Caller, claim: Claim) =>
+			who.mutation(
+				api.memoriesScoped.storeMemoryScoped,
+				storeArgs(ns, { createdBy: "sigma", ...claim }),
+			);
+		const asMaster: ((who: Caller, claim: Claim) => Promise<unknown>)[] = [
 			(who) =>
 				who.mutation(
 					api.memories.storeMemory,
 					storeArgs(ns, { createdBy: "sigma" }),
 				),
-			(who) =>
-				who.mutation(
-					api.memoriesScoped.storeMemoryScoped,
-					storeArgs(ns, { createdBy: "sigma" }),
-				),
+			storeScoped,
 			(who) =>
 				who.mutation(api.episodes.storeEpisode, {
 					...episodeArgs(ns),
@@ -415,12 +421,13 @@ describe("memories write scope", () => {
 		];
 		for (const create of asMaster) {
 			const { t } = await world();
-			await create(master(t));
+			await create(master(t), await fleetActorClaim(t, "sigma"));
 			const [row] = await rows(t, "memories");
 			expect(row.clerkOrgId).toBe(A);
 			expect(row.createdBy).toBe("sigma");
 		}
 		const { t } = await world();
+		await refused(t, () => storeScoped(master(t), {}), CLAIMLESS);
 		const id = await seedMemory(t, "org-a");
 		await master(t).mutation(api.memories.softDeleteMemory, { memoryId: id });
 		expect((await rows(t, "memories"))[0].isLatest).toBe(false);
@@ -666,17 +673,26 @@ describe("diary write scope", () => {
 
 	test("diary W4 master: the service account writes a fleet entry and deletes it", async () => {
 		const { t } = await world();
+		const claim = await fleetActorClaim(t, "sigma");
 		const id = await writeDiary(master(t), {
 			orchestrator: "sigma",
 			createdBy: "sigma",
+			...claim,
 		});
 		const [row] = await rows(t, "diary");
 		expect(row.orgId).toBeUndefined();
 		expect(row.clerkOrgId).toBe(testClerkOrgId("operator-fixture-org"));
 		expect(row.createdBy).toBe("sigma");
+		expect(row.createdById).toBe(claim.verifiedActor.agentId);
+		const erase = { diaryId: id as Id<"diary">, callerOrchestrator: "sigma" };
+		await refused(
+			t,
+			() => master(t).mutation(api.diary.deleteDiary, erase),
+			CLAIMLESS,
+		);
 		await master(t).mutation(api.diary.deleteDiary, {
-			diaryId: id,
-			callerOrchestrator: "system",
+			...erase,
+			...claim,
 		});
 		expect(await rows(t, "diary")).toEqual([]);
 	});

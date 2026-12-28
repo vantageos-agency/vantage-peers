@@ -11,6 +11,7 @@ import { v } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { fleetActorClaim } from "../../tests/lib/withFleetClaim";
 import { api, internal } from "../_generated/api";
 import schema from "../schema";
 
@@ -110,6 +111,19 @@ const entries = (t: T) =>
 const start = (caller: ReturnType<typeof memberA>, namespace: string) =>
 	caller.mutation(START, { namespace, totalSteps: 3 }) as Promise<string>;
 
+/** R-54: the service account starts a job only inside a verified claim. */
+async function startAsFleet(t: T, namespace: string): Promise<string> {
+	const args = { namespace, totalSteps: 3 };
+	expect(await refusal(service(t).mutation(START, args))).toContain(
+		'"reason":"claimless-service-account"',
+	);
+	expect(await progress(t)).toEqual([]);
+	return service(t).mutation(START, {
+		...args,
+		...(await fleetActorClaim(t, "sigma")),
+	});
+}
+
 /** What the engine does for one step, with the tenant the job was keyed by. */
 async function runStep(t: T, jobId: string) {
 	const orgId = startedTenants.get(jobId);
@@ -166,7 +180,7 @@ describe("okfDurableExportProgress write scope", () => {
 
 	test("okfDurableExportProgress W4 master: the service account starts a job under the fleet marker", async () => {
 		const t = await createT();
-		const jobId = await start(service(t), "team/org-b");
+		const jobId = await startAsFleet(t, "team/org-b");
 		const all = await progress(t);
 		expect(all).toHaveLength(1);
 		expect(all[0]).toMatchObject({
@@ -213,7 +227,7 @@ describe("okfDurableExportEntries write scope", () => {
 
 	test("okfDurableExportEntries W4 master: the service account's job writes entries under the fleet marker", async () => {
 		const t = await createT();
-		const jobId = await start(service(t), "team/org-b");
+		const jobId = await startAsFleet(t, "team/org-b");
 		await runStep(t, jobId);
 		const all = await entries(t);
 		expect(all).toHaveLength(1);
