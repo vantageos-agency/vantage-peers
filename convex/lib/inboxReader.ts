@@ -121,6 +121,9 @@ export type InboxReader = {
 	names: readonly string[];
 	// Set for an agent reader: the agents row `_id`.
 	agentId?: string;
+	// Set for a master that named a tenant: that label's permanent org ID, the
+	// narrowing applied to TASK rows (empty when the label names no organisation).
+	taskOrgs?: ReadonlyArray<string>;
 	// Set for a reader that holds only a NAME, when that label names an agent (or a
 	// person) in the caller's own org (the operator org for the fleet master): the
 	// ID the task read doors select rows by. Absent when the name names nobody.
@@ -308,6 +311,14 @@ export async function resolveInboxReader(
 	const nameActorIds = nameId === undefined ? {} : { nameActorIds: [nameId] };
 
 	if (scope.isMaster) {
+		const narrowedTo =
+			claims.tenantId === undefined
+				? undefined
+				: await permanentOrgIdOfSlug(ctx, claims.tenantId);
+		const taskNarrowing =
+			claims.tenantId === undefined
+				? {}
+				: { taskOrgs: narrowedTo === undefined ? [] : [narrowedTo] };
 		if (scope.masterSource === "operator-admin") {
 			return {
 				kind: "operator-admin",
@@ -316,6 +327,7 @@ export async function resolveInboxReader(
 				label: claims.recipient,
 				names: [claims.recipient],
 				...nameActorIds,
+				...taskNarrowing,
 			};
 		}
 		// EXPAND: the claimless service account, as production served it (see
@@ -328,6 +340,7 @@ export async function resolveInboxReader(
 				label: claims.recipient,
 				names: [claims.recipient],
 				...nameActorIds,
+				...taskNarrowing,
 			};
 		}
 		// The fleet service account, no claim: the FLEET's tenant, by exact name.
@@ -461,16 +474,13 @@ export function taskVisibleTo(
 	role: "assignee" | "creator",
 	operatorRef: OrgRef | undefined,
 ): boolean {
-	if (reader.tenantOrgs !== "all") {
+	const orgs = reader.taskOrgs ?? reader.tenantOrgs;
+	if (orgs !== "all") {
 		const stamp = orgRefOfRow({ clerkOrgId: task.clerkOrgId });
-		const admitted = reader.tenantOrgs.some((id) =>
+		const admitted = orgs.some((id) =>
 			sameTenantStamp(stamp, orgRefOfRow({ clerkOrgId: id }), operatorRef),
 		);
 		if (!admitted) return false;
-	} else if (reader.tenants !== "all" && !reader.tenants.includes(task.orgId)) {
-		// A master reading every org narrows by the tenant label it named itself:
-		// a narrowing of what it already reads, never an admission.
-		return false;
 	}
 	if (reader.agentId !== undefined) {
 		const id = role === "assignee" ? task.assignedToId : task.createdById;

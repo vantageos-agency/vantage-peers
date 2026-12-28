@@ -60,10 +60,6 @@ export const DEPENDENTS_CASCADE_CAP = 50;
 
 const LIVE_STATUSES = ["todo", "in_progress", "blocked", "review"] as const;
 
-/** The organisation of a task by permanent ID alone: the slug is not identity. */
-const ownerById = (task: Doc<"tasks">) =>
-	orgRefOfRow({ clerkOrgId: task.clerkOrgId });
-
 /**
  * FALLBACK (the edge backfill has not completed): parent task id -> the live tasks
  * that list it in dependsOn, read by permanent organisation ID. A fleet parent
@@ -78,7 +74,7 @@ async function loadLiveDependents(
 	operatorRef: OrgRef | undefined,
 ): Promise<Map<string, Doc<"tasks">[]>> {
 	const orgIds = new Set<string | undefined>(
-		isFleetStamp(ownerById(parent), operatorRef)
+		isFleetStamp(orgRefOfRow({ clerkOrgId: parent.clerkOrgId }), operatorRef)
 			? [undefined, operatorRef?.id ?? undefined]
 			: [parent.clerkOrgId, undefined],
 	);
@@ -96,7 +92,7 @@ async function loadLiveDependents(
 						`DEPENDENTS_SCAN_TOO_LARGE: more than ${DEPENDENTS_SCAN_BUDGET} ${status} tasks in one organisation partition — the dependents cannot be listed in one transaction, so the close is refused rather than decided on part of the table — ${JSON.stringify({ status, budget: DEPENDENTS_SCAN_BUDGET })}`,
 					);
 				}
-				for (const parentId of row.dependsOn ?? []) {
+				for (const parentId of new Set(row.dependsOn)) {
 					const list = byParent.get(parentId);
 					if (list === undefined) byParent.set(parentId, [row]);
 					else list.push(row);
@@ -104,8 +100,15 @@ async function loadLiveDependents(
 			}
 		}
 	}
+	for (const [parentId, rows] of byParent) {
+		byParent.set(parentId, oldestFirst(rows));
+	}
 	return byParent;
 }
+
+/** Both lookups name, unlink and cancel in this order. */
+const oldestFirst = (rows: Doc<"tasks">[]) =>
+	[...rows].sort((a, b) => a._creationTime - b._creationTime);
 
 /** The live dependents of a task, of the tenant the closing task belongs to. */
 type DependentsLookup = (
@@ -118,7 +121,7 @@ function edgeLookup(
 	root: Doc<"tasks">,
 	operatorRef: Awaited<ReturnType<typeof fleetOperatorRef>>,
 ): DependentsLookup {
-	const owner = orgRefOfRow(root);
+	const owner = orgRefOfRow({ clerkOrgId: root.clerkOrgId });
 	return async (parentId) => {
 		const edges = await ctx.db
 			.query("task_dependency_edges")
@@ -139,11 +142,17 @@ function edgeLookup(
 				continue;
 			// An edge is a pointer, dependsOn is the fact: a stale edge names no dependent.
 			if (!(child.dependsOn ?? []).includes(parentId)) continue;
-			// Another organisation's row is never named, decided on or written.
-			if (!sameTenantStamp(orgRefOfRow(child), owner, operatorRef)) continue;
+			// The fallback's selection, row by row: the parent's tenant, or no ID at
+			// all. Another organisation's row is never named, decided on or written.
+			const stamp = orgRefOfRow({ clerkOrgId: child.clerkOrgId });
+			if (
+				!sameTenantStamp(stamp, owner, operatorRef) &&
+				!isFleetStamp(stamp, undefined)
+			)
+				continue;
 			live.push(child);
 		}
-		return live;
+		return oldestFirst(live);
 	};
 }
 
@@ -262,7 +271,11 @@ function titleFor(
 	dependent: Doc<"tasks">,
 	operatorRef: OrgRef | undefined,
 ): string {
-	return sameTenantStamp(ownerById(dependent), ownerById(parent), operatorRef)
+	return sameTenantStamp(
+		orgRefOfRow({ clerkOrgId: dependent.clerkOrgId }),
+		orgRefOfRow({ clerkOrgId: parent.clerkOrgId }),
+		operatorRef,
+	)
 		? `"${dependent.title}", `
 		: "";
 }
