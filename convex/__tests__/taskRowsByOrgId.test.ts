@@ -11,8 +11,8 @@
  * them; a row with no ID is never a client's and stays the operator's / fleet's.
  */
 
-import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
+import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -56,6 +56,10 @@ const asServiceAccount = (t: T) =>
 
 async function world(t: T) {
 	return await t.run(async (ctx) => {
+		await ctx.db.insert("memberWriterRoles", {
+			roles: ["org:admin", "org:editor"],
+			updatedAt: 1,
+		});
 		for (const [slug, id, kind] of [
 			["ops-org", OPS_ID, "operator"],
 			["acme-renamed", A_ID, "client"],
