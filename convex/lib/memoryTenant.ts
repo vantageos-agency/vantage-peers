@@ -196,8 +196,8 @@ export function memoryAuthorOf(
 /**
  * The author BY ID a memory-table door stores beside the `createdBy` label (task
  * k170t9bg650dyw6hxjj627p9fx8hhpeq). Two sources, both verified, never a typed name:
- *   - the agent the transport proved for a seat (`verifiedAgentId`, already judged by
- *     `seatAgentIdOf`), and
+ *   - the agent the transport proved for a seat or a fleet station (`verifiedAgentId`,
+ *     already judged by `seatAgentIdOf`), and
  *   - a person: `createdBy` IS the verified subject ("user:<subject>", forced equal to
  *     the verified caller by `memoryAuthorOf`) when the caller is not the label-supplying
  *     service account.
