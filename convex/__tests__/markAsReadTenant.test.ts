@@ -219,6 +219,36 @@ describe("messages:markAsRead — claimless service account, no owner named", ()
 	);
 
 	test.skipIf(UNCLAIMED_SERVICE_ACCOUNT_READS_EVERY_TENANT)(
+		"is refused a list holding one fleet receipt and one client-stamped system notice receipt; the fleet receipt stays unread",
+		async () => {
+			const t = createT();
+			await seedMappings(t);
+			await seedOperator(t);
+			const fleet = await seedRow(t, undefined);
+			const notice = await seedRow(t, "org-b");
+			await t.run((ctx) =>
+				ctx.db.patch(notice.messageId, {
+					from: "system",
+					content: 'UNBLOCKED: task x is unblocked — {"taskId":"x"}',
+				}),
+			);
+			await expect(
+				asMaster(t).mutation(api.messages.markAsRead, {
+					receiptIds: [fleet.receiptId, notice.receiptId],
+				}),
+			).rejects.toThrow(
+				/RBAC_DENIED.*tenant-receipt-needs-verified-reader.*messages:markAsRead/,
+			);
+			expect(
+				(await t.run((ctx) => ctx.db.get(fleet.receiptId)))?.readAt,
+			).toBeUndefined();
+			expect(
+				(await t.run((ctx) => ctx.db.get(notice.receiptId)))?.readAt,
+			).toBeUndefined();
+		},
+	);
+
+	test.skipIf(UNCLAIMED_SERVICE_ACCOUNT_READS_EVERY_TENANT)(
 		"is refused a client tenant's receipt, naming the door; the receipt stays unread, the batch is not partly marked",
 		async () => {
 			const t = createT();
