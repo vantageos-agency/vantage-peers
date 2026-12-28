@@ -33,7 +33,7 @@ const CALLERS: Array<[string, OAuthContext]> = [
 		"seat token",
 		{
 			...base,
-			seatAgent: { agentId: AGENT, orgId: ORG_ID, agentName: "clio" },
+			seatAgent: { agentId: AGENT, orgId: ORG, agentName: "clio" },
 		},
 	],
 	[
