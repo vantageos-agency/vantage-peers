@@ -70,11 +70,11 @@
 			"modules": {}
 		},
 		"CR-2": {
-			"count": 227,
-			"measured_tree_sha": "7b1faa60c6a1bae6cace5f30424f77aba27e3188",
+			"count": 225,
+			"measured_tree_sha": "f55d1e52fec005efd677e94f188573623ca98f5f",
 			"cli_commit": "64d9b7abf236c730c39a7b46485648c324fab55c",
-			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean full checkout @2bd2d453 (tree 7b1faa60) on Boat (task k1745cqgsj04bnbn51651pvgmn8mnx34), deps installed> --json-evidence <dir>/",
-			"output_line": "CR-2 VERDICT: 227 violation(s) — MECHANICAL, the gate refuses; 7 exempt; 4 could-not-judge. MECHANICAL RULE COUNTS: CR-2 227, CR-3 11, R-4 31, R-5 61, R-53 309, R-54 105, R-55 20, R-60 11, R-61 4",
+			"command": "npx -y @vantageos/backend-doctor@0.15.0 ./convex <vantage-peers clean full checkout @47db1a7d (tree f55d1e52) on Boat (task k17bqmh6a4b6nw0rzab50tf98x8fyepa), deps installed> --json-evidence <dir>/",
+			"output_line": "CR-2 VERDICT: 225 violation(s) — MECHANICAL, the gate refuses; 7 exempt; 4 could-not-judge.",
 			"modules": {}
 		},
 		"R-54": {
