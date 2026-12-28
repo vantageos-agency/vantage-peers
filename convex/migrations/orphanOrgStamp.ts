@@ -473,12 +473,10 @@ async function clearStamp(
 	ctx: MutationCtx,
 	table: Table,
 	id: string,
-	fleet: boolean,
 ): Promise<void> {
 	const tenant = { tenantId: undefined, tenantOrgId: undefined };
-	const org = fleet
-		? { clerkOrgId: undefined }
-		: { clerkOrgId: undefined, orgId: undefined };
+	// A fleet row has no slug (`revert` checked it): clearing both is exact.
+	const org = { clerkOrgId: undefined, orgId: undefined };
 	switch (table) {
 		case "messages":
 			await ctx.db.patch(id as Id<"messages">, tenant);
@@ -589,7 +587,7 @@ export const revert = internalMutation({
 			}
 			revertible += 1;
 			if (!dryRun) {
-				await clearStamp(ctx, args.table, row._id, fleet);
+				await clearStamp(ctx, args.table, row._id);
 				reverted += 1;
 			}
 		}
