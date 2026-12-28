@@ -23,39 +23,16 @@
  * only once green.
  */
 
-import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
-import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
-import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
-import { findAgentId } from "../../tests/lib/agentIdOf";
-import {
-	insertTaskRow,
-	seedFleetAgents,
-} from "../../tests/lib/seedFleetAgents";
+import { describe, expect, test } from "vitest";
 import { api } from "../_generated/api";
 import schema from "../schema";
+import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
+import { seedRosterAgent } from "../../tests/fixtures/rosterAgent";
+import { findAgentId } from "../../tests/lib/agentIdOf";
+import { insertTaskRow, seedFleetAgents } from "../../tests/lib/seedFleetAgents";
 
-const FILE_LABELS = [
-	"eta",
-	"sigma",
-	"sigma-g1",
-	"sigma-g2",
-	"sigma-r1",
-	"sigma-r2",
-	"sigma-r3",
-	"sigma-r4",
-	"sigma-r5",
-	"sigma-r7",
-	"sigma-red",
-	"sigma-d1",
-	"sigma-d2",
-	"sigma-d3",
-	"sigma-d4",
-	"sigma-d5",
-	"sigma-d6",
-	"sigma-d-coord",
-	"sigma-d-worker",
-];
+const FILE_LABELS = ["eta", "sigma", "sigma-g1", "sigma-g2", "sigma-r1", "sigma-r2", "sigma-r3", "sigma-r4", "sigma-r5", "sigma-r7", "sigma-red", "sigma-d1", "sigma-d2", "sigma-d3", "sigma-d4", "sigma-d5", "sigma-d6", "sigma-d-coord", "sigma-d-worker"];
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -110,11 +87,7 @@ describe("segment correction — RED: an open multi-day segment has no honest cl
 		});
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-		const { taskId } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-red",
-		);
+		const { taskId } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-red");
 
 		// This is the load-bearing RED assertion: the mutation must exist and
 		// succeed, then complete must succeed too. On the pre-fix tree
@@ -150,11 +123,7 @@ describe("segment correction — GREEN", () => {
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
 
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-g1",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-g1");
 
 		const correctedEnd = originalStart + 300 * 60_000;
 		await t.mutation(api.tasks.correctSegment, {
@@ -196,11 +165,7 @@ describe("segment correction — GREEN", () => {
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
 
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-g2",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-g2");
 
 		await t.mutation(api.tasks.correctSegment, {
 			taskId,
@@ -212,9 +177,7 @@ describe("segment correction — GREEN", () => {
 		});
 
 		const task = await t.query(api.tasks.get, { taskId });
-		expect(task?.workSegments?.[0].correction?.originalStart).toBe(
-			originalStart,
-		);
+		expect(task?.workSegments?.[0].correction?.originalStart).toBe(originalStart);
 		expect(task?.status).toBe("in_progress"); // task status left unchanged
 	});
 
@@ -224,11 +187,7 @@ describe("segment correction — GREEN", () => {
 		});
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES); // cap 480
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-r1",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-r1");
 
 		await expect(
 			t.mutation(api.tasks.correctSegment, {
@@ -248,11 +207,7 @@ describe("segment correction — GREEN", () => {
 		});
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-r2",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-r2");
 
 		await expect(
 			t.mutation(api.tasks.correctSegment, {
@@ -311,11 +266,7 @@ describe("segment correction — GREEN", () => {
 		});
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-r7",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-r7");
 
 		await expect(
 			t.mutation(api.tasks.correctSegment, {
@@ -336,7 +287,7 @@ describe("segment correction — GREEN", () => {
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
 		const start = Date.now() - 60 * 60_000;
-		const taskId = await t.run(async (ctx) =>
+		const taskId = await t.run(async (ctx: any) =>
 			insertTaskRow(ctx, {
 				title: "Open segment started an hour ago",
 				project: BILLABLE_PROJECT,
@@ -361,9 +312,7 @@ describe("segment correction — GREEN", () => {
 				reason: "an end that has not happened yet",
 				callerOrchestrator: "sigma-r7",
 			}),
-		).rejects.toThrow(
-			/SEGMENT_CORRECTION_REFUSED.*must lie inside the recorded span/s,
-		);
+		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED.*must lie inside the recorded span/s);
 	});
 
 	test("(REFUSAL) reason too short is refused", async () => {
@@ -372,11 +321,7 @@ describe("segment correction — GREEN", () => {
 		});
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-r4",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-r4");
 
 		await expect(
 			t.mutation(api.tasks.correctSegment, {
@@ -396,11 +341,7 @@ describe("segment correction — GREEN", () => {
 		});
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-r5",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-r5");
 
 		await t.mutation(api.tasks.correctSegment, {
 			taskId,
@@ -429,11 +370,7 @@ describe("segment correction — GREEN", () => {
 		});
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-		const { taskId, start: originalStart } = await seedOpenLongRunningTask(
-			t,
-			3 * 24 * 60,
-			"sigma-r6",
-		);
+		const { taskId, start: originalStart } = await seedOpenLongRunningTask(t, 3 * 24 * 60, "sigma-r6");
 
 		await expect(
 			t.mutation(api.tasks.correctSegment, {
@@ -457,12 +394,7 @@ describe("segment correction on a CLOSED task — task k170j2ywx4pc9deyqrk8k6ak8
 	const WINDOW = { startDate: START - 86_400_000, endDate: END + 86_400_000 };
 
 	// eslint-disable-next-line @typescript-eslint/no-explicit-any
-	async function seedClosed(
-		t: any,
-		who: string,
-		status: "done" | "cancelled",
-		extra: Record<string, unknown> = {},
-	) {
+	async function seedClosed(t: any, who: string, status: "done" | "cancelled", extra: Record<string, unknown> = {}) {
 		return await t.run(async (ctx: any) =>
 			insertTaskRow(ctx, {
 				title: "Closed task whose segment needs a billing correction",
@@ -473,9 +405,7 @@ describe("segment correction on a CLOSED task — task k170j2ywx4pc9deyqrk8k6ak8
 				createdBy: who,
 				startedAt: START,
 				completedAt: END,
-				...(status === "done"
-					? { actualMinutes: 100, durationSource: "segments" as const }
-					: {}),
+				...(status === "done" ? { actualMinutes: 100, durationSource: "segments" as const } : {}),
 				workSegments: [{ start: START, end: END }],
 				createdAt: START,
 				updatedAt: END,
@@ -484,9 +414,7 @@ describe("segment correction on a CLOSED task — task k170j2ywx4pc9deyqrk8k6ak8
 		);
 	}
 	const service = () =>
-		convexTest(schema, modules).withIdentity({
-			subject: "test-service-account-user-id",
-		});
+		convexTest(schema, modules).withIdentity({ subject: "test-service-account-user-id" });
 
 	test("(a) a done task's segment is corrected, completedAt is byte-identical, the original is kept", async () => {
 		const t = service();
@@ -527,9 +455,7 @@ describe("segment correction on a CLOSED task — task k170j2ywx4pc9deyqrk8k6ak8
 				reason: "billing correction: trying to extend it",
 				callerOrchestrator: "sigma-d2",
 			}),
-		).rejects.toThrow(
-			/SEGMENT_CORRECTION_REFUSED.*must lie inside the recorded span/s,
-		);
+		).rejects.toThrow(/SEGMENT_CORRECTION_REFUSED.*must lie inside the recorded span/s);
 		const task = await t.run(async (ctx: any) => ctx.db.get(taskId));
 		expect(task.actualMinutes).toBe(100);
 		expect(task.workSegments[0].correction).toBeUndefined();
@@ -601,9 +527,7 @@ describe("segment correction on a CLOSED task — task k170j2ywx4pc9deyqrk8k6ak8
 		const t = service();
 		await seedFleetAgents(t, FILE_LABELS);
 		await seedMaxSegmentMinutes(t, CAP_MINUTES);
-		const taskId = await seedClosed(t, "sigma-d-worker", "done", {
-			createdBy: "sigma-d-coord",
-		});
+		const taskId = await seedClosed(t, "sigma-d-worker", "done", { createdBy: "sigma-d-coord" });
 		await t.mutation(api.tasks.correctSegment, {
 			taskId,
 			segmentIndex: 0,
@@ -632,21 +556,12 @@ describe("segment correction on a CLOSED task — task k170j2ywx4pc9deyqrk8k6ak8
 				});
 				await seedRosterAgent(ctx, slug, SEAT);
 			}
-			await ctx.db.insert("taskClosureConfig", {
-				key: "maxSegmentMinutes",
-				value: [String(CAP_MINUTES)],
-				updatedAt: 0,
-			});
+			await ctx.db.insert("taskClosureConfig", { key: "maxSegmentMinutes", value: [String(CAP_MINUTES)], updatedAt: 0 });
 		});
 		// The transport verified org-b's own agent of the same name: only the tenant differs.
 		const agentB = await findAgentId(t, "org-b", SEAT);
-		const taskId = await seedClosed(t, SEAT, "done", {
-			orgId: "org-a",
-			clerkOrgId: testClerkOrgId("org-a"),
-		});
-		const asB = t.withIdentity({
-			subject: "test-service-account-user-id",
-		} as never);
+		const taskId = await seedClosed(t, SEAT, "done", { orgId: "org-a", clerkOrgId: testClerkOrgId("org-a") });
+		const asB = t.withIdentity({ subject: "test-service-account-user-id" } as never);
 		await expect(
 			asB.mutation(api.tasks.correctSegment, {
 				taskId,

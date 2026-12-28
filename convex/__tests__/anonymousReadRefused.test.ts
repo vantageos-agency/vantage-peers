@@ -27,8 +27,8 @@
  */
 
 import { ConvexError } from "convex/values";
-import { describe, expect, test } from "vitest";
 import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
+import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -54,9 +54,7 @@ const NO_ORG = "ordinary-signed-in-user-with-no-org";
 
 for (const subject of [MEMBER_A, MEMBER_B, NO_ORG]) {
 	if (subject === SERVICE_ACCOUNT_USER_ID) {
-		throw new Error(
-			`test-integrity: ${subject} must not be the service account`,
-		);
+		throw new Error(`test-integrity: ${subject} must not be the service account`);
 	}
 }
 
@@ -90,10 +88,9 @@ async function expectRefusal(
 			`${registration} returned a SUCCESS to a caller it must refuse (${reason}). Got: ${JSON.stringify(returned)}`,
 		);
 	}
-	expect(
-		caught,
-		`${registration}: refusal must be a ConvexError`,
-	).toBeInstanceOf(ConvexError);
+	expect(caught, `${registration}: refusal must be a ConvexError`).toBeInstanceOf(
+		ConvexError,
+	);
 	const data = String((caught as ConvexError<string>).data);
 	expect(data, `${registration}: must carry its CODE`).toContain("RBAC_DENIED");
 	expect(data, `${registration}: must name its DOOR`).toContain(registration);
