@@ -73,8 +73,6 @@ import { v } from "convex/values";
 import { components, internal as generatedInternal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalMutation } from "./_generated/server";
-import { mutation, query } from "./lib/functions";
-import { BUNDLE_PAGE_SIZE } from "./okfBundle";
 import {
 	type OrgScope,
 	requireResolvedCaller,
@@ -83,8 +81,14 @@ import {
 	withOrgScope,
 } from "./lib/auth";
 import { hasFleetStanding } from "./lib/fleetStanding";
+import { mutation, query } from "./lib/functions";
+import type { RowReader } from "./lib/memoryTenant";
 import { requireClaimedCaller } from "./lib/taskDoorClaim";
-import { resolveVerifiedOrgScope, verifiedOrgValidator } from "./lib/verifiedOrg";
+import {
+	resolveVerifiedOrgScope,
+	verifiedOrgValidator,
+} from "./lib/verifiedOrg";
+import { BUNDLE_PAGE_SIZE } from "./okfBundle";
 
 // Codegen-lag workaround (mirrors okfBundle.ts / okfBundleNode.ts comment).
 // `components.agentEngine.*` is not yet in `_generated/api.d.ts`'s typed
@@ -107,7 +111,6 @@ const agentEngineComponents = components as any;
 // okfBundleNode.ts for the authoritative comment history (Eta REVISE
 // iter-2 #888 fail-closed fix, generalized non-master namespaces #B3).
 // ─────────────────────────────────────────────────────────────────────────
-
 
 function assertCanExportNamespaceV8(
 	scope: OrgScope,
@@ -136,6 +139,17 @@ function assertCanExportNamespaceV8(
 // organisation, and the engine treats `orgId` as an opaque tenant-scope string.
 const FLEET_EXPORT_TENANT = "fleet";
 
+// A member whose organisation has no permanent ID yet: no mapping holds this
+// marker, so its export reads no row.
+const NO_ORG_ID_TENANT = "no-org-id";
+
+/** Who a job reads rows as: the tenant resolved from the verified caller at start. */
+function readerOfTenant(tenant: string): RowReader {
+	return tenant === FLEET_EXPORT_TENANT
+		? { isMaster: true, fleetWide: true, masterSource: "service-account" }
+		: { isMaster: false, fleetWide: false, orgClerkId: tenant };
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Public mutation — start the durable export.
 // ─────────────────────────────────────────────────────────────────────────
@@ -152,7 +166,9 @@ export const startOkfBundleExportDurable = mutation({
 	returns: v.string(),
 	handler: async (ctx, args): Promise<string> => {
 		// write-contract: no caller outside convex-test — 0 call sites in mcp-server (grep of "okfBundleDurable:startOkfBundleExportDurable" under mcp-server/src and mcp-server/server-http.ts) and 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); callers are convex/__tests__ only. No subscribing pre-org client shell can reach it; the no-org throw is a refusal at an imperative SDK call, never at a render.
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
 		// R-54: the service account is admitted on a verified claim only: an
 		// operator-organisation agent, or the organisation it is served as.
 		await requireClaimedCaller(
@@ -176,7 +192,9 @@ export const startOkfBundleExportDurable = mutation({
 		// scope: the member's permanent Clerk org ID, or the fleet marker for the
 		// master. Never from a caller argument; the namespace being exported is
 		// its own field.
-		const tenantOrgId = scope.orgClerkId ?? FLEET_EXPORT_TENANT;
+		const tenantOrgId = hasFleetRead(scope)
+			? FLEET_EXPORT_TENANT
+			: (scope.orgClerkId ?? NO_ORG_ID_TENANT);
 
 		if (args.totalSteps <= 0) {
 			throw new Error(
@@ -277,6 +295,7 @@ export const _exportOkfBundleStepInternal = internalMutation({
 				internal.okfBundle._fetchMemoriesForBundle,
 				{
 					namespace: progress.namespace,
+					reader: readerOfTenant(progress.orgId),
 					sinceMs: progress.sinceMs,
 					paginationOpts: {
 						numItems: BUNDLE_PAGE_SIZE,
@@ -310,6 +329,7 @@ export const _exportOkfBundleStepInternal = internalMutation({
 				internal.okfBundle._fetchBriefingNotesForBundle,
 				{
 					namespace: progress.namespace,
+					reader: readerOfTenant(progress.orgId),
 					sinceMs: progress.sinceMs,
 					paginationOpts: {
 						numItems: BUNDLE_PAGE_SIZE,
@@ -353,6 +373,7 @@ export const _exportOkfBundleStepInternal = internalMutation({
 		if (!progress.tasksDone) {
 			const page = await ctx.runQuery(internal.okfBundle._fetchTasksForBundle, {
 				namespace: progress.namespace,
+				reader: readerOfTenant(progress.orgId),
 				sinceMs: progress.sinceMs,
 				paginationOpts: {
 					numItems: BUNDLE_PAGE_SIZE,
@@ -447,7 +468,9 @@ export const getOkfBundleExportDurableStatus = query({
 		// REFUSAL SHAPE — a RAISE. isolation-contract: no reactive subscriber
 		// (grep getOkfBundleExportDurableStatus in mcp-server/src and dashboard
 		// app components hooks lib -> 0 hits).
-		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
 		// R-54: the service account is admitted on a verified claim only: an
 		// operator-organisation agent, or the organisation it is served as.
 		await requireClaimedCaller(
@@ -462,9 +485,13 @@ export const getOkfBundleExportDurableStatus = query({
 			args.verifiedOrg,
 			"okfBundleDurable:getOkfBundleExportDurableStatus",
 		);
-		requireResolvedCaller(scope, "okfBundleDurable:getOkfBundleExportDurableStatus", {
-			alsoRefusePreOrg: true,
-		});
+		requireResolvedCaller(
+			scope,
+			"okfBundleDurable:getOkfBundleExportDurableStatus",
+			{
+				alsoRefusePreOrg: true,
+			},
+		);
 		if (!hasFleetRead(scope)) {
 			const owned = await ctx.db
 				.query("okfDurableExportProgress")

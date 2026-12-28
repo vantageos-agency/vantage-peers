@@ -228,6 +228,7 @@ import type * as reviewRouting from "../reviewRouting.js";
 import type * as search from "../search.js";
 import type * as stats from "../stats.js";
 import type * as taskBacklogMarkers from "../taskBacklogMarkers.js";
+import type * as taskCancelCoordinators from "../taskCancelCoordinators.js";
 import type * as taskDeliverable from "../taskDeliverable.js";
 import type * as taskDeliverableDb from "../taskDeliverableDb.js";
 import type * as tasks from "../tasks.js";
@@ -461,6 +462,7 @@ declare const fullApi: ApiFromModules<{
   search: typeof search;
   stats: typeof stats;
   taskBacklogMarkers: typeof taskBacklogMarkers;
+  taskCancelCoordinators: typeof taskCancelCoordinators;
   taskDeliverable: typeof taskDeliverable;
   taskDeliverableDb: typeof taskDeliverableDb;
   tasks: typeof tasks;

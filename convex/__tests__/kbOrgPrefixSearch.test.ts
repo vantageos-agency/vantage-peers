@@ -83,6 +83,10 @@ async function seedChunk(
 	const id = await t.run(async (ctx) =>
 		ctx.db.insert("memories", {
 			namespace,
+			// Stamped as the ingest door stamps a team chunk.
+			...(namespace.startsWith("team/")
+				? { clerkOrgId: testClerkOrgId(namespace.split("/")[1]) }
+				: {}),
 			type,
 			content: text,
 			createdBy: "kb",

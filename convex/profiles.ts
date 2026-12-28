@@ -3,6 +3,10 @@ import { filter } from "convex-helpers/server/filter";
 import type { DataModel } from "./_generated/dataModel";
 import { withinScanCap } from "./lib/scanCap";
 import { v, ConvexError } from "convex/values";
+import {
+  memoryVisibleToScope,
+  operatorReadsRowWithoutOrg,
+} from "./lib/memoryTenant";
 import type { QueryCtx } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
 import type { Doc } from "./_generated/dataModel";
@@ -434,6 +438,9 @@ export const updateDynamic = mutation({
   },
 });
 
+// Rows examined at most to fill one profile's memory list.
+const PROFILE_MEMORY_SCAN_CAP = 16000;
+
 // ─────────────────────────────────────────────────────────────────────────────
 // getProfileWithMemories — profile + recent typed memories in one query
 // returns-projection: memory snippet card for the profile view — full memory doc (namespace/instanceId/relations/isLatest/ttl/episode/updatedAt) fetched via memories.get when a snippet is opened
@@ -499,13 +506,27 @@ export const getProfileWithMemories = query({
       );
     }
 
-    const allMemories = await ctx.db
+    // Judged row by row, and the limit is filled with rows the caller may read:
+    // the scan continues past the others, up to PROFILE_MEMORY_SCAN_CAP.
+    const allMemories: Doc<"memories">[] = [];
+    let examined = 0;
+    const operatorRead = await operatorReadsRowWithoutOrg(ctx.db, scope);
+    for await (const row of ctx.db
       .query("memories")
       .withIndex("by_namespace", (q) =>
         q.eq("namespace", args.namespace).eq("isLatest", true),
       )
-      .order("desc")
-      .take(limit);
+      .order("desc")) {
+      if (allMemories.length >= limit) break;
+      if (++examined > PROFILE_MEMORY_SCAN_CAP) {
+        throw new ConvexError(
+          `profiles:getProfileWithMemories: SCAN_CAP_EXCEEDED — more than ${PROFILE_MEMORY_SCAN_CAP} memories had to be examined to fill the page, so the list cannot be assembled completely.`,
+        );
+      }
+      if (memoryVisibleToScope(scope, row) || operatorRead(row)) {
+        allMemories.push(row);
+      }
+    }
 
     const memories = allMemories.map((m) => ({
       _id: m._id,

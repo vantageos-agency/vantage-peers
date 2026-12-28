@@ -58,13 +58,19 @@ const tableValidator = v.union(
 	v.literal("messageReceipts"),
 	v.literal("diary"),
 );
-type Table = "memories" | "messages" | "messageReceipts" | "diary";
+export type StampTable = "memories" | "messages" | "messageReceipts" | "diary";
+type Table = StampTable;
+
+export const isStampTable = (table: string): table is StampTable =>
+	table === "memories" ||
+	table === "messages" ||
+	table === "messageReceipts" ||
+	table === "diary";
 
 const MAX_REVERT_IDS = 200;
 const DIARY_DAY_READ_CAP = 500;
 
 type Skip =
-	| "hasOrg"
 	| "fleet"
 	| "conflict"
 	| "parentNameOnly"
@@ -74,7 +80,7 @@ type Skip =
 	| "diaryClash";
 
 type Stamp = { orgId: string; orgSlug: string };
-type Verdict = ({ kind: "stamp" } & Stamp) | { kind: Skip };
+export type Verdict = ({ kind: "stamp" } & Stamp) | { kind: Skip };
 
 const bucketsValidator = v.object({
 	hasOrg: v.number(),
@@ -121,7 +127,8 @@ const noIds = (): Evidence => ({ orgs: new Set(), person: false });
 
 type Reader = {
 	db: DatabaseReader;
-	operatorOrgId: string;
+	/** Read on first need: a page where no ID names an organisation asks for none. */
+	operatorOrgId: () => Promise<string>;
 	agentOrgs: Map<string, string | undefined>;
 	/** permanent org ID -> the current name and state of its mapping */
 	mappings: Map<string, { slug: string; isActive: boolean }>;
@@ -149,10 +156,18 @@ async function mappingsById(
 	return byId;
 }
 
-async function readerOf(db: DatabaseReader, door: string): Promise<Reader> {
+export async function readerOf(
+	db: DatabaseReader,
+	door: string,
+	lookUpOperator: () => Promise<string> = () => requireOperatorOrgId(db, door),
+): Promise<Reader> {
+	let operator: Promise<string> | undefined;
 	return {
 		db,
-		operatorOrgId: await requireOperatorOrgId(db, door),
+		operatorOrgId: () => {
+			operator ??= lookUpOperator();
+			return operator;
+		},
 		agentOrgs: new Map(),
 		mappings: await mappingsById(db, door),
 	};
@@ -193,7 +208,7 @@ async function addNamespace(
 	e: Evidence,
 	namespace: string,
 ): Promise<void> {
-	const [root, segment] = namespace.split("/");
+	const [root, segment] = (namespace ?? "").split("/");
 	if (segment === undefined || segment === "") return;
 	if (root === "orchestrator") {
 		const org = await orgOfAgent(r, segment);
@@ -213,7 +228,8 @@ async function decide(r: Reader, e: Evidence): Promise<Verdict> {
 	if (orgId === undefined) {
 		return { kind: e.person ? "personOnly" : "noEvidence" };
 	}
-	if (sameOrg({ id: orgId }, { id: r.operatorOrgId })) return { kind: "fleet" };
+	const operatorId = await r.operatorOrgId();
+	if (sameOrg({ id: orgId }, { id: operatorId })) return { kind: "fleet" };
 	const mapping = r.mappings.get(orgId);
 	return mapping?.isActive
 		? { kind: "stamp", orgId, orgSlug: mapping.slug }
@@ -234,7 +250,7 @@ async function receiptVerdict(
 	r: Reader,
 	receipt: Doc<"messageReceipts">,
 ): Promise<Verdict> {
-	const message = await r.db.get(receipt.messageId);
+	const message = receipt.messageId ? await r.db.get(receipt.messageId) : null;
 	if (message === null) return { kind: "noEvidence" };
 	const { id, name } = orgColumnsOf("messages", message);
 	if (id === undefined && name !== undefined) return { kind: "parentNameOnly" };
@@ -249,7 +265,7 @@ async function receiptVerdict(
 	if (
 		recipientOrg !== undefined &&
 		!sameOrg({ id: recipientOrg }, { id: verdict.orgId }) &&
-		!sameOrg({ id: recipientOrg }, { id: r.operatorOrgId })
+		!sameOrg({ id: recipientOrg }, { id: await r.operatorOrgId() })
 	) {
 		return { kind: "conflict" };
 	}
@@ -297,6 +313,28 @@ async function diaryDayTaken(
 		);
 	}
 	return rows.some((row) => sameOrg({ id: row.clerkOrgId }, { id: orgId }));
+}
+
+/**
+ * The verdict on a row taken as unstamped, the day clash of a diary entry included.
+ * The one function `run` writes from and tenantOrgIdInvariant:count counts with.
+ * `taken` holds the (organisation, day) pairs the calling page already fills.
+ */
+export async function verdictOfUnstamped(
+	r: Reader,
+	table: StampTable,
+	row: Row,
+	taken: Set<string>,
+): Promise<Verdict> {
+	const verdict = await proofOf(r, table, row);
+	if (verdict.kind !== "stamp" || table !== "diary") return verdict;
+	const { date } = row as Doc<"diary">;
+	const slot = JSON.stringify([verdict.orgId, date]);
+	if (taken.has(slot) || (await diaryDayTaken(r.db, date, verdict.orgId))) {
+		return { kind: "diaryClash" };
+	}
+	taken.add(slot);
+	return verdict;
 }
 
 async function writeStamp(
@@ -388,6 +426,8 @@ export const run = internalMutation({
 	handler: async (ctx, args) => {
 		const dryRun = args.dryRun !== false;
 		const reader = await readerOf(ctx.db, "migrations/clientRowOrgStamp:run");
+		// A writing door refuses an unclear operator org before it reads a row.
+		await reader.operatorOrgId();
 		const page = await ctx.db.query(args.table).paginate({
 			numItems: pageSizeOf(args.pageSize ?? defaultPageSize(args.table)),
 			cursor: args.cursor ?? null,
@@ -410,22 +450,10 @@ export const run = internalMutation({
 		let written = 0;
 		for (const row of page.page as Row[]) {
 			const has = orgColumnsOf(args.table, row);
-			let verdict: Verdict =
+			const verdict: Verdict | { kind: "hasOrg" } =
 				has.id !== undefined || has.name !== undefined
 					? { kind: "hasOrg" }
-					: await proofOf(reader, args.table, row);
-			if (verdict.kind === "stamp" && args.table === "diary") {
-				const { date } = row as Doc<"diary">;
-				const slot = JSON.stringify([verdict.orgId, date]);
-				if (
-					taken.has(slot) ||
-					(await diaryDayTaken(ctx.db, date, verdict.orgId))
-				) {
-					verdict = { kind: "diaryClash" };
-				} else {
-					taken.add(slot);
-				}
-			}
+					: await verdictOfUnstamped(reader, args.table, row, taken);
 			buckets[verdict.kind] += 1;
 			if (verdict.kind !== "stamp") continue;
 			const { orgId, orgSlug } = verdict;
@@ -478,6 +506,7 @@ export const revert = internalMutation({
 			ctx.db,
 			"migrations/clientRowOrgStamp:revert",
 		);
+		await reader.operatorOrgId();
 		let revertible = 0;
 		let reverted = 0;
 		let changedSince = 0;

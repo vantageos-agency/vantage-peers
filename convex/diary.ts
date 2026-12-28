@@ -285,14 +285,12 @@ export const write = mutation({
 		const createdBy = ownAuthor ?? args.createdBy;
 		// The author BY ID: the verified agent (judged by the one agent-proof check), or the
 		// verified person; a label alone is not an identity.
+		// The proof is judged whether or not a label came with it.
+		const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor);
 		const createdById =
 			createdBy === undefined
-				? undefined
-				: memoryAuthorIdOf(
-						createdBy,
-						await seatAgentIdOf(ctx, scope, args.verifiedActor),
-						ownAuthor === undefined,
-					);
+				? ownAgent
+				: memoryAuthorIdOf(createdBy, ownAgent, ownAuthor === undefined);
 		if (!tenantScope.isMaster && tenantScope.orgClerkId === undefined) {
 			throw new ConvexError(
 				`RBAC_DENIED: caller's organisation has no permanent org ID to stamp a diary entry with — ${JSON.stringify({ reason: "org-id-missing", door: "diary:write", orgSlug: tenantScope.orgSlug })}`,

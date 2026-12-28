@@ -134,6 +134,10 @@ async function seedMemoryKey(
 	return await t.run(async (ctx) => {
 		const id = await ctx.db.insert("memories", {
 			namespace,
+			// Stamped as the write doors stamp a team row.
+			...(namespace.startsWith("team/")
+				? { clerkOrgId: testClerkOrgId(namespace.split("/")[1]) }
+				: {}),
 			type: "project",
 			content: `row in ${namespace}`,
 			createdBy: "sigma",

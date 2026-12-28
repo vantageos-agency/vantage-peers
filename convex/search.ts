@@ -1,4 +1,5 @@
 "use node";
+import { rowReaderOf, type RowReader } from "./lib/memoryTenant";
 import { actingOrgArgs, actionScopeArgs } from "./lib/actingOrg";
 import { getModelId, RAG } from "@convex-dev/rag";
 import { embed } from "ai";
@@ -294,7 +295,7 @@ async function resolveSearchNamespace(
 	ctx: ActionCtx,
 	requestedNamespace: string | undefined,
 	verifiedActor?: { agentId: Id<"agents">; orgSlug: string },
-): Promise<string | null> {
+): Promise<{ ns: string; reader: RowReader } | null> {
 	const scope = await ctx.runQuery(
 		internal.lib.auth.resolveOrgScopeForAction,
 		actionScopeArgs(ctx),
@@ -307,7 +308,8 @@ async function resolveSearchNamespace(
 	// no verified organisation -> nothing. A namespace outside the caller's own
 	// subtree (including the fleet-common `global`, which is not this tenant's
 	// data to read) is AUTH_NAMESPACE_DENIED, answered as null.
-	if (isNamespaceAllowedForScope(scope, requested)) return requested;
+	const allowed = { ns: requested, reader: rowReaderOf(scope) };
+	if (isNamespaceAllowedForScope(scope, requested)) return allowed;
 
 	// A seat acting for its organisation owns two more roots than a member
 	// (project/<org slug>, orchestrator/<its verified agent ID>), the ones
@@ -323,7 +325,7 @@ async function resolveSearchNamespace(
 			...(verifiedActor !== undefined ? { verifiedActor } : {}),
 		},
 	);
-	return seatMay ? requested : null;
+	return seatMay ? allowed : null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -390,7 +392,8 @@ function isKbRootNamespace(ns: string): boolean {
 //      `type` filter, when asked for, must equal the entry's type (OR'd too);
 //   2. the memories row the entry's key names must still be isLatest=true
 //      (kbMutations.latestMemoryIds): this covers entries retired BEFORE the
-//      re-index existed, whose RAG entry still says "true".
+//      re-index existed, whose RAG entry still says "true". The same read
+//      drops a row the caller may not read (memoryVisibleToScope).
 // Each component call asks for RETIRED_OVERFETCH x the wanted limit (cap
 // RETIRED_FETCH_CAP) so dropping retired entries does not shorten a page in the
 // ordinary case. RESIDUE: a namespace whose top-ranked entries are mostly
@@ -403,6 +406,7 @@ const RETIRED_FETCH_CAP = 200;
 async function dropRetired(
 	ctx: ActionCtx,
 	res: RagSearchResult,
+	reader: RowReader,
 ): Promise<RagSearchResult> {
 	// Entry level is already applied by ragSearch / ragSearchEmbedded
 	// (liveEntriesOnly). Row level: the memories row the entry's key names must
@@ -412,7 +416,10 @@ async function dropRetired(
 	const live = new Set(
 		keys.length === 0
 			? []
-			: await ctx.runQuery(internal.kbMutations.latestMemoryIds, { ids: keys }),
+			: await ctx.runQuery(internal.kbMutations.latestMemoryIds, {
+					ids: keys,
+					reader,
+				}),
 	);
 	const kept = new Set(
 		res.entries.filter((e) => live.has(e.key ?? "")).map((e) => e.entryId),
@@ -426,7 +433,7 @@ async function dropRetired(
 
 async function ragSearchTree(
 	ctx: ActionCtx,
-	ns: string,
+	{ ns, reader }: { ns: string; reader: RowReader },
 	build: (target: string) => RagSearchArgs,
 ): Promise<RagSearchResult> {
 	const limit = build(ns).limit ?? 10;
@@ -438,7 +445,7 @@ async function ragSearchTree(
 		),
 	});
 	const finish = async (r: RagSearchResult): Promise<RagSearchResult> => {
-		const live = await dropRetired(ctx, r);
+		const live = await dropRetired(ctx, r, reader);
 		return { ...live, results: live.results.slice(0, limit) } as RagSearchResult;
 	};
 	if (!isKbRootNamespace(ns)) return finish(await ragSearch(ctx, wide(ns)));
@@ -510,17 +517,18 @@ export const recall = action({
 		// Authority gate — see resolveSearchNamespace above. A refused caller
 		// reads NOTHING; the namespace actually searched is the RESOLVED one,
 		// never the raw argument.
-		const ns = await resolveSearchNamespace(
+		const authorised = await resolveSearchNamespace(
 			ctx,
 			args.namespace,
 			args.verifiedActor,
 		);
-		if (ns === null) return [] as never;
+		if (authorised === null) return [] as never;
+		const { ns } = authorised;
 
 		const limit = args.limit ?? 10;
 		const scoreThreshold = args.scoreThreshold ?? 0.15;
 
-		const { results, entries } = await ragSearchTree(ctx, ns, (target) => ({
+		const { results, entries } = await ragSearchTree(ctx, authorised, (target) => ({
 			namespace: target,
 			query: args.query,
 			searchType: "vector",
@@ -588,16 +596,17 @@ export const textSearch = action({
 		// Authority gate — see resolveSearchNamespace above. A refused caller
 		// reads NOTHING; the namespace actually searched is the RESOLVED one,
 		// never the raw argument.
-		const ns = await resolveSearchNamespace(
+		const authorised = await resolveSearchNamespace(
 			ctx,
 			args.namespace,
 			args.verifiedActor,
 		);
-		if (ns === null) return [] as never;
+		if (authorised === null) return [] as never;
+		const { ns } = authorised;
 
 		const limit = args.limit ?? 10;
 
-		const { results, entries } = await ragSearchTree(ctx, ns, (target) => ({
+		const { results, entries } = await ragSearchTree(ctx, authorised, (target) => ({
 			namespace: target,
 			query: args.query,
 			searchType: "text",
@@ -658,12 +667,13 @@ export const hybridSearch = action({
 		// Authority gate — see resolveSearchNamespace above. A refused caller
 		// reads NOTHING; the namespace actually searched is the RESOLVED one,
 		// never the raw argument.
-		const ns = await resolveSearchNamespace(
+		const authorised = await resolveSearchNamespace(
 			ctx,
 			args.namespace,
 			args.verifiedActor,
 		);
-		if (ns === null) return [] as never;
+		if (authorised === null) return [] as never;
+		const { ns } = authorised;
 
 		const limit = args.limit ?? 10;
 
@@ -687,7 +697,7 @@ export const hybridSearch = action({
 
 		const { results, entries } = await ragSearchTree(
 			ctx,
-			ns,
+			authorised,
 			buildSearchArgs,
 		);
 
@@ -772,8 +782,9 @@ export const searchFixPatterns = action({
 		// REFUSAL SHAPE — the typed empty array, never a throw: these actions back
 		// reactively-subscribed read surfaces (R-50/R-51), identical to the
 		// siblings' `if (ns === null) return [] as never`.
-		const ns = await resolveSearchNamespace(ctx, "fixpatterns");
-		if (ns === null) return [] as never;
+		const authorised = await resolveSearchNamespace(ctx, "fixpatterns");
+		if (authorised === null) return [] as never;
+		const { ns } = authorised;
 
 		const limit = args.limit ?? 10;
 		const scoreThreshold = args.scoreThreshold ?? 0.15;

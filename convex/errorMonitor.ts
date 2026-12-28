@@ -161,6 +161,12 @@ export async function upsertErrorCore(
 		const newCount = existing.count + 1;
 		const effectiveThreshold = existing.recurrenceThreshold ?? threshold;
 
+		// A row stored with an empty trace takes the first non-empty one seen
+		// (on every path below); a trace already stored is never replaced.
+		if (!existing.stackTrace && args.stackTrace) {
+			await ctx.db.patch(existing._id, { stackTrace: args.stackTrace });
+		}
+
 		if (existing.taskId !== undefined) {
 			const linked = await ctx.db.get(existing.taskId);
 			if (!isOpenTask(linked)) {
