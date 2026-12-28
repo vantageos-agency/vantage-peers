@@ -170,7 +170,7 @@ describe("githubRepoMapping:getByRepo applies the verified org inside the read",
 			}),
 		);
 		expect(out).toContain("RBAC_DENIED");
-		expect(out).toContain("verified-org-not-trusted");
+		expect(out).toContain("claim-not-trusted");
 	});
 	test("INACTIVE: a claim naming an inactive org is refused", async () => {
 		const t = await world();
@@ -181,6 +181,6 @@ describe("githubRepoMapping:getByRepo applies the verified org inside the read",
 			}),
 		);
 		expect(out).toContain("RBAC_DENIED");
-		expect(out).toContain("org-not-active");
+		expect(out).toContain("organisation-not-active");
 	});
 });

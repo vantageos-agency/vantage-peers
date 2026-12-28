@@ -412,7 +412,7 @@ describe("githubRepoMapping:add/remove — a service-account write for a verifie
 		await expect(
 			asServiceAccount(t).mutation(api.githubRepoMapping.add, {
 				...MAPPING,
-				verifiedOrg: { orgSlug: "org-a" },
+				verifiedOrg: { orgSlug: "org-a", orgId: testClerkOrgId("org-a") },
 			}),
 		).rejects.toThrow(/RBAC_DENIED[\s\S]*manage-repo-mappings/);
 		expect(await mappingRows(t)).toEqual([]);
@@ -449,13 +449,13 @@ describe("githubRepoMapping:add/remove — a service-account write for a verifie
 		await grantRepoScope(t);
 		await asServiceAccount(t).mutation(api.githubRepoMapping.add, {
 			...MAPPING,
-			verifiedOrg: { orgSlug: "org-a" },
+			verifiedOrg: { orgSlug: "org-a", orgId: testClerkOrgId("org-a") },
 		});
 		const [row] = await mappingRows(t);
 		expect(row.orgId).toBe("org-a");
 		const removed = await asServiceAccount(t).mutation(
 			api.githubRepoMapping.remove,
-			{ repo: MAPPING.repo, verifiedOrg: { orgSlug: "org-a" } },
+			{ repo: MAPPING.repo, verifiedOrg: { orgSlug: "org-a", orgId: testClerkOrgId("org-a") } },
 		);
 		expect(removed).toEqual({ deleted: true });
 		expect(await mappingRows(t)).toEqual([]);
@@ -472,7 +472,7 @@ describe("githubRepoMapping:add/remove — a service-account write for a verifie
 		const removed = await asServiceAccount(t)
 			.mutation(api.githubRepoMapping.remove, {
 				repo: MAPPING.repo,
-				verifiedOrg: { orgSlug: "org-a" },
+				verifiedOrg: { orgSlug: "org-a", orgId: testClerkOrgId("org-a") },
 			})
 			.catch((e: unknown) => e);
 		expect(String(removed)).toMatch(

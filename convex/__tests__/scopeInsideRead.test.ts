@@ -327,6 +327,9 @@ interface ClaimDoor {
 	foreign: string[];
 	/** The page limit the call asks for (when the door pages). */
 	pageOf?: number;
+	/** Refusal reasons, for a door that relays the identity package's own. */
+	untrustedReason?: string;
+	inactiveReason?: RegExp;
 }
 
 const CLAIM_DOORS: ClaimDoor[] = [
@@ -422,11 +425,17 @@ const CLAIM_DOORS: ClaimDoor[] = [
 	{
 		name: "githubRepoMapping:list",
 		seed: seedRepoMappings,
+		// The package resolves a claim by the organisation's ID only.
 		call: (t, verifiedOrg) =>
 			asService(t).query(api.githubRepoMapping.list, {
 				limit: 2,
-				verifiedOrg,
+				verifiedOrg:
+					verifiedOrg === undefined
+						? undefined
+						: { ...verifiedOrg, orgId: testClerkOrgId(verifiedOrg.orgSlug) },
 			}),
+		untrustedReason: "claim-not-trusted",
+		inactiveReason: /organisation-not-active|org-mapping-not-found/,
 		own: ["own/repo"],
 		foreign: ["foreign/repo", "fleet/repo"],
 		pageOf: 2,
@@ -478,7 +487,7 @@ describe.each(
 			return callAsMember(t, door.name, args);
 		});
 		expect(data).toContain("RBAC_DENIED");
-		expect(data).toContain("verified-org-not-trusted");
+		expect(data).toContain(door.untrustedReason ?? "verified-org-not-trusted");
 	});
 
 	test("ACTIVE: a claim naming an inactive or unknown org is refused", async () => {
@@ -488,7 +497,7 @@ describe.each(
 		for (const orgSlug of ["org-off", "org-does-not-exist"]) {
 			const data = await refusal(() => door.call(t, { orgSlug }));
 			expect(data).toContain("RBAC_DENIED");
-			expect(data).toContain("org-not-active");
+			expect(data).toMatch(door.inactiveReason ?? /org-not-active/);
 		}
 	});
 });
