@@ -148,7 +148,7 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 	},
 	githubOwnerBindings: {
 		exempt:
-			"writer removed (githubOwnerBinding.ts:27); only internalMutation deactivateInstallation patches it",
+			"no public writer: only the internalMutations writeOperatorBinding, unbindOperatorOwner and deactivateInstallation write it (githubOwnerBinding.ts)",
 	},
 	githubRepoMapping: {
 		file: "repoMappingTenant.test.ts",
@@ -161,7 +161,7 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 	},
 	iframeEmbedSessions: {
 		exempt:
-			"no writer in convex/ source; the only export is the query getSession (iframeEmbedSessions.ts:81)",
+			"no writer in convex/ source; the only export is the query getSession (iframeEmbedSessions.ts)",
 	},
 	issues: {
 		file: "issuesGithubRepoMappingErrorMonitorWriteScope.test.ts",
@@ -279,8 +279,13 @@ export const WRITE_SCOPE_COVERAGE: Record<string, CoverageEntry> = {
 		},
 	},
 	orgMembership: {
-		exempt:
-			"written only by internalMutation applyClerkMembershipEvent/reconcileOrgFromClerk and internalAction backfillFromClerk; no public mutation",
+		file: "oauthWriteScope.test.ts",
+		poles: {
+			W1: "orgMembership W1 derives: an org-a admin is recorded under its own organisation and subject",
+			W2: "orgMembership W2 foreign: an org-a admin or member records nobody in org-b, and a member not even in org-a",
+			W3: "orgMembership W3 refuse: no organisation and anonymous write nothing",
+			W4: "orgMembership W4 master: the operator admin is recorded in the organisation it creates; the service account, not a person, creates one and records nobody",
+		},
 	},
 	organization_requests: {
 		file: "oauthWriteScope.test.ts",

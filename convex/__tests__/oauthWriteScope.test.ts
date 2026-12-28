@@ -11,7 +11,8 @@
 //     seedDefaultProfiles, provisionOrganizationAsService;
 //     provisionOrganization with `callerToken` present (presence only gates it);
 //   operator-organisation admin (a human master), new slug only:
-//     provisionOrganization; admin of THE target org: replay, no row of these tables;
+//     provisionOrganization; admin of THE target org: replay, writes only its own
+//     orgMembership row;
 //   admin of the caller's own organisation: agents:deactivateAgent (revokes the
 //     retired agent's person tokens), clientOrgMapping:setQueueCoordinators;
 //   signed-in person WITHOUT organisation: organizationRequests:requestOrganization;
@@ -171,6 +172,7 @@ const TABLES = [
 	"client_org_mapping",
 	"queue_coordinators",
 	"organization_requests",
+	"orgMembership",
 ] as const;
 type Table = (typeof TABLES)[number];
 const rows = (t: T, table: Table) =>
@@ -745,6 +747,78 @@ describe("organization_requests", () => {
 				status: "approved",
 				slug: "org-b",
 				clerkOrgId: ORG_B,
+			},
+		]);
+	});
+});
+
+describe("orgMembership (the admin who provisions; webhook and backfill are internal)", () => {
+	const replayOwnOrg = (c: Client) =>
+		c.mutation(api.oauth.provisionOrganization, {
+			...provisionArgs("org-a"),
+			orchestrators: [{ name: "seat-org-a" }],
+		});
+
+	test("orgMembership W1 derives: an org-a admin is recorded under its own organisation and subject", async () => {
+		const { t } = await world();
+		await replayOwnOrg(admin(t));
+		expect(await rows(t, "orgMembership")).toMatchObject([
+			{
+				clerkOrgSlug: "org-a",
+				clerkOrgId: ORG_A,
+				clerkUserId: "org:admin-of-org-a",
+				role: "admin",
+			},
+		]);
+	});
+	test("orgMembership W2 foreign: an org-a admin or member records nobody in org-b, and a member not even in org-a", async () => {
+		const { t } = await world();
+		await provisionRefuses(t, "orgMembership", admin(t));
+		await provisionRefuses(t, "orgMembership", member(t));
+		// org-b exactly as mapped: only the caller's organisation stands in the way.
+		for (const client of [admin(t), member(t)]) {
+			const refusal = await refusalOf(
+				client.mutation(api.oauth.provisionOrganization, {
+					...provisionArgs("org-b"),
+					orchestrators: [{ name: "seat-org-b" }],
+				}),
+			);
+			expect(refusal).toContain("RBAC_DENIED");
+		}
+		// Own slug, org-b's permanent ID.
+		const taken = await refusalOf(
+			admin(t).mutation(api.oauth.provisionOrganization, {
+				...provisionArgs("org-a", ORG_B),
+				orchestrators: [{ name: "seat-org-a" }],
+			}),
+		);
+		expect(taken).toContain("CLERK_ORG_ID_TAKEN");
+		expect(await refusalOf(replayOwnOrg(member(t)))).toContain("RBAC_DENIED");
+		expect(await rows(t, "orgMembership")).toEqual([]);
+	});
+	test("orgMembership W3 refuse: no organisation and anonymous write nothing", async () => {
+		const { t } = await world();
+		for (const client of [noOrg(t), t]) {
+			await provisionRefuses(t, "orgMembership", client);
+			expect(await refusalOf(replayOwnOrg(client))).toContain("RBAC_DENIED");
+		}
+		expect(await rows(t, "orgMembership")).toEqual([]);
+	});
+	test("orgMembership W4 master: the operator admin is recorded in the organisation it creates; the service account, not a person, creates one and records nobody", async () => {
+		const { t } = await world();
+		await DOORS.provisionOrganizationAsService(service(t));
+		expect(await rowsOf(t, "client_org_mapping", "org-new")).toHaveLength(1);
+		expect(await rows(t, "orgMembership")).toEqual([]);
+		await operatorAdmin(t).mutation(
+			api.oauth.provisionOrganization,
+			provisionArgs("org-op"),
+		);
+		expect(await rows(t, "orgMembership")).toMatchObject([
+			{
+				clerkOrgSlug: "org-op",
+				clerkOrgId: testClerkOrgId("org-op"),
+				clerkUserId: "org:admin-of-operator-org",
+				role: "admin",
 			},
 		]);
 	});
