@@ -111,9 +111,64 @@ function readEnvLocalValue(name) {
 	return undefined;
 }
 
+/**
+ * PURE. Parse `convex env list --names-only`: one bare name per line on stdout.
+ * STRICT: a non-empty line that is not wholly a name makes the listing
+ * unreadable (null), so a value's continuation line is never taken for a name.
+ *
+ * @param {string} out
+ * @returns {Set<string>|null}
+ */
+export function parseEnvNames(out) {
+	const names = new Set();
+	for (const raw of out.split("\n")) {
+		const line = raw.replace(/\r$/, "");
+		if (line === "") continue;
+		if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(line)) return null;
+		names.add(line);
+	}
+	return names;
+}
+
+/**
+ * List the deployment's env-var NAMES. `--names-only` keeps values out of this
+ * process, and the output does not change when the CLI detects an AI agent.
+ *
+ * @param {object} args
+ * @param {string} args.deployKey
+ * @param {typeof execFileSync} [args.exec]  injected by tests
+ * @returns {{ names: Set<string>, available: boolean, reason?: string }}
+ */
+export function listConvexEnvNames({ deployKey, exec = execFileSync }) {
+	let out;
+	try {
+		out = exec("npx", ["convex", "env", "list", "--names-only"], {
+			cwd: REPO_ROOT,
+			encoding: "utf8",
+			env: { ...process.env, CONVEX_DEPLOY_KEY: deployKey },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+	} catch (e) {
+		return {
+			names: new Set(),
+			available: false,
+			reason: e?.message ?? "convex env list failed",
+		};
+	}
+	const names = parseEnvNames(out);
+	if (names === null) {
+		// The offending line is not echoed: it may be a value.
+		return {
+			names: new Set(),
+			available: false,
+			reason: "convex env list --names-only printed a line that is not a name",
+		};
+	}
+	return { names, available: true };
+}
+
 /** `npx convex env list` with the mapped deploy key; extract NAMES only. */
 function readConvexEnvNames(manifest, project, env) {
-	const names = new Set();
 	const node = manifest[project].convex[env];
 	const deployKeyEnvVar = node.deployKeyEnvVar;
 	// The deploy key lives in .env.local (not exported into process.env). Read its
@@ -122,32 +177,12 @@ function readConvexEnvNames(manifest, project, env) {
 		readEnvLocalValue(deployKeyEnvVar) ?? process.env[deployKeyEnvVar];
 	if (!deployKey) {
 		return {
-			names,
+			names: new Set(),
 			available: false,
 			reason: `${deployKeyEnvVar} not found in .env.local or process.env`,
 		};
 	}
-	let out;
-	try {
-		out = execFileSync("npx", ["convex", "env", "list"], {
-			cwd: REPO_ROOT,
-			encoding: "utf8",
-			env: { ...process.env, CONVEX_DEPLOY_KEY: deployKey },
-			stdio: ["ignore", "pipe", "pipe"],
-		});
-	} catch (e) {
-		return {
-			names,
-			available: false,
-			reason: e?.message ?? "convex env list failed",
-		};
-	}
-	for (const line of out.split("\n")) {
-		// `convex env list` prints `NAME=value` — take the NAME only, drop the value.
-		const m = /^\s*([A-Za-z_][A-Za-z0-9_]*)=/.exec(line);
-		if (m) names.add(m[1]);
-	}
-	return { names, available: true };
+	return listConvexEnvNames({ deployKey });
 }
 
 /** Best-effort `railway variables` NAMES only. Never crashes on auth failure. */

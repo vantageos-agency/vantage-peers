@@ -3,6 +3,8 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+	listConvexEnvNames,
+	parseEnvNames,
 	resolveLocalCredName,
 	resolvePreflight,
 } from "../deploy-preflight.mjs";
@@ -64,5 +66,67 @@ describe("resolvePreflight", () => {
 		expect(
 			resolveLocalCredName(manifest, PROJECT, "convex-dev-deploy-key"),
 		).toBe("CONVEX_DEPLOY_KEY_DEV_VP");
+	});
+});
+
+describe("listConvexEnvNames", () => {
+	const required = manifest[PROJECT].convex.prod.required;
+	const preflight = (names) =>
+		resolvePreflight({
+			manifest,
+			project: PROJECT,
+			target: "convex-prod",
+			presentNames: names,
+		});
+	const list = (stdout) =>
+		listConvexEnvNames({ deployKey: "test-key", exec: () => stdout });
+
+	it("asks for names only and reads a names-only listing", () => {
+		const calls = [];
+		const r = listConvexEnvNames({
+			deployKey: "test-key",
+			exec: (cmd, args) => {
+				calls.push([cmd, ...args]);
+				return `${required.join("\n")}\n`;
+			},
+		});
+		expect(calls).toEqual([["npx", "convex", "env", "list", "--names-only"]]);
+		expect(r.available).toBe(true);
+		expect([...r.names]).toEqual(required);
+		expect(preflight(r.names).ok).toBe(true);
+	});
+
+	it("refuses a NAME=value listing: no name is taken from it", () => {
+		const r = list(required.map((n) => `${n}=x`).join("\n"));
+		expect(r.available).toBe(false);
+		expect(r.names.size).toBe(0);
+		expect(preflight(r.names).ok).toBe(false);
+	});
+
+	it("never takes a continuation line of a multi-line value for a name", () => {
+		const out = `OTHER='first\n${required[0]}\nlast'\n`;
+		expect(parseEnvNames(out)).toBeNull();
+		const r = list(out);
+		expect(r.available).toBe(false);
+		expect(r.names.has(required[0])).toBe(false);
+		expect(r.reason).not.toContain("first");
+	});
+
+	it("reads an empty listing as no variables, and blocks", () => {
+		const r = list("");
+		expect(r.available).toBe(true);
+		expect(r.names.size).toBe(0);
+		expect(preflight(r.names).missing).toEqual(required);
+	});
+
+	it("blocks when the listing cannot be read", () => {
+		const r = listConvexEnvNames({
+			deployKey: "test-key",
+			exec: () => {
+				throw new Error("command failed");
+			},
+		});
+		expect(r).toMatchObject({ available: false, reason: "command failed" });
+		expect(preflight(r.names).ok).toBe(false);
 	});
 });
