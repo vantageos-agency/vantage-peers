@@ -56,6 +56,11 @@ const asServiceAccount = (t: T) =>
 
 async function world(t: T) {
 	return await t.run(async (ctx) => {
+		await ctx.db.insert("taskClosureConfig", {
+			key: "billableProjects",
+			value: [],
+			updatedAt: 1,
+		});
 		await ctx.db.insert("memberWriterRoles", {
 			roles: ["org:admin", "org:editor"],
 			updatedAt: 1,
