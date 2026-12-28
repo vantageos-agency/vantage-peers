@@ -183,12 +183,29 @@ function fleetStamp(c: Call, evidence: Evidence): Verdict {
 		: { kind: "stamp", owner: "fleet", evidence, orgId, orgSlug };
 }
 
+/**
+ * Was the server's own sender written on this message? A row selection on the
+ * sender index, as in the backfill_*_origin migrations: the word grants nothing
+ * here, it only names why the row stays unresolved (lib/systemCaller.ts is the
+ * one place a caller's use of it is judged).
+ */
+async function isSystemWritten(c: Call, m: Doc<"messages">): Promise<boolean> {
+	const found = await c.ctx.db
+		.query("messages")
+		.withIndex("by_from", (q) =>
+			q.eq("from", "system").eq("createdAt", m.createdAt),
+		)
+		.filter((q) => q.eq(q.field("_id"), m._id))
+		.first();
+	return found !== null;
+}
+
 /** The verdict of a row's author: its ID alone when present, else its label. */
 async function authorVerdict(
 	c: Call,
 	authorId: string | undefined,
 	label: string | undefined,
-	isMessage: boolean,
+	message?: Doc<"messages">,
 ): Promise<Verdict> {
 	if (authorId) {
 		if (isPersonSubject(authorId)) return unresolved("personOnly");
@@ -202,7 +219,9 @@ async function authorVerdict(
 		);
 	}
 	if (!label) return unresolved("noAuthor");
-	if (isMessage && label === "system") return unresolved("systemNoAuthor");
+	if (message !== undefined && (await isSystemWritten(c, message))) {
+		return unresolved("systemNoAuthor");
+	}
 	if (isPersonSubject(label) || isHumanActorName(label)) {
 		return unresolved("personOnly");
 	}
@@ -219,7 +238,7 @@ async function authorVerdict(
 }
 
 const messageAuthorVerdict = (c: Call, m: Doc<"messages">) =>
-	authorVerdict(c, m.fromId, m.from, true);
+	authorVerdict(c, m.fromId, m.from, m);
 
 async function receiptVerdict(
 	c: Call,
@@ -273,12 +292,7 @@ async function verdictOf(c: Call, table: Table, row: Row): Promise<Verdict> {
 			return await receiptVerdict(c, row as Doc<"messageReceipts">);
 		default: {
 			const r = row as Doc<"tasks"> | Doc<"diary">;
-			const verdict = await authorVerdict(
-				c,
-				r.createdById,
-				r.createdBy,
-				false,
-			);
+			const verdict = await authorVerdict(c, r.createdById, r.createdBy);
 			if (table !== "diary" || verdict.kind !== "stamp") return verdict;
 			const { date } = row as Doc<"diary">;
 			return (await claimDiaryDay(c.ctx.db, date, verdict.orgId, c.taken))
