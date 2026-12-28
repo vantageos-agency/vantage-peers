@@ -67,7 +67,10 @@
  * tarball exists without that action.
  */
 
-import { hasFleetRead } from "@vantageos/cloud-identity";
+import {
+	hasFleetRead,
+	requireSubjectFromIdentity,
+} from "@vantageos/cloud-identity";
 import { createFunctionHandle } from "convex/server";
 import { v } from "convex/values";
 import { components, internal as generatedInternal } from "./_generated/api";
@@ -80,8 +83,8 @@ import {
 	verifiedActorValidator,
 	withOrgScope,
 } from "./lib/auth";
-import { hasFleetStanding } from "./lib/fleetStanding";
 import { mutation, query } from "./lib/functions";
+import { relayIdentityRefusal } from "./lib/identityRefusalWire";
 import type { RowReader } from "./lib/memoryTenant";
 import { requireClaimedCaller } from "./lib/taskDoorClaim";
 import {
@@ -541,10 +544,10 @@ export const getOkfBundleExportDurableStatus = query({
 // against the progress row's OWN STORED `namespace` (the export
 // namespace, see the `okfDurableExportProgress` schema comment), never a
 // caller-supplied argument (this mutation takes no orgId/namespace arg at
-// all). The anonymous-identity check happens BEFORE the `ctx.db.get` below
-// so an unauthenticated caller gets AUTH_NO_IDENTITY, never an
-// unauthenticated existence oracle on `jobId` (mirrors
-// convex/briefingNotes.ts's deleteBriefingNote/update ordering).
+// all). The absent-principal refusal happens BEFORE the row read below, so an
+// unauthenticated caller gets RBAC_DENIED (no-verified-subject), never an
+// existence oracle on `jobId` (mirrors convex/briefingNotes.ts's
+// deleteBriefingNote/update ordering).
 export const cancelOkfBundleExportDurable = mutation({
 	args: {
 		jobId: v.string(),
@@ -554,31 +557,25 @@ export const cancelOkfBundleExportDurable = mutation({
 	returns: v.null(),
 	handler: async (ctx, args) => {
 		// write-contract: no caller outside convex-test — 0 call sites in mcp-server (grep of "okfBundleDurable:cancelOkfBundleExportDurable" under mcp-server/src and mcp-server/server-http.ts) and 0 hits in vantage-peers-dashboard {app,components,hooks,lib,contexts,providers} (measured 2026-10-01 at origin/main e2dc58f and 0466fac); callers are convex/__tests__ only. No subscribing pre-org client shell can reach it; the no-org throw is a refusal at an imperative SDK call, never at a render.
-		const identity = await ctx.auth.getUserIdentity();
-		if (identity === null || identity === undefined) {
-			throw new Error(
-				`AUTH_NO_IDENTITY: anonymous caller cannot cancel OKF durable export job "${args.jobId}".`,
-			);
-		}
-
 		const door = "okfBundleDurable:cancelOkfBundleExportDurable";
-		const claims = {
-			verifiedActor: args.verifiedActor,
-			verifiedOrg: args.verifiedOrg,
-		};
+		// An absent principal is refused by the package BEFORE the row is read,
+		// so an unidentified caller learns nothing about which jobIds exist.
+		const identity = await ctx.auth.getUserIdentity();
+		relayIdentityRefusal(() => requireSubjectFromIdentity(identity, { door }));
+
+		const transportScope = await withOrgScope(ctx, {
+			refuseWithoutThrow: true,
+		});
 		// R-54: the service account is admitted on a verified claim only: an
 		// operator-organisation agent, or the organisation it is served as. It is
-		// judged before the row is read; a session is resolved after, as before (an
-		// unknown job stays OKF_DURABLE_JOB_NOT_FOUND).
-		const judgedFirst =
-			claims.verifiedActor !== undefined ||
-			claims.verifiedOrg !== undefined ||
-			(await hasFleetStanding(ctx, door))
-				? await withOrgScope(ctx, { refuseWithoutThrow: true })
-				: undefined;
-		if (judgedFirst !== undefined) {
-			await requireClaimedCaller(ctx, judgedFirst, claims, door);
-		}
+		// judged before the row is read (an unknown job stays
+		// OKF_DURABLE_JOB_NOT_FOUND for a caller that may ask).
+		await requireClaimedCaller(
+			ctx,
+			transportScope,
+			{ verifiedActor: args.verifiedActor, verifiedOrg: args.verifiedOrg },
+			door,
+		);
 
 		const progress = await ctx.db
 			.query("okfDurableExportProgress")
@@ -590,9 +587,6 @@ export const cancelOkfBundleExportDurable = mutation({
 			);
 		}
 
-		const transportScope =
-			judgedFirst ?? (await withOrgScope(ctx, { refuseWithoutThrow: true }));
-		await requireClaimedCaller(ctx, transportScope, claims, door);
 		const scope = await resolveVerifiedOrgScope(
 			ctx,
 			transportScope,
