@@ -29,6 +29,7 @@ import { convexTest } from "../../tests/fixtures/convexTestWithServiceAccount";
 import { describe, expect, test } from "vitest";
 import { testClerkOrgId } from "../../tests/fixtures/testClerkOrgId";
 import { seedOperatorOrg } from "../../tests/lib/seedRosterAgents";
+import { noKeyCallers, outcome } from "../../tests/lib/writeScopeWorld";
 import { api } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import schema from "../schema";
@@ -130,18 +131,22 @@ async function seedNote(
 }
 
 describe("briefingNotes.create — write-scope enforcement", () => {
-	test("W3 refuse: an anonymous (no identity) caller is refused", async () => {
+	test("W3 refuse: a signed-in caller with no organisation, and an anonymous one, create nothing", async () => {
 		const t = createT();
-
-		await expect(
-			t.mutation(api.briefingNotes.create, {
-				title: "anon note",
-				topic: "handoff",
-				participants: ["seat-x"],
-				content: "content",
-				createdBy: "seat-x",
-			}),
-		).rejects.toThrow(/RBAC_DENIED/);
+		const args = {
+			title: "anon note",
+			topic: "handoff",
+			participants: ["seat-x"],
+			content: "content",
+			createdBy: "seat-x",
+		};
+		for (const [caller, missing] of noKeyCallers(t)) {
+			const refusal = await outcome(() =>
+				caller.mutation(api.briefingNotes.create, args),
+			);
+			expect(refusal).toContain("RBAC_DENIED");
+			expect(refusal).toMatch(missing);
+		}
 
 		const all = await t.run((ctx) => ctx.db.query("briefingNotes").collect());
 		expect(all).toHaveLength(0);
@@ -171,6 +176,7 @@ describe("briefingNotes.create — write-scope enforcement", () => {
 
 		const note = await t.run((ctx) => ctx.db.get(noteId));
 		expect(note?.orgId).toBe("org-a");
+		expect(note?.clerkOrgId).toBe(testClerkOrgId("org-a"));
 	});
 
 	test("a call carrying agentCredentialSecret is rejected by the validator on all three doors, nothing written", async () => {

@@ -28,6 +28,7 @@ import { api } from "../_generated/api";
 import schema from "../schema";
 import { findAgentId } from "../../tests/lib/agentIdOf";
 import { seedRosterAgents } from "../../tests/lib/seedRosterAgents";
+import { noKeyCallers, outcome } from "../../tests/lib/writeScopeWorld";
 
 const modules = Object.fromEntries(
 	Object.entries(import.meta.glob("../**/*.ts")).filter(
@@ -112,20 +113,24 @@ async function seedMission(
 }
 
 describe("missions.create — write-scope enforcement", () => {
-	test("W3 refuse: an anonymous (no identity) caller is refused", async () => {
+	test("W3 refuse: a signed-in caller with no organisation, and an anonymous one, create nothing", async () => {
 		const t = createT();
-
-		await expect(
-			t.mutation(api.missions.create, {
-				name: "anon mission",
-				project: "p",
-				status: "plan",
-				priority: "medium",
-				pilot: "seat-x",
-				agents: ["seat-x"],
-				createdBy: "seat-x",
-			}),
-		).rejects.toThrow(/RBAC_DENIED/);
+		const args = {
+			name: "anon mission",
+			project: "p",
+			status: "plan" as const,
+			priority: "medium" as const,
+			pilot: "seat-x",
+			agents: ["seat-x"],
+			createdBy: "seat-x",
+		};
+		for (const [caller, missing] of noKeyCallers(t)) {
+			const refusal = await outcome(() =>
+				caller.mutation(api.missions.create, args),
+			);
+			expect(refusal).toContain("RBAC_DENIED");
+			expect(refusal).toMatch(missing);
+		}
 
 		const all = await t.run((ctx) => ctx.db.query("missions").collect());
 		expect(all).toHaveLength(0);
@@ -152,6 +157,7 @@ describe("missions.create — write-scope enforcement", () => {
 
 		const mission = await t.run((ctx) => ctx.db.get(missionId));
 		expect(mission?.orgId).toBe("org-a");
+		expect(mission?.clerkOrgId).toBe(testClerkOrgId("org-a"));
 	});
 
 	test("W4 master: the master/service-account identity creates a mission with no orgId (legacy/internal)", async () => {
