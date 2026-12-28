@@ -60,7 +60,9 @@ async function seedTask(
 			createdAt: now,
 			updatedAt: now,
 			...(opts.dependsOn !== undefined ? { dependsOn: opts.dependsOn } : {}),
-			...(opts.orgId !== undefined ? { orgId: opts.orgId } : {}),
+			...(opts.orgId !== undefined
+				? { orgId: opts.orgId, clerkOrgId: testClerkOrgId(opts.orgId) }
+				: {}),
 		}),
 	)) as string;
 }
