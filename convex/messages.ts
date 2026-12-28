@@ -1,5 +1,9 @@
 import { filter } from "convex-helpers/server/filter";
-import { withinScanCap } from "./lib/scanCap";
+import {
+	incompleteList,
+	rowsWithinScanCap,
+	withinScanCap,
+} from "./lib/scanCap";
 import {
 	type FilterBuilder,
 	type OrderedQuery,
@@ -2897,10 +2901,21 @@ export const listByChannel = query({
 		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
 	// A bare array is a served result (rows, or a genuine absence). The
-	// envelope is the refusal, said to a caller whose render is subscribed.
+	// envelope is the refusal, said to a caller whose render is subscribed, or
+	// (`truncated`) a list that stopped at the scan cap.
 	returns: v.union(
 		v.array(listByChannelRow),
-		v.object({ refused: v.literal(true), items: v.array(listByChannelRow) }),
+		v.object({
+			refused: v.literal(true),
+			items: v.array(listByChannelRow),
+			truncated: v.optional(v.literal(true)),
+			code: v.optional(v.literal("SCAN_CAP_EXCEEDED")),
+		}),
+		v.object({
+			items: v.array(listByChannelRow),
+			truncated: v.literal(true),
+			code: v.literal("SCAN_CAP_EXCEEDED"),
+		}),
 	),
 	handler: async (ctx, args) => {
 		const { channel, limit } = args;
@@ -3020,15 +3035,20 @@ export const listByChannel = query({
 		}
 
 		// The channel roster is applied by the read, ahead of the take.
-		return await filter(
-			ctx.db
-				.query("messages")
-				.withIndex("by_tenant_created_clerk_id", (q) => q.eq("tenantOrgId", orgId))
-				.order("desc"),
-			withinScanCap("messages:listByChannel", (r: Doc<"messages">) =>
-				isChannelOnScope(scope, r.channel),
-			),
-		).take(take);
+		const read = await rowsWithinScanCap(
+			(r: Doc<"messages">) => isChannelOnScope(scope, r.channel),
+			(predicate) =>
+				filter(
+					ctx.db
+						.query("messages")
+						.withIndex("by_tenant_created_clerk_id", (q) =>
+							q.eq("tenantOrgId", orgId),
+						)
+						.order("desc"),
+					predicate,
+				).take(take),
+		);
+		return read.truncated ? incompleteList(read.rows) : read.rows;
 	},
 });
 

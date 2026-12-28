@@ -1535,6 +1535,34 @@ function mcpError(message: string): {
 // envelope without importing this whole file); re-exported here unchanged.
 export { isRefusedEnvelope };
 
+const SCAN_CAP_MARK = { truncated: true, code: "SCAN_CAP_EXCEEDED" } as const;
+const SCAN_CAP_NOTE =
+	"INCOMPLETE (SCAN_CAP_EXCEEDED): the backend stopped reading at its row limit. " +
+	"More rows may exist than the ones listed: read on with nextCursor or narrow the filters.";
+
+function isScanCapped(reply: unknown): boolean {
+	return (
+		isPlainObject(reply) &&
+		reply.truncated === true &&
+		reply.code === "SCAN_CAP_EXCEEDED"
+	);
+}
+
+/** The cap was reached before any row was found: not an absence, not a right. */
+function mcpScanCapped(tool: string, door: string) {
+	return {
+		content: [
+			{
+				type: "text" as const,
+				text:
+					`REFUSED (SCAN_CAP_EXCEEDED): ${tool} could not assemble "${door}": the backend reached its row limit before finding a row. ` +
+					`This is NOT an empty result: rows may exist, so do not conclude that none do. Narrow the filters.`,
+			},
+		],
+		isError: true as const,
+	};
+}
+
 export function mcpRefused(
 	tool: string,
 	door: string,
@@ -10393,8 +10421,15 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					createdBefore,
 					...doorClaim("recurringTasks:list", undefined),
 				});
+				// The backend marks a list that stopped at its scan cap.
+				const scanCapped = isScanCapped(tasks);
+				if (isRefusedEnvelope(tasks)) {
+					return scanCapped
+						? mcpScanCapped("list_recurring_tasks", "recurringTasks:list")
+						: mcpRefused("list_recurring_tasks", "recurringTasks:list");
+				}
 				const recurringRows = requireRows(
-					tasks,
+					scanCapped ? (tasks as { items: unknown }).items : tasks,
 					"list_recurring_tasks",
 					"recurringTasks:list",
 					"an array of recurring tasks",
@@ -10413,19 +10448,34 @@ EXAMPLE: list_recurring_tasks assignedTo='beta' active=true limit=20.`,
 					filteredTasks.length,
 					{ reportRemoved: oauthCtx?.clerkOrgSlug !== undefined },
 				);
+				// A list cut at the scan cap is shorter than asked: read on from its
+				// last row.
+				const lastRow = recurringRows.at(-1)?._creationTime;
+				const readOn =
+					scanCapped && typeof lastRow === "number"
+						? encodeCursor({ createdBefore: lastRow })
+						: nextCursor;
 				const tasksWithCursor =
-					nextCursor !== null || scopeFiltered > 0
+					readOn !== null || scopeFiltered > 0 || scanCapped
 						? {
 								items: filteredTasks,
-								...(nextCursor !== null ? { nextCursor } : {}),
+								...(readOn !== null ? { nextCursor: readOn } : {}),
 								...(scopeFiltered > 0 ? { scopeFiltered } : {}),
+								...(scanCapped ? SCAN_CAP_MARK : {}),
 							}
 						: filteredTasks;
 
 				const capped = capPage(tasksWithCursor, "list_recurring_tasks");
 				return {
-					content: [{ type: "text", text: capped.text }],
-					structuredContent: capped.structured,
+					content: [
+						{ type: "text", text: capped.text },
+						...(scanCapped
+							? [{ type: "text" as const, text: SCAN_CAP_NOTE }]
+							: []),
+					],
+					structuredContent: scanCapped
+						? { ...capped.structured, ...SCAN_CAP_MARK }
+						: capped.structured,
 				};
 			} catch (error) {
 				return mcpConvexError(error);

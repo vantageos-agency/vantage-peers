@@ -1,6 +1,6 @@
 import type { OrderedQuery } from "convex/server";
 import { filter } from "convex-helpers/server/filter";
-import { withinScanCap } from "./lib/scanCap";
+import { incompleteList, rowsWithinScanCap } from "./lib/scanCap";
 import { isFleetStamp } from "@vantageos/cloud-identity";
 import { v } from "convex/values";
 import { ConvexError } from "convex/values";
@@ -9,7 +9,7 @@ import { internalMutation } from "./_generated/server";
 import { mutation, query } from "./lib/functions";
 import type { MutationCtx } from "./_generated/server";
 import { internal, api } from "./_generated/api";
-import { creatorValidator } from "./schema";
+import schema, { creatorValidator } from "./schema";
 import { requireId } from "./lib/ids";
 import {
 	isRowVisibleToScope,
@@ -378,6 +378,11 @@ export const create = mutation({
 // list — list recurring tasks with optional filters
 // ─────────────────────────────────────────────────────────────────────────────
 
+const listRow = schema.tables.recurringTasks.validator.extend({
+	_id: v.id("recurringTasks"),
+	_creationTime: v.number(),
+});
+
 export const list = query({
 	args: {
 	fields: v.optional(v.union(v.literal("lite"), v.literal("full"))), // v2.4.12 accept (no-op for now) — closes ArgumentValidationError from MCP wrappers passing fields
@@ -391,6 +396,22 @@ export const list = query({
 		// (convex/lib/verifiedOrg.ts). Absent = unchanged.
 		verifiedOrg: v.optional(verifiedOrgValidator),
 	},
+	// A bare array is a served result. `truncated` marks a list that stopped at
+	// the scan cap; with no row found it is also `refused`.
+	returns: v.union(
+		v.array(listRow),
+		v.object({
+			refused: v.literal(true),
+			items: v.array(listRow),
+			truncated: v.literal(true),
+			code: v.literal("SCAN_CAP_EXCEEDED"),
+		}),
+		v.object({
+			items: v.array(listRow),
+			truncated: v.literal(true),
+			code: v.literal("SCAN_CAP_EXCEEDED"),
+		}),
+	),
 	handler: async (ctx, args) => {
 		// Fail-closed READ counterpart of this file's own WRITE gate. Measured
 		// against LIVE production at commit bd8c60e9: 4 rows served to a caller
@@ -450,21 +471,21 @@ export const list = query({
 		const before = args.createdBefore;
 		const anchor = before ?? Number.MAX_VALUE;
 		const active = args.active;
-		const narrowed = <Q extends OrderedQuery<DataModel["recurringTasks"]>>(
+		const page = async <Q extends OrderedQuery<DataModel["recurringTasks"]>>(
 			source: Q,
 			keep?: (row: Doc<"recurringTasks">) => boolean,
-		): Q =>
-			memberOrg === undefined && keep === undefined
-				? source
-				: filter(
-						source,
-						withinScanCap(
-							"recurringTasks:list",
-							(row: Doc<"recurringTasks">) =>
-								isRowVisibleToScope(scope, row) &&
-								(keep === undefined || keep(row)),
-						),
-					);
+		) => {
+			if (memberOrg === undefined && keep === undefined) {
+				return await source.take(limit);
+			}
+			const read = await rowsWithinScanCap(
+				(row: Doc<"recurringTasks">) =>
+					isRowVisibleToScope(scope, row) &&
+					(keep === undefined || keep(row)),
+				(predicate) => filter(source, predicate).take(limit),
+			);
+			return read.truncated ? incompleteList(read.rows) : read.rows;
+		};
 
 		// The assignee filter is BY ID: the label names an agent of the caller's own
 		// org (the operator org for the fleet master); assigneeIdForRead proves, for a
@@ -490,11 +511,11 @@ export const list = query({
 							);
 			// `active` is a filter of the range, ahead of the take like the roster.
 			const ordered = source.order("desc");
-			return await narrowed(
+			return await page(
 				active === undefined
 					? ordered
 					: ordered.filter((q) => q.eq(q.field("active"), active)),
-			).take(limit);
+			);
 		}
 		if (memberOrg === null) return [];
 		if (memberOrg !== undefined) {
@@ -513,24 +534,24 @@ export const list = query({
 							.withIndex("by_clerkOrgId", (q) =>
 								q.eq("clerkOrgId", memberOrg).lt("_creationTime", anchor),
 							);
-			return await narrowed(source.order("desc")).take(limit);
+			return await page(source.order("desc"));
 		}
 		if (active !== undefined) {
 			// `by_active` orders by next run, so the anchor cannot be a range of it.
-			return await narrowed(
+			return await page(
 				ctx.db
 					.query("recurringTasks")
 					.withIndex("by_active", (q) => q.eq("active", active))
 					.order("desc"),
 				before === undefined ? undefined : (row) => row._creationTime < before,
-			).take(limit);
+			);
 		}
-		return await narrowed(
+		return await page(
 			ctx.db
 				.query("recurringTasks")
 				.withIndex("by_creation_time", (q) => q.lt("_creationTime", anchor))
 				.order("desc"),
-		).take(limit);
+		);
 	},
 });
 

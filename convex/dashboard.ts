@@ -1,5 +1,6 @@
 import { filter } from "convex-helpers/server/filter";
-import { withinScanCap } from "./lib/scanCap";
+import { mergedStream, stream } from "convex-helpers/server/stream";
+import { rowsWithinScanCap, SCAN_CAP_CODE } from "./lib/scanCap";
 import type { Doc } from "./_generated/dataModel";
 import schema from "./schema";
 import { v } from "convex/values";
@@ -36,7 +37,11 @@ const DASHBOARD_WIDE_SCAN_CAP = 1000;
 export const getDashboardSummary = query({
 	args: {},
 	returns: v.object({
-		tasksInProgress: v.number(),
+		// Absent when its read stopped at the scan cap: no partial figure.
+		tasksInProgress: v.optional(v.number()),
+		// Present only when a task read stopped at the scan cap.
+		truncated: v.optional(v.literal(true)),
+		code: v.optional(v.literal("SCAN_CAP_EXCEEDED")),
 		activeOrchestrators: v.array(
 			v.object({
 				_id: v.id("profiles"),
@@ -113,28 +118,41 @@ export const getDashboardSummary = query({
 		// and its roster is applied by the read, ahead of the bound. The fleet reads
 		// the fleet. A member whose mapping carries no ID owns no row.
 		const orgId = scope.orgClerkId;
-		const onRoster = () =>
-			withinScanCap("dashboard:getDashboardSummary", (t: Doc<"tasks">) =>
-				isRowVisibleToScope(scope, t),
+		let truncated = false;
+		const onRoster = async (
+			read: Parameters<typeof rowsWithinScanCap<Doc<"tasks">>>[1],
+		) => {
+			const page = await rowsWithinScanCap(
+				(t: Doc<"tasks">) => isRowVisibleToScope(scope, t),
+				read,
 			);
+			truncated ||= page.truncated;
+			return page;
+		};
 
-		// Tasks in progress — uses index, bounded
-		const inProgressTasks =
-			fleet || orgSlug === null
-				? await ctx.db
+		// Tasks in progress — uses index, bounded. Left undefined when the read
+		// stopped at the scan cap.
+		let tasksInProgress: number | undefined = 0;
+		if (fleet || orgSlug === null) {
+			tasksInProgress = (
+				await ctx.db
+					.query("tasks")
+					.withIndex("by_status", (q) => q.eq("status", "in_progress"))
+					.take(DASHBOARD_SCAN_CAP)
+			).length;
+		} else if (orgId !== undefined) {
+			const read = await onRoster((predicate) =>
+				filter(
+					ctx.db
 						.query("tasks")
-						.withIndex("by_status", (q) => q.eq("status", "in_progress"))
-						.take(DASHBOARD_SCAN_CAP)
-				: orgId === undefined
-					? []
-					: await filter(
-							ctx.db
-								.query("tasks")
-								.withIndex("by_orgId_status_clerk_id", (q) =>
-									q.eq("clerkOrgId", orgId).eq("status", "in_progress"),
-								),
-							onRoster(),
-						).take(DASHBOARD_SCAN_CAP);
+						.withIndex("by_orgId_status_clerk_id", (q) =>
+							q.eq("clerkOrgId", orgId).eq("status", "in_progress"),
+						),
+					predicate,
+				).take(DASHBOARD_SCAN_CAP),
+			);
+			tasksInProgress = read.truncated ? undefined : read.rows.length;
+		}
 
 		// Open mandates — fleet-internal, no tenant column: master only. A member
 		// has no mandates of its own, so 0 is the count of ITS data, not a refusal.
@@ -182,17 +200,18 @@ export const getDashboardSummary = query({
 			// One range per status (the org-ID index closes on status), merged
 			// newest-first.
 			for (const status of TASK_STATUSES) {
-				recentTasks.push(
-					...(await filter(
+				const read = await onRoster((predicate) =>
+					filter(
 						ctx.db
 							.query("tasks")
 							.withIndex("by_orgId_status_clerk_id", (q) =>
 								q.eq("clerkOrgId", orgId).eq("status", status),
 							)
 							.order("desc"),
-						onRoster(),
-					).take(20)),
+						predicate,
+					).take(20),
 				);
+				recentTasks.push(...read.rows);
 			}
 			recentTasks = recentTasks
 				.sort((a, b) => b._creationTime - a._creationTime)
@@ -252,7 +271,10 @@ export const getDashboardSummary = query({
 		events.sort((a, b) => b.updatedAt - a.updatedAt);
 
 		return {
-			tasksInProgress: inProgressTasks.length,
+			...(tasksInProgress !== undefined ? { tasksInProgress } : {}),
+			...(truncated
+				? { truncated: true as const, code: SCAN_CAP_CODE }
+				: {}),
 			// Project ONLY the fields the `returns` validator declares (#1423): a
 			// stored field outside it (e.g. `dynamic.endOfDayIndex`) must neither
 			// throw ReturnsValidationError nor leave the backend in a raw row echo.
@@ -308,10 +330,17 @@ export const getProjectSummary = query({
 	},
 	// Bare array for a served caller (rows or a genuine absence); the typed
 	// refusal envelope for a signed-in caller with no organisation (the
-	// dashboard reads `.items` via readList — never the bytes of an absence).
+	// dashboard reads `.items` via readList — never the bytes of an absence),
+	// and, marked `truncated`, when a read stopped at its bound: the counts
+	// would be partial, so none is served.
 	returns: v.union(
 		v.array(projectSummaryObject),
-		v.object({ refused: v.literal(true), items: v.array(projectSummaryObject) }),
+		v.object({
+			refused: v.literal(true),
+			items: v.array(projectSummaryObject),
+			truncated: v.optional(v.literal(true)),
+			code: v.optional(v.literal("SCAN_CAP_EXCEEDED")),
+		}),
 	),
 	handler: async (ctx, args) => {
 		// ── Beta multi-tenant scope gate ─────────────────────────────────────
@@ -356,33 +385,47 @@ export const getProjectSummary = query({
 			tasks = await ctx.db.query("tasks").take(DASHBOARD_WIDE_SCAN_CAP);
 			missions = await ctx.db.query("missions").take(DASHBOARD_WIDE_SCAN_CAP);
 		} else if (orgId !== undefined) {
-			// One range per status (the org-ID index closes on status), merged back
-			// into creation order.
-			for (const status of TASK_STATUSES) {
-				tasks.push(
-					...(await filter(
-						ctx.db
-							.query("tasks")
-							.withIndex("by_orgId_status_clerk_id", (q) =>
-								q.eq("clerkOrgId", orgId).eq("status", status),
-							),
-						withinScanCap("dashboard:getProjectSummary", (t: Doc<"tasks">) =>
-							isRowVisibleToScope(scope, t),
+			// The organisation's tasks in creation order: one range per status (the
+			// org-ID index closes on status) merged on creation time, and no more
+			// than DASHBOARD_WIDE_SCAN_CAP rows read in all.
+			const taskRead = await rowsWithinScanCap(
+				(t: Doc<"tasks">) => isRowVisibleToScope(scope, t),
+				(predicate) =>
+					mergedStream(
+						TASK_STATUSES.map((status) =>
+							stream(ctx.db, schema)
+								.query("tasks")
+								.withIndex("by_orgId_status_clerk_id", (q) =>
+									q.eq("clerkOrgId", orgId).eq("status", status),
+								)
+								.order("asc"),
 						),
-					).take(DASHBOARD_WIDE_SCAN_CAP)),
-				);
+						["_creationTime"],
+					)
+						.filterWith(predicate)
+						.take(DASHBOARD_WIDE_SCAN_CAP),
+				DASHBOARD_WIDE_SCAN_CAP,
+			);
+			const missionRead = await rowsWithinScanCap(
+				(m: Doc<"missions">) => isRowVisibleToScope(scope, m),
+				(predicate) =>
+					filter(
+						ctx.db
+							.query("missions")
+							.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", orgId)),
+						predicate,
+					).take(DASHBOARD_WIDE_SCAN_CAP),
+			);
+			if (taskRead.truncated || missionRead.truncated) {
+				return {
+					refused: true as const,
+					items: [],
+					truncated: true as const,
+					code: SCAN_CAP_CODE,
+				};
 			}
-			tasks = tasks
-				.sort((a, b) => a._creationTime - b._creationTime)
-				.slice(0, DASHBOARD_WIDE_SCAN_CAP);
-			missions = await filter(
-				ctx.db
-					.query("missions")
-					.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", orgId)),
-				withinScanCap("dashboard:getProjectSummary", (m: Doc<"missions">) =>
-					isRowVisibleToScope(scope, m),
-				),
-			).take(DASHBOARD_WIDE_SCAN_CAP);
+			tasks = taskRead.rows;
+			missions = missionRead.rows;
 		}
 
 		const projectNames = new Set<string>();

@@ -274,6 +274,9 @@ describe("END TWO sweep — no MCP reader of an envelope-capable door may swallo
 			// (grep -rn listOrganizationRequests mcp-server/src -> 0), so S1b is unchanged.
 			"organizationRequests:listOrganizationRequests",
 			"profiles:listProfiles",
+			// The envelope is a list that found no row before its scan cap. Its MCP
+			// reader (tools.ts list_recurring_tasks) tests isRefusedEnvelope.
+			"recurringTasks:list",
 		]);
 	});
 
@@ -299,6 +302,7 @@ describe("END TWO sweep — no MCP reader of an envelope-capable door may swallo
 				"diary:list",
 				"mandates:list",
 				"profiles:listProfiles",
+				"recurringTasks:list",
 			]),
 		);
 	});
