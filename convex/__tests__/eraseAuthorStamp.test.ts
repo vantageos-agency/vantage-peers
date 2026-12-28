@@ -391,23 +391,44 @@ describe("a fleet station's proven agent is stored as the author ID", () => {
 			}
 		});
 
-		test("diary: an entry the station writes for a client is not erasable by it; its own is", async () => {
+		test("diary: a station cannot write in a client organisation, nor can another client's agent; the client's agent can, and the station erases only its own entry", async () => {
 			const eraseDiary = (rowId: string) =>
 				service().mutation(api.erase.eraseRow, {
 					table: "diary",
 					rowId,
 					...proof("sigma"),
 				} as never);
+			const refusal = async (p: Promise<unknown>) =>
+				await p.then(
+					() => "SERVED",
+					(error: unknown) => String((error as { data?: unknown }).data),
+				);
+			const inA = { orchestrator: ALICE, verifiedOrg: { orgSlug: A } };
+			const before = await count();
+			for (const attempt of [
+				{ ...proof("sigma"), ...inA },
+				{
+					verifiedActor: { agentId: agents[`${B}/${BOB}`], orgSlug: B },
+					createdBy: BOB,
+					...inA,
+				},
+			]) {
+				const text = await refusal(writeDiary(attempt));
+				expect(text).toContain("ORG_MISMATCH");
+				expect(text).toContain("diary:write");
+			}
+			expect(await count()).toEqual(before);
+
 			const client = await writeDiary({
-				...proof("sigma"),
-				orchestrator: ALICE,
-				verifiedOrg: { orgSlug: A },
+				verifiedActor: { agentId: agents[`${A}/${ALICE}`], orgSlug: A },
+				createdBy: ALICE,
+				...inA,
 			});
-			const before = await rowOf("diary", client);
-			expect(before?.clerkOrgId).toBe(testClerkOrgId(A));
-			expect(before?.createdById).toBe(fleet.sigma);
+			const row = await rowOf("diary", client);
+			expect(row?.clerkOrgId).toBe(testClerkOrgId(A));
+			expect(row?.createdById).toBe(agents[`${A}/${ALICE}`]);
 			expect(await code(eraseDiary(client))).toBe("RBAC_DENIED");
-			expect(await rowOf("diary", client)).toEqual(before);
+			expect(await rowOf("diary", client)).toEqual(row);
 
 			const own = await writeDiary(proof("sigma"));
 			expect(await code(eraseDiary(own))).toBe("SERVED");

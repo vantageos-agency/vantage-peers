@@ -31,7 +31,10 @@ import { sameOrg } from "@vantageos/cloud-identity";
 import { orgRefOfRow, orgRefOfScope } from "./lib/authOrgMapping";
 import { isFleetSystemCaller } from "./lib/systemCaller";
 import { requireId } from "./lib/ids";
-import { requireForwardedAgentOfOrg } from "./lib/actingPrincipal";
+import {
+	requireForwardedAgentOfOrg,
+	writerTargetOrgId,
+} from "./lib/actingPrincipal";
 import { isHumanActorName, resolveHumanActor } from "./lib/humanActor";
 import { resolveVerifiedPerson, verifiedPersonValidator } from "./lib/personPrincipal";
 import { actorIdResolver, type ActorIdResolver } from "./lib/actorIds";
@@ -450,7 +453,11 @@ export const create = mutation({
 			await requireForwardedAgentOfOrg(
 				ctx,
 				verifiedActor,
-				stampScope.orgClerkId,
+				await writerTargetOrgId(ctx, {
+					verifiedOrgId: stampScope.orgClerkId,
+					claimOrgSlug: verifiedActor.orgSlug,
+					door: "briefingNotes:create",
+				}),
 				"briefingNotes:create",
 			);
 		}
@@ -1248,7 +1255,12 @@ export const update = mutation({
 			await requireForwardedAgentOfOrg(
 				ctx,
 				verifiedActor,
-				scope.orgClerkId,
+				await writerTargetOrgId(ctx, {
+					verifiedOrgId: scope.orgClerkId,
+					writtenOrgId: note.clerkOrgId,
+					claimOrgSlug: verifiedActor.orgSlug,
+					door: "briefingNotes:update",
+				}),
 				"briefingNotes:update",
 			);
 		}

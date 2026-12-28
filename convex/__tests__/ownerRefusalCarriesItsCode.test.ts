@@ -107,21 +107,6 @@ async function refusalOf(call: Promise<unknown>): Promise<{
 	return { text, payload };
 }
 
-/** The writer-role refusal is the package's message, on the wire unchanged. */
-async function expectNotWriter(call: Promise<unknown>, door: string) {
-	let caught: unknown;
-	try {
-		await call;
-	} catch (e) {
-		caught = e;
-	}
-	expect(caught).toBeInstanceOf(ConvexError);
-	const raw = String((caught as ConvexError<string>).data);
-	expect(raw.startsWith('"') ? (JSON.parse(raw) as string) : raw).toBe(
-		`RBAC_DENIED: member role is not a writer role (role-not-writer, ${door})`,
-	);
-}
-
 const seedNote = (t: T, createdBy: string) =>
 	t.run((ctx) =>
 		ctx.db.insert("briefingNotes", {
@@ -179,13 +164,18 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 		const t = createT();
 		await seedOrgA(t, false);
 		const noteId = await seedNote(t, "seat-b");
+		const missing = await refusalOf(
+			asRolelessMemberOfOrgA(t).mutation(api.briefingNotes.deleteBriefingNote, { noteId }),
+		);
 		// Admin CRUD B2: an omitted caller from a non-master member is the HUMAN
 		// path; this member carries no writer role, so it is refused as such (still
 		// coded, still naming its door).
-		await expectNotWriter(
-			asRolelessMemberOfOrgA(t).mutation(api.briefingNotes.deleteBriefingNote, { noteId }),
-			"briefingNotes:deleteBriefingNote",
-		);
+		expect(missing.payload).toEqual({
+			reason: "role-not-writer",
+			door: "briefingNotes:deleteBriefingNote",
+			role: null,
+			orgSlug: "org-a",
+		});
 		const stranger = await refusalOf(
 			asMemberOfOrgA(t).mutation(api.briefingNotes.deleteBriefingNote, {
 				noteId,
@@ -231,13 +221,14 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 		const t = createT();
 		await seedOrgA(t);
 		const diaryId = await seedDiary(t, "seat-b");
+		const missing = await refusalOf(
+			asRolelessMemberOfOrgA(t).mutation(api.diary.deleteDiary, { diaryId }),
+		);
 		// Omitting the caller from an org member is the HUMAN path (task
 		// k17d5k5bw741p3681bc0pq76ah8fk4sn): no writer role claim -> role-not-writer,
 		// naming its door. The MASTER omitting it is still caller-orchestrator-required.
-		await expectNotWriter(
-			asRolelessMemberOfOrgA(t).mutation(api.diary.deleteDiary, { diaryId }),
-			"diary:deleteDiary",
-		);
+		expect((missing.payload as unknown as { door: string }).door).toBe("diary:deleteDiary");
+		expect(missing.payload.reason).toBe("role-not-writer");
 		const masterMissing = await refusalOf(
 			asMaster(t).mutation(api.diary.deleteDiary, { diaryId }),
 		);
@@ -257,14 +248,15 @@ describe("R-16 — owner refusals raise a coded ConvexError naming their door", 
 		const t = createT();
 		await seedOrgA(t);
 		const messageId = await seedMessage(t, "seat-b");
+		const missing = await refusalOf(
+			asRolelessMemberOfOrgA(t).mutation(api.messages.deleteMessage, { messageId }),
+		);
 		// Omitting the caller from an org member is now the HUMAN path (task
 		// k17d5k5bw741p3681bc0pq76ah8fk4sn): a member with no writer role claim is
 		// refused role-not-writer, naming its door. The MASTER omitting it is still
 		// refused caller-orchestrator-required.
-		await expectNotWriter(
-			asRolelessMemberOfOrgA(t).mutation(api.messages.deleteMessage, { messageId }),
-			"messages:deleteMessage",
-		);
+		expect((missing.payload as unknown as { door: string }).door).toBe("messages:deleteMessage");
+		expect(missing.payload.reason).toBe("role-not-writer");
 		const masterMissing = await refusalOf(
 			asMaster(t).mutation(api.messages.deleteMessage, { messageId }),
 		);

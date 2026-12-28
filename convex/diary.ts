@@ -10,7 +10,10 @@ import { ConvexError, v } from "convex/values";
 import type { DataModel, Doc } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { normalizeOrchestratorId } from "./_helpers/normalizeOrchestratorId";
-import { requireForwardedAgentOfOrg } from "./lib/actingPrincipal";
+import {
+	requireForwardedAgentOfOrg,
+	writerTargetOrgId,
+} from "./lib/actingPrincipal";
 import {
 	type OrgScope,
 	requireResolvedCaller,
@@ -328,7 +331,13 @@ export const write = mutation({
 				: await requireForwardedAgentOfOrg(
 						ctx,
 						args.verifiedActor,
-						tenantScope.orgClerkId,
+						// A fleet write without a verified organisation is stamped as
+						// the operator's, so only its agents write it.
+						await writerTargetOrgId(ctx, {
+							verifiedOrgId: tenantScope.orgClerkId,
+							claimOrgSlug: args.verifiedActor.orgSlug,
+							door: "diary:write",
+						}),
 						"diary:write",
 					);
 		// The author BY ID: that agent, or the verified person; a label alone is not

@@ -152,7 +152,7 @@ describe.each(doors)("writer roles — $name", (door) => {
 		const id = await seedTask(t, door.seedStatus);
 		await expect(
 			door.call(t.withIdentity(as("user_m", "org:editor")), id),
-		).rejects.toThrow(`RBAC_DENIED: member role is not a writer role (role-not-writer, tasks:${door.name})`);
+		).rejects.toThrow(/role-not-writer.*org:editor/);
 		await untouched(t, id, door);
 		await door.call(t.withIdentity(as("user_m", "org:admin")), id);
 		const row = await t.run(async (ctx) => ctx.db.get(id));
@@ -339,7 +339,7 @@ describe.each(doors)("operator-admin acting — $name", (door) => {
 		const id = await seedOrgTask(t, "op-org", door.seedStatus);
 		await expect(
 			door.call(t.withIdentity(operator("user_op")), id),
-		).rejects.toThrow(`RBAC_DENIED: member role is not a writer role (role-not-writer, tasks:${door.name})`);
+		).rejects.toThrow(/role-not-writer.*org:admin/);
 		await untouched(t, id, door);
 	});
 });

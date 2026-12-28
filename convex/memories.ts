@@ -148,7 +148,10 @@ export const storeMemory = mutation({
     // Namespace ownership is the ONE decision of convex/lib/teamNamespace.ts (the
     // episode doors call it too): `team/<its org ID>`, or the legacy label alias of
     // the same verified org.
-    const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor);
+    const ownAgent = await seatAgentIdOf(ctx, scope, args.verifiedActor, {
+      namespace: args.namespace,
+      door: "memories:storeMemory",
+    });
     if (!isMemoryNamespaceAllowed(scope, args.namespace, ownAgent)) {
       throw new ConvexError(
         `RBAC_DENIED: caller may not write to namespace "${args.namespace}" — ${JSON.stringify({ orgSlug: scope.orgSlug })}. ${memoryWritableRootsText(scope, ownAgent)}`,

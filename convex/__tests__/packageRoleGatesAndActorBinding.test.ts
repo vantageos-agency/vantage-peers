@@ -91,7 +91,10 @@ async function world() {
 	return { t, ids };
 }
 
-const actor = (agentId: Id<"agents">, orgSlug: string) => ({ agentId, orgSlug });
+const actor = (agentId: Id<"agents">, orgSlug: string) => ({
+	agentId,
+	orgSlug,
+});
 
 const noteArgs = {
 	title: "t",
@@ -128,11 +131,11 @@ const count = (t: T, table: "diary" | "briefingNotes") =>
 	t.run(async (ctx) => (await ctx.db.query(table).collect()).length);
 
 const otherOrg = (door: string) =>
-	`RBAC_DENIED: The verified agent belongs to another organisation than the one this call acts in. (other-organisation, ${door})`;
+	`ORG_MISMATCH: The verified agent belongs to another organisation than the one this call acts in. — {"reason":"other-organisation","door":"${door}"}`;
 
 describe("role refusals are the package's, unchanged", () => {
 	const notWriter = (door: string) =>
-		`RBAC_DENIED: member role is not a writer role (role-not-writer, ${door})`;
+		`RBAC_DENIED: member role is not a writer role — {"reason":"role-not-writer","door":"${door}","role":"org:viewer","orgSlug":"bind-a"}`;
 
 	test("writer role: diary:write", async () => {
 		const { t } = await world();
@@ -174,7 +177,7 @@ describe("role refusals are the package's, unchanged", () => {
 				),
 			),
 		).toBe(
-			"RBAC_DENIED: The principal's role is not an organisation-admin role. (role-not-admin, briefingNotes:deleteBriefingNote)",
+			'RBAC_DENIED: member role is not an admin role — {"reason":"role-not-admin","door":"briefingNotes:deleteBriefingNote","role":"org:editor","orgSlug":"bind-a"}',
 		);
 		expect(await count(t, "briefingNotes")).toBe(1);
 		await asPerson(t, "org:admin").mutation(
@@ -294,7 +297,7 @@ describe("diary:write binds the forwarded agent to the written org", () => {
 					verifiedActor: actor(ids.a, "bind-a"),
 				}),
 			),
-		).toContain("(standing-not-allowed, diary:write)");
+		).toContain('{"reason":"standing-not-allowed","door":"diary:write"}');
 		expect(await count(t, "diary")).toBe(0);
 	});
 

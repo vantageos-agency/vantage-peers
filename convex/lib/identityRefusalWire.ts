@@ -29,7 +29,20 @@ export function relayIdentityRefusal<T>(gate: () => T): T {
  * else is returned as is, to be rethrown by the caller.
  */
 export function wireIdentityRefusal(err: unknown): unknown {
-	return err instanceof IdentityRefusalError || err instanceof PersonRefusalError
+	// The writer-role refusal keeps the wire text its readers parse (the dashboard
+	// reads reason, orgSlug and door): the decision and every value are the
+	// package's refusal, only said in that shape.
+	if (
+		err instanceof PersonRefusalError &&
+		err.refusal.reason === "role-not-writer"
+	) {
+		const { code, detail, reason, door, role, orgSlug } = err.refusal;
+		return new ConvexError(
+			`${code}: ${detail} — ${JSON.stringify({ reason, door, role, orgSlug })}`,
+		);
+	}
+	return err instanceof IdentityRefusalError ||
+		err instanceof PersonRefusalError
 		? new ConvexError(err.message)
 		: err;
 }

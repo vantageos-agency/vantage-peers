@@ -5,14 +5,17 @@ import {
 	type MutationCtx,
 	type QueryCtx,
 } from "../_generated/server";
+import { permanentOrgIdOfSlug, writerTargetOrgId } from "./actingPrincipal";
 import {
 	isServiceTransport,
-	requireAgentCredentialMatch,
 	type OrgScope,
+	requireAgentCredentialMatch,
 	type VerifiedActor,
 	verifiedActorValidator,
 	withOrgScope,
 } from "./auth";
+import { stampOfNamespace } from "./memoryTenant";
+import { fleetOperatorSlug } from "./operatorOrg";
 import { isTeamNamespaceAllowed, memberNamespaceRoots } from "./teamNamespace";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -123,11 +126,31 @@ export async function seatAgentIdOf(
 	ctx: QueryCtx | MutationCtx,
 	scope: OrgScope,
 	verifiedActor: VerifiedActor | undefined,
+	written?: { namespace: string; door: string },
 ): Promise<string | undefined> {
 	if (verifiedActor === undefined || !isServiceTransport(scope)) {
 		return undefined;
 	}
-	await requireAgentCredentialMatch(ctx, undefined, scope.orgSlug, {
+	// A WRITE by a fleet call with no verified organisation is judged against the
+	// organisation written (`writerTargetOrgId`): another organisation's agent is
+	// refused ORG_MISMATCH. A read, and a seat acting for its org, are unchanged.
+	let targetOrgSlug = scope.orgSlug;
+	if (written !== undefined && targetOrgSlug === null) {
+		const writtenOrgId = await stampOfNamespace(ctx, written.namespace);
+		const target = await writerTargetOrgId(ctx, {
+			verifiedOrgId: undefined,
+			...(writtenOrgId !== undefined ? { writtenOrgId } : {}),
+			claimOrgSlug: verifiedActor.orgSlug,
+			door: written.door,
+		});
+		const claimOrgId = await permanentOrgIdOfSlug(ctx, verifiedActor.orgSlug);
+		// `?? ""` never matches an organisation: `null` here would admit any.
+		targetOrgSlug =
+			target === claimOrgId
+				? verifiedActor.orgSlug
+				: ((await fleetOperatorSlug(ctx.db)) ?? "");
+	}
+	await requireAgentCredentialMatch(ctx, undefined, targetOrgSlug, {
 		scope,
 		verifiedActor,
 	});

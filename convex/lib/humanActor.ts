@@ -196,7 +196,14 @@ export async function resolveHumanActor(
 			door: opts.door,
 		});
 		if (!admin.ok) {
-			throw wireIdentityRefusal(new IdentityRefusalError(admin.refusal));
+			const { code, reason } = admin.refusal;
+			if (reason !== "role-not-admin") {
+				throw wireIdentityRefusal(new IdentityRefusalError(admin.refusal));
+			}
+			// The wire text its readers parse; the verdict and reason are the package's.
+			throw new ConvexError(
+				`${code}: member role is not an admin role — ${JSON.stringify({ reason, door: opts.door, role: scope.orgRole ?? null, orgSlug: scope.orgSlug })}`,
+			);
 		}
 	}
 	return memberActorOf(scope);
