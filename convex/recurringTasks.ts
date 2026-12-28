@@ -428,8 +428,7 @@ export const list = query({
 		// The ALLOW pole in publicRegistrationResolvesCaller.test.ts pins that an
 		// ordinary org member still sees rows on its own roster (a WITHHELD GRANT
 		// is as much a defect as the leak).
-		// REFUSAL SHAPE — typed empty, never a throw: reactively-subscribed public
-		// READ, unlike the mutations' `requireAuthenticatedCaller` throw (R-50/R-51).
+		// REFUSAL SHAPE — reactively-subscribed public READ (R-50/R-51).
 		//
 		// REFUSAL SHAPE, CORRECTED (task k177hpz3cx9bb842tc9201wf118f94sa). The
 		// paragraph above reasoned correctly about R-50 and then drew the wrong
@@ -446,11 +445,12 @@ export const list = query({
 		// The roster filter below is UNCHANGED: an ordinary org member's admission
 		// set is byte-identical to what it was, so no grant is withheld by this fix.
 		// See `.claude/rules/refusal-is-distinguishable-from-absence.md`.
-		// isolation-contract: no reactive subscriber. Enumerated by command against
-		// the only subscribing consumer (vantage-peers-dashboard):
-		//   grep -rn "api\.tasks\." --include=*.tsx app components hooks lib → no hit
-		// on this registration. So `alsoRefusePreOrg` is safe: no mounted render
-		// exists for that caller's throw to crash.
+		// isolation-contract: alsoRefusePreOrg raises at a signed-in-no-organisation
+		// caller although this read IS subscribed
+		// (vantage-peers-dashboard components/recurring/recurring-board.tsx:22). The
+		// dashboard org gate (lib/auth/dashboardGate.ts) mounts no protected page for
+		// a session with no organisation, so no mounted render reaches this read for
+		// that caller.
 		const transportScope = await withOrgScope(ctx, { refuseWithoutThrow: true });
 		const scope = await resolveVerifiedOrgScope(
 			ctx,

@@ -330,16 +330,19 @@ export const getProjectSummary = query({
 	},
 	// Bare array for a served caller (rows or a genuine absence); the typed
 	// refusal envelope for a signed-in caller with no organisation (the
-	// dashboard reads `.items` via readList — never the bytes of an absence),
-	// and, marked `truncated`, when a read stopped at its bound: the counts
-	// would be partial, so none is served.
+	// dashboard reads `.items` via readList — never the bytes of an absence).
+	// A served caller whose organisation holds more rows than were read is
+	// given the counts of the rows read, marked `truncated`: not a refusal.
 	returns: v.union(
 		v.array(projectSummaryObject),
 		v.object({
 			refused: v.literal(true),
 			items: v.array(projectSummaryObject),
-			truncated: v.optional(v.literal(true)),
-			code: v.optional(v.literal("SCAN_CAP_EXCEEDED")),
+		}),
+		v.object({
+			items: v.array(projectSummaryObject),
+			truncated: v.literal(true),
+			code: v.literal("SCAN_CAP_EXCEEDED"),
 		}),
 	),
 	handler: async (ctx, args) => {
@@ -381,13 +384,21 @@ export const getProjectSummary = query({
 		const orgId = scope.orgClerkId;
 		let tasks: Doc<"tasks">[] = [];
 		let missions: Doc<"missions">[] = [];
+		// Each table is read up to DASHBOARD_WIDE_SCAN_CAP rows, plus one to know
+		// whether there are more: a count of part of them is never unmarked.
+		const onePast = DASHBOARD_WIDE_SCAN_CAP + 1;
+		let truncated = false;
 		if (fleet || scope.orgSlug === null) {
-			tasks = await ctx.db.query("tasks").take(DASHBOARD_WIDE_SCAN_CAP);
-			missions = await ctx.db.query("missions").take(DASHBOARD_WIDE_SCAN_CAP);
+			const taskRows = await ctx.db.query("tasks").take(onePast);
+			const missionRows = await ctx.db.query("missions").take(onePast);
+			truncated =
+				taskRows.length === onePast || missionRows.length === onePast;
+			tasks = taskRows.slice(0, DASHBOARD_WIDE_SCAN_CAP);
+			missions = missionRows.slice(0, DASHBOARD_WIDE_SCAN_CAP);
 		} else if (orgId !== undefined) {
 			// The organisation's tasks in creation order: one range per status (the
-			// org-ID index closes on status) merged on creation time, and no more
-			// than DASHBOARD_WIDE_SCAN_CAP rows read in all.
+			// org-ID index closes on status) merged on creation time. The roster is
+			// judged on the first DASHBOARD_WIDE_SCAN_CAP rows of each table.
 			const taskRead = await rowsWithinScanCap(
 				(t: Doc<"tasks">) => isRowVisibleToScope(scope, t),
 				(predicate) =>
@@ -403,7 +414,7 @@ export const getProjectSummary = query({
 						["_creationTime"],
 					)
 						.filterWith(predicate)
-						.take(DASHBOARD_WIDE_SCAN_CAP),
+						.take(onePast),
 				DASHBOARD_WIDE_SCAN_CAP,
 			);
 			const missionRead = await rowsWithinScanCap(
@@ -414,16 +425,10 @@ export const getProjectSummary = query({
 							.query("missions")
 							.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", orgId)),
 						predicate,
-					).take(DASHBOARD_WIDE_SCAN_CAP),
+					).take(onePast),
+				DASHBOARD_WIDE_SCAN_CAP,
 			);
-			if (taskRead.truncated || missionRead.truncated) {
-				return {
-					refused: true as const,
-					items: [],
-					truncated: true as const,
-					code: SCAN_CAP_CODE,
-				};
-			}
+			truncated = taskRead.truncated || missionRead.truncated;
 			tasks = taskRead.rows;
 			missions = missionRead.rows;
 		}
@@ -436,7 +441,7 @@ export const getProjectSummary = query({
 			if (m.project !== undefined) projectNames.add(m.project);
 		}
 
-		return Array.from(projectNames).map((project) => {
+		const items = Array.from(projectNames).map((project) => {
 			const projectTasks = tasks.filter((t) => t.project === project);
 			const projectMissions = missions.filter((m) => m.project === project);
 
@@ -459,5 +464,8 @@ export const getProjectSummary = query({
 				],
 			};
 		});
+		return truncated
+			? { items, truncated: true as const, code: SCAN_CAP_CODE }
+			: items;
 	},
 });
