@@ -1,0 +1,4 @@
+---
+section: Fixed
+---
+- **Cloud: a system notice takes the organisation of the task it speaks of, the operator organisation's included (task k1750je84hrvezsfesyg4h9xz18mwkzv).** `UNBLOCKED` / `BLOCKER_FAILED` notices and their receipts were left unstamped for a fleet waiter; they now carry its permanent organisation ID and slug, so members of the operator organisation see them in their organisation-scoped reads. A waiter with no organisation is unchanged. `migrations/orphanOrgStamp` resolves old notices the same way from the `taskId` of the JSON that ends them (`bySystemNoticeTask`), still dry by default and reversible. `inventory` and `run` also take an optional `labelRulings` argument: the caller names a label that is no agent and how to judge it (`operator`, or for the diary `orchestratorField`); without it nothing changes.
