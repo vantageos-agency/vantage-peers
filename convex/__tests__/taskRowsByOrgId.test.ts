@@ -371,3 +371,102 @@ describe("recurring tasks: the open instance is looked up by organisation ID", (
 		expect(run.created).toBe(1);
 	});
 });
+
+describe("OKF bundles: a namespace names one organisation ID", () => {
+	const FLEET_NS = "project/elpi-corp";
+	const fleet = {
+		isMaster: true,
+		fleetWide: true,
+		masterSource: "service-account" as const,
+	};
+	const memberA = { isMaster: false, fleetWide: false, orgClerkId: A_ID };
+	const page = { numItems: 100, cursor: null };
+	type Reader = typeof fleet | typeof memberA;
+
+	// Every page of one export, by title.
+	async function exported(t: T, namespace: string, reader: Reader) {
+		const rows: unknown[] = [];
+		let cursor: string | null = null;
+		for (let i = 0; i < 10; i++) {
+			const r: { page: unknown[]; isDone: boolean; continueCursor: string } =
+				await t.query(internal.okfBundle._fetchTasksForBundle, {
+					namespace,
+					reader,
+					paginationOpts: { numItems: 100, cursor },
+				});
+			rows.push(...r.page);
+			if (r.isDone) break;
+			cursor = r.continueCursor;
+		}
+		return names(rows);
+	}
+
+	test("a row with no ID is in the fleet namespace and in no tenant namespace", async () => {
+		const t = createT();
+		await world(t);
+		expect(await exported(t, FLEET_NS, fleet)).toContain("noid");
+		expect(await exported(t, "team/acme", fleet)).toEqual(BOTH_S);
+	});
+
+	test("the dedup search answers the same way", async () => {
+		const t = createT();
+		const w = await world(t);
+		const find = async (namespace: string) => {
+			let cursor: string | null = null;
+			for (let i = 0; i < 10; i++) {
+				const r: { id: string | null; isDone: boolean; continueCursor: string } =
+					await t.query(internal.okfBundle._findTaskByTitleAndDescription, {
+						namespace,
+						reader: fleet,
+						title: "probe noid",
+						description: "",
+						paginationOpts: { ...page, cursor },
+					});
+				if (r.id !== null || r.isDone) return r.id;
+				cursor = r.continueCursor;
+			}
+			return null;
+		};
+		expect(await find(FLEET_NS)).toBe(w.noId);
+		expect(await find("team/acme")).toBeNull();
+	});
+
+	test("a member's ID comes from its verified scope, the fleet's from the label", async () => {
+		const t = createT();
+		await world(t);
+		expect(await exported(t, "team/acme", memberA)).toEqual(BOTH_A);
+		expect(await exported(t, "team/acme", fleet)).toEqual(BOTH_S);
+	});
+
+	test("an import is stamped with that same ID", async () => {
+		const t = createT();
+		await world(t);
+		const stamped = async (reader: Reader, hash: string) => {
+			const id = await t.mutation(internal.okfBundle._insertImportedTask, {
+				namespace: "team/acme",
+				title: `probe ${hash}`,
+				project: "p",
+				assignedTo: "sigma",
+				priority: "medium",
+				status: "todo",
+				createdBy: "sigma",
+				contentHash: hash,
+				reader,
+				now: 1,
+			});
+			return (await t.run((ctx) => ctx.db.get(id)))?.clerkOrgId;
+		};
+		expect(await stamped(memberA, "h-member")).toBe(A_ID);
+		expect(await stamped(fleet, "h-fleet")).toBe(S_ID);
+		const memory = await t.mutation(internal.okfBundle._insertImportedMemory, {
+			namespace: "team/acme",
+			type: "reference",
+			content: "c",
+			createdBy: "sigma",
+			contentHash: "h-memory",
+			reader: memberA,
+			now: 1,
+		});
+		expect((await t.run((ctx) => ctx.db.get(memory)))?.clerkOrgId).toBe(A_ID);
+	});
+});

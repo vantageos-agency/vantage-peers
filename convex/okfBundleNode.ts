@@ -1173,6 +1173,7 @@ export const importOkfBundle = action({
 				if (args.mode !== "dry-run") {
 					await ctx.runMutation(internal.okfBundle._insertImportedMemory, {
 						namespace: args.targetNamespace,
+						reader,
 						type: parsed.type,
 						content: parsed.content,
 						createdBy: parsed.createdBy,

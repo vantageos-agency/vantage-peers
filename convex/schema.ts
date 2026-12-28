@@ -799,20 +799,9 @@ export default defineSchema({
 			"project",
 			"status",
 		])
-		.index("by_orgId_instance_status", [
-			"orgId",
-			"assignedToInstance",
-			"status",
-		])
 		.index("by_orgId_instance_status_clerk_id", [
 			"clerkOrgId",
 			"assignedToInstance",
-			"status",
-		])
-		.index("by_orgId_instance_project_status", [
-			"orgId",
-			"assignedToInstance",
-			"project",
 			"status",
 		])
 		.index("by_orgId_instance_project_status_clerk_id", [

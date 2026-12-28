@@ -217,8 +217,8 @@ describe("tasks.list — member cursor walk (Eta #1430 mutant C1)", () => {
 		["by_orgId_status", {}],
 		["by_orgId_project_status", { project: "p" }],
 		["by_orgId_assignee_project_status", { assignedTo: "sigma", project: "p" }],
-		["by_orgId_instance_status", { assignedToInstance: "i1" }],
-		["by_orgId_instance_project_status", { assignedToInstance: "i1", project: "p" }],
+		["by_orgId_instance_status_clerk_id", { assignedToInstance: "i1" }],
+		["by_orgId_instance_project_status_clerk_id", { assignedToInstance: "i1", project: "p" }],
 	] as const)("a member walks 3x limit own rows across status buckets by createdBefore (%s): every row once, in order", async (_index, filter) => {
 		const LIMIT = 4;
 		const OWN = 3 * LIMIT;
