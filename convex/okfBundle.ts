@@ -40,6 +40,7 @@
  * Orchestrator: Sigma — VantagePeers | 2026-06-19
  */
 
+import { sameOrg } from "@vantageos/cloud-identity";
 import { requireProject } from "./lib/taskProject";
 import { v } from "convex/values";
 import type { DatabaseReader, QueryCtx } from "./_generated/server";
@@ -169,12 +170,12 @@ async function taskPartitionsOfNamespace(ctx: QueryCtx, namespace: string) {
 	const operatorSlug = await fleetOperatorSlug(ctx.db, namespace);
 	const operatorId =
 		operatorSlug === undefined ? undefined : await operatorClerkOrgId(ctx.db);
-	const segmentId =
+	const own =
 		segment === undefined
-			? undefined
-			: ((await lookupOrgMapping(ctx, { clerkOrgId: segment }))?.clerkOrgId ??
-				(await clerkOrgIdForSlug(ctx, segment)));
-	const own = segment === undefined ? operatorId : segmentId;
+			? operatorId
+			: teamLabelOfNamespace(namespace) === segment
+				? await stampOfNamespace(ctx, namespace)
+				: undefined;
 	return {
 		/**
 		 * The second range `paginateOrgScopes` walks after the rows with no ID:
@@ -188,7 +189,7 @@ async function taskPartitionsOfNamespace(ctx: QueryCtx, namespace: string) {
 		owns: (row: { orgId?: string; clerkOrgId?: string }) =>
 			row.clerkOrgId === undefined
 				? matchesNamespaceScope(row, namespace, operatorSlug)
-				: row.clerkOrgId === own,
+				: sameOrg({ id: row.clerkOrgId }, { id: own }),
 	};
 }
 
@@ -380,20 +381,25 @@ export const _fetchTasksForBundle = internalQuery({
 	},
 	handler: async (ctx, args) => {
 		const tasks = await taskPartitionsOfNamespace(ctx, args.namespace);
-		const result = await paginateOrgScopes(
-			args.namespace,
-			tasks.secondRange,
-			args.paginationOpts,
-			(orgId, o) =>
-				ctx.db
-					.query("tasks")
-					.withIndex("by_orgId_clerk_id", (q) =>
-						q.eq("clerkOrgId", tasks.partitionOf(orgId)),
-					)
-					.paginate(o),
-		);
 		const since = args.sinceMs;
 		const mayRead = await rowRuleOfReader(ctx, args.reader);
+		const readOrg = (clerkOrgId: string | undefined, o: PageOpts) =>
+			ctx.db
+				.query("tasks")
+				.withIndex("by_orgId_clerk_id", (q) => q.eq("clerkOrgId", clerkOrgId))
+				.paginate(o);
+		// A reader that may read no row without an ID walks the organisation's
+		// range alone: one range, so one page per step.
+		const own = tasks.partitionOf(tasks.secondRange);
+		const result =
+			own !== undefined && !mayRead({})
+				? await readOrg(own, args.paginationOpts)
+				: await paginateOrgScopes(
+						args.namespace,
+						tasks.secondRange,
+						args.paginationOpts,
+						(orgId, o) => readOrg(tasks.partitionOf(orgId), o),
+					);
 		const scoped = result.page.filter(
 			(r) =>
 				tasks.owns(r) && mayRead(r),

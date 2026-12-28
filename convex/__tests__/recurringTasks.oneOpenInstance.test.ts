@@ -314,6 +314,7 @@ describe("processDueTasks — legacy rows without lastTaskId", () => {
 					status: "todo" as const,
 					createdBy: "sigma",
 					orgId: "org-a",
+					clerkOrgId: testClerkOrgId("org-a"),
 					createdAt: Date.now(),
 					updatedAt: Date.now(),
 				});

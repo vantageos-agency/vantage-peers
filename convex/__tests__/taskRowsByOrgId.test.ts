@@ -42,7 +42,17 @@ const member = (t: T, orgId: string, slug: string) =>
 	} as Identity);
 const asA = (t: T) => member(t, A_ID, "acme-renamed");
 const asS = (t: T) => member(t, S_ID, "acme");
-const asOps = (t: T) => member(t, OPS_ID, "ops-org");
+// A person acting on a task with no orchestrator name (the dashboard path).
+const admin = (t: T, orgId: string, slug: string) =>
+	t.withIdentity({
+		subject: `${slug}-admin`,
+		org_slug: slug,
+		org_id: orgId,
+		org_role: "org:admin",
+	} as Identity);
+// The MCP's agent path: the service account with the verified agent.
+const asServiceAccount = (t: T) =>
+	t.withIdentity({ subject: "test-service-account-user-id" });
 
 async function world(t: T) {
 	return await t.run(async (ctx) => {
@@ -113,7 +123,7 @@ async function world(t: T) {
 				...(assignedToId !== undefined ? { createdById: assignedToId } : {}),
 				dueDate: 1,
 				...(status === "done"
-					? { completionNote: "fleet deploy done", completedAt: Date.now() }
+					? { completionNote: "merged PR #12 at commit 700055c2", completedAt: Date.now() }
 					: {}),
 				createdAt: Date.now(),
 				updatedAt: Date.now(),
@@ -193,10 +203,9 @@ describe("task comparisons follow the organisation ID", () => {
 	test("a renamed org reassigns to ITS OWN agent, not the slug holder's", async () => {
 		const t = createT();
 		const w = await world(t);
-		await asA(t).mutation(api.tasks.update, {
+		await admin(t, A_ID, "acme-renamed").mutation(api.tasks.update, {
 			taskId: w.aTodo,
 			assignedTo: "eta",
-			callerOrchestrator: "sigma",
 		});
 		const row = await t.run((ctx) => ctx.db.get(w.aTodo));
 		expect(row?.assignedToId).toBe(w.aEta);
@@ -221,10 +230,9 @@ describe("task comparisons follow the organisation ID", () => {
 				updatedAt: 1,
 			}),
 		);
-		await asOps(t).mutation(api.tasks.update, {
+		await admin(t, OPS_ID, "ops-org").mutation(api.tasks.update, {
 			taskId: own,
 			addDependsOn: [w.noId],
-			callerOrchestrator: "sigma",
 		});
 		expect((await t.run((ctx) => ctx.db.get(own)))?.dependsOn).toEqual([w.noId]);
 	});
@@ -236,10 +244,9 @@ describe("task comparisons follow the organisation ID", () => {
 			(await ctx.db.query("tasks").collect()).find((r) => r.title === "probe s-todo"),
 		);
 		await expect(
-			asS(t).mutation(api.tasks.update, {
+			admin(t, S_ID, "acme").mutation(api.tasks.update, {
 				taskId: sTask?._id as Id<"tasks">,
 				addDependsOn: [w.noId],
-				callerOrchestrator: "sigma",
 			}),
 		).rejects.toThrow(/DEPENDENCY_NOT_FOUND/);
 	});
@@ -274,9 +281,8 @@ describe("task comparisons follow the organisation ID", () => {
 				project: "p",
 				orchestrator: "sigma",
 				active: true,
-				createdAt: 1,
 				orgId: "acme",
-			} as never);
+			});
 			return await ctx.db.insert("tasks", {
 				title: "[#7] T7 — Fix",
 				assignedTo: "sigma",
@@ -292,9 +298,10 @@ describe("task comparisons follow the organisation ID", () => {
 				updatedAt: Date.now(),
 			});
 		});
-		await asOps(t).mutation(api.tasks.complete, {
+		await asServiceAccount(t).mutation(api.tasks.complete, {
 			taskId: own,
 			callerOrchestrator: "sigma",
+			verifiedActor: { agentId: w.opsSigma, orgSlug: "ops-org" },
 			completionNote: "Root cause: a slug. Fix: the ID. Files: convex/tasks.ts commit 700055c2",
 		});
 		expect(await t.run((ctx) => ctx.db.query("fixPatterns").collect())).toEqual([]);
