@@ -157,7 +157,7 @@ const RBAC_DENY = failure(
 );
 const TYPED_BUSINESS_ERROR = failure(
 	"billing:charge",
-	'Uncaught ConvexError: {"code":"TASK_BLOCKED"}',
+	'Uncaught ConvexError: {"code":"TASK_START_BLOCKED"}',
 );
 const PUBLIC_VALIDATION_REFUSAL = failure(
 	"tasks:get",
