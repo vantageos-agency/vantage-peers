@@ -85,7 +85,7 @@ import {
 	requireOrgStamp,
 	TENANT_ID_COLUMNS,
 } from "./lib/orgClerkId";
-import { fleetOperatorSlug } from "./lib/operatorOrg";
+import { fleetOperatorRef, fleetOperatorSlug } from "./lib/operatorOrg";
 import {
 	agentListedAsCoordinator,
 	agentListedOnRoster,
@@ -1968,19 +1968,20 @@ export const checkNewMessagesEnvelope = query({
 		// exclusively checkNewMessagesEnvelope (tools.ts:2776); the legacy
 		// checkNewMessages array contract stays frozen (see its own comment).
 		const now = Date.now();
+		const operatorRef = await fleetOperatorRef(ctx.db);
 		const [staleInProgress, stuckInProgress, peersStuckOnYou, deadDependencies] =
 			await Promise.all([
 				computeStaleInProgress(ctx, reader.label, now, (task) =>
-					taskVisibleTo(reader, task, "assignee"),
+					taskVisibleTo(reader, task, "assignee", operatorRef),
 				),
 				computeStuckInProgress(ctx, reader.label, now, (task) =>
-					taskVisibleTo(reader, task, "assignee"),
+					taskVisibleTo(reader, task, "assignee", operatorRef),
 				),
 				computePeersStuckOnYou(ctx, reader.label, now, (task) =>
-					taskVisibleTo(reader, task, "creator"),
+					taskVisibleTo(reader, task, "creator", operatorRef),
 				),
 				computeDeadDependencies(ctx, reader, (task, role) =>
-					taskVisibleTo(reader, task, role),
+					taskVisibleTo(reader, task, role, operatorRef),
 				),
 			]);
 

@@ -1,0 +1,4 @@
+---
+section: Security
+---
+- **A task is read, and its dependents selected, by the permanent organisation ID, not by the slug (VantagePeers Cloud backend) (task k17bqmh6a4b6nw0rzab50tf98x8fyepa).** `taskVisibleTo` (the task blocks of `check_messages` and `list_blocked_on_me`) compares `clerkOrgId` through `sameTenantStamp`; the creator walk of `deadDependencies` and the dependents read used before the dependency-edge backfill select on `by_orgId_status_clerk_id`. A renamed slug changes no answer and two organisations sharing an old label never see each other's task. A task with no organisation ID is read by the operator organisation and the fleet, never by a client organisation; a client's close is still refused when such a task depends on it, and the refusal does not name its title. rights-derivation: derived at each request from the task row and the reader's verified organisation ID; no grant is copied to a token.
