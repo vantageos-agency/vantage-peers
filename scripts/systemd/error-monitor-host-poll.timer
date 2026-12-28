@@ -1,13 +1,18 @@
-# error-monitor-host-poll.timer -- every 5 minutes. TEMPLATE, NOT INSTALLED.
+# error-monitor-host-poll.timer -- every minute. TEMPLATE, NOT INSTALLED.
 # Install (operator's decision, never by a delivery):
 #   cp scripts/systemd/error-monitor-host-poll.{service,timer} ~/.config/systemd/user/
 #   systemctl --user daemon-reload && systemctl --user enable --now error-monitor-host-poll.timer
 [Unit]
-Description=VantagePeers error monitor host poll, every 5 minutes (Cloud)
+Description=VantagePeers error monitor host poll, every minute (Cloud)
 
 [Timer]
 OnBootSec=2min
-OnUnitActiveSec=5min
+# Ruling (pi): one read a minute. The backend keeps about 1000 log entries,
+# six minutes of traffic at rest. The service is Type=oneshot: while a run is
+# still going, the timer starts no second one, so polls never overlap.
+OnUnitActiveSec=1min
+# Without it systemd may delay each firing by up to a minute.
+AccuracySec=1s
 Persistent=true
 Unit=error-monitor-host-poll.service
 

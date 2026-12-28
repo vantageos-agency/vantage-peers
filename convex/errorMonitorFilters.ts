@@ -123,20 +123,17 @@ export const DEFAULT_FILTER_RULES: ReadonlyArray<FilterRule> = [
 		severity: "skip",
 		priority: 100,
 	},
-	// Day 98 (k17fzba8) — ConvexError typed business-error filter. Audit Day 92
-	// surfaced 11 of 15 open auto-IRP issues as typed business errors (CLIENT_REVOKED,
-	// TASK_BLOCKED, TASK_UNAUTHORIZED, NOT_FOUND, reason-too-short, etc.). These are
-	// the contract's deliberate refusals — `throw new ConvexError({code,...})` shapes
-	// surfacing as "Uncaught ConvexError:" in the platform log — NOT real bugs and
-	// NOT crashes. They belong in audit logs + occurrence counters, not in the IRP
-	// cascade. Severity = "log-only": the poll logs the group and drops it BEFORE any
-	// errorLogs row is written (no row, no GitHub issue), and counts the drop under
-	// the `filter-log-only` predicate (`errorMonitor:listMonitorHealth` `drops`). "Uncaught Error:" (without
-	// "ConvexError") still produces an issue because that is a real unhandled crash.
+	// Day 98 (k17fzba8) — deliberate `ConvexError` refusals are log-only: the
+	// poll drops them before any errorLogs row, and counts the drop under
+	// `filter-log-only` (`errorMonitor:listMonitorHealth`).
+	// NOTE: this row no longer decides what a ConvexError is. The poll reads
+	// the thrown code first (errorMonitorPollDecision.ts): a wildcard rule
+	// applies to a deliberate refusal only, never to a fault
+	// (lib/errorCodeClasses.ts), an unknown code or no code.
 	{
 		functionName: "*",
 		errorMessageRegex: /Uncaught ConvexError:/,
-		reason: "Typed ConvexError business error — expected contract refusal, not a bug. Day 98 Cat D k17fzba8.",
+		reason: "Deliberate ConvexError refusal, not a bug (faults escalate whatever this row says). Day 98 Cat D k17fzba8.",
 		severity: "log-only",
 		priority: 90,
 	},

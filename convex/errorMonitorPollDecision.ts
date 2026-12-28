@@ -26,7 +26,12 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 import {
+	isDeliberateRefusal,
+	readConvexError,
+} from "./errorMonitorConvexError";
+import {
 	evaluateFilter,
+	type FilterDecision,
 	type FilterRule,
 } from "./errorMonitorFilters";
 import {
@@ -77,6 +82,18 @@ export function decideGroupAction(
 	const joinedFunctionName = group.functionNames.join(", ");
 	const errorMessage = group.errorMessage;
 
+	const thrown = readConvexError(errorMessage);
+	if (thrown !== null) {
+		// A wrong-table id on an internal function was sent by our own code.
+		const refusal =
+			isDeliberateRefusal(thrown) &&
+			!(
+				thrown.shape === "argument" &&
+				group.functionNames.some((f) => resolveVisibility(f) === "internal")
+			);
+		return decideConvexError(group, filterRules, refusal);
+	}
+
 	// Evaluate against the joined name first (matches "*" wildcard rules and
 	// any rule whose functionName happens to equal the joined string), then
 	// fall back to each individual function name -- the joined string would
@@ -87,7 +104,10 @@ export function decideGroupAction(
 	);
 	if (!decision.matchedRule) {
 		for (const single of group.functionNames) {
-			const d = evaluateFilter({ functionName: single, errorMessage }, filterRules);
+			const d = evaluateFilter(
+				{ functionName: single, errorMessage },
+				filterRules,
+			);
 			if (d.matchedRule) {
 				decision = d;
 				break;
@@ -95,20 +115,8 @@ export function decideGroupAction(
 		}
 	}
 
-	if (decision.severity === "skip") {
-		return {
-			kind: "skip",
-			ruleId: decision.matchedRule?.ruleId,
-			reason: decision.matchedRule?.reason ?? "",
-		};
-	}
-	if (decision.severity === "log-only") {
-		return {
-			kind: "log-only",
-			ruleId: decision.matchedRule?.ruleId,
-			reason: decision.matchedRule?.reason ?? "n/a",
-		};
-	}
+	const silenced = silencedBy(decision);
+	if (silenced !== null) return silenced;
 
 	// decision.severity === "create-issue" -- no errorMonitorFilters rule
 	// matched. Check the #1297 working-refusal gate: ALL functions in the
@@ -132,4 +140,53 @@ export function decideGroupAction(
 	}
 
 	return { kind: "escalate" };
+}
+
+/** The action of a rule that silences; null when the decision creates an issue. */
+function silencedBy(decision: FilterDecision): PollAction | null {
+	if (decision.severity === "create-issue") return null;
+	return {
+		kind: decision.severity,
+		ruleId: decision.matchedRule?.ruleId,
+		reason: decision.matchedRule?.reason ?? "n/a",
+	};
+}
+
+/**
+ * A ConvexError, in this order:
+ *   1. per-function rules (an operator's deliberate choice) win, when EVERY
+ *      function of the group has one, so a rule on one function never hides
+ *      the same fault raised by another;
+ *   2. a fault, an unknown code or no code escalates: wildcard rules (the
+ *      stored copy of the old `Uncaught ConvexError:` default included) are
+ *      not consulted;
+ *   3. a deliberate refusal follows the wildcard rules, and is log-only when
+ *      none silences it.
+ */
+function decideConvexError(
+	group: DecisionGroup,
+	filterRules: ReadonlyArray<FilterRule>,
+	refusal: boolean,
+): PollAction {
+	const { errorMessage } = group;
+	const ownRules = filterRules.filter((r) => r.functionName !== "*");
+	const own = group.functionNames.map((functionName) =>
+		evaluateFilter({ functionName, errorMessage }, ownRules),
+	);
+	if (own.length > 0 && own.every((d) => d.matchedRule !== null)) {
+		// One function asking for an issue is enough.
+		const raising = own.some((d) => d.severity === "create-issue");
+		return (raising ? null : silencedBy(own[0])) ?? { kind: "escalate" };
+	}
+	if (!refusal) return { kind: "escalate" };
+	const wildcard = evaluateFilter(
+		{ functionName: group.functionNames.join(", "), errorMessage },
+		filterRules.filter((r) => r.functionName === "*"),
+	);
+	return (
+		silencedBy(wildcard) ?? {
+			kind: "log-only",
+			reason: "deliberate ConvexError refusal",
+		}
+	);
 }

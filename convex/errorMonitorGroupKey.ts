@@ -27,6 +27,11 @@
 //   computeGroupKey(moduleName, errorMessage) → string
 // ─────────────────────────────────────────────────────────────────────────────
 
+import {
+	isDeliberateRefusal,
+	readConvexError,
+} from "./errorMonitorConvexError";
+
 /**
  * Extracts a stable "validator keyword" from a raw Convex error message.
  *
@@ -53,6 +58,10 @@
  *      group similar messages while dropping high-cardinality tails.
  *
  *   5. Empty / non-string input → return `unknown`.
+ *
+ * Before 3: a ConvexError that is not a deliberate refusal is keyed by its
+ * code (`convexerror:<CODE>`), or without a code by its sentence with ids,
+ * numbers, quoted values and the JSON tail removed.
  *
  * Tail variance collapsed:
  *   - `Request ID: <hex>` — stripped (case 4 normaliser; cases 1-3 don't see it)
@@ -99,6 +108,15 @@ export function extractValidatorKeyword(errorMessage: string): string {
 		return "argval:unparsed";
 	}
 
+	// Case 2b — a ConvexError that is not a deliberate refusal: ONE fault must
+	// give ONE group, whatever row id, count or name its sentence embeds.
+	const thrown = readConvexError(errorMessage);
+	if (thrown !== null && !isDeliberateRefusal(thrown)) {
+		return thrown.shape === "code"
+			? `convexerror:${thrown.code}`
+			: `convexerror:${normaliseUncoded(errorMessage).slice(0, 200)}`;
+	}
+
 	// Case 3 — other Convex-typed error classes (prefix `<Name>Error:`)
 	const classMatch = errorMessage.match(/^([A-Z][A-Za-z]*Error)\s*:/);
 	if (classMatch?.[1]) {
@@ -125,6 +143,20 @@ export function normaliseFallback(s: string): string {
 		.replace(/\b[0-9a-f]{16,}\b/gi, "")
 		.replace(/\s+/g, " ")
 		.trim();
+}
+
+/**
+ * A codeless ConvexError sentence without what varies between two occurrences:
+ * the JSON tail, quoted values, Convex ids and numbers.
+ */
+function normaliseUncoded(s: string): string {
+	return normaliseFallback(
+		s
+			.replace(/\s(?:—|--)\s*\{.*$/s, "")
+			.replace(/"[^"\n]*"/g, '"_"')
+			.replace(/\b(?=[a-z]*\d)[a-z0-9]{31,34}\b/g, "_")
+			.replace(/\d+/g, "N"),
+	);
 }
 
 /**

@@ -10,7 +10,7 @@
 // or an id); membership here is what makes it publishable.
 // ─────────────────────────────────────────────────────────────────────────────
 
-export const KNOWN_ERROR_CODES: readonly string[] = [
+export const KNOWN_ERROR_CODES = [
 	"AGENT_CREDENTIAL_REQUIRED",
 	"AGENT_IDENTITY_MISMATCH",
 	"AGENT_INACTIVE",
@@ -224,9 +224,13 @@ export const KNOWN_ERROR_CODES: readonly string[] = [
 	"VERIFIED_ACTOR_INACTIVE",
 	"VERIFIED_ACTOR_UNKNOWN",
 	"WORK_ORDER_NOT_ENGLISH",
-];
+] as const;
 
-const KNOWN_ERROR_CODE_SET: ReadonlySet<string> = new Set(KNOWN_ERROR_CODES);
+export type KnownErrorCode = (typeof KNOWN_ERROR_CODES)[number];
+
+const KNOWN_ERROR_CODE_SET: ReadonlySet<string> = new Set<string>(
+	KNOWN_ERROR_CODES,
+);
 
 /** The token if it is a code the backend throws, else null. */
 export function knownErrorCode(token: string | undefined): string | null {

@@ -11,7 +11,17 @@ The error monitor's log fetch runs as a HOST process on the fab-vp host under `i
 | `scripts/error-monitor-host-poll.mjs` | host | one run = one poll: reads the row, fetches the prod log stream |
 | `errorMonitor:getDeploymentForHostPoll` | backend, internal | the row to poll, read by its row ID (url, repo, orchestrator, cursor) |
 | `errorMonitorIngest:ingestPolled` | backend, internal | keyed by the same row ID; the same processing as the in-backend poll, writes the tasks, returns counts |
-| `scripts/systemd/error-monitor-host-poll.{service,timer}` | host, TEMPLATE | every 5 minutes, not installed by a delivery |
+| `scripts/systemd/error-monitor-host-poll.{service,timer}` | host, TEMPLATE | every minute, not installed by a delivery |
+
+## Period and overlap
+
+One read a minute (pi's ruling, task k179m528pj49ndnbk2bkrj2v318dcqxp): Convex keeps about 1000 log entries, about six minutes of our traffic at rest, so a longer period can lose entries.
+
+The script takes no lock. The systemd timer is what keeps two runs from overlapping: the service is `Type=oneshot`, so a timer firing while a run is still going starts nothing. Run the poll through `systemctl --user start error-monitor-host-poll.service`, never by hand beside an enabled timer: two concurrent runs read the same cursor and count the same failures twice.
+
+## Which errors are raised
+
+A `ConvexError` is silenced (log-only) only when it is a deliberate refusal: a code classed `refusal` in `convex/lib/errorCodeClasses.ts`, or a wrong-argument object. A code classed `fault`, an unknown code, or no code escalates, whatever the wildcard rows of `errorMonitorFilterRules` say; no write to that table is needed. A rule naming one function still wins (`errorMonitorFilters:addFilterRule`).
 
 ## When an error is raised
 
