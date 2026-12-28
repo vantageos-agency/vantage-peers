@@ -481,3 +481,100 @@ describe("SAFE consumers (keyed by the exact, globally unique repo; no caller-ch
 		expect((await mappingOf(t, "org-b/repo"))?.lastDeployedSHA).toBeUndefined();
 	});
 });
+
+// ─── write scope of githubRepoMapping (add / remove), four poles ─────────────
+
+describe("githubRepoMapping write scope", () => {
+	const allMappings = (t: T) => t.run((ctx) => ctx.db.query("githubRepoMapping").collect());
+	const refusal = async (p: Promise<unknown>) => {
+		try {
+			await p;
+			return "SERVED";
+		} catch (err) {
+			return String((err as { data?: unknown }).data ?? err).replace(/\\/g, "");
+		}
+	};
+
+	test("githubRepoMapping W1 derives: a member's new mapping is stamped with its own org slug and Clerk org ID", async () => {
+		const t = makeT();
+		await seed(t);
+		await asOrg(t, "org-a").mutation(api.githubRepoMapping.add, {
+			repo: "org-a/new",
+			orchestrator: ORCH,
+			project: "p",
+		});
+		expect(await mappingOf(t, "org-a/new")).toMatchObject({
+			orgId: "org-a",
+			clerkOrgId: testClerkOrgId("org-a"),
+		});
+	});
+
+	test("githubRepoMapping W2 foreign: a member can neither overwrite nor remove org-b's row", async () => {
+		const t = makeT();
+		await seed(t);
+		// org-b's row on a repo whose GitHub owner is bound to org-a: only row
+		// ownership stands between org-a and it.
+		await t.run((ctx) =>
+			ctx.db.insert("githubRepoMapping", {
+				repo: "org-a/held-by-b",
+				orchestrator: ORCH,
+				project: "only-b",
+				active: true,
+				orgId: "org-b",
+				clerkOrgId: testClerkOrgId("org-b"),
+			}),
+		);
+		const before = await allMappings(t);
+		for (const repo of ["org-a/held-by-b", "org-b/repo"]) {
+			await expect(
+				asOrg(t, "org-a").mutation(api.githubRepoMapping.add, {
+					repo,
+					orchestrator: ORCH,
+					project: "taken",
+				}),
+			).rejects.toThrow(/RBAC_DENIED/);
+			await expect(
+				asOrg(t, "org-a").mutation(api.githubRepoMapping.remove, { repo }),
+			).rejects.toThrow(/RBAC_DENIED/);
+		}
+		expect(await allMappings(t)).toEqual(before);
+	});
+
+	test("githubRepoMapping W3 refuse: a signed-in caller with no organisation, and an anonymous one, write nothing", async () => {
+		const t = makeT();
+		await seed(t);
+		const before = await allMappings(t);
+		const preOrg = t.withIdentity({ subject: "signed-in-with-no-organisation" });
+		for (const caller of [preOrg, t]) {
+			for (const call of [
+				caller.mutation(api.githubRepoMapping.add, {
+					repo: "org-a/new",
+					orchestrator: ORCH,
+					project: "p",
+				}),
+				caller.mutation(api.githubRepoMapping.remove, { repo: "org-a/repo" }),
+			]) {
+				const text = await refusal(call);
+				expect(text).toMatch(/RBAC_DENIED/);
+				expect(text).toContain('"orgSlug":null');
+			}
+		}
+		expect(await allMappings(t)).toEqual(before);
+	});
+
+	test("githubRepoMapping W4 master: the service account adds a fleet row under the operator org ID and removes it", async () => {
+		const t = makeT();
+		await seed(t);
+		const service = t.withIdentity({ subject: "test-service-account-user-id" });
+		await service.mutation(api.githubRepoMapping.add, {
+			repo: "fleet/new",
+			orchestrator: ORCH,
+			project: "p",
+		});
+		const row = await mappingOf(t, "fleet/new");
+		expect(row?.clerkOrgId).toBe(testClerkOrgId("org-op"));
+		expect(row?.orgId).toBeUndefined();
+		await service.mutation(api.githubRepoMapping.remove, { repo: "fleet/new" });
+		expect(await mappingOf(t, "fleet/new")).toBeNull();
+	});
+});

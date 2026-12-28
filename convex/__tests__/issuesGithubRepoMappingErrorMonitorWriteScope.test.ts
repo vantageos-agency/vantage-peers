@@ -597,3 +597,80 @@ describe("errorMonitor.removeDeployment — write-scope enforcement", () => {
 		expect(dep?.active).toBe(false);
 	});
 });
+
+// ─── write scope of the issues table (master-only public doors) ──────────────
+
+describe("issues write scope", () => {
+	const issueRow = (t: ReturnType<typeof createT>) =>
+		t.run((ctx) => ctx.db.query("issues").collect());
+
+	const writes = (caller: ReturnType<typeof asOrgA>) => [
+		() =>
+			caller.mutation(api.issues.updateStatus, {
+				repo: "acme/widgets",
+				issueNumber: 42,
+				status: "in_progress",
+			}),
+		() =>
+			caller.mutation(api.issues.linkCommit, {
+				repo: "acme/widgets",
+				issueNumber: 42,
+				commitSha: "deadbeef",
+				fixedBy: "seat-a",
+			}),
+		() =>
+			caller.mutation(api.issues.verify, {
+				repo: "acme/widgets",
+				issueNumber: 42,
+				verifiedBy: "seat-a",
+			}),
+	];
+
+	async function refusal(p: Promise<unknown>) {
+		try {
+			await p;
+			return "SERVED";
+		} catch (err) {
+			return String((err as { data?: unknown }).data ?? err).replace(/\\/g, "");
+		}
+	}
+
+	test("issues W2 foreign: a member of an organisation is refused every public write door and the row is unchanged", async () => {
+		const t = createT();
+		await seedOrgAMapping(t);
+		await seedIssue(t);
+		const before = await issueRow(t);
+		for (const write of writes(asOrgA(t))) {
+			expect(await refusal(write())).toMatch(/RBAC_DENIED/);
+		}
+		expect(await issueRow(t)).toEqual(before);
+	});
+
+	test("issues W3 refuse: a signed-in caller with no organisation, and an anonymous one, write nothing", async () => {
+		const t = createT();
+		await seedIssue(t);
+		const before = await issueRow(t);
+		const preOrg = t.withIdentity({ subject: "signed-in-with-no-organisation" });
+		for (const write of writes(preOrg)) {
+			const text = await refusal(write());
+			expect(text).toMatch(/RBAC_DENIED/);
+			expect(text).toContain('"orgSlug":null');
+		}
+		// Anonymous resolves no scope at all: the master-only gate names what it needs.
+		for (const write of writes(t)) {
+			expect(await refusal(write())).toMatch(
+				/RBAC_DENIED: this mutation requires master or service-account scope/,
+			);
+		}
+		expect(await issueRow(t)).toEqual(before);
+	});
+
+	test("issues W4 master: the service account writes through all three doors", async () => {
+		const t = createT();
+		await seedIssue(t);
+		for (const write of writes(asMaster(t))) await write();
+		const [row] = await issueRow(t);
+		expect(row.status).toBe("verified");
+		expect(row.fixCommits).toEqual(["deadbeef"]);
+	});
+});
