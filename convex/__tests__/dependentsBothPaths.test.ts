@@ -105,7 +105,12 @@ const CASES: Case[] = [
 		child: { orgId: CLIENT_SLUG, clerkOrgId: OTHER },
 		listed: false,
 	},
-	{ name: "client parent, no-ID dependent", parent: CLIENT_PARENT, child: {}, listed: true },
+	{
+		name: "client parent, no-ID dependent",
+		parent: CLIENT_PARENT,
+		child: {},
+		listed: true,
+	},
 	{
 		name: "client parent, slug-only dependent",
 		parent: CLIENT_PARENT,
@@ -118,7 +123,12 @@ const CASES: Case[] = [
 		child: { orgId: OPERATOR_SLUG, clerkOrgId: OPERATOR },
 		listed: false,
 	},
-	{ name: "no-ID parent, no-ID dependent", parent: FLEET_PARENT, child: {}, listed: true },
+	{
+		name: "no-ID parent, no-ID dependent",
+		parent: FLEET_PARENT,
+		child: {},
+		listed: true,
+	},
 	{
 		name: "no-ID parent, operator dependent",
 		parent: FLEET_PARENT,
@@ -143,14 +153,24 @@ const CASES: Case[] = [
 		child: CLIENT_PARENT,
 		listed: false,
 	},
-	{ name: "operator parent, no-ID dependent", parent: OPERATOR_PARENT, child: {}, listed: true },
+	{
+		name: "operator parent, no-ID dependent",
+		parent: OPERATOR_PARENT,
+		child: {},
+		listed: true,
+	},
 ];
 
 type Action = "cancel" | "unlink" | undefined;
 const ACTIONS: Action[] = [undefined, "cancel", "unlink"];
 type Caller = "fleet" | "client";
 
-async function run(c: Case, caller: Caller, action: Action, path: "fallback" | "edges") {
+async function run(
+	c: Case,
+	caller: Caller,
+	action: Action,
+	path: "fallback" | "edges",
+) {
 	const w = await seedWorld();
 	const parent = await put(w, "parent", {
 		...c.parent,
@@ -162,7 +182,10 @@ async function run(c: Case, caller: Caller, action: Action, path: "fallback" | "
 		...(c.own ? { createdById: w.agents.noe } : {}),
 	});
 	await w.t.run((ctx) =>
-		ctx.db.insert("task_dependency_edges", { parentId: parent, childId: child }),
+		ctx.db.insert("task_dependency_edges", {
+			parentId: parent,
+			childId: child,
+		}),
 	);
 	if (path === "edges") {
 		await w.t.mutation(internal.migrations.dependencyEdges.markComplete, {});
@@ -207,11 +230,19 @@ async function run(c: Case, caller: Caller, action: Action, path: "fallback" | "
 }
 
 const rows = CASES.flatMap((c) =>
-	(c.parent === CLIENT_PARENT ? (["fleet", "client"] as const) : (["fleet"] as const)).flatMap(
-		(caller) =>
-			ACTIONS.map(
-				(action) => [`${c.name} / ${caller} / ${action ?? "no action"}`, c, caller, action] as const,
-			),
+	(c.parent === CLIENT_PARENT
+		? (["fleet", "client"] as const)
+		: (["fleet"] as const)
+	).flatMap((caller) =>
+		ACTIONS.map(
+			(action) =>
+				[
+					`${c.name} / ${caller} / ${action ?? "no action"}`,
+					c,
+					caller,
+					action,
+				] as const,
+		),
 	),
 );
 
@@ -221,9 +252,17 @@ describe("fallback and edge lookups answer the same", () => {
 		const edges = await run(c, caller, action, "edges");
 		expect(edges).toEqual(fallback);
 
-		const untouched = { parentStatus: "todo", childStatus: "todo", childStillDepends: true };
+		const untouched = {
+			parentStatus: "todo",
+			childStatus: "todo",
+			childStillDepends: true,
+		};
 		if (!c.listed) {
-			expect(fallback).toEqual({ ...untouched, refusal: "", parentStatus: "cancelled" });
+			expect(fallback).toEqual({
+				...untouched,
+				refusal: "",
+				parentStatus: "cancelled",
+			});
 		} else if (action === undefined) {
 			expect(fallback).toMatchObject(untouched);
 			expect(fallback.refusal).toContain("DEPENDENTS_REQUIRE_DECISION");
@@ -247,18 +286,42 @@ describe("a dead dependency is judged by organisation ID", () => {
 		const w = await seedWorld();
 		const depId = await put(w, "dep", { ...dep, status: "cancelled" });
 		const taskId = await put(w, "waits", { ...task, dependsOn: [depId] });
-		const page = await w.t.query(internal.migrations.deadDependencies.inventory, {
-			status: "todo",
-			numItems: 50,
-		});
-		return page.entries.find((e) => e.taskId === taskId)?.deadDependencies[0]?.status;
+		const page = await w.t.query(
+			internal.migrations.deadDependencies.inventory,
+			{
+				status: "todo",
+				numItems: 50,
+			},
+		);
+		return page.entries.find((e) => e.taskId === taskId)?.deadDependencies[0]
+			?.status;
 	};
 
 	test.each<[string, Stamp, Stamp, "cancelled" | "missing"]>([
-		["same ID under two slugs", CLIENT_PARENT, { orgId: "acme-before", clerkOrgId: CLIENT }, "cancelled"],
-		["same slug under two IDs", CLIENT_PARENT, { orgId: CLIENT_SLUG, clerkOrgId: OTHER }, "missing"],
-		["no-ID task, slug-only dependency", FLEET_PARENT, { orgId: "somewhere" }, "cancelled"],
-		["operator task, slug-only dependency", OPERATOR_PARENT, { orgId: "somewhere" }, "cancelled"],
+		[
+			"same ID under two slugs",
+			CLIENT_PARENT,
+			{ orgId: "acme-before", clerkOrgId: CLIENT },
+			"cancelled",
+		],
+		[
+			"same slug under two IDs",
+			CLIENT_PARENT,
+			{ orgId: CLIENT_SLUG, clerkOrgId: OTHER },
+			"missing",
+		],
+		[
+			"no-ID task, slug-only dependency",
+			FLEET_PARENT,
+			{ orgId: "somewhere" },
+			"cancelled",
+		],
+		[
+			"operator task, slug-only dependency",
+			OPERATOR_PARENT,
+			{ orgId: "somewhere" },
+			"cancelled",
+		],
 		["client task, no-ID dependency", CLIENT_PARENT, {}, "missing"],
 	])("%s", async (_name, task, dep, expected) => {
 		expect(await deadOf(task, dep)).toBe(expected);
