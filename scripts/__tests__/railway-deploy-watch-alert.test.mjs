@@ -200,6 +200,8 @@ describe("the script itself: state file, send, and nothing secret in any output"
 			expect(sent).toHaveLength(1);
 			expect(sent[0]).toContain("the state file could not be read");
 			expect(sent[0]).toContain("new: svc-a");
+			// Node quotes only the start of a text it cannot parse, so a piece is enough.
+			expect(`${sent[0]}\n${said()}`).not.toContain(content.slice(0, 7));
 			expect(said()).not.toContain(BEARER);
 			expect(readFileSync(`${state}.unreadable`, "utf8")).toBe(content);
 			expect(await run("FAILED")).toBe(0);
