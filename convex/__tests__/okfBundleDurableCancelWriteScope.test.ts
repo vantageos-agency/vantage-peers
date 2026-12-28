@@ -124,7 +124,9 @@ describe("okfBundleDurable.cancelOkfBundleExportDurable — write-scope enforcem
 			t.mutation(api.okfBundleDurable.cancelOkfBundleExportDurable, {
 				jobId: "job-anon",
 			}),
-		).rejects.toThrow(/AUTH_NO_IDENTITY/);
+		).rejects.toThrow(
+			/RBAC_DENIED.*no-verified-subject.*okfBundleDurable:cancelOkfBundleExportDurable/,
+		);
 
 		// existence oracle — the row really is there; the refusal above was a
 		// refusal, not a "job not found" miss.
@@ -138,13 +140,15 @@ describe("okfBundleDurable.cancelOkfBundleExportDurable — write-scope enforcem
 		expect(row?.status).toBe("running");
 	});
 
-	test("an anonymous caller is refused BEFORE any existence check — an unknown jobId gets the SAME AUTH_NO_IDENTITY, never a different error", async () => {
+	test("an anonymous caller is refused BEFORE any existence check — an unknown jobId gets the SAME no-verified-subject refusal, never a different error", async () => {
 		const t = createT();
 		await expect(
 			t.mutation(api.okfBundleDurable.cancelOkfBundleExportDurable, {
 				jobId: "job-does-not-exist",
 			}),
-		).rejects.toThrow(/AUTH_NO_IDENTITY/);
+		).rejects.toThrow(
+			/RBAC_DENIED.*no-verified-subject.*okfBundleDurable:cancelOkfBundleExportDurable/,
+		);
 	});
 
 	test("a caller from a DIFFERENT org may not cancel another org's durable export (cross-tenant)", async () => {

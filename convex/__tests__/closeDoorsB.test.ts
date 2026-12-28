@@ -352,7 +352,7 @@ describe("okfBundleNode:validateOkfBundle — an absent identity is refused, not
 		refusedAs(
 			await failure(t.action(api.okfBundleNode.validateOkfBundle, args)),
 			"okfBundleNode:validateOkfBundle",
-			"no-credential",
+			"no-verified-subject",
 		);
 		const member = await failure(asMemberA(t).action(api.okfBundleNode.validateOkfBundle, args));
 		expect(member).toContain("OKF_VALIDATE_INPUT_MISSING");
