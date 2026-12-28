@@ -27,9 +27,10 @@
 //
 // SHA cross-check, on top of a platform GREEN: for a service with a public
 // domain, GET https://<domain>/health. A readable `commit` that differs from the
-// latest deployment's commit turns it RED. No domain, unreachable health or no
+// latest deployment's commit turns it RED. No domain, a 4xx on /health or no
 // comparable commit leaves it GREEN; its line and the summary say the served
-// commit was not cross-checked.
+// commit was not cross-checked. A deployed service that does not answer (network
+// failure or 5xx on every public domain, three reads in a row) is RED.
 //
 // --notify: on exit 1 or 2, the message body is handed to an injected `notify`
 // function. In this CLI that function prints "NOTIFY: <body>" to stdout and, if
@@ -39,6 +40,9 @@
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+
+const HEALTH_READS = 3;
+const HEALTH_RETRY_MS = 5_000;
 
 export const RAILWAY_API_URL = "https://backboard.railway.com/graphql/v2";
 
@@ -226,27 +230,41 @@ async function callApi(fetchImpl, token) {
 }
 
 async function readHealth(fetchImpl, domains) {
-	let lastErr = "no domain";
+	let reason = "no domain";
+	// Down means EVERY domain failed at the network or answered 5xx. A 4xx is a
+	// server that answers without a public /health: not readable, not down.
+	let down = true;
 	for (const d of domains) {
 		try {
 			const res = await fetchImpl(`https://${d}/health`, {
 				signal: AbortSignal.timeout(10_000),
 			});
 			if (res.status !== 200) {
-				lastErr = `HTTP ${res.status}`;
+				reason = `HTTP ${res.status}`;
+				if (res.status < 500) down = false;
 				continue;
 			}
-			const json = await res.json();
-			return { ok: true, json };
+			down = false;
+			return { ok: true, json: await res.json() };
 		} catch (err) {
-			lastErr = err?.message ?? String(err);
+			reason = err?.message ?? String(err);
 		}
 	}
-	return { ok: false, reason: lastErr };
+	return { ok: false, down, reason };
+}
+
+/** A container that restarts is not an outage: down is said after three reads. */
+async function readHealthSettled(fetchImpl, domains, sleep) {
+	let h = await readHealth(fetchImpl, domains);
+	for (let i = 1; i < HEALTH_READS && h.down; i++) {
+		await sleep(HEALTH_RETRY_MS);
+		h = await readHealth(fetchImpl, domains);
+	}
+	return h;
 }
 
 /** A platform GREEN, cross-checked against /health when a commit is readable. */
-async function crossCheck(fetchImpl, svc, base) {
+async function crossCheck(fetchImpl, svc, base, sleep) {
 	const green = (why) => ({
 		...base,
 		verdict: "GREEN",
@@ -254,8 +272,15 @@ async function crossCheck(fetchImpl, svc, base) {
 		reason: why ?? "",
 	});
 	if (svc.domains.length === 0) return green("no public domain");
-	const h = await readHealth(fetchImpl, svc.domains);
-	if (!h.ok) return green(`health unreachable (${h.reason})`);
+	const h = await readHealthSettled(fetchImpl, svc.domains, sleep);
+	if (h.down) {
+		return {
+			...base,
+			verdict: "RED",
+			reason: `deployed but not answering (${h.reason})`,
+		};
+	}
+	if (!h.ok) return green(`health not readable (${h.reason})`);
 	const served = isObj(h.json) ? h.json.commit : undefined;
 	const cmp = compareCommits(served, svc.commit);
 	if (cmp === "different") {
@@ -279,7 +304,7 @@ async function crossCheck(fetchImpl, svc, base) {
 const commitsOf = (deployments) =>
 	deployments.map((d) => d.commit ?? "commit unknown").join(", ");
 
-async function judge(fetchImpl, svc) {
+async function judge(fetchImpl, svc, sleep) {
 	const base = {
 		name: svc.name,
 		status: svc.status,
@@ -310,11 +335,12 @@ async function judge(fetchImpl, svc) {
 			reason: `serving another deployment, ${commitsOf(others)}`,
 		};
 	}
-	return crossCheck(fetchImpl, svc, base);
+	return crossCheck(fetchImpl, svc, base, sleep);
 }
 
 /**
- * Whole run without process IO. Returns { exitCode, report }.
+ * Whole run without process IO. Returns { exitCode, report, red }: red is the
+ * names of the RED services.
  * `notify(body)` is injected; called on exit 1 or 2 when notifyEnabled.
  */
 export async function runWatch({
@@ -322,9 +348,11 @@ export async function runWatch({
 	fetchImpl,
 	notify,
 	notifyEnabled = false,
+	sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
 	let exitCode;
 	let report;
+	let red = [];
 	try {
 		const token = env?.RAILWAY_API_TOKEN;
 		if (!token)
@@ -337,8 +365,10 @@ export async function runWatch({
 				"zero services derived (wrong token scope or empty account?)",
 			);
 		}
-		const entries = [];
-		for (const s of services) entries.push(await judge(fetchImpl, s));
+		const entries = await Promise.all(
+			services.map((s) => judge(fetchImpl, s, sleep)),
+		);
+		red = entries.filter((e) => e.verdict === "RED").map((e) => e.name);
 		({ exitCode, report } = buildReport(entries));
 	} catch (err) {
 		if (!(err instanceof Refusal)) throw err;
@@ -348,7 +378,7 @@ export async function runWatch({
 	if (notifyEnabled && notify && exitCode !== 0) {
 		await notify(`railway-deploy-watch exit ${exitCode}\n${report}`);
 	}
-	return { exitCode, report };
+	return { exitCode, report, red };
 }
 
 function cliNotify(body) {
