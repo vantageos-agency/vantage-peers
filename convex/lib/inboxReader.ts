@@ -6,7 +6,8 @@ import {
 	permanentOrgIdOfSlug,
 	requireVerifiedActorPrincipal,
 } from "./actingPrincipal";
-import { sameOrg } from "@vantageos/cloud-identity";
+import { orgRefOfRow } from "./authOrgMapping";
+import { type OrgRef, sameOrg, sameTenantStamp } from "@vantageos/cloud-identity";
 import { resolveAgentRef } from "./agentIdentity";
 import { assigneeIdForRead } from "./taskActors";
 import { isHumanActorName } from "./humanActor";
@@ -101,12 +102,12 @@ export type InboxReader = {
 		| "operator-admin"
 		| "legacy-service-account";
 	// The tenant LABELS this reader may see. `undefined` is the unstamped fleet. A
-	// label is a reusable name, so it decides nothing about a message or a receipt
-	// (those are judged by `tenantOrgs`); it is read only for task rows (`orgId`)
-	// and as the narrowing a master may add to "all".
+	// label is a reusable name, so it decides nothing about a message, a receipt or
+	// a task (those are judged by `tenantOrgs`); it is read only as the narrowing a
+	// master may add to "all".
 	tenants: ReadonlyArray<string | undefined> | "all";
-	// The permanent org IDs this reader may see on a message or a receipt (sweep
-	// site A-17). `undefined` is the unstamped fleet shape (no slug, no ID); a row
+	// The permanent org IDs this reader may see on a message, a receipt or a task
+	// (sweep site A-17). `undefined` is the unstamped fleet shape (no slug, no ID); a row
 	// that names a slug but carries no ID belongs to nobody. An empty list reads
 	// nothing (a caller whose organisation has no ID yet).
 	tenantOrgs: ReadonlyArray<string | undefined> | "all";
@@ -443,16 +444,28 @@ export function ownsSentMessage(
 }
 
 /**
- * Is this task visible to the reader? Tasks are stamped `orgId`; the envelope's
- * task blocks (stale / stuck / peers) are keyed on a name and so crossed orgs
- * the same way the receipts did.
+ * Is this task visible to the reader? By the permanent organisation ID on the row
+ * (`clerkOrgId`); the slug (`orgId`) is a renamable label and admits nobody. A
+ * task with no ID is read by the operator organisation and the fleet, never by a
+ * client organisation. The envelope's task blocks (stale / stuck / peers) are
+ * keyed on a name and so crossed orgs the same way the receipts did.
+ * `operatorRef` is the fleet operator org (`fleetOperatorRef`).
  */
 export function taskVisibleTo(
 	reader: InboxReader,
 	task: Doc<"tasks">,
 	role: "assignee" | "creator",
+	operatorRef: OrgRef | undefined,
 ): boolean {
-	if (reader.tenants !== "all" && !reader.tenants.includes(task.orgId)) {
+	if (reader.tenantOrgs !== "all") {
+		const stamp = orgRefOfRow({ clerkOrgId: task.clerkOrgId });
+		const admitted = reader.tenantOrgs.some((id) =>
+			sameTenantStamp(stamp, orgRefOfRow({ clerkOrgId: id }), operatorRef),
+		);
+		if (!admitted) return false;
+	} else if (reader.tenants !== "all" && !reader.tenants.includes(task.orgId)) {
+		// A master reading every org narrows by the tenant label it named itself:
+		// a narrowing of what it already reads, never an admission.
 		return false;
 	}
 	if (reader.agentId !== undefined) {

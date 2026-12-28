@@ -2,6 +2,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import type { InboxReader } from "./inboxReader";
 import { rbacDenied, taskVisibleTo } from "./inboxReader";
+import { fleetOperatorRef } from "./operatorOrg";
 import { MATCH_ENTRY_CAP, STATUS_SCAN_BUDGET } from "./taskClosureGate";
 import type { CappedList } from "./taskClosureGate";
 
@@ -61,6 +62,8 @@ export async function computeBlockedOnMe(
 		);
 	}
 
+	const operatorRef = await fleetOperatorRef(ctx.db);
+
 	outer: for (const status of LIVE_STATUSES) {
 		const mine = ctx.db
 			.query("tasks")
@@ -73,7 +76,7 @@ export async function computeBlockedOnMe(
 				truncated = true;
 				break outer;
 			}
-			if (!taskVisibleTo(reader, target, "assignee")) continue;
+			if (!taskVisibleTo(reader, target, "assignee", operatorRef)) continue;
 			const citing = ctx.db
 				.query("tasks")
 				.withIndex("by_blockedOnTaskId", (q) =>
@@ -91,7 +94,12 @@ export async function computeBlockedOnMe(
 				// owner of the target, not of the waiter). A row stamped with another
 				// organisation never surfaces, whatever it cites.
 				if (
-					!taskVisibleTo({ ...reader, agentId: undefined }, blocked, "assignee")
+					!taskVisibleTo(
+						{ ...reader, agentId: undefined },
+						blocked,
+						"assignee",
+						operatorRef,
+					)
 				) {
 					continue;
 				}

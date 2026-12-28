@@ -15,7 +15,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { orgRefOfRow } from "./authOrgMapping";
 import type { InboxReader } from "./inboxReader";
-import { fleetOperatorRef, fleetOperatorSlug } from "./operatorOrg";
+import { fleetOperatorRef } from "./operatorOrg";
 import { MATCH_ENTRY_CAP } from "./taskClosureGate";
 
 export type DeadDependencyStatus = "cancelled" | "failed" | "missing";
@@ -39,8 +39,8 @@ export type DeadDependencyBlock = {
 };
 
 /**
- * Documents one by_assigneeId_status / by_orgId_status walk may visit. There is no created-by-ID
- * index, so the creator walk reads each visible tenant's live rows and filters inside the stream; hitting the budget sets
+ * Documents one by_assigneeId_status / by-organisation walk may visit. There is no created-by-ID
+ * index, so the creator walk reads each visible organisation's live rows and filters inside the stream; hitting the budget sets
  * `truncated`, and `total` is then a lower bound. Smaller than STATUS_SCAN_BUDGET
  * because this block shares one query execution with the stuck blocks and the
  * unread receipts.
@@ -97,6 +97,25 @@ const actorIdsOf = (reader: InboxReader): string[] =>
 	reader.agentId !== undefined ? [reader.agentId] : (reader.nameActorIds ?? []);
 
 /**
+ * Where the creator walk reads: the reader's permanent org IDs, plus the rows
+ * with no ID for a reader of the operator organisation or the fleet. A master
+ * that named a tenant label reads that label's rows (a narrowing).
+ */
+function creatorLegs(
+	reader: InboxReader,
+	operatorId: string | undefined,
+): Array<{ orgId: string | undefined } | { label: string | undefined }> {
+	if (reader.tenantOrgs === "all" && reader.tenants !== "all") {
+		return reader.tenants.map((label) => ({ label }));
+	}
+	const ids = new Set(
+		reader.tenantOrgs === "all" ? [undefined, operatorId] : reader.tenantOrgs,
+	);
+	if (operatorId !== undefined && ids.has(operatorId)) ids.add(undefined);
+	return [...ids].map((orgId) => ({ orgId }));
+}
+
+/**
  * The todo / blocked tasks held by the reader's IDs (role "assignee") or created
  * by one of them for someone else (role "creator") whose dependsOn names a dead
  * task. `visibleAs` is the reader's tenant and agent-ID gate
@@ -129,9 +148,6 @@ export async function computeDeadDependencies(
 		}
 	};
 
-	const operator = await fleetOperatorSlug(ctx.db);
-	const orgs: Array<string | undefined> =
-		reader.tenants === "all" ? [undefined, ...(operator !== undefined ? [operator] : [])] : [...reader.tenants];
 	const mine = new Set<string>(actorIdsOf(reader));
 	for (const actorId of mine) {
 		for (const status of FROZEN_STATUSES) {
@@ -147,12 +163,22 @@ export async function computeDeadDependencies(
 			}
 		}
 	}
-	for (const org of orgs) {
+	for (const leg of creatorLegs(reader, operatorRef?.id ?? undefined)) {
 		for (const status of FROZEN_STATUSES) {
+			const rows =
+				"orgId" in leg
+					? ctx.db
+							.query("tasks")
+							.withIndex("by_orgId_status_clerk_id", (q) =>
+								q.eq("clerkOrgId", leg.orgId).eq("status", status),
+							)
+					: ctx.db
+							.query("tasks")
+							.withIndex("by_orgId_status", (q) =>
+								q.eq("orgId", leg.label).eq("status", status),
+							);
 			let scanned = 0;
-			for await (const task of ctx.db
-				.query("tasks")
-				.withIndex("by_orgId_status", (q) => q.eq("orgId", org).eq("status", status))) {
+			for await (const task of rows) {
 				if (++scanned > DEAD_DEP_SCAN_BUDGET) {
 					truncated = true;
 					break;

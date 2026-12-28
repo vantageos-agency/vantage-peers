@@ -19,21 +19,25 @@
 // dependent stamped with clerkOrgId only is found like any other.
 //
 // Until migrations/dependencyEdges:markComplete has run, the edge set may be incomplete
-// and the lookup falls back to the old read of the parent's organisation (below), so a
-// dependent is never silently missed.
+// and the lookup falls back to a read of the parent's organisation by permanent ID
+// (below), so a dependent is never silently missed.
 //
 // Bounds, all fail-closed (a refusal rolls the whole transaction back):
 //   DEPENDENTS_EDGE_CAP      edges of ONE parent the lookup reads; over it the door
 //                            refuses (DEPENDENTS_FANOUT_TOO_LARGE).
 //   DEPENDENTS_SCAN_BUDGET   FALLBACK ONLY (marker absent): live rows read per status,
-//                            in the PARENT's own organisation; over it the door refuses
+//                            per organisation partition read; over it the door refuses
 //                            (DEPENDENTS_SCAN_TOO_LARGE) and never decides on part of
 //                            the table.
 //   DEPENDENTS_NAMED_CAP     ids named in the refusal text.
 //   DEPENDENTS_CASCADE_CAP   dependents one "cancel" may retire in total.
 // Another organisation's rows are never read for a decision, named or written.
 
-import { sameTenantStamp } from "@vantageos/cloud-identity";
+import {
+	isFleetStamp,
+	type OrgRef,
+	sameTenantStamp,
+} from "@vantageos/cloud-identity";
 import { ConvexError, v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
@@ -56,31 +60,47 @@ export const DEPENDENTS_CASCADE_CAP = 50;
 
 const LIVE_STATUSES = ["todo", "in_progress", "blocked", "review"] as const;
 
+/** The organisation of a task by permanent ID alone: the slug is not identity. */
+const ownerById = (task: Doc<"tasks">) =>
+	orgRefOfRow({ clerkOrgId: task.clerkOrgId });
+
 /**
- * FALLBACK (the edge backfill has not completed): parent task id -> the live tasks of
- * ONE organisation that list it in dependsOn, by reading the organisation's live rows.
+ * FALLBACK (the edge backfill has not completed): parent task id -> the live tasks
+ * that list it in dependsOn, read by permanent organisation ID. A fleet parent
+ * (no ID, or the operator's) reads the fleet's rows: no ID and the operator ID. A
+ * client parent reads its own ID and the rows with NO ID: such a dependent is not
+ * the client's, so the door's rights check decides it and may refuse the whole
+ * close. Another ID's rows are never read.
  */
 async function loadLiveDependents(
 	ctx: MutationCtx,
-	orgId: Doc<"tasks">["orgId"],
+	parent: Doc<"tasks">,
+	operatorRef: OrgRef | undefined,
 ): Promise<Map<string, Doc<"tasks">[]>> {
+	const orgIds = new Set<string | undefined>(
+		isFleetStamp(ownerById(parent), operatorRef)
+			? [undefined, operatorRef?.id ?? undefined]
+			: [parent.clerkOrgId, undefined],
+	);
 	const byParent = new Map<string, Doc<"tasks">[]>();
-	for (const status of LIVE_STATUSES) {
-		let scanned = 0;
-		for await (const row of ctx.db
-			.query("tasks")
-			.withIndex("by_orgId_status", (q) =>
-				q.eq("orgId", orgId).eq("status", status),
-			)) {
-			if (++scanned > DEPENDENTS_SCAN_BUDGET) {
-				throw new ConvexError(
-					`DEPENDENTS_SCAN_TOO_LARGE: more than ${DEPENDENTS_SCAN_BUDGET} ${status} tasks in this organisation — the dependents cannot be listed in one transaction, so the close is refused rather than decided on part of the table — ${JSON.stringify({ status, budget: DEPENDENTS_SCAN_BUDGET })}`,
-				);
-			}
-			for (const parentId of row.dependsOn ?? []) {
-				const list = byParent.get(parentId);
-				if (list === undefined) byParent.set(parentId, [row]);
-				else list.push(row);
+	for (const orgId of orgIds) {
+		for (const status of LIVE_STATUSES) {
+			let scanned = 0;
+			for await (const row of ctx.db
+				.query("tasks")
+				.withIndex("by_orgId_status_clerk_id", (q) =>
+					q.eq("clerkOrgId", orgId).eq("status", status),
+				)) {
+				if (++scanned > DEPENDENTS_SCAN_BUDGET) {
+					throw new ConvexError(
+						`DEPENDENTS_SCAN_TOO_LARGE: more than ${DEPENDENTS_SCAN_BUDGET} ${status} tasks in one organisation partition — the dependents cannot be listed in one transaction, so the close is refused rather than decided on part of the table — ${JSON.stringify({ status, budget: DEPENDENTS_SCAN_BUDGET })}`,
+					);
+				}
+				for (const parentId of row.dependsOn ?? []) {
+					const list = byParent.get(parentId);
+					if (list === undefined) byParent.set(parentId, [row]);
+					else list.push(row);
+				}
 			}
 		}
 	}
@@ -155,11 +175,12 @@ export async function settleDependents(
 	args: SettleDependentsArgs,
 ): Promise<{ affected: number }> {
 	const { parent, action } = args;
+	const operatorRef = await fleetOperatorRef(ctx.db);
 	let lookup: DependentsLookup;
 	if (await edgeBackfillComplete(ctx.db)) {
-		lookup = edgeLookup(ctx, parent, await fleetOperatorRef(ctx.db));
+		lookup = edgeLookup(ctx, parent, operatorRef);
 	} else {
-		const byParent = await loadLiveDependents(ctx, parent.orgId);
+		const byParent = await loadLiveDependents(ctx, parent, operatorRef);
 		lookup = async (id) => byParent.get(id) ?? [];
 	}
 	const direct = await lookup(parent._id);
@@ -168,7 +189,7 @@ export async function settleDependents(
 	if (action === undefined) {
 		const named = direct.slice(0, DEPENDENTS_NAMED_CAP);
 		const list = named
-			.map((d) => `${d._id} ("${d.title}", ${d.status})`)
+			.map((d) => `${d._id} (${titleFor(parent, d, operatorRef)}${d.status})`)
 			.join("; ");
 		const more =
 			direct.length > named.length
@@ -181,7 +202,7 @@ export async function settleDependents(
 
 	if (action === "unlink") {
 		for (const dep of direct) {
-			if (!args.canUnlink(dep)) throw dependentDenied(args, dep, "unlink");
+			if (!args.canUnlink(dep)) throw dependentDenied(args, dep, "unlink", operatorRef);
 		}
 		for (const dep of direct) {
 			const remaining = (dep.dependsOn ?? []).filter((id) => id !== parent._id);
@@ -201,7 +222,7 @@ export async function settleDependents(
 	while (queue.length > 0) {
 		const dep = queue.shift() as Doc<"tasks">;
 		if (retired.has(dep._id)) continue;
-		if (!args.canCancel(dep)) throw dependentDenied(args, dep, "cancel");
+		if (!args.canCancel(dep)) throw dependentDenied(args, dep, "cancel", operatorRef);
 		if (order.length >= DEPENDENTS_CASCADE_CAP) {
 			throw new ConvexError(
 				`DEPENDENTS_CASCADE_TOO_LARGE: cancelling the dependents of ${parent._id} would retire more than ${DEPENDENTS_CASCADE_CAP} tasks — cancel or unlink in smaller steps, starting from the leaves — ${JSON.stringify({ taskId: parent._id, cap: DEPENDENTS_CASCADE_CAP })}`,
@@ -233,16 +254,28 @@ export async function settleDependents(
 	return { affected: order.length };
 }
 
+/** `"title", ` for a dependent of the parent's organisation, nothing otherwise. */
+function titleFor(
+	parent: Doc<"tasks">,
+	dependent: Doc<"tasks">,
+	operatorRef: OrgRef | undefined,
+): string {
+	return sameTenantStamp(ownerById(dependent), ownerById(parent), operatorRef)
+		? `"${dependent.title}", `
+		: "";
+}
+
 function dependentDenied(
 	args: SettleDependentsArgs,
 	dep: Doc<"tasks">,
 	verb: string,
+	operatorRef: OrgRef | undefined,
 ): ConvexError<string> {
 	// The one RBAC_DENIED constructor of the inbox/task readers (inboxReader.rbacDenied),
 	// never an open-coded refusal string.
 	return rbacDenied(
 		args.door,
 		"dependents-right-missing",
-		`dependentsAction="${verb}" on ${args.parent._id} needs the right to ${verb === "cancel" ? "cancel" : "edit"} its dependent ${dep._id} ("${dep.title}"), which this caller does not hold — nothing was changed`,
+		`dependentsAction="${verb}" on ${args.parent._id} needs the right to ${verb === "cancel" ? "cancel" : "edit"} its dependent ${dep._id} (${titleFor(args.parent, dep, operatorRef)}${dep.status}), which this caller does not hold — nothing was changed`,
 	);
 }
